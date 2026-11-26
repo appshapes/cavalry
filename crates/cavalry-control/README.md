@@ -27,9 +27,10 @@ is allowed here.
   configuration keys are here: the filesystem under the driver directory (`driver-directory-backing`)
   and under the log directory (`log-directory-backing`), on Linux whether the driver
   directory's filesystem has the room for the log of one `cavalry:ipc` publication,
-  and whether the memory limit of the driver's control group does, each said before
-  the driver refuses a log or the kernel kills it for one (`driver-directory-room`,
-  `driver-memory-limit`, ADR 0181), on Linux the pid of the
+  said before the driver refuses one and before a driver has run, and for a directory
+  in memory whether the memory limit of the driver's control group is below one, where
+  the kernel can kill a process of the group and nothing is refused first
+  (`driver-directory-room`, `driver-memory-limit`, ADR 0181), on Linux the pid of the
   cluster member's consensus module that holds the log directory, read from
   `/proc/locks` without trying the lock, and for a member's directory with no holder
   visible, that none is visible from here, or elsewhere that the hold cannot be read
@@ -172,8 +173,8 @@ laptop whose governor is not `performance` adds a `WARN host-governor` line; a h
 isolated CPUs adds a `note host-isolated-cpus` line recommending busy-spin there. A
 directory that exists adds `driver-directory-backing`, a warning on Linux when it is not
 on a filesystem in memory, and on Linux `driver-directory-room` and
-`driver-memory-limit`, each silent where there is room; a running driver adds
-`conductor-idle-strategy`.
+`driver-memory-limit`, each silent where there is room, the first also for a directory
+that does not exist yet; a running driver adds `conductor-idle-strategy`.
 
 ## What to read next
 

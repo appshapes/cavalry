@@ -99,21 +99,24 @@ reports it running with a new pid.
   directory has less free than the log of one `cavalry:ipc` publication takes: 192 MiB
   and 4 KiB, three terms of 64 MiB and a page of metadata. The driver refuses such a
   publication with error code 12 and counts it in `driver.log_create_failed`, and a
-  cluster member's service asks for one when it starts. A container's default
-  `/dev/shm` is 64 MiB, which holds none: start the container with a larger one,
-  `docker run --shm-size=1g`, or in Kubernetes mount an `emptyDir` volume with
-  `medium: Memory` at `/dev/shm`. Or set `CAVALRY_DIR` to a directory on a filesystem
-  with room, for the driver and every client. Where the filesystem could hold one and
-  is full of others, close the publications that are not used: a log's file goes when
-  its publication is closed and its linger is over.
-- **`WARN driver-memory-limit`.** On Linux. The control group of the driver's process
-  has a memory limit below those 192 MiB and 4 KiB. The pages of every log count
-  against that limit, a memory-backed `/dev/shm` volume's included, and where the
-  limit is passed the kernel kills a process of the group: the driver refuses nothing
-  first. Raise the limit, `docker run --memory` or `resources.limits.memory` in
-  Kubernetes, above what the driver's logs take together with the group's processes.
-  Doctor reads the limit only where it sees the process that holds the driver
-  directory, so run it in the driver's container.
+  cluster member's service asks for one when it starts. Doctor says so before a driver
+  has run too: where the directory is not there yet it reads the directory above it.
+  Docker gives a container a `/dev/shm` of 64 MiB unless it is told otherwise, which
+  holds none: start the container with a larger one, `docker run --shm-size=1g`. Or
+  set `CAVALRY_DIR` to a directory on a filesystem with room, for the driver and
+  every client. Where the filesystem could hold one and is full of others, close the
+  publications that are not used: a log's file goes when its publication is closed
+  and its linger is over. A filesystem that reports no size, a tmpfs mounted with
+  none, has no line.
+- **`WARN driver-memory-limit`.** On Linux, for a driver directory in memory. The
+  control group of the driver's process, which is how a container's memory limit is
+  set, has a limit below those 192 MiB and 4 KiB. The pages of a log in memory count
+  against that limit, and where it is passed the kernel can kill a process of the
+  group: the driver refuses nothing first. Raise the limit, `docker run --memory`,
+  above what the driver's logs take together with the group's processes. Doctor reads
+  the limit only where the process that holds the driver directory is listed in its
+  own `/proc/locks`, so run it in the driver's container. No line is not a statement
+  that there is no limit.
 - **`WARN conductor-idle-strategy`.** The conductor busy-spins and no CPU is isolated,
   so it takes a whole core from the clients. Set `CAVALRY_CONDUCTOR_IDLE_STRATEGY` to
   `backoff`, or isolate a core and pin the driver there. The same check notes isolated
