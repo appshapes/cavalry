@@ -726,21 +726,39 @@ struct Filesystem {
     free: u64,
 }
 
-/// The filesystem under `path`, from `statvfs(3)`, the call `df` makes: its size, and
-/// the bytes free to a user who is not the superuser, which is `df`'s "Available".
-/// Read in this process, so that an image that holds the binary and no `df` is read
-/// too (ADR 0181). `None` when the call fails, which is not a finding.
+/// The filesystem under `path`: its size, and the bytes free to a user who is not
+/// the superuser, which is `df`'s "Available". Read in this process, so that an image
+/// that holds the binary and no `df` is read too (ADR 0181): with `statvfs(3)`, and on
+/// macOS with `statfs(2)`, whose block counts are 64 bits wide where that system's
+/// `statvfs` has 32 and reads a volume of 16 TiB or more as less. `None` when the call
+/// fails, which is not a finding.
 fn filesystem_bytes(path: &Path) -> Option<Filesystem> {
-    /// The C library's block counts and sizes are 32 bits wide on some systems and
-    /// 64 on others: widened here so that the lines below are the same on each.
+    /// The C library's block counts and sizes are of different widths on different
+    /// systems: widened here so that the lines below are the same on each.
     fn wide(count: impl Into<u128>) -> u64 {
         u64::try_from(count.into()).unwrap_or(u64::MAX)
     }
-    let said = nix::sys::statvfs::statvfs(path).ok()?;
-    let block = wide(said.fragment_size());
+    #[cfg(target_os = "macos")]
+    let (blocks, available, block) = {
+        let said = nix::sys::statfs::statfs(path).ok()?;
+        (
+            wide(said.blocks()),
+            wide(said.blocks_available()),
+            wide(said.block_size()),
+        )
+    };
+    #[cfg(not(target_os = "macos"))]
+    let (blocks, available, block) = {
+        let said = nix::sys::statvfs::statvfs(path).ok()?;
+        (
+            wide(said.blocks()),
+            wide(said.blocks_available()),
+            wide(said.fragment_size()),
+        )
+    };
     Some(Filesystem {
-        total: wide(said.blocks()).saturating_mul(block),
-        free: wide(said.blocks_available()).saturating_mul(block),
+        total: blocks.saturating_mul(block),
+        free: available.saturating_mul(block),
     })
 }
 
@@ -3751,9 +3769,19 @@ fn ipc_log_bytes() -> u64 {
 
 /// The directory whose filesystem a driver directory is on or will be on: `dir`
 /// itself where it exists, and else the nearest directory above it that does, which
-/// is where the driver will create it. `None` where no part of the path exists.
+/// is where the driver will create it. A relative path's last parent is the working
+/// directory, which it is relative to (`config.toml`, `dir`). `None` where no part
+/// of the path exists.
 fn nearest_existing(dir: &Path) -> Option<&Path> {
-    dir.ancestors().find(|path| path.is_dir())
+    dir.ancestors()
+        .map(|path| {
+            if path.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                path
+            }
+        })
+        .find(|path| path.is_dir())
 }
 
 /// The check of the driver directory's room (ADR 0181): a filesystem with less free
@@ -3842,29 +3870,38 @@ fn memory_limit_check(dir: &Path, limit: Option<(u32, u64)>, findings: &mut Vec<
 }
 
 /// The pid of the driver on `dir` and the memory limit of its control group, in
-/// bytes, on Linux, for a directory in memory. `None` where the directory is on a
-/// device, whose pages the kernel writes back and gives up under pressure; where no
-/// driver is seen ([`driver_pid`]); where its group has no limit; and on a host
-/// whose memory controller is mounted somewhere this does not look
-/// ([`MemoryGroup`]).
+/// bytes, on Linux, for a directory in memory ([`limit_of_a_driver_in_memory`]).
+/// The limit is read from the driver's group as doctor's own mount of the
+/// hierarchy shows it ([`MemoryGroup`], [`memory_limit_under`]).
 fn driver_memory_limit(dir: &Path) -> Option<(u32, u64)> {
     let canonical = dir.canonicalize().ok()?;
-    if backing(&canonical) != Backing::Memory {
+    limit_of_a_driver_in_memory(&backing(&canonical), driver_pid(dir), |pid| {
+        let membership = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
+        let own = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+        let (root, group, limit) = MemoryGroup::of(&membership)?.place();
+        let (own_root, own, _) = MemoryGroup::of(&own)?.place();
+        // Doctor reads the driver's group through its own mount of that hierarchy:
+        // a driver whose memory controller is of the other version is not read.
+        (root == own_root).then_some(())?;
+        memory_limit_under(Path::new(root), own, group, limit)
+    })
+}
+
+/// [`driver_memory_limit`] with what it reads given: what the directory is on, the
+/// driver's pid, and the limit of a pid's group. `None` where the directory is on a
+/// device, whose pages the kernel can write back and give up under pressure, or is
+/// not known to be in memory; where no driver is seen ([`driver_pid`]); and where
+/// its group has no limit that is read.
+fn limit_of_a_driver_in_memory(
+    backing: &Backing,
+    pid: Option<u32>,
+    limit_of: impl FnOnce(u32) -> Option<u64>,
+) -> Option<(u32, u64)> {
+    if *backing != Backing::Memory {
         return None;
     }
-    let pid = driver_pid(dir)?;
-    let membership = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
-    let limit = match MemoryGroup::of(&membership)? {
-        MemoryGroup::Unified(group) => {
-            memory_limit_under(Path::new("/sys/fs/cgroup"), group, "memory.max")
-        }
-        MemoryGroup::Legacy(group) => memory_limit_under(
-            Path::new("/sys/fs/cgroup/memory"),
-            group,
-            "memory.limit_in_bytes",
-        ),
-    }?;
-    Some((pid, limit))
+    let pid = pid?;
+    Some((pid, limit_of(pid)?))
 }
 
 /// The pid of the driver on `dir`: the process that holds the lock a driver takes on
@@ -3881,21 +3918,17 @@ fn driver_pid(dir: &Path) -> Option<u32> {
 /// `/proc/<pid>/cgroup` (`cgroups(7)`).
 #[derive(Debug, PartialEq, Eq)]
 enum MemoryGroup<'a> {
-    /// Control groups of version 2: the line `0::<path>`, a path under
-    /// `/sys/fs/cgroup`, where a group's limit is its `memory.max`.
+    /// Control groups of version 2: the line `0::<path>`.
     Unified(&'a str),
     /// Version 1's memory controller: the line `<n>:<controllers>:<path>` whose
-    /// controllers name `memory`, a path under `/sys/fs/cgroup/memory`, where a
-    /// group's limit is its `memory.limit_in_bytes`.
+    /// controllers name `memory`.
     Legacy(&'a str),
 }
 
 impl<'a> MemoryGroup<'a> {
     /// A version 1 line that names `memory` wins: on a host with both versions the
     /// controller is where that line says. A path that does not begin at the root is
-    /// not taken, and a host with both versions whose memory controller is in version
-    /// 2 gives [`MemoryGroup::Unified`] for a hierarchy that is mounted elsewhere than
-    /// this reads, so nothing is found there.
+    /// not taken.
     fn of(membership: &'a str) -> Option<Self> {
         let rooted = |group: &'a str| Some(group.trim()).filter(|group| group.starts_with('/'));
         let legacy = membership.lines().find_map(|line| {
@@ -3915,28 +3948,66 @@ impl<'a> MemoryGroup<'a> {
             .and_then(rooted)
             .map(Self::Unified)
     }
+
+    /// Where the group's limit is read: the directory the hierarchy is mounted at, the
+    /// group's path under it, and the name of the file that holds the limit. Version
+    /// 2 is mounted at `/sys/fs/cgroup` and a limit is `memory.max` (`cgroups(7)`).
+    /// Version 1's memory controller is at `/sys/fs/cgroup/memory` by the convention
+    /// of systemd and of the container runtimes, which the kernel does not fix, and a
+    /// limit is `memory.limit_in_bytes`. A host with both versions whose memory
+    /// controller is in version 2 mounts that elsewhere, and nothing is found there.
+    fn place(&self) -> (&'static str, &'a str, &'static str) {
+        match *self {
+            Self::Unified(group) => ("/sys/fs/cgroup", group, "memory.max"),
+            Self::Legacy(group) => ("/sys/fs/cgroup/memory", group, "memory.limit_in_bytes"),
+        }
+    }
 }
 
-/// The lowest limit of the control group `group` and of each group above it, under
-/// `root`, where the hierarchy is mounted, each read from its file `limit`: a limit
-/// on a parent binds its children. `None` where none of them has one. The walk is as
-/// long as the group's path is deep.
-fn memory_limit_under(root: &Path, group: &str, limit: &str) -> Option<u64> {
+/// The lowest limit of the control group `group` and of each group above it, each
+/// read from its file `limit` under `root`, where doctor sees the hierarchy mounted:
+/// a limit on a parent binds its children. `own` is doctor's own group, which says
+/// what that mount shows.
+///
+/// Where `own` is a directory under `root`, the mount shows the hierarchy from its
+/// top, as on a host and in a container with a control group namespace of its own,
+/// where `own` is `/`: `group` is walked from the top. Where it is not, the mount
+/// shows doctor's own group at its top, as in a container with no such namespace,
+/// whose paths are the host's: only a `group` that is `own` or under it is there,
+/// and it is walked from `own`. Any other is another container's, which this mount
+/// does not show, and the answer is `None` and never doctor's own limit.
+///
+/// `None` also where no group on the way has a limit. The walk is as long as the
+/// group's path is deep.
+fn memory_limit_under(root: &Path, own: &str, group: &str, limit: &str) -> Option<u64> {
+    // A group's name is one component: anything else is not a path under `root`.
+    let parts = |path: &'_ str| -> Option<Vec<String>> {
+        path.split('/')
+            .filter(|part| !part.is_empty())
+            .map(|part| (part != "." && part != "..").then(|| part.to_string()))
+            .collect()
+    };
+    let (own, group) = (parts(own)?, parts(group)?);
+    let from_the_top = own
+        .iter()
+        .fold(root.to_path_buf(), |path, part| path.join(part))
+        .is_dir();
+    let walked = if from_the_top {
+        &group[..]
+    } else {
+        group.strip_prefix(&own[..])?
+    };
     let mut lowest: Option<u64> = None;
     let mut lower = |path: &Path| {
         if let Some(found) = memory_limit_in(path, limit) {
             lowest = Some(lowest.map_or(found, |lowest| lowest.min(found)));
         }
     };
-    // A process in the root group of its own namespace, as in a container, reads the
-    // container's limit at the mount's top; on a host the top has no such file.
+    // The top: a container's own limit where the mount shows its group there, and
+    // on a host no file in version 2 and the number for no limit in version 1.
     lower(root);
     let mut path = root.to_path_buf();
-    for part in group.split('/').filter(|part| !part.is_empty()) {
-        // A group's name is one component: anything else is not a path under `root`.
-        if part == "." || part == ".." {
-            return None;
-        }
+    for part in walked {
         path.push(part);
         lower(&path);
     }
@@ -6939,6 +7010,16 @@ mod tests {
             nearest_existing(&file.join("under-it")),
             Some(own.0.as_path())
         );
+        // A relative path that does not exist yet is relative to the working
+        // directory, which is there.
+        assert_eq!(
+            nearest_existing(Path::new("cavalry-doctor-not-yet")),
+            Some(Path::new("."))
+        );
+        assert_eq!(
+            nearest_existing(Path::new("cavalry-doctor-not-yet/nor-this")),
+            Some(Path::new("."))
+        );
         // The filesystem is read in this process, and says a size and no more free
         // than it.
         let said = filesystem_bytes(&own.0).expect("statvfs answers here");
@@ -7016,6 +7097,22 @@ mod tests {
     }
 
     #[test]
+    fn each_versions_limit_is_read_at_its_own_place() {
+        assert_eq!(
+            MemoryGroup::Unified("/a/b").place(),
+            ("/sys/fs/cgroup", "/a/b", "memory.max")
+        );
+        assert_eq!(
+            MemoryGroup::Legacy("/docker/0123").place(),
+            (
+                "/sys/fs/cgroup/memory",
+                "/docker/0123",
+                "memory.limit_in_bytes"
+            )
+        );
+    }
+
+    #[test]
     fn a_groups_memory_limit_is_the_lowest_of_its_own_and_its_parents() {
         let root = TestDir::new("cgroup");
         let group = |path: &str, file: &str, limit: &str| {
@@ -7031,11 +7128,13 @@ mod tests {
         group("kubepods/pod2/driver", max, "268435456\n");
         group("free/driver", max, "max\n");
         group("odd", max, "a lot\n");
+        group("user/doctor", max, "max\n");
 
-        // The parent's limit binds a child that has none; a child's lower one is its
-        // own; no limit anywhere, a file that is not a number and a group that is
-        // not there are none.
-        let under = |group: &str| memory_limit_under(&root.0, group, max);
+        // A host: doctor's own group is under the mount, which shows the hierarchy
+        // from its top. The parent's limit binds a child that has none; a child's
+        // lower one is its own; no limit anywhere, a file that is not a number and a
+        // group that is not there are none.
+        let under = |group: &str| memory_limit_under(&root.0, "/user/doctor", group, max);
         assert_eq!(under("/kubepods/pod1/driver"), Some(134_217_728));
         assert_eq!(under("/kubepods/pod2/driver"), Some(268_435_456));
         assert_eq!(under("/kubepods/pod2"), Some(4_294_967_296));
@@ -7043,8 +7142,12 @@ mod tests {
         assert_eq!(under("/odd"), None);
         assert_eq!(under("/absent"), None);
         assert_eq!(under("/"), None);
-        // A path that leaves the hierarchy is not followed.
+        // A path that leaves the hierarchy is not followed, the driver's or doctor's.
         assert_eq!(under("/kubepods/../kubepods/pod1"), None);
+        assert_eq!(
+            memory_limit_under(&root.0, "/user/../user/doctor", "/kubepods/pod1", max),
+            None
+        );
 
         // Version 1's file, in the same tree: its number for no limit is a number,
         // and the lowest is still the one that binds.
@@ -7052,23 +7155,87 @@ mod tests {
         group("kubepods", legacy, "9223372036854771712\n");
         group("kubepods/pod1", legacy, "9223372036854771712\n");
         group("kubepods/pod1/driver", legacy, "104857600\n");
+        let under_legacy = |group: &str| memory_limit_under(&root.0, "/user/doctor", group, legacy);
+        assert_eq!(under_legacy("/kubepods/pod1/driver"), Some(104_857_600));
         assert_eq!(
-            memory_limit_under(&root.0, "/kubepods/pod1/driver", legacy),
-            Some(104_857_600)
-        );
-        assert_eq!(
-            memory_limit_under(&root.0, "/kubepods/pod1", legacy),
+            under_legacy("/kubepods/pod1"),
             Some(9_223_372_036_854_771_712)
         );
         // The other version's file is not read for it.
-        assert_eq!(memory_limit_under(&root.0, "/free/driver", legacy), None);
+        assert_eq!(under_legacy("/free/driver"), None);
+    }
 
-        // In a container the process is in the root group of its own namespace, and
-        // the container's limit is the file at the top.
+    #[test]
+    fn a_containers_limit_is_read_at_the_top_of_its_own_mount_and_never_for_another() {
+        // A container with a control group namespace of its own: every process in it
+        // reads `/` for its group, and the mount's top holds the container's limit.
+        let root = TestDir::new("cgroup-namespace");
+        let max = "memory.max";
         std::fs::write(root.0.join(max), "134217728\n").expect("the top's limit");
-        assert_eq!(under("/"), Some(134_217_728));
-        assert_eq!(under("/free/driver"), Some(134_217_728));
-        assert_eq!(under("/kubepods/pod2/driver"), Some(134_217_728));
+        assert_eq!(
+            memory_limit_under(&root.0, "/", "/", max),
+            Some(134_217_728)
+        );
+        // A driver that another namespace holds reads as a path that leaves this one.
+        assert_eq!(memory_limit_under(&root.0, "/", "/../0123", max), None);
+
+        // A container with no such namespace, as with version 1: the paths are the
+        // host's, and the mount shows doctor's own group at its top. A driver in
+        // that group, or in one under it, is read there.
+        let root = TestDir::new("cgroup-bound");
+        let legacy = "memory.limit_in_bytes";
+        std::fs::write(root.0.join(legacy), "134217728\n").expect("the top's limit");
+        std::fs::create_dir_all(root.0.join("inner")).expect("a group under it");
+        std::fs::write(root.0.join("inner").join(legacy), "67108864\n").expect("its limit");
+        let own = "/docker/doctors";
+        assert_eq!(
+            memory_limit_under(&root.0, own, "/docker/doctors", legacy),
+            Some(134_217_728)
+        );
+        assert_eq!(
+            memory_limit_under(&root.0, own, "/docker/doctors/inner", legacy),
+            Some(67_108_864)
+        );
+        // A driver in another container, seen through a shared pid namespace, is not
+        // in this mount: doctor's own limit is not said to be the driver's.
+        assert_eq!(
+            memory_limit_under(&root.0, own, "/docker/drivers", legacy),
+            None
+        );
+        assert_eq!(memory_limit_under(&root.0, own, "/docker", legacy), None);
+        assert_eq!(memory_limit_under(&root.0, own, "/", legacy), None);
+    }
+
+    #[test]
+    fn a_limit_is_read_for_a_driver_that_is_seen_on_a_directory_in_memory() {
+        let disk = Backing::Disk {
+            fstype: "ext4".to_string(),
+            mount: "/".to_string(),
+        };
+        let limit = |pid: u32| {
+            assert_eq!(pid, 4242);
+            Some(128 * MIB)
+        };
+        assert_eq!(
+            limit_of_a_driver_in_memory(&Backing::Memory, Some(4242), limit),
+            Some((4242, 128 * MIB))
+        );
+        // A directory on a device, and one that cannot be told, have none, whatever
+        // the group's limit is; nor has a driver that is not seen, or a group with no
+        // limit.
+        assert_eq!(limit_of_a_driver_in_memory(&disk, Some(4242), limit), None);
+        assert_eq!(
+            limit_of_a_driver_in_memory(&Backing::Unknown, Some(4242), limit),
+            None
+        );
+        assert_eq!(
+            limit_of_a_driver_in_memory(&Backing::Memory, None, limit),
+            None
+        );
+        assert_eq!(
+            limit_of_a_driver_in_memory(&Backing::Memory, Some(4242), |_| None),
+            None
+        );
     }
 
     #[test]
@@ -7085,13 +7252,6 @@ mod tests {
         } else {
             // Only Linux lists a lock's holder.
             assert_eq!(driver_pid(&dir.0), None);
-        }
-        // The tests' directory is on a device, not in memory, wherever they run but
-        // a host that keeps its temporary files in memory: there is no limit to
-        // read for it, whatever group this process is in.
-        let canonical = dir.0.canonicalize().expect("exists");
-        if backing(&canonical) != Backing::Memory {
-            assert_eq!(driver_memory_limit(&dir.0), None);
         }
         drop(lock);
     }
@@ -7193,8 +7353,8 @@ mod tests {
     }
 
     #[test]
-    fn the_filesystem_is_read_from_df() {
-        let dir = TestDir::new("df");
+    fn the_filesystem_under_a_directory_is_read() {
+        let dir = TestDir::new("filesystem");
         let filesystem = filesystem_bytes(&dir.0).expect("statvfs answers here");
         assert!(filesystem.total >= filesystem.free, "{filesystem:?}");
         assert!(filesystem.total > 0, "{filesystem:?}");

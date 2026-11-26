@@ -46,10 +46,10 @@ The refusal's message in `cavalry-shm` names this check, and its anchor, like th
 finding's, is the "When it does not work" section of `docs/how-to/run-the-driver.md`,
 which has an entry for it.
 
-`doctor` reads a filesystem's size and free room with `statvfs` in its own process,
-for this check and for the two of the log directory that ADR 0031 added, and no
-longer runs `df` for them: an image that holds the binary and no `df` is the kind of
-container this check is for.
+`doctor` reads a filesystem's size and free room in its own process, with `statvfs`
+and on macOS with `statfs`, for this check and for the three findings of the log
+directory that read them, and no longer runs `df`: an image that holds the binary
+and no `df` is the kind of container this check is for.
 
 `driver-memory-limit` reads the memory limit of the driver's control group, for a
 driver directory in memory, and compares it with the same length. The driver is
@@ -58,8 +58,11 @@ the process that holds the lock on its directory, read from `/proc/locks` as
 its `/proc/<pid>/cgroup`: the `0::` line and `memory.max` under `/sys/fs/cgroup` for
 control groups of version 2, and the line that names `memory` and
 `memory.limit_in_bytes` under `/sys/fs/cgroup/memory` for version 1. The limit is
-the lowest of that group's and of each group's above it. A limit below one log is a
-warning: the kernel can kill a process of the group when the driver creates one.
+the lowest of that group's and of each group's above it, as `doctor`'s own mount of
+the hierarchy shows them: where that mount shows only `doctor`'s own group, as in a
+container with no control group namespace, a driver in another group is not read,
+and `doctor`'s own limit is never said to be the driver's. A limit below one log is
+a warning: the kernel can kill a process of the group when the driver creates one.
 Where no holder is listed, where no group has a limit, where the directory is on a
 device, and where the memory controller is mounted elsewhere, the check says
 nothing.
@@ -99,8 +102,9 @@ volume is not refused (work item 505), and there is no control group to read.
 - **The memory limit for a directory on a device too.** The first version did not
   look at what the directory is on. The read made a file of a log's length on the
   container's own filesystem under a limit of 128 MiB, allocated and then written
-  with `dd`, not by a driver: nothing was killed, since the kernel writes such
-  pages back and gives them up. Lost: the check is for a directory in memory.
+  with `dd`, not by a driver: nothing was killed. Its reasoning, which no run
+  holds, is that the kernel writes such pages back and gives them up. Lost: the
+  check is for a directory in memory.
 - **The driver's pid from the command ring's header.** Lost: that pid is of the
   driver's own pid namespace, and a `doctor` in another reads some other process's
   group under it. The lock's holder in `/proc/locks` is of `doctor`'s own namespace
@@ -108,6 +112,10 @@ volume is not refused (work item 505), and there is no control group to read.
 - **Version 2 of control groups alone.** Lost: RHEL 8, Ubuntu 20.04 and Amazon
   Linux 2, the hosts ADR 0175 is for, start with version 1, and its file is read
   the same way. It is read with tests on a made tree, and no such host was run.
+- **`statvfs` on every system.** It is the call `df` makes, and the first fix to
+  the missing `df` used it everywhere. The second read made a volume of 20 TiB on
+  the laptop: macOS's `statvfs` counts blocks in 32 bits and said 4 TiB, where
+  `statfs` and `df` said 20. Lost on macOS to `statfs`.
 - **The driver reads its own limit and refuses the log.** It would turn the kill
   into a refusal. Lost for now: it is a read of two files at every log's creation
   on the conductor's thread and a rule for which processes share the group, and
@@ -136,23 +144,30 @@ From one laptop, an Apple M5 Pro with macOS 26.6.1; the Linux runs in Docker,
   running on it: neither line.
 - **A driver directory on the container's own filesystem under `--memory=128m`:**
   neither line.
-- **Another pid namespace**, by the independent read. A `doctor` in a second
-  container that shared the driver's `/dev/shm` saw no lock and printed no
-  `driver-memory-limit`. One with the host's pid and control group namespaces
+- **Another pid namespace**, by the independent read, on version 2. A `doctor` in
+  a second container that shared the driver's `/dev/shm` saw no lock and printed
+  no `driver-memory-limit`. One with the host's pid and control group namespaces
   printed it, with the driver's pid as the host numbers it, beside a
-  `driver-heartbeat` line that has the pid the driver knows itself by.
+  `driver-heartbeat` line that has the pid the driver knows itself by. One with
+  the host's pid namespace and a control group namespace of its own saw the lock
+  and read no limit. And one under a limit of its own of 100 MiB that shared the
+  pid namespace of a driver with no limit printed no line.
 - **Tests**, `crates/cavalry-control/src/doctor.rs`. A filesystem of 64 MiB and one
   of 256 MiB with 148 free each warn, with the message held word for word, and one
   a byte short of a log warns; exactly a log's room, more, a filesystem that cannot
   be read and one that reports no size are silent. A missing directory is read at
-  the nearest one above it. A limit of 128 MiB and one a byte short warn; a log's
-  length, 4 GiB, version 1's number for no limit and no limit are silent. A
-  process's group is read from version 2's line, from version 1's line that names
-  `memory` alone or among others, and from neither. In a made tree a parent's limit
-  binds a child with none, a child's lower one is its own, a file that holds no
-  number and a path that leaves the tree give none, a limit at the tree's top is a
-  container's, and each version's file is read only for it. On Linux the holder of
-  a lock this process takes on a directory is this process.
+  the nearest one above it, and a relative one at the working directory. A limit
+  of 128 MiB and one a byte short warn; a log's length, 4 GiB, version 1's number
+  for no limit and no limit are silent. A limit is read only for a driver that is
+  seen on a directory in memory. A process's group is read from version 2's line,
+  from version 1's line that names `memory` alone or among others, and from
+  neither, and each version's mount and file are the ones named above. In a made
+  tree a parent's limit binds a child with none, a child's lower one is its own, a
+  file that holds no number and a path that leaves the tree give none, and each
+  version's file is read only for it. In a tree that shows one group at its top, a
+  driver in that group or under it has the top's limit and a driver elsewhere has
+  none. On Linux the holder of a lock this process takes on a directory is this
+  process.
 - **The whole of `doctor` on a filesystem smaller than a log** is one test that
   needs such a filesystem, and runs in `just shm-exhaustion`, which CI's Linux job
   runs on a tmpfs of 64 MiB: for a directory that is there and for one that is not
@@ -168,8 +183,9 @@ From one laptop, an Apple M5 Pro with macOS 26.6.1; the Linux runs in Docker,
   other, the last holder taken for the first, changes nothing while a directory
   has one holder, which a driver's has.
 - What a memory limit below a log does was run by the read of ADR 0175 and is
-  there, on a host with almost no swap free. No host with control groups of
-  version 1 was run, and none with swap free.
+  there; what swap was free in those runs nobody read. The read of this change
+  saw 216 kB of 1 GiB of swap free in a run of its own that ended the same way. No
+  host with control groups of version 1 was run, and none with swap free.
 
 ## Consequences
 
@@ -178,18 +194,28 @@ From one laptop, an Apple M5 Pro with macOS 26.6.1; the Linux runs in Docker,
   the refusal's message names a check that has a line.
 - `doctor` on Linux runs two more checks of a directory that exists and one more
   of a directory that does not; its header's count rises by as many there.
-- `doctor` starts no `df`. The two checks of the log directory read the same call
-  `df` makes, and their findings are as they were.
+- `doctor` starts no `df`. The three findings of the log directory that read its
+  filesystem, `log-directory-space` and `recording-over-half` (ADR 0031) and the
+  room for eight segment files in `log-directory-backing` (ADR 0025), read the
+  same numbers `df` prints: the second read compared them on a tmpfs, on one with
+  no size, on an overlay, on ext4 with a reserve for the superuser, and on the
+  laptop's own volume.
 - `cavalry-control` takes `nix` with its feature `fs`, the version the driver takes:
   no crate is new in the lock file.
 - `driver-directory-room` warns of a directory that has room for a `cavalry:udp`
   log and not for a `cavalry:ipc` one. That is the length it names.
 - `driver-memory-limit` is as good as `/proc/locks`: it never says that a driver
-  has no limit, only that one it sees has too low a one. It reads a limit where
-  the lock's holder is listed to `doctor`, which is where `doctor` shares the
-  driver's pid namespace: in the driver's container, or with the host's. The how-to
-  says to run it in the driver's container. With the host's namespaces the line
-  names the driver by the host's pid, and `driver-heartbeat` by the driver's own.
+  has no limit, only that one it sees has too low a one. It reads a limit only
+  where the lock's holder is listed to `doctor`, which is where `doctor` shares the
+  driver's pid namespace, and then only where `doctor`'s mount of the hierarchy
+  shows the driver's group: in the driver's container, or with the host's pid and
+  control group namespaces. The how-to says to run it in the driver's container.
+  With the host's namespaces the line names the driver by the host's pid, and
+  `driver-heartbeat` by the driver's own.
+- On version 1 the lowest limit above a group is taken as binding it. Before
+  Linux 5.11 that is so only where the group's `memory.use_hierarchy` is 1, which
+  is not read: on a host that has it 0, a parent's lower limit is warned of
+  though it does not bind.
 - The warning says that the kernel can kill, not that it does: a host with swap
   free may move a log's pages there instead. That was not run.
 - A limit a little above one log is not warned of, and the driver's other logs
@@ -211,7 +237,8 @@ From one laptop, an Apple M5 Pro with macOS 26.6.1; the Linux runs in Docker,
   the refusal, and why every cluster service asks for a log of 192 MiB.
 - [ADR 0152](0152-sync-the-log-directory-when-a-members-terms-file-is-created-and-hold-the-directory-for-the-consensus-modules-life.md):
   the read of `/proc/locks`.
-- [ADR 0031](0031-truncate-purge-and-delete-a-stopped-recording.md): the two
-  checks of the log directory's filesystem.
+- [ADR 0031](0031-truncate-purge-and-delete-a-stopped-recording.md) and
+  [ADR 0025](0025-record-a-stream-in-the-driver.md): the
+  findings of the log directory that read its filesystem.
 - `crates/cavalry-control/src/doctor.rs`, `docs/how-to/run-the-driver.md`, "When
   it does not work".
