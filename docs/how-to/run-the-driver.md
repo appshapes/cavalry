@@ -95,6 +95,25 @@ reports it running with a new pid.
   `CAVALRY_DIR` to a directory on a tmpfs, `/dev/shm` on most Linux hosts, for the
   driver and every client, or mount one there. On macOS this line is a `note`: there is
   no tmpfs by default, and the default directory is the best there is.
+- **`WARN driver-directory-room`.** On Linux. The filesystem under the driver
+  directory has less free than the log of one `cavalry:ipc` publication takes: 192 MiB
+  and 4 KiB, three terms of 64 MiB and a page of metadata. The driver refuses such a
+  publication with error code 12 and counts it in `driver.log_create_failed`, and a
+  cluster member's service asks for one when it starts. A container's default
+  `/dev/shm` is 64 MiB, which holds none: start the container with a larger one,
+  `docker run --shm-size=1g`, or in Kubernetes mount an `emptyDir` volume with
+  `medium: Memory` at `/dev/shm`. Or set `CAVALRY_DIR` to a directory on a filesystem
+  with room, for the driver and every client. Where the filesystem could hold one and
+  is full of others, close the publications that are not used: a log's file goes when
+  its publication is closed and its linger is over.
+- **`WARN driver-memory-limit`.** On Linux. The control group of the driver's process
+  has a memory limit below those 192 MiB and 4 KiB. The pages of every log count
+  against that limit, a memory-backed `/dev/shm` volume's included, and where the
+  limit is passed the kernel kills a process of the group: the driver refuses nothing
+  first. Raise the limit, `docker run --memory` or `resources.limits.memory` in
+  Kubernetes, above what the driver's logs take together with the group's processes.
+  Doctor reads the limit only where it sees the process that holds the driver
+  directory, so run it in the driver's container.
 - **`WARN conductor-idle-strategy`.** The conductor busy-spins and no CPU is isolated,
   so it takes a whole core from the clients. Set `CAVALRY_CONDUCTOR_IDLE_STRATEGY` to
   `backoff`, or isolate a core and pin the driver there. The same check notes isolated
