@@ -94,8 +94,9 @@ dedicated hosts (ADR 0016, ADR 0034, ADR 0044), a weekly email of the changes (A
   default, and the two cluster keys have no default a host could guess.
 - **CI.** `gates (linux)` on every pull request and `gates (macos)` on every commit
   of `master`, about 11 and 13 minutes; since 2026-11-26 the macOS gates run each
-  week and at a release
-  ([ADR 0170](../decisions/0170-run-the-macos-gates-each-week-and-at-a-release-and-not-for-every-commit.md)).
+  week
+  ([ADR 0170](../decisions/0170-run-the-macos-gates-each-week-and-at-a-release-and-not-for-every-commit.md)),
+  and since 2026-12-04 not at a release either ([ADR 0182](../decisions/0182-run-the-macos-gates-each-week-and-not-at-a-release.md)).
   `just conformance` in them runs ten vector
   suites, six runners with a cluster of three on the loopback, and an upgrade of a
   cluster one member at a time. At this commit three bench jobs on two dedicated hosts

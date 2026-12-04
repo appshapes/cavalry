@@ -46,9 +46,9 @@ on:
     branches: [master]
   pull_request:
   workflow_dispatch:
-  # Called by macos.yml, which asks for the macOS runner, and by the release's workflow
-  # when work item 491 writes it. An event of this file's own has no `inputs.macos`,
-  # which reads as false below.
+  # Called by macos.yml, which asks for the macOS runner; a release does not call it
+  # (ADR 0182). An event of this file's own has no `inputs.macos`, which reads as false
+  # below.
   workflow_call:
     inputs:
       macos:

@@ -165,8 +165,9 @@ feature that followed this page, commit by commit.
 - `gh run list --branch master --workflow ci --commit <full sha>` shows the `ci` run
   green, with its one job, `gates (linux)`, passed. A red one is yours to fix forward
   in the same session. The run has no macOS job: the macOS gates run each week at
-  `master`'s head and at a release
-  ([ADR 0170](../decisions/0170-run-the-macos-gates-each-week-and-at-a-release-and-not-for-every-commit.md)),
+  `master`'s head
+  ([ADR 0170](../decisions/0170-run-the-macos-gates-each-week-and-at-a-release-and-not-for-every-commit.md);
+  [ADR 0182](../decisions/0182-run-the-macos-gates-each-week-and-not-at-a-release.md)),
   so a change that breaks macOS alone and passed the laptop's gates shows in the
   week's run
   ([Read the weekly run of the macOS gates](read-the-weekly-run-of-the-macos-gates.md)).

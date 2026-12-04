@@ -255,8 +255,7 @@ gh pr checks <number>
   change it is: fix yours forward, and tell the session whose it is when it is not
   yours. A red run there is yours to fix forward, before the work item and before
   any other work. It has one job, `gates (linux)`: no bench job (ADR 0139), and no
-  macOS job, since the macOS gates run each week at `master`'s head and at a release
-  (ADR 0170; `docs/how-to/read-the-weekly-run-of-the-macos-gates.md`). Then comment the commit hash and the run on the work item (`brigade
+  macOS job, since the macOS gates run each week at `master`'s head (ADRs 0170 and 0182; `docs/how-to/read-the-weekly-run-of-the-macos-gates.md`). Then comment the commit hash and the run on the work item (`brigade
   work-item comment <number>`, the text on stdin), and run `just tidy`: it retires the
   branch locally, with its worktree, and GitHub has already deleted it on origin. The
   work item moves to Done only when this was its last pull request and every "Done

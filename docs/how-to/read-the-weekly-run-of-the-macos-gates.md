@@ -3,7 +3,9 @@
 A how-to page: one task, reading the run of the macOS gates that starts each Monday,
 and acting on one that is red. Why the gates run on macOS once a week, and not for
 every commit, is
-[ADR 0170](../decisions/0170-run-the-macos-gates-each-week-and-at-a-release-and-not-for-every-commit.md).
+[ADR 0170](../decisions/0170-run-the-macos-gates-each-week-and-at-a-release-and-not-for-every-commit.md);
+why not at a release either is
+[ADR 0182](../decisions/0182-run-the-macos-gates-each-week-and-not-at-a-release.md).
 
 The run is the workflow `macos` (`.github/workflows/macos.yml`). It starts at 04:23
 UTC each Monday at the head of `master`, and whenever a person starts it. It has one

@@ -45,8 +45,9 @@ first one. Why the loop is built this way is in ADR 0004
      issue closes, so an approval
      given while a check still runs merges nothing that check would stop. A pull
      request has no `gates (macos)` check: the macOS gates run each week at
-     `master`'s head and at a release
-     ([ADR 0170](../decisions/0170-run-the-macos-gates-each-week-and-at-a-release-and-not-for-every-commit.md)).
+     `master`'s head
+     ([ADR 0170](../decisions/0170-run-the-macos-gates-each-week-and-at-a-release-and-not-for-every-commit.md);
+     [ADR 0182](../decisions/0182-run-the-macos-gates-each-week-and-not-at-a-release.md)).
      The one required check is `gates (linux)`: no change takes a bench host, and the
      latency gate runs each night on `master`
      ([ADR 0139](../decisions/0139-run-the-latency-gate-each-night-as-a-coarse-check.md)).

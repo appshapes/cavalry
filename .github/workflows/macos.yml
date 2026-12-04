@@ -1,4 +1,4 @@
-# The macOS gates, once a week at master's head, by hand, and at a release (ADR 0170).
+# The macOS gates, once a week at master's head, and by hand (ADRs 0170 and 0182).
 #
 # The gates are ci.yml's `gates` job, every step of it, on the macOS runner: this file
 # has no steps of its own and calls that one, so the two operating systems cannot come
@@ -28,10 +28,8 @@
 #   gh workflow run macos.yml                    # at master's head
 #   gh workflow run macos.yml --ref <branch>     # at a branch that holds this file
 #
-# At a release: the release's workflow runs the same job at the release's commit,
-# whatever the weekday, by calling ci.yml as this file does. That workflow is work
-# item 491's. Until it lands, whoever cuts a release starts this one by hand at the
-# release's tag, the second command above.
+# Not at a release (ADR 0182, the owner's word of 2026-12-04): a release waits for no
+# macOS run, and the week's run after it is the macOS net for what it shipped.
 #
 # The token reads the repository and nothing else, which is all ci.yml asks for.
 name: macos
