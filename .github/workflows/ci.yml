@@ -88,9 +88,10 @@ jobs:
     # bound was 30, on Blacksmith's runners.
     # On GitHub's own runners (ADR 0180) `gates (macos)` took 30 min 42 s on
     # `macos-15`, a cold cache (run 47369572824, 2026-12-04, green), so the bound is
-    # 65. `gates (linux)` has no whole run there yet: it stops in `just test` at the
-    # cluster's tests (work item 553). Re-measure both once it is green.
-    timeout-minutes: 65
+    # 65. `gates (linux)` took 33 min 42 s on `ubuntu-24.04`, a cold cache, with each
+    # test program's tests one at a time (run 47403413370, 2026-12-04, green; work item
+    # 553; ADR 0181), `just test` 22 min 10 s of it, so the bound is 70.
+    timeout-minutes: 70
     strategy:
       fail-fast: false
       # One runner a run: Linux for every event of this file's own, and macOS when
@@ -151,7 +152,16 @@ jobs:
           components: miri
       - run: rustup default stable
       - run: just lint
-      - run: just test
+      # On Linux the tests of each test program run one at a time (work item 553; ADR
+      # 0181). GitHub's 4-core runner has 16 GB and a 7.9 GB /dev/shm, and a test of a
+      # three-member cluster maps three drivers' log buffers, 192 MiB for each IPC
+      # publication, pre-touched (ADR 0027): side by side, four at a time, such tests
+      # filled /dev/shm, and on /tmp the same gigabytes of dirty pages stalled the
+      # drivers past their 10 s waits, a different cluster test each run (runs
+      # 47398175908, 47399611525, 47400100246). One at a time every test passed there,
+      # in 17 min 24 s against 16 min 03 s (run 47400105185). macOS runs them side by
+      # side, and passed so (run 47369572824).
+      - run: just test ${{ runner.os == 'Linux' && '-- --test-threads=1' || '' }}
       # A driver whose directory has no room for a log (CLAUDE.md, gate 3, "shm
       # exhaustion"; ADR 0172, ADR 0175). It is Linux's test: the driver asks the
       # filesystem for a new file's room before it maps it, and is refused. The runner

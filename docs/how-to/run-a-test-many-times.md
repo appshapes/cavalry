@@ -75,6 +75,13 @@ a race that the laptop passed 20 of 20 failed there (ADR 0170, "Evidence").
    gh workflow run test-times.yml --ref <branch> -f arguments='-p cavalry-raft --test cluster'
    ```
 
+   On the Linux runner `ci` runs each test program's tests one at a time (ADR 0181),
+   so add `-- --test-threads=1` to the arguments of a program that starts clusters,
+   to hold the test to what `ci` runs there: `-f arguments='-p cavalry-raft --test
+   cluster -- --test-threads=1'`. Without it the program's tests run four at a time
+   there, their drivers need more memory than that runner has, and one of them fails
+   for the load.
+
    `-f times=50` asks for another count, from 1 to 1000, as many as fit in the job's
    90 minutes ("When it does not work", below). The workflow runs the script
    of step 2 once on the Linux runner and once on the macOS runner, as the jobs `test
