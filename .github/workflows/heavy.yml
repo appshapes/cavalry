@@ -51,6 +51,8 @@
 name: heavy
 
 on:
+  push:
+    branches: [trial-553-kip]
   schedule:
     # 05:37 UTC each day: before the nights of Brigade's server, 06:43, and of the
     # latency gate, 07:17, which run on other machines. Not on the hour, when GitHub's
@@ -100,7 +102,7 @@ jobs:
         # and report a branch that is there as missing.
         shell: bash
         env:
-          BRANCH: ${{ inputs.branch || 'master' }}
+          BRANCH: ${{ inputs.branch || 'trial-553-heavy' }}
           REPOSITORY: ${{ github.server_url }}/${{ github.repository }}
         run: |
           # `git ls-remote` reads its argument as a pattern, so `mast*` would find
