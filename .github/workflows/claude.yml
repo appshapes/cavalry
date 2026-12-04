@@ -65,7 +65,7 @@ jobs:
         (github.event_name == 'issues' && github.event.action == 'assigned' && contains(github.event.issue.labels.*.name, 'claude')) ||
         (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'claude'))
       )
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     # Brigade's bound (ADR 0004, Evidence): its longest writer session ran 124 turns in about
     # 14 minutes; 200 turns at its slowest observed pace is about 67 minutes plus setup, so
     # 150 is twice the longest projected job. A hung agent must not burn six hours of the
@@ -485,7 +485,7 @@ jobs:
   open-pr:
     needs: agent
     if: github.event_name == 'issues'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5          # a branch lookup, a compare and one `gh pr create`; not a p90, a floor
     permissions:
       issues: write             # ONLY for the close-when-nothing-changed step, which uses GITHUB_TOKEN on purpose
@@ -638,7 +638,7 @@ jobs:
       github.event_name == 'pull_request_review_comment' ||
       github.event_name == 'issue_comment' ||
       github.event_name == 'pull_request')
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5          # a few deletes and a two-minute poll at most; not a p90, a floor
     permissions: {}             # the job token does nothing here: the approval authenticates with GH_ACTIONS_TOKEN
     steps:

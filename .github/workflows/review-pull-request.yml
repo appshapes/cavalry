@@ -52,7 +52,7 @@ concurrency:
 
 jobs:
   review:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     # Twice the longest review observed (card 213): 29.3 minutes on run 42001734914,
     # pull request 117, on 2026-11-05, with the reviewer on Opus 5.5 at xhigh effort
     # (7cae5b4). Brigade's bound of thirty, from fifteen sessions inside six minutes
@@ -378,7 +378,7 @@ jobs:
   retry:
     needs: review
     if: needs.review.outputs.reviewed == 'false'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5          # two API calls and a dispatch; not a p90, a floor
     permissions:
       actions: write            # `gh workflow run`: the one job-token write that does raise a run

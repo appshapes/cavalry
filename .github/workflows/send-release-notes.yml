@@ -94,7 +94,7 @@ concurrency:
 
 jobs:
   email:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     # A bound for a hung agent, not a measurement: Brigade's longest run with four agent
     # sessions took 27 min 25 s (run 37694159920), and twice that is under 60. Re-measure
     # after the first Cavalry runs.

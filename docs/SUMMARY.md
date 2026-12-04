@@ -238,4 +238,5 @@ under `docs/` is listed here; `just lint-docs` fails on one that is not.
 - [0178. Build every native artefact for glibc 2.28, in an image of it, and run it there](decisions/0178-build-every-native-artefact-for-glibc-2-28-in-an-image-of-it-and-run-it-there.md)
 - [0174. Have a member that holds nothing vote only once every voter has reported](decisions/0174-have-a-member-that-holds-nothing-vote-only-once-every-voter-has-reported.md)
 - [0179. Give a record a client writes to another owner only when its writer has let it go](decisions/0179-give-a-record-a-client-writes-to-another-owner-only-when-its-writer-has-let-it-go.md)
+- [0180. Run every job on GitHub's own runners, and none on Blacksmith's](decisions/0180-run-every-job-on-githubs-own-runners-and-none-on-blacksmiths.md)
 - [0175. Give a new shared file its room before it is mapped](decisions/0175-give-a-new-shared-file-its-room-before-it-is-mapped.md)

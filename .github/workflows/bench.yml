@@ -61,7 +61,7 @@ jobs:
   # read once, so that the four jobs measure one tree though the branch moves meanwhile.
   tree:
     name: tree
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5          # one read of the repository's refs; not a p90, a floor
     outputs:
       sha: ${{ steps.resolve.outputs.sha }}

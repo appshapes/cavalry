@@ -57,10 +57,10 @@ class Ci(unittest.TestCase):
     def test_no_event_of_its_own_runs_the_macos_job(self):
         """A push to `master`, a pull request and a run by hand set no `inputs.macos`,
         so each runs `gates (linux)` and nothing else."""
-        self.assertEqual(runners(self.code, macos=False), [("linux", "blacksmith-4vcpu-ubuntu-2404")])
+        self.assertEqual(runners(self.code, macos=False), [("linux", "ubuntu-24.04")])
 
     def test_a_call_for_macos_runs_the_macos_job_alone(self):
-        self.assertEqual(runners(self.code, macos=True), [("macos", "blacksmith-6vcpu-macos-latest")])
+        self.assertEqual(runners(self.code, macos=True), [("macos", "macos-15")])
 
     def test_its_events_are_a_push_to_master_a_pull_request_a_run_by_hand_and_a_call(self):
         """No schedule: a scheduled run of `ci` at `master`'s head would be listed as a
@@ -81,9 +81,17 @@ class Ci(unittest.TestCase):
         self.assertEqual(re.findall(r"^  ([\w-]+):\n", jobs, re.M), ["gates"])
         self.assertEqual(re.findall(r"^ *runs-on: (.+)$", jobs, re.M), ["${{ matrix.runner }}"])
         self.assertEqual(re.findall(r"^    if:.*$", jobs, re.M), [], "the gates job runs for every event")
-        self.assertEqual(re.findall(r"blacksmith-[\w-]+", jobs),
-                         ["blacksmith-6vcpu-macos-latest", "blacksmith-4vcpu-ubuntu-2404"],
+        self.assertEqual(re.findall(r"(?:ubuntu|macos)-[\d.]+", jobs),
+                         ["macos-15", "ubuntu-24.04"],
                          "the two runners are named in the matrix and nowhere else in the job")
+
+    def test_no_workflow_names_a_runner_that_bills_the_organization(self):
+        """Every job runs on a runner of GitHub's own, which costs nothing on a public
+        repository, or on a bench host of the house (ADR 0180, work item 552). A
+        Blacksmith label would bill each minute, and Blacksmith has no spending cap."""
+        for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+            labels = re.findall(r"blacksmith-[\w-]+", code_of(path))
+            self.assertEqual(labels, [], f"{path.name} names a Blacksmith runner (ADR 0180)")
 
     def test_a_run_by_hand_takes_no_input_so_it_cannot_ask_for_macos(self):
         """`inputs` holds a run by hand's inputs too: one named `macos` there would

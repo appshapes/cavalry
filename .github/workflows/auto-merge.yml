@@ -95,7 +95,7 @@ jobs:
       github.event.review.user.login == 'claude[bot]' &&
       contains(github.event.pull_request.labels.*.name, 'auto-merge') &&
       github.event.review.commit_id == github.event.pull_request.head.sha
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 4          # a few deletes, a few API calls, the reviews and a one-minute poll on a refusal; not a p90, a floor
     # The job's own GITHUB_TOKEN does nothing here: the merge authenticates with
     # GH_ACTIONS_TOKEN below. Declaring an empty block rather than inheriting the default
@@ -276,7 +276,7 @@ jobs:
       github.event.review.commit_id == github.event.pull_request.head.sha &&
       (github.event.review.user.login == 'claude[bot]' ||
        contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.review.author_association))
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 2          # four API calls; not a p90, a floor
     permissions: {}             # the job token does nothing here: GH_ACTIONS_TOKEN armed the merge and disarms it
     steps:
