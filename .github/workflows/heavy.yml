@@ -151,9 +151,15 @@ jobs:
       # Every test, heavy and light, four tests of a program at a time: the number the
       # tests were written beside, on four-core runners, where every member of every
       # cluster has a processor (ADR 0183).
+      - name: Trial, the allocation probe, three times
+        continue-on-error: true
+        run: |
+          for run in 1 2 3; do
+            nice -n 10 cargo test -p cavalry-ffi --test zz_alloc_probe -- --nocapture || true
+          done
       - name: just test, every test
         if: ${{ inputs.arguments == '' }}
-        run: nice -n 10 just test -- --test-threads=4
+        run: nice -n 10 just test --no-fail-fast -- --test-threads=4
       - name: Run one test command many times in a row
         if: ${{ inputs.arguments != '' }}
         run: |
