@@ -38,6 +38,7 @@ under `docs/` is listed here; `just lint-docs` fails on one that is not.
 - [Take a snapshot of a service's state](how-to/take-a-services-snapshot.md)
 - [Schedule a timer in a cluster's service](how-to/schedule-a-services-timer.md)
 - [Read the weekly run of the macOS gates](how-to/read-the-weekly-run-of-the-macos-gates.md)
+- [Read the nightly run of the heavy tests](how-to/read-the-nightly-run-of-the-heavy-tests.md)
 - [Find a wait that does not return](how-to/find-a-wait-that-does-not-return.md)
 - [Build a native artefact at the floor](how-to/build-a-native-artefact-at-the-floor.md)
 
