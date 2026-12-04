@@ -151,8 +151,14 @@ jobs:
       # Every test, heavy and light, four tests of a program at a time: the number the
       # tests were written beside, on four-core runners, where every member of every
       # cluster has a processor (ADR 0183).
-      - name: just test, every test
-        if: ${{ inputs.arguments == '' }}
+      - name: Trial, the snapshot tests twenty times
+        if: always()
+        run: nice -n 10 scripts/test-times.sh 20 -p cavalry-raft --test snapshot
+      - name: Trial, every test, a second time
+        if: always()
+        run: nice -n 10 just test --no-fail-fast -- --test-threads=4
+      - name: Trial, every test, a third time
+        if: always()
         run: nice -n 10 just test --no-fail-fast -- --test-threads=4
       - name: Run one test command many times in a row
         if: ${{ inputs.arguments != '' }}
