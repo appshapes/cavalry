@@ -1,0 +1,163 @@
+# The heavy tests, each night and by hand, on a host of our own (ADR 0183; work item
+# 553).
+#
+# A heavy test starts cluster members, consensus modules on drivers, three of them in
+# most: three drivers' threads, their log buffers and their recordings on a disk.
+# heavy-tests.txt lists them. On a hosted runner they passed or failed with the
+# runner's memory and disk, which are not ours and differ from one run to the next, so
+# `ci` runs `just test-light` there, every test but these. This workflow runs `just
+# test`, every test, heavy and light, at `master`'s head each night on `kip`, a
+# self-hosted runner: a machine whose disk, memory and processors are the same every
+# night, so that a test that fails there fails for the tree.
+#
+# Its result is no required check and no check of a pull request: a red night turns no
+# pull request and no run of `ci` red. It shows on the commit that was master's head
+# when the run started, as any workflow's result does. A red night is read the same
+# day, ahead of the features: it is the only run of the cluster's tests on Linux, and
+# docs/how-to/read-the-nightly-run-of-the-heavy-tests.md says how. `/next-task` reads
+# this workflow's newest scheduled runs.
+#
+# By hand it does one of two things, at a branch of this repository:
+#
+#   gh workflow run heavy.yml                              # `just test` at master's head
+#   gh workflow run heavy.yml -f branch=<name>             # `just test` at a branch's head
+#   gh workflow run heavy.yml -f branch=<name> -f arguments='-p cavalry-raft --test snapshot'
+#   gh workflow run heavy.yml -f branch=<name> -f arguments='-p cavalry-raft --test snapshot' -f times=50
+#
+# The first two are the night's run again, and the run a release's commit is given
+# (docs/how-to/check-a-commit-before-a-release.md). With `arguments` it runs one `cargo
+# test` command many times in a row, twenty unless `times` says otherwise, through
+# scripts/test-times.sh: how a heavy test is held to twenty runs, since
+# test-times.yml's hosted runners are where these tests do not belong
+# (docs/how-to/run-a-test-many-times.md).
+#
+# A self-hosted runner on a public repository must never run a stranger's code, so, as
+# in bench.yml, the input is a branch's name and nothing else: the `tree` job resolves
+# it in this repository, where a stranger can make no branch, and the job on `kip`
+# checks out the commit it found. A pull request's ref and a commit id are refused
+# there, and no pull request and no push starts this workflow. The token reads the
+# repository and nothing else. The inputs reach the scripts through the environment
+# and are never part of a command's text: the arguments are split into words by the
+# shell, with file name expansion off, and no word is evaluated.
+#
+# `kip` also runs the soak (docs/how-to/set-up-a-soak-host.md), a driver and a program
+# that take about one of its twenty processors. The tests run at a lower priority than
+# the soak, `nice -n 10`, four tests of a program at a time, and on streams and
+# directories of their own, so the soak's samples of its own two processes do not move.
+#
+# Every action is pinned to a full commit SHA with its version in a trailing comment,
+# as in ci.yml. scripts/heavy-workflow-test.py holds this file's triggers, its token,
+# its runner and where `ci` runs which tests.
+name: heavy
+
+on:
+  schedule:
+    # 05:37 UTC each day: before the nights of Brigade's server, 06:43, and of the
+    # latency gate, 07:17, which run on other machines. Not on the hour, when GitHub's
+    # schedules are most delayed.
+    - cron: '37 5 * * *'
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: 'A branch of this repository to test'
+        required: true
+        default: master
+      arguments:
+        description: "Leave empty for the whole of just test. Or cargo test's arguments, to run that one command many times: -p cavalry-raft --test snapshot"
+        required: false
+        default: ''
+        type: string
+      times:
+        description: 'With arguments: how many runs in a row, 1 to 1000'
+        required: false
+        default: '20'
+        type: string
+
+permissions:
+  contents: read
+
+# One run at a time holds the host, and one more waits behind it: a run by hand queues
+# behind the night's and is not cancelled. A run that starts while another already
+# waits takes the waiting run's place, and GitHub cancels the one that waited.
+concurrency:
+  group: heavy
+  cancel-in-progress: false
+
+jobs:
+  # The commit the job below tests: the head of the named branch of this repository,
+  # read on a hosted runner before anything reaches `kip`, as bench.yml's `tree` reads
+  # it for the bench hosts.
+  tree:
+    name: tree
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5          # one read of the repository's refs; not a p90, a floor
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+    steps:
+      - id: resolve
+        # `shell: bash` for its `pipefail`: a read of the refs that fails ends the step
+        # with git's own message, where the default shell would go on with no answer
+        # and report a branch that is there as missing.
+        shell: bash
+        env:
+          BRANCH: ${{ inputs.branch || 'master' }}
+          REPOSITORY: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          # `git ls-remote` reads its argument as a pattern, so `mast*` would find
+          # `master`. A name with a pattern's characters is refused, and of what is
+          # listed only the ref that equals the name is taken.
+          case "$BRANCH" in
+            ''|*[!A-Za-z0-9._/-]*)
+              echo "heavy: '$BRANCH' is not a branch's name here: letters, digits, '.', '_', '/' and '-' only (docs/how-to/read-the-nightly-run-of-the-heavy-tests.md)" >&2
+              exit 1
+              ;;
+          esac
+          sha=$(git ls-remote --heads "$REPOSITORY" "refs/heads/$BRANCH" | awk -v ref="refs/heads/$BRANCH" '$2 == ref { print $1 }')
+          if [ -z "$sha" ]; then
+            echo "heavy: this repository has no branch named '$BRANCH'. Name a branch that is pushed here, as 'gh workflow run heavy.yml -f branch=<name>'; a pull request's ref and a commit id are refused, so that kip runs no stranger's code (docs/how-to/read-the-nightly-run-of-the-heavy-tests.md)" >&2
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "heavy: testing $BRANCH at $sha"
+
+  heavy:
+    name: heavy (kip)
+    needs: tree
+    runs-on: [self-hosted, kip-linux]
+    # A bound for a hung host, not a measurement: see the measured runs in ADR 0183.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.tree.outputs.sha }}
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
+      # No cache action: the runner keeps its target directory between runs.
+      # The tests' directories go on the host's disk, under the runner's own temporary
+      # directory, which it empties before and after every job. `kip`'s /tmp is a
+      # tmpfs: a recording there is written to no disk, a directory a failed test left
+      # there would hold the host's memory until a reboot, and the doctor's tests of a
+      # directory on a disk fail there.
+      - name: Put the tests' directories on the disk
+        run: |
+          mkdir -p "$RUNNER_TEMP/tests"
+          echo "TMPDIR=$RUNNER_TEMP/tests" >> "$GITHUB_ENV"
+          df -h "$RUNNER_TEMP/tests"
+          uptime
+      # Every test, heavy and light, four tests of a program at a time: the number the
+      # tests were written beside, on four-core runners, where every member of every
+      # cluster has a processor (ADR 0183).
+      - name: just test, every test
+        if: ${{ inputs.arguments == '' }}
+        run: nice -n 10 just test -- --test-threads=4
+      - name: Run one test command many times in a row
+        if: ${{ inputs.arguments != '' }}
+        run: |
+          set -f
+          # shellcheck disable=SC2086  # the arguments are split into words on purpose
+          nice -n 10 scripts/test-times.sh "$TIMES" $ARGUMENTS
+        env:
+          TIMES: ${{ inputs.times }}
+          ARGUMENTS: ${{ inputs.arguments }}

@@ -1,0 +1,42 @@
+# The heavy tests: the tests of `just test` that start a cluster of three members, each
+# on a driver of its own (ADR 0183; work item 553). `just test` runs them with every
+# other test, on a developer's machine before each commit and on the host `kip` each
+# night (.github/workflows/heavy.yml). `just test-light` leaves them out: it is what
+# CI's hosted runners run for every pull request and every commit on `master`, because
+# a hosted runner's memory and disk are not ours, differ from one run to the next, and
+# decided these tests' verdicts there (work item 553).
+#
+# One line a test program: its package, then its target, `lib` for the package's unit
+# tests or the name of a file under its `tests/`. With nothing after the target the
+# whole program is heavy. With names after it, only the tests those names match are
+# heavy, each matched as `cargo test -- --skip <name>` matches, and the program's other
+# tests are light: a test's name, or a module's path that ends in `::`.
+#
+# The rule, which `just lint` holds through `scripts/test-light.py --check`: a test
+# program whose source calls `ConsensusModule::start` is listed here. A test that
+# starts members another way, as processes of the `cavalry` binary, is listed by
+# whoever writes it. docs/how-to/run-a-test-many-times.md says how a heavy test is held
+# to twenty runs on `kip`.
+
+# cavalry-raft: a member is a consensus module on a driver.
+cavalry-raft lib module::tests::
+cavalry-raft cluster
+cavalry-raft cluster_service
+cavalry-raft cluster_sessions
+cavalry-raft log_directory
+cavalry-raft member_id_hosts
+cavalry-raft module_allocations
+cavalry-raft partition
+cavalry-raft restart
+cavalry-raft snapshot
+cavalry-raft standby_drivers
+cavalry-raft throttle
+
+# cavalry-ffi: the C ABI beside three members in the test's own process.
+cavalry-ffi allocations
+cavalry-ffi cluster_service
+cavalry-ffi cluster_snapshot
+cavalry-ffi committed_log
+
+# cavalry: three members as processes of the binary. The file's other tests are light.
+cavalry cli run_with_the_cluster_keys_starts_a_member_and_three_of_them_elect_a_leader snapshot_asks_the_leader_names_it_beside_a_follower_and_finds_no_member_on_a_plain_driver

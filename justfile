@@ -21,6 +21,43 @@ test *ARGS: test-scripts
     cargo test --workspace --exclude cavalry-bench --exclude cavalry-conformance {{ARGS}}
     cargo test -p cavalry-bench {{ARGS}}
 
+# `just test` without the heavy tests, the tests that start cluster members on drivers,
+# which heavy-tests.txt lists (ADR 0183; work item 553): what CI's hosted runners run
+# for every pull request and every commit on `master`, since those tests' verdicts
+# came and went with a hosted runner's memory and disk. `just test` above runs every
+# test, on a developer's machine before a commit and on the host `kip` each night
+# (.github/workflows/heavy.yml). scripts/test-light.py selects the light tests with
+# cargo's own flags, a package at a time, and prints each command before it runs it.
+test-light: test-scripts
+    python3 scripts/test-light.py
+
+# heavy-tests.txt against the tree (ADR 0183): every line names a test program that is
+# there, every test name on a line is in its program's source, and every test program
+# whose source calls `ConsensusModule::start` is listed, so that a new test of a
+# cluster cannot join the light tests unseen.
+lint-tests:
+    python3 scripts/test-light.py --check
+
+# Every gate at one commit, on the machine it is run on (ADR 0183): the four that
+# `/commit` runs, then the gates that CI's hosted runners run for every change, then
+# the bench harness as a report. It is the Mac's half of the check before a release
+# (docs/how-to/check-a-commit-before-a-release.md): no hosted macOS runner runs the
+# heavy tests, and none runs anything at a release (ADR 0182). It stops at the first
+# gate that fails. On Linux it needs what CI's job sets up, Docker for `just package`
+# among it.
+pre-release:
+    just lint
+    just test
+    just docs
+    just lint-docs
+    just conformance
+    just loom
+    just miri
+    just quickstart
+    just package
+    just replay-check
+    just bench --messages 5000000
+
 # The tests of the Python scripts that have them (ADR 0026): the release-notes email's
 # layout and its deterministic steps, against a made-up checkout and a fake GitHub API on
 # loopback, the latency gate's rule on made-up results (ADR 0029), and the udp pair's wait
@@ -41,8 +78,10 @@ test *ARGS: test-scripts
 # tree (work item 469), and the rule that a commit and a pull request body carry no
 # attribution lines: the project's settings, the skills' words and the check `/pr`
 # gives (work item 475), and the check of the glibc a native artefact needs, on what
-# objdump prints, with the one floor that three files name (work item 481). Standard
-# library only, no network.
+# objdump prints, with the one floor that three files name (work item 481), and the
+# light tests' selection: the list of the heavy tests read, checked and turned into
+# cargo's commands on a made-up workspace, and where the heavy tests run, by the
+# workflows' own lines (work item 553). Standard library only, no network.
 test-scripts:
     python3 scripts/release-notes-email-test.py
     python3 scripts/release-notes-test.py
@@ -59,6 +98,8 @@ test-scripts:
     python3 scripts/decisions-index-test.py
     python3 scripts/attribution-test.py
     python3 scripts/glibc-floor-test.py
+    python3 scripts/test-light-test.py
+    python3 scripts/heavy-workflow-test.py
     python3 clients/generate-test.py
     python3 clients/lint-test.py
     python3 clients/package-test.py
@@ -179,8 +220,9 @@ package:
     bash scripts/package.sh
 
 # clippy with workspace lints, fmt, the workspace lint, the counters lint and the
-# configuration lint below.
-lint: fmt-check clippy lint-workspace lint-counters lint-config lint-header lint-clients
+# configuration lint below, the header's and the clients', and the list of the heavy
+# tests above.
+lint: fmt-check clippy lint-workspace lint-counters lint-config lint-header lint-clients lint-tests
 
 # The committed C header is what cbindgen 0.29.4 writes from crates/cavalry-ffi, and
 # nothing else (spec/c-abi.md; ADR 0051): regenerate it to a temporary file and diff.

@@ -152,16 +152,15 @@ jobs:
           components: miri
       - run: rustup default stable
       - run: just lint
-      # On Linux the tests of each test program run one at a time (work item 553; ADR
-      # 0181). GitHub's 4-core runner has 16 GB and a 7.9 GB /dev/shm, and a test of a
-      # three-member cluster maps three drivers' log buffers, 192 MiB for each IPC
-      # publication, pre-touched (ADR 0027): side by side, four at a time, such tests
-      # filled /dev/shm, and on /tmp the same gigabytes of dirty pages stalled the
-      # drivers past their 10 s waits, a different cluster test each run (runs
-      # 47398175908, 47399611525, 47400100246). One at a time every test passed there,
-      # in 17 min 24 s against 16 min 03 s (run 47400105185). macOS runs them side by
-      # side, and passed so (run 47369572824).
-      - run: just test ${{ runner.os == 'Linux' && '-- --test-threads=1' || '' }}
+      # Every test of `just test` but the heavy ones (ADR 0183; work item 553): the
+      # tests that start cluster members on drivers, which heavy-tests.txt lists, run on
+      # the host `kip` each night (heavy.yml) and on a developer's machine before a
+      # commit, and not here. On this runner, four cores, 16 GB and a disk that differs
+      # from one run to the next, they passed or failed with the runner: side by side
+      # they filled its memory (runs 47398175908, 47399611525), and one at a time the
+      # snapshot tests still outran their waits on a slow disk (runs 47410736604,
+      # 47410880191). The tests left run side by side, as cargo runs them.
+      - run: just test-light
       # A driver whose directory has no room for a log (CLAUDE.md, gate 3, "shm
       # exhaustion"; ADR 0172, ADR 0175). It is Linux's test: the driver asks the
       # filesystem for a new file's room before it maps it, and is refused. The runner
@@ -205,16 +204,3 @@ jobs:
       # built (run 45827238634). On macOS it uses the runner's own Python 3.
       - run: just package
       - run: just replay-check
-      # The harness on a shared runner is a report (ADR 0016): the table is in the log
-      # and the result is an artifact, with no comparison of its numbers. It is a gate
-      # in one respect, which needs no quiet host: an allocation in a measured loop
-      # fails it. The comparison runs each night in bench.yml (ADR 0139).
-      - run: just bench --messages 5000000
-        env:
-          CAVALRY_BENCH_PROFILE: ${{ matrix.name }}
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: bench-results-${{ matrix.name }}
-          path: bench/results/
-          if-no-files-found: ignore
