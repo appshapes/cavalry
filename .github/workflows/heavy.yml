@@ -73,7 +73,7 @@ name: heavy
 # among them, can tell a night from a branch's run and from a hold of one command:
 # `every test at master`, `every test at <branch>`, or `20 times at <branch>: <the
 # arguments>`.
-run-name: ${{ inputs.arguments && format('{0} times at {1}: {2}', inputs.times, inputs.branch, inputs.arguments) || format('every test at {0}', inputs.branch || 'master') }}
+run-name: "${{ inputs.arguments && format('{0} times at {1}: {2}', inputs.times, inputs.branch, inputs.arguments) || format('every test at {0}', inputs.branch || 'master') }}"
 
 on:
   push:
