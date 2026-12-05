@@ -2,7 +2,13 @@
 # for every push to master, for every pull request, and by hand. The same job runs on
 # macOS, the other operating system the ten-minute path promises (CLAUDE.md, invariant
 # 5), when `.github/workflows/macos.yml` calls this file: each week at master's head,
-# by hand, and at a release (ADR 0170).
+# and by hand (ADRs 0170 and 0182).
+#
+# One kind of test is not here: the heavy tests, which start cluster members on
+# drivers and which heavy-tests.txt lists. Their verdicts came and went with a hosted
+# runner's memory and disk, so this file's jobs run `just test-light`, every test but
+# those, and .github/workflows/heavy.yml runs `just test`, every test, on the host
+# `kip` each night at master's head (ADR 0183, work item 553).
 #
 # Every action is pinned to a full commit SHA with its version in a trailing comment.
 # Tags are mutable: the tj-actions compromise of March 2025 was delivered by moving
@@ -30,8 +36,10 @@
 # demand in .github/workflows/bench.yml, on the two dedicated bench hosts, as a coarse
 # check, until the slice that measures Cavalry against Aeron arms it again. What holds
 # invariant 2 in every pull request needs no quiet host and runs in the gates jobs: the
-# allocation tests of `just test`, the lints of `just lint`, and the harness itself,
-# which fails on an allocation in a measured loop.
+# allocation tests of `just test-light` and the lints of `just lint`. The harness
+# itself ran here as a report until ADR 0183: its allocation check in a measured loop
+# runs each night on the bench hosts, and the allocation tests beside a cluster run
+# with the heavy tests.
 #
 # The job names are stable on purpose: "gates (linux)" is the one check branch protection
 # on master requires, since the owner dropped the three bench names from the rule with
@@ -176,6 +184,15 @@ jobs:
           sudo mkdir -p /mnt/cavalry-no-room
           sudo mount -t tmpfs -o size=64m,mode=1777 tmpfs /mnt/cavalry-no-room
           just shm-exhaustion /mnt/cavalry-no-room
+      # A cluster member under a cgroup's CPU quota (CLAUDE.md, gate 3, "CPU
+      # throttling"). The test is a heavy one, and `kip` runs it each night, but there
+      # and on a Mac it can only stop and continue the member's process: this runner is
+      # the one machine where `sudo` asks no password and the kernel itself throttles
+      # the member, in 50 of 50 periods and 11 s in run 47431231825. So the one heavy
+      # test that stays here stays for what only this runner has (ADR 0183).
+      - name: just throttle-cgroup, a cluster member under a cgroup's CPU quota
+        if: runner.os == 'Linux'
+        run: just throttle-cgroup
       # The three cavalry-shm gates (CLAUDE.md, gate 1): the vector suites, the loom
       # models and Miri, on each operating system the job runs on. The bench host runs
       # none of them.
@@ -187,14 +204,16 @@ jobs:
       - run: just lint-docs
       # The README's ten-minute path, end to end (CLAUDE.md, gate 5; ADR 0007's
       # acceptance test for the first slice): on Linux for every change, and on macOS
-      # each week at master's head and at a release (ADR 0170).
+      # each week at master's head (ADRs 0170 and 0182). Its cluster tutorial starts
+      # three members, as the heavy tests do, and stays here as the one check of the
+      # tutorial a pull request has (ADR 0183, "Alternatives considered").
       - run: just quickstart
       # A client's package as a user installs it (work item 469; ADR 0166): the Python
       # client's wheel, built with the shared library inside by the package's own
       # backend, installed into a new environment outside the checkout, and the
       # client README's example run there; then the same wheel without its library,
       # which must fail. Nothing from a package index. On Linux for every change and
-      # on macOS each week and at a release, as the job's other steps are (ADR 0170).
+      # on macOS each week, as the job's other steps are (ADRs 0170 and 0182).
       # On Linux the step runs at the floor, glibc 2.28 (ADR 0178): scripts/floor.sh
       # starts a container of the image it names by digest, with the runner's own
       # Rust toolchain and the image's Python 3.12, and the library and the driver
@@ -203,4 +222,10 @@ jobs:
       # 556 MB and took 10 s on this runner, and the step 18 s more with nothing
       # built (run 45827238634). On macOS it uses the runner's own Python 3.
       - run: just package
+      # The replay gate of invariant 1 (CLAUDE.md, gate 1): a recorded log replayed
+      # twice, and three cluster members' recordings of one log. It starts a cluster, as
+      # the heavy tests do, and stays here: it is the one replay check a pull request
+      # has, it took 21 s on this runner (run 47431231825), and it has not failed for
+      # the runner (ADR 0183, "Alternatives considered"). The bench harness's report
+      # ran after it until ADR 0183; the harness runs each night on the bench hosts.
       - run: just replay-check

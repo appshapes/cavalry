@@ -3,9 +3,12 @@
 runs `just test-light` and neither `just test` nor the bench harness, and `heavy.yml`
 runs `just test` on the self-hosted runner `kip`, each night and by hand, at a commit
 that a hosted job read from a branch's name. `kip` is a machine of our own on a public
-repository, so the tests hold what keeps a stranger's code off it: no pull request and
-no push starts the workflow, the token reads and nothing else, an input reaches a
-command through the environment alone, and every action is pinned to a commit.
+repository. Two settings of GitHub's keep a stranger's code off it, the approval a
+fork's pull request waits for and the runner group's list of workflows, and no test
+here can read them (ADR 0183, Decision 7). The tests hold the file's own part: no pull
+request and no push starts the workflow, the token reads and nothing else and is not
+left in the checkout, an input reaches a command through the environment alone, and
+every action is pinned to a commit.
 
 The workflows are read as text, since Python's standard library reads no YAML.
 
@@ -89,6 +92,15 @@ class Ci(unittest.TestCase):
                      "just quickstart", "just package", "just replay-check"):
             self.assertIn(gate, self.commands)
 
+    def test_the_throttle_by_a_cgroup_stays_on_the_one_runner_that_has_one(self):
+        """`kip` and a Mac throttle a member by stopping its process; the hosted Linux
+        runner is where the kernel does it, so the step stays there, and its recipe
+        fails when no cgroup was used."""
+        self.assertIn("just throttle-cgroup", self.commands)
+        recipe = re.search(r"^throttle-cgroup:\n(?:    .*\n)+", JUSTFILE.read_text(encoding="utf-8"), re.M).group(0)
+        self.assertIn("cargo test -p cavalry-raft --test throttle", recipe)
+        self.assertIn('grep -q -F "was throttled by its cgroup"', recipe)
+
 
 class Heavy(unittest.TestCase):
     def setUp(self):
@@ -115,7 +127,11 @@ class Heavy(unittest.TestCase):
     def test_it_holds_a_token_that_reads_and_no_secret(self):
         self.assertEqual(block(self.code, "permissions"), "permissions:\n  contents: read\n")
         self.assertNotIn("secrets", self.code)
-        self.assertEqual(len(re.findall(r"^\s*permissions:", self.code, re.M)), 1, "no job widens the token")
+        self.assertEqual(re.findall(r"^ +permissions:(.*)$", self.code, re.M), [" {}"],
+                         "one job narrows the token to nothing, and none widens it")
+        self.assertIn("    permissions: {}\n", job(self.code, "tree"))
+        self.assertIn("          persist-credentials: false\n", job(self.code, "heavy"),
+                      "the checkout on kip leaves no token where a test could read it")
 
     def test_its_jobs_are_the_read_of_the_branch_and_the_tests_on_kip(self):
         jobs = block(self.code, "jobs")
@@ -143,9 +159,23 @@ class Heavy(unittest.TestCase):
 
     def test_the_night_runs_every_test(self):
         ran = commands(job(self.code, "heavy"))
-        self.assertEqual([line for line in ran if "just " in line], ["nice -n 10 just test -- --test-threads=4"])
+        self.assertEqual([line for line in ran if "just " in line], ["nice -n 10 just test --no-fail-fast"])
         self.assertIn('nice -n 10 scripts/test-times.sh "$TIMES" $ARGUMENTS', ran)
         self.assertIn("set -f", ran, "file name expansion is off before the arguments are split")
+
+    def test_the_night_and_a_hold_run_four_tests_at_a_time(self):
+        """One setting for both steps, so that a test is held to twenty runs as the
+        night runs it, and neither command names a number of its own."""
+        heavy = job(self.code, "heavy")
+        self.assertIn("    env:\n", heavy)
+        self.assertEqual(re.findall(r"^      RUST_TEST_THREADS: (\S+)$", heavy, re.M), ["4"])
+        self.assertNotIn("--test-threads", self.code)
+
+    def test_a_runs_name_says_what_it_ran(self):
+        name = block(self.code, "run-name")
+        self.assertIn("format('every test at {0}', inputs.branch || 'master')", name)
+        self.assertIn("inputs.arguments && format('{0} times at {1}: {2}', inputs.times, inputs.branch, "
+                      "inputs.arguments)", name)
 
     def test_one_of_the_two_steps_runs_and_never_both(self):
         self.assertEqual(re.findall(r"^        if: (.+)$", job(self.code, "heavy"), re.M),

@@ -32,15 +32,35 @@ test-light: test-scripts
     python3 scripts/test-light.py
 
 # heavy-tests.txt against the tree (ADR 0183): every line names a test program that is
-# there, every test name on a line is in its program's source, and every test program
-# whose source calls `ConsensusModule::start` is listed, so that a new test of a
-# cluster cannot join the light tests unseen.
+# there, every test name on a line is in its program's source, and test code that calls
+# `ConsensusModule::start` is listed: a test program whole, a library's unit tests by
+# their module. The script's header says what a reading of the source cannot see, which
+# is the author's to list.
 lint-tests:
     python3 scripts/test-light.py --check
 
-# Every gate at one commit, on the machine it is run on (ADR 0183): the four that
-# `/commit` runs, then the gates that CI's hosted runners run for every change, then
-# the bench harness as a report. It is the Mac's half of the check before a release
+# The CPU-throttle test of CLAUDE.md's gate 3 as the kernel throttles: one member of a
+# cluster of three under a cgroup's `CPUQuota` (crates/cavalry-raft/tests/throttle.rs).
+# The test is a heavy one, and `just test` runs it wherever it runs; but it takes a
+# cgroup only where `sudo` asks no password and `systemd-run` is there, which of the
+# machines that run the tests is CI's hosted Linux runner alone. On `kip` and on a Mac
+# it throttles by stopping and continuing the member's process. So this recipe is a
+# step of CI's Linux job, and it fails when the test passed without a cgroup, since
+# then nothing ran gate 3's own case (ADR 0183).
+throttle-cgroup:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    said=$(cargo test -p cavalry-raft --test throttle 2>&1 | tee /dev/stderr)
+    if ! grep -q -F "was throttled by its cgroup" <<<"$said"; then
+        echo "throttle-cgroup: the test passed, and it throttled its member without a cgroup. This recipe is for a host where 'sudo -n systemd-run --scope' runs: CI's Linux runner. The test's first line says what this host refused (crates/cavalry-raft/tests/throttle.rs)" >&2
+        exit 1
+    fi
+
+# Every gate that runs on any machine, at one commit, on the machine it is run on
+# (ADR 0183): the four that `/commit` runs, then the gates that CI's hosted runners
+# run for every change, then the bench harness as a report. The two steps of CI's that
+# need a Linux host's own means, `just shm-exhaustion` and `just throttle-cgroup`, are
+# not in it. It is the Mac's half of the check before a release
 # (docs/how-to/check-a-commit-before-a-release.md): no hosted macOS runner runs the
 # heavy tests, and none runs anything at a release (ADR 0182). It stops at the first
 # gate that fails. On Linux it needs what CI's job sets up, Docker for `just package`

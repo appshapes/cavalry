@@ -62,6 +62,14 @@ and `--request-changes` in place of `--approve` for findings.
     GitHub starts no CI on a head that conflicts with `master`, so say that `master`
     has to be merged in.
 
+  `gates (linux)` runs the light tests, `just test-light`: the heavy tests, which
+  start cluster members on drivers and are listed in `heavy-tests.txt`, run on the
+  host `kip` each night and on a developer's machine, and no check of a pull request
+  holds them (ADR 0183). So a green check says nothing of them. For a change to the
+  cluster's code, read whether the body names a run of `just test` on a developer's
+  machine or a run of `heavy.yml` at the branch; when it names neither, say so in
+  your review. That is a note and no blocker: the night's run holds the tests.
+
   A check in any other state, queued, running, not listed yet, cancelled or skipped,
   changes nothing in your verdict: say in the body what the checks read when you
   submitted. An approval lands nothing that a failing check would stop, because GitHub
@@ -144,7 +152,9 @@ and `--request-changes` in place of `--approve` for findings.
   no force push, no rewritten history.
 - **Paths an agent may not touch.** On a branch the writer made (`claude/...`), a change
   under `.github/workflows/` or `.claude/`, to `spec/` without an ADR, or to
-  `bench/baseline.json` is a blocker. A Dependabot branch (`dependabot/...`) moves pins
+  `bench/baseline.json` is a blocker. So is a line added to `heavy-tests.txt` for a
+  test that starts no cluster member: the line takes the test out of every pull
+  request's gates (ADR 0183). A Dependabot branch (`dependabot/...`) moves pins
   and nothing else. For an actions bump under `.github/workflows/`, check for each moved
   pin that the new SHA is the commit the version comment names
   (`gh api repos/<owner>/<repo>/git/ref/tags/<tag>`; an annotated tag needs one more hop

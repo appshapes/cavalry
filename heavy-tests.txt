@@ -1,5 +1,5 @@
-# The heavy tests: the tests of `just test` that start a cluster of three members, each
-# on a driver of its own (ADR 0183; work item 553). `just test` runs them with every
+# The heavy tests: the tests of `just test` that start cluster members, consensus
+# modules on drivers, three of them in most (ADR 0183; work item 553). `just test` runs them with every
 # other test, on a developer's machine before each commit and on the host `kip` each
 # night (.github/workflows/heavy.yml). `just test-light` leaves them out: it is what
 # CI's hosted runners run for every pull request and every commit on `master`, because

@@ -49,14 +49,24 @@ its code. The per-message checklist for data-plane code is `.claude/rules/data-p
 
 ```sh
 just lint
-just test
+just test-light
 just docs
 just lint-docs
 ```
 
+`just test-light` is `just test` without the heavy tests, the tests that start cluster
+members on drivers, which `heavy-tests.txt` lists (ADR 0183). You work on a hosted
+runner, where those tests pass or fail with the runner's disk and memory, so you do not
+run them: `ci` does not either, and the host `kip` runs them each night at `master`'s
+head. When your change touches what a heavy test holds, the cluster's code under
+`crates/cavalry-raft/` above all, say in the pull request body that the heavy tests
+were not run on the branch, so that a person can start them there:
+`gh workflow run heavy.yml -f branch=<branch>`. A new test that calls
+`ConsensusModule::start` gets its line in `heavy-tests.txt`, or `just lint` fails.
+
 Run each gate as one Bash command and wait for its result. The workflow gives a command
 20 minutes before the tool stops it, twice the slowest gate on the runner, and turns
-background commands off, so `just test` returns its exit code in the call that started it.
+background commands off, so `just test-light` returns its exit code in the call that started it.
 Never end your turn while a command you started is still running: the run ends with your
 turn, and the gate's result, the push after it and the body's edit go with it. Before the
 workflow raised the bound, two fix runs on 2026-11-22 (45028702893 and 45076301886) ended

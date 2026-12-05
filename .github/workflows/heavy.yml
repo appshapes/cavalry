@@ -15,7 +15,8 @@
 # when the run started, as any workflow's result does. A red night is read the same
 # day, ahead of the features: it is the only run of the cluster's tests on Linux, and
 # docs/how-to/read-the-nightly-run-of-the-heavy-tests.md says how. `/next-task` reads
-# this workflow's newest scheduled runs.
+# this workflow's newest runs by their names, which `run-name` below gives them: `every
+# test at master` is a night, or a night's run made again by hand.
 #
 # By hand it does one of two things, at a branch of this repository:
 #
@@ -31,24 +32,48 @@
 # test-times.yml's hosted runners are where these tests do not belong
 # (docs/how-to/run-a-test-many-times.md).
 #
-# A self-hosted runner on a public repository must never run a stranger's code, so, as
-# in bench.yml, the input is a branch's name and nothing else: the `tree` job resolves
-# it in this repository, where a stranger can make no branch, and the job on `kip`
-# checks out the commit it found. A pull request's ref and a commit id are refused
-# there, and no pull request and no push starts this workflow. The token reads the
-# repository and nothing else. The inputs reach the scripts through the environment
-# and are never part of a command's text: the arguments are split into words by the
-# shell, with file name expansion off, and no word is evaluated.
+# Who can run what on `kip`. The repository is public and `kip` is a machine of our
+# own, which is not made new for each run. Three things keep a stranger's code off it,
+# and the first two are settings of GitHub's and not this file's (ADR 0183, Decision 7):
+#
+#   1. The repository asks a maintainer's approval before any workflow runs for a pull
+#      request of an outside contributor, whoever they are. Without it, a fork's pull
+#      request that edits a workflow to name this runner would start by itself.
+#   2. The runner group that holds `kip`, `bench` and `grip` gives its runners to two
+#      workflows alone, this file and bench.yml as they stand at refs/heads/master. A
+#      branch's copy of either, a pull request's and any other workflow get no runner.
+#   3. This file. No pull request and no push starts it. The input is a branch's name
+#      and nothing else, as in bench.yml: the `tree` job resolves it in this
+#      repository, where a stranger can make no branch, and the job on `kip` checks
+#      out the commit it found. A pull request's ref and a commit id are refused. The
+#      token reads the repository, the `tree` job holds none, and the checkout leaves
+#      none on the host. The inputs reach the scripts through the environment and are
+#      never part of a command's text: the shell splits the arguments into words, with
+#      file name expansion off, and evaluates none.
+#
+# What is left is what write access means. A person who can push a branch here can run
+# that branch's tests on `kip`, and `arguments` are cargo's to read, a `--config` among
+# them. A test is code: what a run leaves in the runner's home is there for the next
+# run. So a branch that an agent wrote from an issue's text is run here after a person
+# has read its diff, not before.
 #
 # `kip` also runs the soak (docs/how-to/set-up-a-soak-host.md), a driver and a program
 # that take about one of its twenty processors. The tests run at a lower priority than
-# the soak, `nice -n 10`, four tests of a program at a time, and on streams and
-# directories of their own, so the soak's samples of its own two processes do not move.
+# the soak, `nice -n 10`, four tests of a program at a time, in directories and on
+# streams of their own. That bounds what they take of the processors and not of the
+# drive, which the soak's volume shares: a course of the soak that moves at the
+# night's hour is read with the night's run beside it.
 #
 # Every action is pinned to a full commit SHA with its version in a trailing comment,
 # as in ci.yml. scripts/heavy-workflow-test.py holds this file's triggers, its token,
 # its runner and where `ci` runs which tests.
 name: heavy
+
+# The run's name says what it ran, so that a reader of `gh run list`, `/next-task`
+# among them, can tell a night from a branch's run and from a hold of one command:
+# `every test at master`, `every test at <branch>`, or `20 times at <branch>: <the
+# arguments>`.
+run-name: ${{ inputs.arguments && format('{0} times at {1}: {2}', inputs.times, inputs.branch, inputs.arguments) || format('every test at {0}', inputs.branch || 'master') }}
 
 on:
   push:
@@ -93,6 +118,8 @@ jobs:
     name: tree
     runs-on: ubuntu-24.04
     timeout-minutes: 5          # one read of the repository's refs; not a p90, a floor
+    # No token: the repository is public, and `git ls-remote` reads its refs without one.
+    permissions: {}
     outputs:
       sha: ${{ steps.resolve.outputs.sha }}
     steps:
@@ -126,17 +153,33 @@ jobs:
     name: heavy (kip)
     needs: tree
     runs-on: [self-hosted, kip-linux]
-    # A bound for a hung host, not a measurement: see the measured runs in ADR 0183.
-    timeout-minutes: 60
+    # A bound for a hung host, not a measurement. `just test` took 10 min 33 s here
+    # (run 47444397322). The bound is the one test-times.yml gives the runs of one
+    # command, which this job also makes: twenty runs of the slowest heavy program,
+    # `cavalry-raft --test snapshot`, 43 s a run, take 15 minutes.
+    timeout-minutes: 90
+    env:
+      # Four tests of a program at a time, for the night's run and for a hold of one
+      # command alike: the number the tests were written beside, on four-core runners,
+      # where every member of every cluster has a processor. Left to itself the test
+      # harness would run twenty at a time here, one for each of `kip`'s processors:
+      # twenty-five snapshot tests side by side, 75 drivers, failed their first run of
+      # a hold for the load (run 47446025479).
+      RUST_TEST_THREADS: 4
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.tree.outputs.sha }}
+          # The token is not written into the checkout, where a test could read it.
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: stable
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
-      # No cache action: the runner keeps its target directory between runs.
+      # No cache action, and no build kept from the last run: the checkout removes
+      # every file that is not the tree's, the last run's `target` among them, so a
+      # host's disk does not fill with old builds, and `kip` builds the workspace's
+      # tests in 14 s (run 47442820935).
       # The tests' directories go on the host's disk, under the runner's own temporary
       # directory, which it empties before and after every job. `kip`'s /tmp is a
       # tmpfs: a recording there is written to no disk, a directory a failed test left
@@ -148,18 +191,13 @@ jobs:
           echo "TMPDIR=$RUNNER_TEMP/tests" >> "$GITHUB_ENV"
           df -h "$RUNNER_TEMP/tests"
           uptime
-      # Every test, heavy and light, four tests of a program at a time: the number the
-      # tests were written beside, on four-core runners, where every member of every
-      # cluster has a processor (ADR 0183).
-      - name: Trial, the snapshot tests twenty times
-        if: always()
-        run: nice -n 10 scripts/test-times.sh 20 -p cavalry-raft --test snapshot
-      - name: Trial, every test, a second time
-        if: always()
-        run: nice -n 10 just test --no-fail-fast -- --test-threads=4
-      - name: Trial, every test, a third time
-        if: always()
-        run: nice -n 10 just test --no-fail-fast -- --test-threads=4
+      # Every test, heavy and light (ADR 0183). `--no-fail-fast`: cargo goes on to the
+      # next test program after one fails, so that one night names every program of the
+      # workspace that fails and not the first alone. The recipe's second command, the
+      # bench harness's own unit tests, runs only when the first passed.
+      - name: just test, every test
+        if: ${{ inputs.arguments == '' }}
+        run: nice -n 10 just test --no-fail-fast
       - name: Run one test command many times in a row
         if: ${{ inputs.arguments != '' }}
         run: |
