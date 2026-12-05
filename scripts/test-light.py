@@ -25,8 +25,21 @@ documentation tests and the bench harness's own unit tests follow, as in `just t
 The check holds four things. Every line names a package of the workspace and a test
 program of it. No program is listed twice. Every test name a line gives is in the
 program's source, so that a test renamed does not come back into the light tests
-unseen. And the rule: a test program whose source calls `ConsensusModule::start`, in
-its own file or in a module of the tests' that it includes, is listed.
+unseen. And the rule, as far as a reading of the source can hold it: test code that
+calls `ConsensusModule::start` is listed.
+
+- A test program under `tests/` that calls it, in its own file or in a module of the
+  tests' that it includes, however deep, is listed whole. A line with names does not
+  cover it: nothing here can tell which of its tests make the call.
+- A library's unit tests that call it are in a module the list names: the file's own
+  path under `src/` is the module's, and the test code of a file is the whole of a
+  `tests.rs` and, in any other file, what follows its first `#[cfg(test)]`.
+- A binary's unit tests that call it are a finding: `--bins` cannot be listed, so
+  such a test belongs in a test program.
+
+What it cannot see is the author's to list: a test that starts members as processes
+of the `cavalry` binary, as two of `cavalry`'s `cli` tests do; a call through a helper
+of a library or under another name; and a documentation test.
 
 Python 3.9 standard library (ADR 0003). `cargo metadata` is the only command it runs
 besides the tests.
@@ -69,6 +82,7 @@ class Package:
     each one's source file."""
 
     def __init__(self, name, directory, lib, bins, tests):
+        # `bins` is the binaries' source files, empty when the package has none.
         self.name, self.directory, self.lib, self.bins, self.tests = name, directory, lib, bins, tests
 
 
@@ -90,7 +104,7 @@ def read_packages(metadata):
     """The workspace's packages from `cargo metadata --no-deps`, in its order."""
     packages = []
     for package in metadata["packages"]:
-        lib, bins, tests = None, False, {}
+        lib, bins, tests = None, [], {}
         for target in package["targets"]:
             if not target.get("test", True):
                 continue
@@ -98,7 +112,7 @@ def read_packages(metadata):
             if "test" in kinds:
                 tests[target["name"]] = Path(target["src_path"])
             elif "bin" in kinds:
-                bins = True
+                bins.append(Path(target["src_path"]))
             elif any(kind in kinds for kind in ("lib", "rlib", "cdylib", "staticlib", "dylib", "proc-macro")):
                 lib = Path(target["src_path"])
         packages.append(Package(package["name"], Path(package["manifest_path"]).parent, lib, bins, tests))
@@ -165,21 +179,53 @@ def code_of(path):
                      if not line.lstrip().startswith("//"))
 
 
+MODULE = re.compile(r'''^[ \t]*(?:\#\[path\s*=\s*"([^"]+)"\]\s*)?(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;''', re.M)
+
+
 def sources(path):
-    """A test program's source: its file, and the modules of the tests' own that it
-    includes with `mod name;`, each `name.rs` or `name/mod.rs` beside it."""
-    files = [path]
-    for name in re.findall(r"^(?:pub )?mod (\w+);", code_of(path), re.M):
-        for module in (path.parent / f"{name}.rs", path.parent / name / "mod.rs"):
-            if module.is_file():
-                files.append(module)
+    """A test program's source: its file, and every module of the tests' own that it
+    includes with `mod name;`, and that those include: `name.rs` or `name/mod.rs`
+    beside the file, under `<file>/` for a file that is not a `mod.rs`, or the file a
+    `#[path = "..."]` names."""
+    files, waiting = [], [path]
+    while waiting:
+        file = waiting.pop()
+        if file in files or not file.is_file():
+            continue
+        files.append(file)
+        own = file.parent if file.name in ("mod.rs", "lib.rs", "main.rs") or file == path else file.parent / file.stem
+        for named, name in MODULE.findall(code_of(file)):
+            if named:
+                waiting.append((file.parent / named).resolve())
+            else:
+                waiting += [own / f"{name}.rs", own / name / "mod.rs"]
     return files
 
 
+def test_code(path):
+    """The test code of a file under a package's `src/`: the whole of a `tests.rs`,
+    and in any other file what follows its first `#[cfg(test)]`."""
+    text = code_of(path)
+    if path.name == "tests.rs":
+        return text
+    return text.partition("#[cfg(test)]")[2]
+
+
+def module_of(src, path):
+    """A file's module path under `src/`, ending in `::`: `module/tests.rs` is
+    `module::tests::`, and `lib.rs` is the crate's root, the empty path."""
+    parts = list(path.relative_to(src).with_suffix("").parts)
+    if parts and parts[-1] in ("mod", "lib", "main"):
+        parts.pop()
+    return "".join(f"{part}::" for part in parts)
+
+
 def unit_test_files(package):
-    """The files of a library's unit tests that are files of their own: every
-    `tests.rs` under its `src/`."""
-    return sorted((package.directory / "src").rglob("tests.rs")) if package.lib is not None else []
+    """The files under a package's `src/` whose test code calls the rule's function,
+    apart from its binaries' own files."""
+    src = package.directory / "src"
+    return [path for path in sorted(src.rglob("*.rs"))
+            if path not in package.bins and STARTS_A_MEMBER in test_code(path)]
 
 
 def names_missing(package, heavy):
@@ -233,19 +279,46 @@ def check(packages, listed):
                         f"light tests")
         if package.name == HARNESS:
             continue
-        programs = [(target, sources(path)) for target, path in sorted(package.tests.items())]
-        programs.append(("lib", unit_test_files(package)))
-        for target, files in programs:
-            if (package.name, target) in found:
+
+        def shown(path):
+            return path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
+
+        for target, start in sorted(package.tests.items()):
+            heavy = found.get((package.name, target))
+            files = sources(start)
+            if heavy is not None and heavy.names and not any("#[test]" in code_of(path) for path in files):
+                findings.append(
+                    f"{LIST}:{heavy.line}: `{package.name} {target}` has no `#[test]`: it is a program with a "
+                    f"`main` of its own, which takes no `--skip`, so the names after it leave nothing out. "
+                    f"List the program whole")
+            if heavy is not None and heavy.whole():
                 continue
             for path in files:
                 if STARTS_A_MEMBER in code_of(path):
                     findings.append(
-                        f"{path.relative_to(ROOT) if path.is_relative_to(ROOT) else path}: calls `{STARTS_A_MEMBER}`, "
-                        f"so the test program `{package.name} {target}` starts a cluster member on a driver and is "
-                        f"a heavy test: add the line `{package.name} {target}` to {LIST}, with the tests' names "
-                        f"after it when the program's other tests are light (ADR 0183)")
+                        f"{shown(path)}: calls `{STARTS_A_MEMBER}`, so the test program `{package.name} {target}` "
+                        f"starts a cluster member on a driver and is a heavy test: give {LIST} the line "
+                        f"`{package.name} {target}` with no name after it. A program of which only some tests "
+                        f"make the call is divided into two files (ADR 0183)")
                     break
+        heavy = found.get((package.name, "lib"))
+        src = package.directory / "src"
+        for path in unit_test_files(package) if package.lib is not None else []:
+            module = module_of(src, path)
+            if heavy is not None and (heavy.whole() or any(
+                    name.startswith(module) or (name.endswith("::") and module.startswith(name))
+                    for name in heavy.names)):
+                continue
+            findings.append(
+                f"{shown(path)}: its unit tests call `{STARTS_A_MEMBER}`, so they start a cluster member on a "
+                f"driver and are heavy tests: add `{module or 'the tests\' module, as tests::'}` to the line "
+                f"`{package.name} lib` of {LIST}, or add that line (ADR 0183)")
+        for path in package.bins:
+            if STARTS_A_MEMBER in test_code(path):
+                findings.append(
+                    f"{shown(path)}: a binary's unit tests call `{STARTS_A_MEMBER}`. {LIST} cannot list a "
+                    f"binary's unit tests, so they would run with the light tests: move the test to a test "
+                    f"program under tests/ and list that (ADR 0183)")
     return findings
 
 
