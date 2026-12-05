@@ -198,6 +198,9 @@ jobs:
       - name: just test, every test
         if: ${{ inputs.arguments == '' }}
         run: nice -n 10 just test --no-fail-fast
+      - name: Trial, the snapshot tests twenty times
+        if: always()
+        run: nice -n 10 scripts/test-times.sh 20 -p cavalry-raft --test snapshot
       - name: Run one test command many times in a row
         if: ${{ inputs.arguments != '' }}
         run: |
