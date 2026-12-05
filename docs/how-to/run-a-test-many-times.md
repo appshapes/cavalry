@@ -1,8 +1,8 @@
 # Run a test many times in a row
 
-A how-to page: one task, running one test program many times in a row, on a laptop or
-on both of CI's runners, to hold a test to more than one pass or to find a failure
-that comes once in many runs. Why the tests of three drivers on the loopback are held
+A how-to page: one task, running one test program many times in a row, on a laptop,
+on both of CI's hosted runners or on the host `kip`, to hold a test to more than one
+pass or to find a failure that comes once in many runs. Why the tests of three drivers on the loopback are held
 to twenty runs on both runners is
 [ADR 0077](../decisions/0077-elect-the-leader-by-vote-and-close-a-ballot-on-the-members-heard.md),
 "Evidence": what the implementation proves goes in its commit messages, the loopback
@@ -17,13 +17,24 @@ so these twenty runs are the only ones on the macOS runner that name the change.
 laptop's twenty passes do not stand in for them: the runner is a slower machine, and
 a race that the laptop passed 20 of 20 failed there (ADR 0170, "Evidence").
 
+A heavy test is the exception. It is a test that starts cluster members, consensus
+modules on drivers, and `heavy-tests.txt` at the repository's root lists every one:
+the `cluster` program of the steps below is one. No hosted runner runs a heavy test,
+for a change or for these runs: there it passed or failed with the runner's memory
+and disk
+([ADR 0183](../decisions/0183-run-the-heavy-tests-on-kip-each-night-and-the-light-tests-on-the-hosted-runners.md)).
+The host `kip`, a self-hosted Linux runner, runs every test each night, so a new or
+changed heavy test needs twenty runs on `kip` and twenty on a Mac before its pull
+request opens.
+
 ## Prerequisites
 
 - `cargo`, as for every gate.
 - A machine that runs nothing else that is timed. Two test runs at once on one machine
   slow each other's clocks, and a test that waits on a clock may then fail for the load
   and not for itself.
-- For the runs on CI's runners: `gh`, signed in with write access to the repository.
+- For the runs on CI's runners and on `kip`: `gh`, signed in with write access to the
+  repository.
 
 ## Steps
 
@@ -65,37 +76,48 @@ a race that the laptop passed 20 of 20 failed there (ADR 0170, "Evidence").
    `cargo test` takes it: `scripts/test-times.sh 20 -p cavalry-raft --test cluster --
    --nocapture`.
 
-3. Run it twenty times in a row on both of CI's runners, at a branch that is pushed
-   and holds both `scripts/test-times.sh` and `.github/workflows/test-times.yml`. A
-   branch made from `master` after `.github/workflows/test-times.yml` landed on
-   `master` holds both; a branch made before that holds neither until it merges
-   `master` ("When it does not work", below):
+3. Run it twenty times in a row where CI runs it, at a branch that is pushed. Which
+   command depends on the test.
+
+   A heavy test, as `cluster` is, runs on `kip`:
 
    ```sh
-   gh workflow run test-times.yml --ref <branch> -f arguments='-p cavalry-raft --test cluster'
+   gh workflow run heavy.yml -f branch=<branch> -f arguments='-p cavalry-raft --test cluster'
    ```
 
-   On the Linux runner `ci` runs each test program's tests one at a time (ADR 0181),
-   so add `-- --test-threads=1` to the arguments of a program that starts clusters,
-   to hold the test to what `ci` runs there: `-f arguments='-p cavalry-raft --test
-   cluster -- --test-threads=1'`. Without it the program's tests run four at a time
-   there, their drivers need more memory than that runner has, and one of them fails
-   for the load.
+   The workflow reads the branch's head on a hosted runner and runs the script of
+   step 2 at that commit on `kip`, as the job `heavy (kip)`. `kip` takes one job at a
+   time, so a run waits behind the night's, which starts at 05:37 UTC. The Mac's
+   twenty runs are step 2, on a Mac.
 
-   `-f times=50` asks for another count, from 1 to 1000, as many as fit in the job's
-   90 minutes ("When it does not work", below). The workflow runs the script
-   of step 2 once on the Linux runner and once on the macOS runner, as the jobs `test
-   times (linux)` and `test times (macos)`. No push and no pull request starts it, and
-   it is no check of a pull request.
+   A light test, any test that `heavy-tests.txt` does not list, runs on both of CI's
+   hosted runners, at a branch that holds both `scripts/test-times.sh` and
+   `.github/workflows/test-times.yml`. A branch made from `master` after
+   `.github/workflows/test-times.yml` landed on `master` holds both; a branch made
+   before that holds neither until it merges `master` ("When it does not work",
+   below):
+
+   ```sh
+   gh workflow run test-times.yml --ref <branch> -f arguments='-p cavalry-client --test cluster_session'
+   ```
+
+   The workflow runs the script of step 2 once on the Linux runner and once on the
+   macOS runner, as the jobs `test times (linux)` and `test times (macos)`.
+
+   For either workflow, `-f times=50` asks for another count, from 1 to 1000, as many
+   as fit in the job's 90 minutes ("When it does not work", below). No push and no
+   pull request starts either, and neither is a check of a pull request.
 
 4. Find the run and wait for it:
 
    ```sh
+   gh run list --workflow heavy.yml --limit 3
    gh run list --workflow test-times.yml --limit 3
    gh run watch <run id>
    ```
 
-   You will see both jobs end with success when all twenty runs passed on both.
+   You will see `heavy (kip)` end with success when all twenty runs passed on `kip`,
+   and for a light test both of `test-times`'s jobs.
 
 5. Put the run's link where the evidence belongs: in the pull request body of the change
    the test is for, with the count and both jobs' results, or on the work item of the
@@ -103,8 +125,9 @@ a race that the laptop passed 20 of 20 failed there (ADR 0170, "Evidence").
 
 ## How to verify it worked
 
-- `gh run view <run id> --log | grep 'test-times:'` prints the lines of step 2 for
-  both runners. The last line of each job is `test-times: 20 of 20 runs passed`.
+- `gh run view <run id> --log | grep 'test-times:'` prints the lines of step 2, for
+  `kip` or for both hosted runners. The last line of each job is `test-times: 20 of
+  20 runs passed`.
 - `gh run view <run id> --log | grep 'test result:'` prints one line for each test
   program each run ran, `test result: ok. N passed; 0 failed; ...`. Check that N is
   the number of tests you meant to run. The script counts a run that ran no test as a
@@ -120,8 +143,9 @@ a race that the laptop passed 20 of 20 failed there (ADR 0170, "Evidence").
   work item before changing anything. A test that fails only when another test run shares
   the machine is a test that depends on the machine's load; say so on the work item, with
   both runs.
-- A test of a cluster fails on the Linux runner alone, with an entry in the log that
-  the test did not offer, a session that is closed, or `offer refused (election)`:
+- A test of a cluster fails on a slow Linux machine alone, as it did on the hosted
+  Linux runner before these tests moved to `kip` (ADR 0183), with an entry in the log
+  that the test did not offer, a session that is closed, or `offer refused (election)`:
   the test stood its cluster still. One thread of a test drives every member's duty
   cycle and sends its sessions' keepalives, and a cluster's timeouts are of real
   time: after 10 s with nothing from its leader a follower holds an election, and
@@ -145,8 +169,8 @@ a race that the laptop passed 20 of 20 failed there (ADR 0170, "Evidence").
   such helper yet (work item 446).
 - A job ends without success and with no `test-times: N of N runs passed` line, and
   its log ends with GitHub's notice that the job has exceeded the maximum execution
-  time of 90 minutes: the runs did not fit in the job's bound. Each job stops at 90
-  minutes, the workflow's `timeout-minutes`, and the checkout, the toolchain and a
+  time of 90 minutes: the runs did not fit in the job's bound. Each job of both
+  workflows stops at 90 minutes, its `timeout-minutes`, and the checkout, the toolchain and a
   build from a cold cache take part of them before the first run. The count times the
   time of one run, the `passed in N s` of step 2, has to fit in the rest, and a
   runner can be slower than your laptop. Measured on the Linux runner, in the

@@ -1,6 +1,6 @@
 # 0181. Run each test program's tests one at a time on CI's Linux runner
 
-- **Status:** Accepted
+- **Status:** Superseded by 0183
 - **Date:** 2026-12-04
 - **Invariants affected:** none; every gate runs as before, and on Linux the tests of
   `just test` run one after another

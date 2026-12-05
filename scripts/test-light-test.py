@@ -173,13 +173,63 @@ class Check(unittest.TestCase):
         found = self.findings("cavalry-raft lib module::tests::\ncavalry cli three_members_elect\n")
         self.assertEqual(len(found), 1, found)
         self.assertIn("tests/cluster.rs: calls `ConsensusModule::start`", found[0])
-        self.assertIn("add the line `cavalry-raft cluster` to heavy-tests.txt", found[0])
+        self.assertIn("give heavy-tests.txt the line `cavalry-raft cluster` with no name after it", found[0])
+
+    def test_a_program_that_starts_a_member_is_not_covered_by_a_line_with_names(self):
+        # Nothing here can tell which of a program's tests make the call, so a line
+        # that lists some of them by name leaves the program a finding.
+        found = self.findings(LISTED.replace("cavalry-raft cluster\n", "cavalry-raft cluster commits\n"))
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("tests/cluster.rs: calls `ConsensusModule::start`", found[0])
+        self.assertIn("divided into two files", found[0])
 
     def test_unit_tests_in_a_file_of_their_own_that_start_a_member_are_found(self):
         found = self.findings("cavalry-raft cluster\ncavalry cli three_members_elect\n")
         self.assertEqual(len(found), 1, found)
-        self.assertIn("src/module/tests.rs: calls `ConsensusModule::start`", found[0])
-        self.assertIn("add the line `cavalry-raft lib`", found[0])
+        self.assertIn("src/module/tests.rs: its unit tests call `ConsensusModule::start`", found[0])
+        self.assertIn("add `module::tests::` to the line `cavalry-raft lib`", found[0])
+
+    def test_unit_tests_in_another_module_of_a_library_listed_in_part_are_found(self):
+        # A line with names covers the modules it names and no other: a new module's
+        # tests that start a member do not join the light tests behind it.
+        self.workspace.write(self.workspace.root / "crates/cavalry-raft/src/snapshot/tests.rs",
+                             "#[test]\nfn takes() {\n" + MEMBER + "}\n")
+        found = self.findings(LISTED)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("src/snapshot/tests.rs: its unit tests call", found[0])
+        self.assertIn("add `snapshot::tests::`", found[0])
+        self.assertEqual(self.findings(LISTED.replace("module::tests::", "module::tests:: snapshot::tests::")), [])
+
+    def test_unit_tests_inside_a_file_of_the_library_are_read_after_its_cfg_test(self):
+        # The code above `#[cfg(test)]` is the library's own, which may make the call;
+        # the code below it is the file's tests.
+        timers = self.workspace.root / "crates/cavalry-raft/src/timers.rs"
+        self.workspace.write(timers, "pub fn run() {\n" + MEMBER + "}\n#[cfg(test)]\nmod tests {\n    #[test]\n"
+                                     "    fn fires() {}\n}\n")
+        self.assertEqual(self.findings(LISTED), [])
+        self.workspace.write(timers, "pub fn run() {}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn fires() {\n"
+                             + MEMBER + "    }\n}\n")
+        found = self.findings(LISTED)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("src/timers.rs: its unit tests call", found[0])
+        self.assertEqual(self.findings(LISTED.replace("module::tests::", "module::tests:: timers::tests::")), [])
+
+    def test_a_binarys_unit_tests_that_start_a_member_are_found(self):
+        main = self.workspace.root / "crates/cavalry/src/main.rs"
+        self.workspace.write(main, "fn main() {\n" + MEMBER + "}\n#[cfg(test)]\nmod tests {}\n")
+        self.assertEqual(self.findings(LISTED), [])
+        self.workspace.write(main, "fn main() {}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn runs() {\n"
+                             + MEMBER + "    }\n}\n")
+        found = self.findings(LISTED)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("src/main.rs: a binary's unit tests call", found[0])
+
+    def test_names_after_a_program_with_a_main_of_its_own_are_found(self):
+        self.workspace.write(self.workspace.root / "crates/cavalry/tests/cli.rs",
+                             "fn three_members_elect() {}\nfn main() {\n    three_members_elect();\n}\n")
+        found = self.findings(LISTED)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("heavy-tests.txt:5: `cavalry cli` has no `#[test]`", found[0])
 
     def test_a_member_started_in_a_module_the_program_includes_is_found(self):
         self.workspace.write(self.workspace.root / "crates/cavalry-raft/tests/common/mod.rs",
@@ -188,6 +238,21 @@ class Check(unittest.TestCase):
         self.assertEqual(len(found), 1, found)
         self.assertIn("tests/common/mod.rs: calls `ConsensusModule::start`", found[0])
         self.assertIn("`cavalry-raft election`", found[0])
+
+    def test_a_member_started_in_a_module_of_a_module_or_at_a_named_path_is_found(self):
+        root = self.workspace.root / "crates/cavalry-raft/tests"
+        self.workspace.write(root / "common/mod.rs", "pub(crate) mod process;\npub fn core() {}\n")
+        self.workspace.write(root / "common/process.rs", "pub fn member() {\n" + MEMBER + "}\n")
+        found = self.findings(LISTED)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("tests/common/process.rs: calls `ConsensusModule::start`", found[0])
+        self.workspace.write(root / "common/mod.rs", "pub fn core() {}\n")
+        self.workspace.write(root / "election.rs",
+                             "#[path = \"shared/members.rs\"]\nmod members;\n#[test]\nfn a_vote() {}\n")
+        self.workspace.write(root / "shared/members.rs", "pub fn member() {\n" + MEMBER + "}\n")
+        found = self.findings(LISTED)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("tests/shared/members.rs: calls `ConsensusModule::start`", found[0])
 
     def test_a_comment_that_names_the_start_makes_no_program_heavy(self):
         self.workspace.write(self.workspace.root / "crates/cavalry/tests/feed.rs",
@@ -202,8 +267,11 @@ class Check(unittest.TestCase):
     def test_a_module_path_that_is_not_in_the_library_is_found(self):
         for path in ("module::gone::", "nowhere::tests::", "module::tests::no_such_test"):
             found = self.findings(LISTED.replace("module::tests::", path))
-            self.assertEqual(len(found), 1, (path, found))
             self.assertIn(f"`{path}` is not in the source of `cavalry-raft lib`", found[0])
+            # A path that names another module also leaves the tests that start a
+            # member unlisted, which is a second finding; a test's name that is not
+            # there is in the right module, and is the one finding.
+            self.assertEqual(len(found), 1 if path.startswith("module::tests::") else 2, (path, found))
 
     def test_a_unit_test_named_by_its_whole_path_is_in_the_library(self):
         self.assertEqual(self.findings(LISTED.replace("module::tests::", "module::tests::starts")), [])

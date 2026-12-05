@@ -7,6 +7,12 @@
 # found with `ps` and not under `/proc`, where there is no `/dev/shm`, and where the
 # clock's tick is 41.67 ns (ADR 0073).
 #
+# The job's tests are `just test-light`, as on Linux: every test but the heavy ones,
+# which start cluster members on drivers and which no hosted runner runs (ADR 0183,
+# work item 553). On macOS the heavy tests run on a developer's Mac, in `just test`
+# before each commit and in `just pre-release` before a release
+# (docs/how-to/check-a-commit-before-a-release.md).
+#
 # Why a week and not a commit: every session works on a Mac and runs the gates there
 # before each pull request, so this run is a second net, a clean machine with a slower
 # clock. For each commit it cost 4.0 hours of a macOS runner a day in the four days

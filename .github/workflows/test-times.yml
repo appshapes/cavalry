@@ -9,8 +9,12 @@
 # those runs: `scripts/test-times.sh` with the arguments given, on the Linux runner and
 # on the macOS runner, at the branch or tag it is started on.
 #
-#   gh workflow run test-times.yml --ref <branch> -f arguments='-p cavalry-raft --test cluster'
-#   gh workflow run test-times.yml --ref <branch> -f arguments='-p cavalry-raft --test cluster' -f times=50
+#   gh workflow run test-times.yml --ref <branch> -f arguments='-p cavalry-client --test cluster_session'
+#   gh workflow run test-times.yml --ref <branch> -f arguments='-p cavalry-client --test cluster_session' -f times=50
+#
+# A heavy test, one that heavy-tests.txt lists because it starts cluster members on
+# drivers, does not belong here: no hosted runner runs those (ADR 0183). It is held to
+# its twenty runs on the host `kip`, by heavy.yml with `-f arguments=...`.
 #
 # It is started by hand alone: no push and no pull request starts it, it is no check of
 # a pull request, and nothing waits on it. Its result is evidence for whoever started
