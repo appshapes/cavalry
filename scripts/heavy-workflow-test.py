@@ -173,6 +173,8 @@ class Heavy(unittest.TestCase):
 
     def test_a_runs_name_says_what_it_ran(self):
         name = block(self.code, "run-name")
+        self.assertRegex(name, r'^run-name: "\$\{\{ [^"]+ \}\}"\n$',
+                         "in double quotes: its colon and space would end a value that is not quoted")
         self.assertIn("format('every test at {0}', inputs.branch || 'master')", name)
         self.assertIn("inputs.arguments && format('{0} times at {1}: {2}', inputs.times, inputs.branch, "
                       "inputs.arguments)", name)
