@@ -77,7 +77,7 @@ run-name: ${{ inputs.arguments && format('{0} times at {1}: {2}', inputs.times, 
 
 on:
   push:
-    branches: [trial-553-kip]
+    branches: [trial-553-refused]
   schedule:
     # 05:37 UTC each day: before the nights of Brigade's server, 06:43, and of the
     # latency gate, 07:17, which run on other machines. Not on the hour, when GitHub's
@@ -107,7 +107,7 @@ permissions:
 # behind the night's and is not cancelled. A run that starts while another already
 # waits takes the waiting run's place, and GitHub cancels the one that waited.
 concurrency:
-  group: heavy
+  group: heavy-refused
   cancel-in-progress: false
 
 jobs:
