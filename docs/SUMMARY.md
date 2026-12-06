@@ -38,6 +38,8 @@ under `docs/` is listed here; `just lint-docs` fails on one that is not.
 - [Take a snapshot of a service's state](how-to/take-a-services-snapshot.md)
 - [Schedule a timer in a cluster's service](how-to/schedule-a-services-timer.md)
 - [Read the weekly run of the macOS gates](how-to/read-the-weekly-run-of-the-macos-gates.md)
+- [Read the nightly run of the heavy tests](how-to/read-the-nightly-run-of-the-heavy-tests.md)
+- [Check a commit before a release](how-to/check-a-commit-before-a-release.md)
 - [Find a wait that does not return](how-to/find-a-wait-that-does-not-return.md)
 - [Build a native artefact at the floor](how-to/build-a-native-artefact-at-the-floor.md)
 
@@ -242,3 +244,4 @@ under `docs/` is listed here; `just lint-docs` fails on one that is not.
 - [0181. Run each test program's tests one at a time on CI's Linux runner](decisions/0181-run-each-test-programs-tests-one-at-a-time-on-cis-linux-runner.md)
 - [0182. Run the macOS gates each week, and not at a release](decisions/0182-run-the-macos-gates-each-week-and-not-at-a-release.md)
 - [0175. Give a new shared file its room before it is mapped](decisions/0175-give-a-new-shared-file-its-room-before-it-is-mapped.md)
+- [0183. Run the heavy tests on kip each night, and the light tests on the hosted runners](decisions/0183-run-the-heavy-tests-on-kip-each-night-and-the-light-tests-on-the-hosted-runners.md)

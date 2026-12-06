@@ -10,12 +10,16 @@ why not at a release either is
 The run is the workflow `macos` (`.github/workflows/macos.yml`). It starts at 04:23
 UTC each Monday at the head of `master`, and whenever a person starts it. It has one
 job, `macos / gates (macos)`, which runs every step that `gates (linux)` runs for
-each commit, on a macOS runner: `just lint`, `just test`, `just conformance`, `just
-loom`, `just miri`, `just docs`, `just lint-docs`, `just quickstart`, `just package`,
-`just replay-check` and a report of the bench. It took 12 to 18 minutes when it ran
-for every commit; a week apart it may find no cache and take longer, within the
-job's bound of 30 minutes. It is no check of a pull request and no run of `ci`, so a
-red week is not a red `master`.
+each commit, on a macOS runner: `just lint`, `just test-light`, `just conformance`,
+`just loom`, `just miri`, `just docs`, `just lint-docs`, `just quickstart`, `just
+package`, `just replay-check` and a report of the bench. `just test-light` is `just test` without the heavy
+tests, the tests that start cluster members on drivers: this runner does not run those
+([ADR 0183](../decisions/0183-run-the-heavy-tests-on-kip-each-night-and-the-light-tests-on-the-hosted-runners.md)),
+and on macOS they run on a developer's Mac before each commit and before a release
+([Check a commit before a release](check-a-commit-before-a-release.md)). The job
+took 29 minutes 43 seconds with the light tests and no cache (run 47442848332, its
+third attempt), within its bound of 60 minutes. It is no check of a pull request and no run of `ci`, so a red week is not a
+red `master`.
 
 ## Prerequisites
 
@@ -62,7 +66,7 @@ red week is not a red `master`.
      item 456;
      [ADR 0160](../decisions/0160-keep-the-log-directorys-gate-on-one-tree-on-cis-macos-runner-and-track-the-lost-runner-as-a-fault-of-its-own.md)).
      Go to step 4.
-   - **A step failed.** The log names the command, and for `just test` or `just
+   - **A step failed.** The log names the command, and for `just test-light` or `just
      conformance` the test and its message. Write down the step and the test: steps
      3 and 6 use them.
 
@@ -106,7 +110,7 @@ red week is not a red `master`.
    gh run view <run id> --json headSha --jq .headSha
    gh run list --workflow macos.yml --branch master --status success --limit 1 --json headSha --jq '.[0].headSha'
    git bisect start <bad commit> <good commit>
-   git bisect run just test
+   git bisect run just test-light
    git bisect reset
    ```
 

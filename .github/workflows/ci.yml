@@ -2,7 +2,14 @@
 # for every push to master, for every pull request, and by hand. The same job runs on
 # macOS, the other operating system the ten-minute path promises (CLAUDE.md, invariant
 # 5), when `.github/workflows/macos.yml` calls this file: each week at master's head,
-# by hand, and at a release (ADR 0170).
+# and by hand (ADRs 0170 and 0182).
+#
+# One kind of test is not here: the heavy tests, which start cluster members on
+# drivers and which heavy-tests.txt lists. Their verdicts came and went with a hosted
+# runner's memory and disk, so this file's jobs run `just test-light`, every test but
+# those, and .github/workflows/heavy.yml runs `just test`, every test, on the host
+# `kip` each night at master's head (ADR 0183, work item 553). One heavy test stays
+# here, on Linux, as a step of its own: `just throttle-cgroup`, below.
 #
 # Every action is pinned to a full commit SHA with its version in a trailing comment.
 # Tags are mutable: the tj-actions compromise of March 2025 was delivered by moving
@@ -30,8 +37,9 @@
 # demand in .github/workflows/bench.yml, on the two dedicated bench hosts, as a coarse
 # check, until the slice that measures Cavalry against Aeron arms it again. What holds
 # invariant 2 in every pull request needs no quiet host and runs in the gates jobs: the
-# allocation tests of `just test`, the lints of `just lint`, and the harness itself,
-# which fails on an allocation in a measured loop.
+# allocation tests of `just test-light`, the lints of `just lint`, and the harness
+# itself, which fails on an allocation in a measured loop. The allocation tests beside
+# a cluster's members are heavy tests and run on `kip`.
 #
 # The job names are stable on purpose: "gates (linux)" is the one check branch protection
 # on master requires, since the owner dropped the three bench names from the rule with
@@ -87,11 +95,15 @@ jobs:
     # item 231; ADR 0136). Twice the slowest of those was under 27 minutes, and the
     # bound was 30, on Blacksmith's runners.
     # On GitHub's own runners (ADR 0180) `gates (macos)` took 30 min 42 s on
-    # `macos-15`, a cold cache (run 47369572824, 2026-12-04, green), so the bound is
-    # 65. `gates (linux)` took 33 min 42 s on `ubuntu-24.04`, a cold cache, with each
-    # test program's tests one at a time (run 47403413370, 2026-12-04, green; work item
-    # 553; ADR 0181), `just test` 22 min 10 s of it, so the bound is 70.
-    timeout-minutes: 70
+    # `macos-15`, a cold cache (run 47369572824, 2026-12-04, green), and `gates
+    # (linux)` 33 min 42 s on `ubuntu-24.04`, a cold cache, with every test, one at a
+    # time (run 47403413370, 2026-12-04, green; ADR 0181), so the bound was 70.
+    # With the light tests (ADR 0183) `gates (linux)` took 16 min 2 s to 17 min 50 s,
+    # a warm cache (runs 47442842429, 47446223840, 47459802681, and 47675901102 with
+    # every step below), and `gates (macos)`
+    # 29 min 43 s with no cache (run 47442848332, its third attempt): a macOS job with
+    # no cache is its build, and is what a week apart finds. Twice that is 60.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       # One runner a run: Linux for every event of this file's own, and macOS when
@@ -152,16 +164,15 @@ jobs:
           components: miri
       - run: rustup default stable
       - run: just lint
-      # On Linux the tests of each test program run one at a time (work item 553; ADR
-      # 0181). GitHub's 4-core runner has 16 GB and a 7.9 GB /dev/shm, and a test of a
-      # three-member cluster maps three drivers' log buffers, 192 MiB for each IPC
-      # publication, pre-touched (ADR 0027): side by side, four at a time, such tests
-      # filled /dev/shm, and on /tmp the same gigabytes of dirty pages stalled the
-      # drivers past their 10 s waits, a different cluster test each run (runs
-      # 47398175908, 47399611525, 47400100246). One at a time every test passed there,
-      # in 17 min 24 s against 16 min 03 s (run 47400105185). macOS runs them side by
-      # side, and passed so (run 47369572824).
-      - run: just test ${{ runner.os == 'Linux' && '-- --test-threads=1' || '' }}
+      # Every test of `just test` but the heavy ones (ADR 0183; work item 553): the
+      # tests that start cluster members on drivers, which heavy-tests.txt lists, run on
+      # the host `kip` each night (heavy.yml) and on a developer's machine before a
+      # commit, and not here. On this runner, four cores, 16 GB and a disk that differs
+      # from one run to the next, they passed or failed with the runner: side by side
+      # they filled its memory (runs 47398175908, 47399611525), and one at a time the
+      # snapshot tests still outran their waits on a slow disk (runs 47410736604,
+      # 47410880191). The tests left run side by side, as cargo runs them.
+      - run: just test-light
       # A driver whose directory has no room for a log (CLAUDE.md, gate 3, "shm
       # exhaustion"; ADR 0172, ADR 0175). It is Linux's test: the driver asks the
       # filesystem for a new file's room before it maps it, and is refused. The runner
@@ -177,6 +188,15 @@ jobs:
           sudo mkdir -p /mnt/cavalry-no-room
           sudo mount -t tmpfs -o size=64m,mode=1777 tmpfs /mnt/cavalry-no-room
           just shm-exhaustion /mnt/cavalry-no-room
+      # A cluster member under a cgroup's CPU quota (CLAUDE.md, gate 3, "CPU
+      # throttling"). The test is a heavy one, and `kip` runs it each night, but there
+      # and on a Mac it can only stop and continue the member's process: this runner is
+      # the one machine where `sudo` asks no password and the kernel itself throttles
+      # the member, in 50 of 50 periods and 11 s in run 47431231825. So the one heavy
+      # test that stays here stays for what only this runner has (ADR 0183).
+      - name: just throttle-cgroup, a cluster member under a cgroup's CPU quota
+        if: runner.os == 'Linux'
+        run: just throttle-cgroup
       # The three cavalry-shm gates (CLAUDE.md, gate 1): the vector suites, the loom
       # models and Miri, on each operating system the job runs on. The bench host runs
       # none of them.
@@ -188,14 +208,16 @@ jobs:
       - run: just lint-docs
       # The README's ten-minute path, end to end (CLAUDE.md, gate 5; ADR 0007's
       # acceptance test for the first slice): on Linux for every change, and on macOS
-      # each week at master's head and at a release (ADR 0170).
+      # each week at master's head (ADRs 0170 and 0182). Its cluster tutorial starts
+      # three members, as the heavy tests do, and stays here as the one check of the
+      # tutorial a pull request has (ADR 0183, "Alternatives considered").
       - run: just quickstart
       # A client's package as a user installs it (work item 469; ADR 0166): the Python
       # client's wheel, built with the shared library inside by the package's own
       # backend, installed into a new environment outside the checkout, and the
       # client README's example run there; then the same wheel without its library,
       # which must fail. Nothing from a package index. On Linux for every change and
-      # on macOS each week and at a release, as the job's other steps are (ADR 0170).
+      # on macOS each week, as the job's other steps are (ADRs 0170 and 0182).
       # On Linux the step runs at the floor, glibc 2.28 (ADR 0178): scripts/floor.sh
       # starts a container of the image it names by digest, with the runner's own
       # Rust toolchain and the image's Python 3.12, and the library and the driver
@@ -204,11 +226,20 @@ jobs:
       # 556 MB and took 10 s on this runner, and the step 18 s more with nothing
       # built (run 45827238634). On macOS it uses the runner's own Python 3.
       - run: just package
+      # The replay gate of invariant 1 (CLAUDE.md, gate 1): a recorded log replayed
+      # twice, and three cluster members' recordings of one log. It starts a cluster, as
+      # the heavy tests do, and stays here: it is the one replay check a pull request
+      # has, it took 21 s on this runner (run 47431231825), and it has not failed for
+      # the runner (ADR 0183, "Alternatives considered").
       - run: just replay-check
-      # The harness on a shared runner is a report (ADR 0016): the table is in the log
-      # and the result is an artifact, with no comparison of its numbers. It is a gate
-      # in one respect, which needs no quiet host: an allocation in a measured loop
-      # fails it. The comparison runs each night in bench.yml (ADR 0139).
+      # The harness, for the one thing of it that needs no quiet host: an allocation in
+      # a measured loop fails it, a C ABI's row among them (invariant 2; ADR 0047). Its
+      # numbers on a shared runner are a report (ADR 0016): the table is in the log and
+      # the result is an artifact, and nothing compares them here. The comparison runs
+      # each night in bench.yml (ADR 0139). It stays in this job by the owner's ruling
+      # of 2026-12-06 (ADR 0183, Decision 2): with the C ABI's allocation test a heavy
+      # test, it is the count of allocations through the C ABI that a pull request has.
+      # It took 22 s on this runner (run 47431231825).
       - run: just bench --messages 5000000
         env:
           CAVALRY_BENCH_PROFILE: ${{ matrix.name }}

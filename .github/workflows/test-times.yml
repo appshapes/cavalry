@@ -1,16 +1,21 @@
 # Run one test many times in a row on both of CI's runners, by hand
 # (docs/how-to/run-a-test-many-times.md).
 #
-# `ci` runs every test once for a change. That does not hold a test that waits on a
-# clock, a socket or another process to anything: the tests of three drivers on the
-# loopback are held to twenty runs in a row on both runners (ADR 0077, "Evidence"; card
-# 228), and a test that failed once in `ci` is found again by running it until it
-# fails (card 197 and issue 245 are of that kind). This workflow is
+# `ci` runs every light test once for a change. That does not hold a test that waits on
+# a clock, a socket or another process to anything: such a test is held to twenty runs
+# in a row on both runners (ADR 0077, "Evidence"; card 228), and a test that failed once
+# in `ci` is found again by running it until it fails (card 197 and issue 245 are of
+# that kind). This workflow is
 # those runs: `scripts/test-times.sh` with the arguments given, on the Linux runner and
 # on the macOS runner, at the branch or tag it is started on.
 #
-#   gh workflow run test-times.yml --ref <branch> -f arguments='-p cavalry-raft --test cluster'
-#   gh workflow run test-times.yml --ref <branch> -f arguments='-p cavalry-raft --test cluster' -f times=50
+#   gh workflow run test-times.yml --ref <branch> -f arguments='-p cavalry-client --test cluster_session'
+#   gh workflow run test-times.yml --ref <branch> -f arguments='-p cavalry-client --test cluster_session' -f times=50
+#
+# A heavy test, one that heavy-tests.txt lists because it starts cluster members on
+# drivers, does not belong here: on a hosted runner its verdict is the runner's (ADR
+# 0183). It is held to its twenty runs on the host `kip`, by heavy.yml with `-f
+# arguments=...`.
 #
 # It is started by hand alone: no push and no pull request starts it, it is no check of
 # a pull request, and nothing waits on it. Its result is evidence for whoever started

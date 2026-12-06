@@ -201,7 +201,7 @@ jobs:
             echo "::warning::fixer-spec-pages gave no list of deny entries for spec/, so this run is denied all of spec/"
           fi
 
-      # The same toolchain steps as ci.yml, so `just lint` and `just test` work when the agent
+      # The same toolchain steps as ci.yml, so `just lint` and `just test-light` work when the agent
       # reaches for them, and the install stays out of the turn budget.
       - name: Install the Rust toolchain
         if: github.event_name != 'pull_request_review' || !startsWith(github.event.review.user.login, 'claude') || steps.fix_gate.outputs.proceed == 'true'

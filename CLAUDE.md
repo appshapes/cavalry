@@ -24,11 +24,13 @@ This file is context, not enforcement. The gates below are the enforcement. If a
 | Invariant | Gate |
 | --- | --- |
 | 1 Delivery | `conformance/` runs every client against `spec/`. `just replay-check` replays a recorded log twice and diffs state, and diffs the replays of three cluster members' recordings of one log and what each member's service read of it. Frame parsers are fuzzed. `cavalry-shm` passes `loom` and Miri. |
-| 2 Latency | `just bench` writes HdrHistogram p50 / p99 / p99.99 / max to `bench/results/`. Each night CI measures `master` on the bench hosts, diffs against `bench/baseline.json` and fails on a p99.99 regression over 50% and over one clock step: a coarse check, at 5% again when the slice after the beta arms it (ADR 0139). In every pull request, an allocation-counting test asserts zero allocations per message, and a workspace lint denies `async` and `std::sync::Mutex` in data-plane crates. |
+| 2 Latency | `just bench` writes HdrHistogram p50 / p99 / p99.99 / max to `bench/results/`. Each night CI measures `master` on the bench hosts, diffs against `bench/baseline.json` and fails on a p99.99 regression over 50% and over one clock step: a coarse check, at 5% again when the slice after the beta arms it (ADR 0139). In every pull request, an allocation-counting test and the bench harness assert zero allocations per message, and a workspace lint denies `async` and `std::sync::Mutex` in data-plane crates. |
 | 3 Bounded | Every collection in the driver is built with explicit capacity and has a test at capacity. Fault-injection tests cover loss, reordering, CPU throttling and shm exhaustion. `conformance/upgrade/` runs N and N+1 together, and opens under N+1 a log directory that N wrote (ADR 0141). |
 | 4 Counters | Counters are generated from `counters.toml`. `just lint-counters` fails on a state transition with no counter. Each known pathology has a `doctor` test. |
 | 5 Defaults | `just quickstart` runs the README's ten-minute path end to end in CI, on Linux for every pull request and every commit on `master`, and on macOS each week at `master`'s head (ADRs 0170 and 0182). Config keys live in `config.toml` with a non-empty `why_not_default` field, linted. |
 | 6 Understandable | `#![deny(missing_docs, rustdoc::broken_intra_doc_links)]` on every public crate. `just docs` builds rustdoc and the mdBook with warnings denied, runs every code block, and checks links. Reference pages are generated from `spec/`, `counters.toml`, `config.toml` and the decisions, never hand-written. `just lint-docs` fails a commit that changes a public item, counter, config key or `spec/` without touching `docs/` or a README. A change to `spec/`, the on-disk log format or the C ABI needs an accepted ADR in `docs/decisions/`. |
+
+Where the gates run (ADR 0183): GitHub's Linux runner runs them for every pull request and every commit on `master`, with `just test-light` in the place of `just test`. The heavy tests, the tests that start cluster members on drivers, which `heavy-tests.txt` lists, the allocation counts beside a cluster among them, run in `just test`: on a developer's machine before each commit, and on the host `kip` each night at `master`'s head. Before a release `kip` runs them at the release's commit and a Mac runs `just pre-release` there (`docs/how-to/check-a-commit-before-a-release.md`).
 
 ## Commands
 
@@ -36,16 +38,18 @@ The `justfile` is the single entry point. `cargo` works, but `just` sets the fla
 
 ```
 just build          # workspace build, release profile for driver and bench
-just test           # unit + integration, excluding bench and conformance
+just test           # unit + integration, excluding bench and conformance: every test, heavy and light
+just test-light     # just test without the heavy tests of heavy-tests.txt (what CI's hosted runners run)
 just bench          # latency and throughput harness; prints histograms; writes bench/results/
 just bench-compare  # diff latest results against bench/baseline.json (what the nightly bench runs)
 just conformance    # wire-spec suite against every client in clients/
 just replay-check   # deterministic replay test
 just quickstart     # the README path, timed
-just lint           # clippy with workspace lints, fmt, lint-counters, config lint
+just lint           # clippy with workspace lints, fmt, lint-counters, config lint, the list of the heavy tests
 just docs           # rustdoc + mdBook, warnings denied, code blocks run, links checked
 just lint-docs      # fail if code changed without its docs (what CI runs)
 just doctor         # run cavalry doctor against the local driver
+just pre-release    # every gate at one commit, on this machine: a Mac's check before a release
 just tidy           # retire branches whose work is on master, locally and on origin; `just tidy <branch>` for a named one
 ```
 
@@ -118,7 +122,7 @@ conformance/          protocol conformance suite and upgrade tests
 ## Working rules for agents
 
 - Read `spec/` before `crates/`. Read the crate's `README.md` before its code.
-- Trunk-based by default: developers commit directly to `master`. Bots and agent workflows use branches and pull requests. `master` is green after every commit, so run `just lint` and `just test` before each one; `/commit` does. Whoever lands a change watches `master`'s run and fixes a red one forward before anything else. The macOS gates run each week at `master`'s head, not for a commit, a pull request or a release (ADRs 0170 and 0182): the laptop's gates are where a change meets macOS first, and a red week is a task `/next-task` gives out. The commit message is the review record: what changed, which invariant, and the evidence.
+- Trunk-based by default: developers commit directly to `master`. Bots and agent workflows use branches and pull requests. `master` is green after every commit, so run `just lint` and `just test` before each one; `/commit` does. Whoever lands a change watches `master`'s run and fixes a red one forward before anything else. The macOS gates run on GitHub's runner each week at `master`'s head, not for a commit, a pull request or a release (ADRs 0170 and 0182), and with the light tests: the laptop's gates are where a change meets macOS first, and a red week is a task `/next-task` gives out. The heavy tests run on `kip` each night at `master`'s head, not for a commit or a pull request (ADR 0183): the laptop's `just test` is where a change meets them first, and a red night is a task `/next-task` gives out ahead of the features. The commit message is the review record: what changed, which invariant, and the evidence.
 - After a pull request merges, run `just tidy`: it retires the branch locally and on origin and removes its worktree, and `just tidy <branch>` retires a working branch that never needed a pull request. GitHub deletes a merged pull request's branch on origin by itself; everything else lingers until this runs.
 - One crate per commit where possible. Keep data-plane and control-plane changes in separate commits.
 - A changelog entry is a file of its own under `changelog.d/`, never a line appended to `CHANGELOG.md` (ADR 0075). Concurrent branches still collide in the files everyone appends to: `docs/SUMMARY.md`, `docs/glossary.md`, `spec/README.md`, `counters.toml` and a crate's `lib.rs`. Collaborators tell each other which of these they are appending to before they do, append at the end of the section so both sides can be kept, and resolve a conflict in them by keeping both sides with `master`'s lines first, in the branch that merges second. A conflict anywhere else is the session's too: keep what both changes meant, run the gates, and name the files and the resolution in the commit message or the pull request body. No conflict waits on a person; never rebase, force-push or `git merge --abort` to escape one.

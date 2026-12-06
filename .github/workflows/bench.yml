@@ -23,6 +23,10 @@
 # repository, where a stranger can make no branch, and every job below checks out the
 # commit it found and names it to the harness as CAVALRY_BENCH_GIT, so that a result
 # says which commit it measured. A pull request's ref and a commit id are refused there.
+# Two settings of GitHub's hold what this file cannot: a pull request from outside
+# waits for a maintainer's approval before any workflow runs for it, and the runner
+# group gives the hosts to this file and heavy.yml as they stand at refs/heads/master,
+# so a branch's copy of this file gets no host (ADR 0183, Decision 7).
 # A run by hand is a report: its comparisons are printed and do not fail the run, since
 # the run is attached to master's head and a branch that reads slow is no fault of that
 # commit. Whoever started it reads the tables.

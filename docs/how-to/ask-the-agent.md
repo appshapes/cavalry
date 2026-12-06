@@ -55,10 +55,19 @@ first one. Why the loop is built this way is in ADR 0004
      approval, yours or the agent's, or a review that requests changes on the approved
      head, disarms the merge; the reviewer's approval of the new head arms it again.
 
-   The `gates` job runs `just lint`, `just test`, `just conformance`, `just loom`,
+   The `gates` job runs `just lint`, `just test-light`, `just conformance`, `just loom`,
    `just miri`, `just docs` and `just lint-docs`, on Linux for a pull request and for
    `master`. The `macos` workflow runs the same job on macOS each Monday and by hand
    ([Read the weekly run of the macOS gates](read-the-weekly-run-of-the-macos-gates.md)).
+   `just test-light` leaves out the heavy tests, the tests that start cluster members
+   on drivers: the `heavy` workflow runs `just test`, every test, on the host `kip`
+   each night and by hand, and is no check of a pull request
+   ([Read the nightly run of the heavy tests](read-the-nightly-run-of-the-heavy-tests.md)).
+   The agent runs `just test-light` too, so for a change to the cluster start the
+   heavy tests at the pull request's branch yourself, after you have read its diff:
+   `gh workflow run heavy.yml -f branch=<branch>`. `kip` is a machine of the house
+   that is not made new for each run, and the branch is code written from an issue's
+   text.
    The `bench` workflow runs `just bench` and `just
    bench-compare` on the two bench hosts, `bench` and `grip`, each night and on demand,
    and is no check of a pull request
