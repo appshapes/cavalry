@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Run one `cargo test` command many times in a row, and stop at the first run that
 # fails (docs/how-to/run-a-test-many-times.md). A test that passes once says little
-# about a test that waits on a clock, a socket or another process: the tests of
-# three drivers on the loopback are held to twenty runs in a row on both of CI's
-# runners (ADR 0077, "Evidence"), and a test that failed once in CI is found again by
-# running it until it fails.
+# about a test that waits on a clock, a socket or another process: such a test is
+# held to twenty runs in a row where CI runs it (ADR 0077, "Evidence"), a light test
+# on both of CI's hosted runners and a heavy test, one that starts cluster members,
+# on the host `kip` and on a Mac (ADR 0183), and a test that failed once in CI is
+# found again by running it until it fails.
 #
 #   scripts/test-times.sh 20 -p cavalry-raft --test cluster
 #   scripts/test-times.sh 20 -p cavalry-raft --test cluster a_follower_lost -- --nocapture
@@ -21,7 +22,8 @@
 # It exits 0 when every run passed. At the first run that fails it prints which run it
 # was and exits with that run's exit code, without the runs that were left. It exits 2
 # for arguments it cannot use. `.github/workflows/test-times.yml` runs it on both
-# runners when started by hand.
+# hosted runners when started by hand, and `.github/workflows/heavy.yml` on `kip`
+# when started by hand with `arguments`.
 #
 # Run it alone on a host. Two test runs at once on one machine slow each other's
 # clocks, and a test that waits on one may then fail for the load and not for itself.

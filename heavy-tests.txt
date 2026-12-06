@@ -12,11 +12,14 @@
 # heavy, each matched as `cargo test -- --skip <name>` matches, and the program's other
 # tests are light: a test's name, or a module's path that ends in `::`.
 #
-# The rule, which `just lint` holds through `scripts/test-light.py --check`: a test
-# program whose source calls `ConsensusModule::start` is listed here. A test that
-# starts members another way, as processes of the `cavalry` binary, is listed by
-# whoever writes it. docs/how-to/run-a-test-many-times.md says how a heavy test is held
-# to twenty runs on `kip`.
+# The rule, which `just lint` holds through `scripts/test-light.py --check` as far as
+# a reading of the source can: test code that calls `ConsensusModule::start` is listed
+# here. A test program under `tests/` that makes the call is listed whole, with no name
+# after it; a library's unit tests that make it are in a module this file names. What
+# the check cannot see is listed by whoever writes it: a test that starts members as
+# processes of the `cavalry` binary, a call through a helper of a library or under
+# another name, and a documentation test. docs/how-to/run-a-test-many-times.md says
+# how a heavy test is held to twenty runs on `kip`.
 
 # cavalry-raft: a member is a consensus module on a driver.
 cavalry-raft lib module::tests::

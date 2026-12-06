@@ -60,8 +60,9 @@ runner, where those tests pass or fail with the runner's disk and memory, so you
 run them: `ci` does not either, and the host `kip` runs them each night at `master`'s
 head. When your change touches what a heavy test holds, the cluster's code under
 `crates/cavalry-raft/` above all, say in the pull request body that the heavy tests
-were not run on the branch, so that a person can start them there:
-`gh workflow run heavy.yml -f branch=<branch>`. A new test that calls
+were not run on the branch, so that a person who has read the diff can start them
+there: `gh workflow run heavy.yml -f branch=<branch>`. You do not start that run: `kip`
+is a machine of the house, not a runner that is thrown away. A new test that calls
 `ConsensusModule::start` gets its line in `heavy-tests.txt`, or `just lint` fails.
 
 Run each gate as one Bash command and wait for its result. The workflow gives a command

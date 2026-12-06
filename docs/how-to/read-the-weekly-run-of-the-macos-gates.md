@@ -12,13 +12,13 @@ UTC each Monday at the head of `master`, and whenever a person starts it. It has
 job, `macos / gates (macos)`, which runs every step that `gates (linux)` runs for
 each commit, on a macOS runner: `just lint`, `just test-light`, `just conformance`,
 `just loom`, `just miri`, `just docs`, `just lint-docs`, `just quickstart`, `just
-package` and `just replay-check`. `just test-light` is `just test` without the heavy
+package`, `just replay-check` and a report of the bench. `just test-light` is `just test` without the heavy
 tests, the tests that start cluster members on drivers: no hosted runner runs those
 ([ADR 0183](../decisions/0183-run-the-heavy-tests-on-kip-each-night-and-the-light-tests-on-the-hosted-runners.md)),
 and on macOS they run on a developer's Mac before each commit and before a release
 ([Check a commit before a release](check-a-commit-before-a-release.md)). The job
-took PENDING-MACOS-JOB with the light tests and no cache, within its bound of PENDING-BOUND
-minutes. It is no check of a pull request and no run of `ci`, so a red week is not a
+took 29 minutes 43 seconds with the light tests and no cache (run 47442848332, its
+third attempt), within its bound of 60 minutes. It is no check of a pull request and no run of `ci`, so a red week is not a
 red `master`.
 
 ## Prerequisites

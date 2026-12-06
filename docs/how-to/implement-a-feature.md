@@ -122,6 +122,12 @@ feature that followed this page, commit by commit.
      goes in the body. A pull request and `master`'s commit run it on Linux alone, and
      the macOS gates run each week, so those twenty runs are the only ones on the
      macOS runner that name the change.
+   - A test that starts a cluster member, a consensus module on a driver, is a heavy
+     test: its program gets a line in `heavy-tests.txt`, which `just lint` holds, and
+     no hosted runner runs it, for a pull request or for those twenty runs. It runs
+     twenty times in a row on the host `kip` and on a Mac before the pull request
+     opens (the same page, step 3), and after the merge `kip` runs it each night
+     ([ADR 0183](../decisions/0183-run-the-heavy-tests-on-kip-each-night-and-the-light-tests-on-the-hosted-runners.md)).
    - A person: `/commit <work item>` runs the four gates, then `git add`, `git commit`,
      `git pull --no-edit` and `git push` to `master`. The message is the review record.
      Subject: `<work item>: <Imperative subject>`. Body: what changed, which invariant by

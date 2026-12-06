@@ -63,7 +63,16 @@ the host each night and on demand, and for no pull request and no push
    ```
 
    In the organization's settings, under Actions, Runners, create a runner group for
-   this repository alone, then add a new Linux x64 runner to it and follow the steps
+   this repository alone, and under "Workflow access" give the group to selected
+   workflows: `appshapes/cavalry/.github/workflows/bench.yml@refs/heads/master` and
+   `appshapes/cavalry/.github/workflows/heavy.yml@refs/heads/master`. The repository
+   is public, and a self-hosted runner is not made new for each job: without that
+   list, a branch's copy of a workflow, or a pull request's, could name the runner's
+   label and run on the host. For the same reason the repository's Actions settings
+   read "Require approval for all external contributors" under "Approval for running
+   fork pull request workflows from contributors"
+   ([ADR 0183](../decisions/0183-run-the-heavy-tests-on-kip-each-night-and-the-light-tests-on-the-hosted-runners.md),
+   Decision 7). Then add a new Linux x64 runner to the group and follow the steps
    GitHub prints as the `runner` user (`sudo -u runner -H bash`), which download the
    runner into `/home/runner/actions-runner` and run `./config.sh` with a one-hour
    registration token. Give the runner the custom label `bench-linux`, which is the

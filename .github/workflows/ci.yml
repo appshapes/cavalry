@@ -36,10 +36,9 @@
 # demand in .github/workflows/bench.yml, on the two dedicated bench hosts, as a coarse
 # check, until the slice that measures Cavalry against Aeron arms it again. What holds
 # invariant 2 in every pull request needs no quiet host and runs in the gates jobs: the
-# allocation tests of `just test-light` and the lints of `just lint`. The harness
-# itself ran here as a report until ADR 0183: its allocation check in a measured loop
-# runs each night on the bench hosts, and the allocation tests beside a cluster run
-# with the heavy tests.
+# allocation tests of `just test-light`, the lints of `just lint`, and the harness
+# itself, which fails on an allocation in a measured loop. The allocation tests beside
+# a cluster's members are heavy tests and run on `kip`.
 #
 # The job names are stable on purpose: "gates (linux)" is the one check branch protection
 # on master requires, since the owner dropped the three bench names from the rule with
@@ -95,11 +94,14 @@ jobs:
     # item 231; ADR 0136). Twice the slowest of those was under 27 minutes, and the
     # bound was 30, on Blacksmith's runners.
     # On GitHub's own runners (ADR 0180) `gates (macos)` took 30 min 42 s on
-    # `macos-15`, a cold cache (run 47369572824, 2026-12-04, green), so the bound is
-    # 65. `gates (linux)` took 33 min 42 s on `ubuntu-24.04`, a cold cache, with each
-    # test program's tests one at a time (run 47403413370, 2026-12-04, green; work item
-    # 553; ADR 0181), `just test` 22 min 10 s of it, so the bound is 70.
-    timeout-minutes: 70
+    # `macos-15`, a cold cache (run 47369572824, 2026-12-04, green), and `gates
+    # (linux)` 33 min 42 s on `ubuntu-24.04`, a cold cache, with every test, one at a
+    # time (run 47403413370, 2026-12-04, green; ADR 0181), so the bound was 70.
+    # With the light tests (ADR 0183) `gates (linux)` took 16 min 2 s to 17 min 50 s,
+    # a warm cache (runs 47442842429, 47446223840, 47459802681), and `gates (macos)`
+    # 29 min 43 s with no cache (run 47442848332, its third attempt): a macOS job with
+    # no cache is its build, and is what a week apart finds. Twice that is 60.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       # One runner a run: Linux for every event of this file's own, and macOS when
@@ -226,6 +228,22 @@ jobs:
       # twice, and three cluster members' recordings of one log. It starts a cluster, as
       # the heavy tests do, and stays here: it is the one replay check a pull request
       # has, it took 21 s on this runner (run 47431231825), and it has not failed for
-      # the runner (ADR 0183, "Alternatives considered"). The bench harness's report
-      # ran after it until ADR 0183; the harness runs each night on the bench hosts.
+      # the runner (ADR 0183, "Alternatives considered").
       - run: just replay-check
+      # The harness, for the one thing of it that needs no quiet host: an allocation in
+      # a measured loop fails it, a C ABI's row among them (invariant 2; ADR 0047). Its
+      # numbers on a shared runner are a report (ADR 0016): the table is in the log and
+      # the result is an artifact, and nothing compares them here. The comparison runs
+      # each night in bench.yml (ADR 0139). It stays in this job by the owner's ruling
+      # of 2026-12-06 (ADR 0183, Decision 2): with the C ABI's allocation test a heavy
+      # test, it is the count of allocations through the C ABI that a pull request has.
+      # It took 22 s on this runner (run 47431231825).
+      - run: just bench --messages 5000000
+        env:
+          CAVALRY_BENCH_PROFILE: ${{ matrix.name }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: bench-results-${{ matrix.name }}
+          path: bench/results/
+          if-no-files-found: ignore

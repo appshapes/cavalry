@@ -1,11 +1,11 @@
 # Run one test many times in a row on both of CI's runners, by hand
 # (docs/how-to/run-a-test-many-times.md).
 #
-# `ci` runs every test once for a change. That does not hold a test that waits on a
-# clock, a socket or another process to anything: the tests of three drivers on the
-# loopback are held to twenty runs in a row on both runners (ADR 0077, "Evidence"; card
-# 228), and a test that failed once in `ci` is found again by running it until it
-# fails (card 197 and issue 245 are of that kind). This workflow is
+# `ci` runs every light test once for a change. That does not hold a test that waits on
+# a clock, a socket or another process to anything: such a test is held to twenty runs
+# in a row on both runners (ADR 0077, "Evidence"; card 228), and a test that failed once
+# in `ci` is found again by running it until it fails (card 197 and issue 245 are of
+# that kind). This workflow is
 # those runs: `scripts/test-times.sh` with the arguments given, on the Linux runner and
 # on the macOS runner, at the branch or tag it is started on.
 #

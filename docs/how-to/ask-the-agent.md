@@ -64,8 +64,10 @@ first one. Why the loop is built this way is in ADR 0004
    each night and by hand, and is no check of a pull request
    ([Read the nightly run of the heavy tests](read-the-nightly-run-of-the-heavy-tests.md)).
    The agent runs `just test-light` too, so for a change to the cluster start the
-   heavy tests at the pull request's branch yourself: `gh workflow run heavy.yml -f
-   branch=<branch>`.
+   heavy tests at the pull request's branch yourself, after you have read its diff:
+   `gh workflow run heavy.yml -f branch=<branch>`. `kip` is a machine of the house
+   that is not made new for each run, and the branch is code written from an issue's
+   text.
    The `bench` workflow runs `just bench` and `just
    bench-compare` on the two bench hosts, `bench` and `grip`, each night and on demand,
    and is no check of a pull request

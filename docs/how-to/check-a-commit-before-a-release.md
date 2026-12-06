@@ -4,7 +4,8 @@ A how-to page: one task, running every gate at the commit a release will be cut 
 on Linux and on a Mac, before the release's tag is made. For a commit on `master`,
 GitHub's Linux runner runs every gate but the heavy tests, the tests that start
 cluster members on drivers, and no macOS runner runs anything. So a release's commit
-is given two more runs: the heavy tests on the host `kip`, and every gate on a Mac.
+is given two more runs: every test on the host `kip`, the heavy ones among them, and
+every gate on a Mac.
 Why the gates are divided so is
 [ADR 0183](../decisions/0183-run-the-heavy-tests-on-kip-each-night-and-the-light-tests-on-the-hosted-runners.md).
 
@@ -19,8 +20,9 @@ Why the gates are divided so is
   reason.
 - A checkout of this repository on that Mac with no change in it: `git status
   --short` prints nothing.
-- Nothing else that takes the Mac's processors for the next hour. The cluster's tests
-  wait on clocks, and a second run of tests beside them can fail them for the load.
+- Nothing else that takes the Mac's processors for the next half hour. The cluster's
+  tests wait on clocks, and a second run of tests beside them can fail them for the
+  load.
 
 ## Steps
 
@@ -64,7 +66,7 @@ Why the gates are divided so is
 4. Run every gate on the Mac at the commit:
 
    ```sh
-   # ignore: takes an hour, and changes what the checkout holds
+   # ignore: takes a quarter of an hour or more, and changes what the checkout holds
    git switch --detach <commit>
    just pre-release
    ```
@@ -72,8 +74,9 @@ Why the gates are divided so is
    `just pre-release` runs `just lint`, `just test`, `just docs`, `just lint-docs`,
    `just conformance`, `just loom`, `just miri`, `just quickstart`, `just package`,
    `just replay-check` and `just bench --messages 5000000`, in that order, and stops
-   at the first that fails. It takes about PENDING-MAC-MINUTES minutes on a Mac with PENDING-MAC.
-   The last thing it prints is the bench harness's table of percentiles, which is a
+   at the first that fails. It took 14 minutes 17 seconds on a MacBook Pro with an
+   M5 Pro, 18 cores and 64 GB, with the build already made; a first build adds its
+   own time. The last thing it prints is the bench harness's table of percentiles, which is a
    report: no baseline is compared on a Mac. A gate that fails prints its own
    message, and the release stops as in step 2.
 
@@ -111,8 +114,8 @@ Why the gates are divided so is
 
 ## When it does not work
 
-- **`just pre-release` stops in `just conformance` after about ten minutes with
-  `Unable to locate a Java Runtime`.** Java 25 is not on the `PATH`. With Homebrew's,
+- **`just pre-release` stops in `just conformance`, at the JVM client's runner.** The
+  `java` on the `PATH` is not Java 25, or there is none. With Homebrew's,
   `export PATH=/opt/homebrew/opt/openjdk@25/bin:$PATH`, and start again.
 - **A cluster test fails on the Mac with a wait that ran out, and passes when run
   alone.** Something else took the processors. Stop it, and run the test program
