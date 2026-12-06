@@ -16,6 +16,11 @@ of `ci`, so a red night turns no pull request red. It is still a red `master`: n
 other run on Linux holds the cluster's tests, so a red night is read the same day,
 ahead of the features.
 
+Each run has a name that says what it ran. `every test at master` is a night, or the
+night's run made again by hand. `every test at <branch>` is a branch's run, and `20
+times at <branch>: <arguments>` is one command held to twenty runs. Only the first
+kind says whether `master` is red.
+
 ## Prerequisites
 
 - `gh`, signed in. Reading a run needs no more. Starting a run needs write access to
@@ -33,9 +38,11 @@ ahead of the features.
    gh run list --workflow heavy.yml --event schedule --limit 3
    ```
 
-   You will see one line for each night. In a terminal the first column is a mark:
-   `✓` for a night that passed and `X` for one that did not. A night that passed needs
-   nothing more. The `/next-task` skill reads the same lines before it names a task.
+   You will see one line for each night, each named `every test at master`. In a
+   terminal the first column is a mark: `✓` for a night that passed, `X` for one that
+   did not. A night that passed needs nothing more. A night that GitHub cancelled is
+   not red: "When it does not work", below. The `/next-task` skill reads the newest
+   runs of that name, a night's and a person's, before it names a task.
 
 2. For a red night, read which test failed:
 
@@ -46,10 +53,12 @@ ahead of the features.
    ```
 
    The first command prints the two jobs with a mark beside each step. The second
-   prints the failed step's log: the test program, the test and its message, and the
-   line `error: test failed, to rerun pass '-p <crate> --test <name>'`. Write down the
-   crate, the program and the test: steps 3 to 6 use them. A failure of `tree` is not
-   a test's: its message says what it could not read.
+   prints the failed step's log: the test program, the test and its message, and for
+   each program that failed a line that ends ``to rerun pass `-p <crate> --test
+   <name>` ``, or `` `-p <crate> --lib` `` for a crate's unit tests. Cargo goes on
+   after a program fails, so one night can name several. Write down each line's
+   arguments and the test: steps 3 to 6 use them. A failure of `tree` is not a
+   test's: its message says what it could not read.
 
 3. Find out whether somebody has read this failure already:
 
@@ -77,10 +86,11 @@ ahead of the features.
    gh run watch <run id>
    ```
 
-   With `arguments` the job runs that one `cargo test` command twenty times in a row
-   through `scripts/test-times.sh`, and stops at the first run that fails
-   ([Run a test many times in a row](run-a-test-many-times.md)). `kip` is the same
-   machine every night, so there is no runner to blame:
+   The arguments are the ones cargo's line of step 2 gave. With `arguments` the job
+   runs that one `cargo test` command twenty times in a row through
+   `scripts/test-times.sh`, four tests at a time as the night runs them, and stops at
+   the first run that fails ([Run a test many times in a row](run-a-test-many-times.md)).
+   `kip` is the same machine every night, so there is no runner to blame:
 
    - A run fails again: the failure is the tree's. Go on.
    - Twenty of twenty pass: the test fails once in many runs. That is a fault too, of
@@ -92,10 +102,14 @@ ahead of the features.
 
    ```sh
    # ignore: needs gh signed in
-   gh run view <run id> --json headSha --jq .headSha
-   gh run list --workflow heavy.yml --event schedule --status success --limit 1 --json headSha --jq '.[0].headSha'
+   gh run view <run id> --log | grep "heavy: testing"
+   gh run list --workflow heavy.yml --event schedule --status success --limit 1
+   gh run view <that run's id> --log | grep "heavy: testing"
    git log --oneline <good commit>..<bad commit>
    ```
+
+   Each `grep` prints `heavy: testing master at <commit>`: the commit that `kip`
+   checked out, which the `tree` job read when the run started.
 
    A day of `master` is a few commits to a few dozen. Run the test at the bad commit
    on your own machine first, `cargo test -p <crate> --test <name>`: every session ran
@@ -104,8 +118,9 @@ ahead of the features.
    <crate> --test <name>`. When it passes on your machine and fails on `kip`, the
    failure needs Linux. Search on `kip` then: make a branch at a chosen commit, push
    it, and start the workflow with `-f branch=<the branch>` and the arguments of
-   step 4. The job reads `master`'s copy of the workflow and checks out the branch's
-   tree, so a branch from before this workflow landed runs too.
+   step 4, and without `--ref`. The run is then `master`'s copy of the workflow, the
+   only copy that is given `kip`, and it checks out the branch's tree, so a branch
+   from before this workflow landed runs too.
 
 6. Act on it, and record it. Whoever reads the red night first acts: a session that
    `/next-task` gave the task to, or a person whom GitHub notified of the failed run.
@@ -147,7 +162,14 @@ does. The second runs it at the head of a branch of this repository: for a chang
 the cluster that you want to see on Linux before its pull request opens, and for a
 release's commit ([Check a commit before a release](check-a-commit-before-a-release.md)).
 The input is a branch's name. A commit id, a tag and a pull request's ref are refused,
-so that `kip` runs only what a person with write access pushed here.
+so that `kip` runs only what a person with write access pushed here. Two settings of
+GitHub's keep everything else off the host: a pull request from outside waits for a
+maintainer's approval before any workflow runs for it, and the runner group that holds
+`kip` gives it to this workflow and `bench.yml` as they stand on `master`, and to no
+branch's copy of them
+([ADR 0183](../decisions/0183-run-the-heavy-tests-on-kip-each-night-and-the-light-tests-on-the-hosted-runners.md),
+Decision 7). `kip` is not a new machine for each run, and a test is code: run a branch
+that an agent wrote only after a person has read its diff.
 
 ## How to verify it worked
 
@@ -171,11 +193,21 @@ so that `kip` runs only what a person with write access pushed here.
   is `active` while its schedule runs, and `gh workflow enable heavy.yml` starts it
   again. Start the night's run by hand.
 - **`heavy (kip)` stays `queued`.** The runner on `kip` takes one job at a time, and a
-  second run waits behind the first. When no run is in progress, the runner is not
+  second run waits behind the first. When no run is in progress, one of two things
+  holds. The run was started with `--ref <branch>`, so it is the branch's copy of the
+  workflow, which the runner group gives no runner: GitHub cancels it after a day;
+  cancel it and start it again with `-f branch=<branch>`. Or the runner is not
   listening: `gh api orgs/appshapes/actions/runners --jq '.runners[] | "\(.name)
-  \(.status)"'` prints `kip offline`. On `kip`, `sudo systemctl status
-  'actions.runner.*'` says why, and `sudo systemctl restart 'actions.runner.*'` starts
-  it again.
+  \(.status)"'`, which needs an owner of the organization, prints `kip offline`. On
+  `kip`, `sudo systemctl status 'actions.runner.*'` says why, and `sudo systemctl
+  restart 'actions.runner.*'` starts it again.
+- **A night's run reads `cancelled`.** One run holds `kip` and one more waits; a run
+  that starts while another waits takes the waiting one's place, and GitHub cancels
+  the one that waited. A night that waited behind a person's run and was replaced by
+  a second one is cancelled so. It is no red night: start it by hand.
+- **A red `heavy` shows on `master`'s head commit, and the night was green.** Every
+  run of this workflow belongs to `master`, a branch's run and a hold among them. The
+  run's name says which it was.
 - **`tree` fails with `this repository has no branch named ...`.** The input names a
   branch that is not pushed here, or a commit id or a tag. Push the branch, or make
   one at the commit, and name it.

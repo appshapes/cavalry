@@ -2,11 +2,14 @@
 
 A how-to page: one task, running one test program many times in a row, on a laptop,
 on both of CI's hosted runners or on the host `kip`, to hold a test to more than one
-pass or to find a failure that comes once in many runs. Why the tests of three drivers on the loopback are held
-to twenty runs on both runners is
+pass or to find a failure that comes once in many runs. Why a test that waits on a
+clock is held to twenty runs is
 [ADR 0077](../decisions/0077-elect-the-leader-by-vote-and-close-a-ballot-on-the-members-heard.md),
-"Evidence": what the implementation proves goes in its commit messages, the loopback
-tests' twenty runs on both runners among it.
+"Evidence": what the implementation proves goes in its commit messages, the twenty
+runs of the tests of three drivers on the loopback among it. Those ran on both of
+CI's hosted runners then; since
+[ADR 0183](../decisions/0183-run-the-heavy-tests-on-kip-each-night-and-the-light-tests-on-the-hosted-runners.md)
+they are heavy tests and run on `kip` and on a Mac, as the third paragraph says.
 
 Which runner a test needs, and when: a new or changed test that waits on a clock, a
 socket or another process needs both, before its pull request opens. `ci` then runs
@@ -169,14 +172,16 @@ request opens.
   such helper yet (work item 446).
 - A job ends without success and with no `test-times: N of N runs passed` line, and
   its log ends with GitHub's notice that the job has exceeded the maximum execution
-  time of 90 minutes: the runs did not fit in the job's bound. Each job of both
-  workflows stops at 90 minutes, its `timeout-minutes`, and the checkout, the toolchain and a
-  build from a cold cache take part of them before the first run. The count times the
+  time of 90 minutes: the runs did not fit in the job's bound. Each job that makes
+  the runs, `test times (linux)`, `test times (macos)` and `heavy (kip)`, stops at 90
+  minutes, its `timeout-minutes`, and the checkout, the toolchain and the build take
+  part of them before the first run. The count times the
   time of one run, the `passed in N s` of step 2, has to fit in the rest, and a
-  runner can be slower than your laptop. Measured on the Linux runner, in the
-  `gates (linux)` job of run 43240054411: `cluster` takes 14.34 s a run, so about
-  300 runs of it fit; the slowest test program in the workspace, `cavalry-client`'s
-  `image_announced`, takes 72.05 s, so about 65 runs of it fit; 1000 runs fit for
+  runner can be slower than your laptop. Measured on the hosted Linux runner, in the
+  `gates (linux)` job of run 43240054411: the slowest light test program,
+  `cavalry-client`'s `image_announced`, takes 72.05 s, so about 65 runs of it fit.
+  Measured on `kip`, in run 47459879723: the slowest heavy one, `cavalry-raft`'s
+  `snapshot`, takes 45 s, so about 110 runs of it fit. 1000 runs fit for
   neither. The runs whose `passed` lines the log holds did pass. Ask for fewer, or start the workflow more than once and put each workflow
   run's link and count on the work item.
 - `gh workflow run` stops with `HTTP 422` and `Workflow does not have

@@ -299,12 +299,11 @@ for a branch, as a coarse check, and no pull request waits on it; why is
    `.github/workflows/ci.yml` has no bench job, and branch protection on `master`
    requires `gates (linux)` alone. A pull request therefore waits on that job. What holds
    invariant 2 for every pull request needs no quiet host and runs in that job: the
-   allocation tests of `just test-light` and the lints of `just lint`. The job runs no
-   bench harness: its numbers on a hosted runner were a report that nothing compared
-   ([ADR 0183](../decisions/0183-run-the-heavy-tests-on-kip-each-night-and-the-light-tests-on-the-hosted-runners.md)).
-   An allocation in a measured loop fails the night's jobs on the bench hosts
-   (step 2), and the allocation tests beside a cluster run with the heavy tests, on
-   the host `kip` each night
+   allocation tests of `just test-light`, the lints of `just lint`, and the harness itself.
+   The job runs `just bench --messages 5000000` on its hosted runner. Nothing compares
+   the numbers of that run, and an allocation in a measured loop fails it as it fails
+   a host's job (step 2). The allocation tests beside a cluster's members are heavy
+   tests: they run on the host `kip` each night and not in that job
    ([Read the nightly run of the heavy tests](read-the-nightly-run-of-the-heavy-tests.md)).
 
    A commit message and a pull request body carry no histogram and no bench table. A

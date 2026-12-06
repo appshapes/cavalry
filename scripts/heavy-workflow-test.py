@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests of where the heavy tests run (ADR 0183; work item 553): `ci.yml`'s gates job
-runs `just test-light` and neither `just test` nor the bench harness, and `heavy.yml`
+runs `just test-light` and not `just test`, and `heavy.yml`
 runs `just test` on the self-hosted runner `kip`, each night and by hand, at a commit
 that a hosted job read from a branch's name. `kip` is a machine of our own on a public
 repository. Two settings of GitHub's keep a stranger's code off it, the approval a
@@ -82,10 +82,13 @@ class Ci(unittest.TestCase):
         self.assertEqual(every, [], "`just test` runs the heavy tests, which run on kip and not on a hosted "
                                     "runner (ADR 0183)")
 
-    def test_the_hosted_job_runs_no_bench_harness(self):
-        """The harness's numbers on a shared runner were a report nobody compared; the
-        latency gate is bench.yml's, on the bench hosts (ADR 0139; ADR 0183)."""
-        self.assertEqual([line for line in self.commands if line.startswith("just bench")], [])
+    def test_the_hosted_job_runs_the_harness_as_its_count_of_allocations(self):
+        """The harness fails on an allocation in a measured loop, a C ABI's row among
+        them: with the C ABI's allocation test a heavy test, it is the count through
+        the C ABI that a pull request has (ADR 0183, Decision 2). Nothing compares its
+        numbers there, so no `bench-compare` runs."""
+        self.assertEqual([line for line in self.commands if line.startswith("just bench")],
+                         ["just bench --messages 5000000"])
 
     def test_the_gates_that_stay_are_each_a_step(self):
         for gate in ("just lint", "just conformance", "just loom", "just miri", "just docs", "just lint-docs",

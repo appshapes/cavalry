@@ -19,10 +19,11 @@
 # from 2026-11-22, and about one of its jobs in twenty loses its runner for no fault of
 # a change (work item 456), which each night would be a red run every three weeks.
 #
-# The job took 12 to 18 minutes when it ran for every commit. A week apart it may find
+# The job took 12 to 18 minutes when it ran for every commit, with every test and a
+# cache. A week apart it may find
 # no cache and build from nothing: under GitHub's rule an entry that nothing read for
-# seven days is dropped. That was not measured when this landed, and ci.yml's bound of
-# 30 minutes is the one to raise if a cold week does not fit it.
+# seven days is dropped. With the light tests and no cache it took 29 min 43 s (run
+# 47442848332, its third attempt), and ci.yml's bound is twice that.
 #
 # It is no run of `ci` for a commit and no required check, as the latency gate's and
 # Brigade's server's nights are not (ADRs 0139 and 0142), so a red week is not a red
@@ -43,8 +44,8 @@ name: macos
 on:
   schedule:
     # 04:23 UTC each Monday: the week's commits are read before the week's release
-    # notes go out at 14:41 UTC (send-release-notes.yml), the two nightly runs start
-    # at 06:43 and 07:17, and a schedule on the hour is the one GitHub delays most.
+    # notes go out at 14:41 UTC (send-release-notes.yml), the three nightly runs start
+    # at 05:37, 06:43 and 07:17, and a schedule on the hour is the one GitHub delays most.
     - cron: '23 4 * * 1'
   workflow_dispatch:
 

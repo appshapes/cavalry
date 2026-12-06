@@ -243,5 +243,5 @@ under `docs/` is listed here; `just lint-docs` fails on one that is not.
 - [0180. Run every job on GitHub's own runners, and none on Blacksmith's](decisions/0180-run-every-job-on-githubs-own-runners-and-none-on-blacksmiths.md)
 - [0181. Run each test program's tests one at a time on CI's Linux runner](decisions/0181-run-each-test-programs-tests-one-at-a-time-on-cis-linux-runner.md)
 - [0182. Run the macOS gates each week, and not at a release](decisions/0182-run-the-macos-gates-each-week-and-not-at-a-release.md)
-- [0183. Run the heavy tests on kip each night, and the light tests on the hosted runners](decisions/0183-run-the-heavy-tests-on-kip-each-night-and-the-light-tests-on-the-hosted-runners.md)
 - [0175. Give a new shared file its room before it is mapped](decisions/0175-give-a-new-shared-file-its-room-before-it-is-mapped.md)
+- [0183. Run the heavy tests on kip each night, and the light tests on the hosted runners](decisions/0183-run-the-heavy-tests-on-kip-each-night-and-the-light-tests-on-the-hosted-runners.md)

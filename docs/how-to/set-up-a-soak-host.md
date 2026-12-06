@@ -25,7 +25,8 @@ retention commands the soak runs do is
   [ADR 0034](../decisions/0034-run-the-gate-on-grip-and-the-soak-on-kip.md), so
   un-tune it first, by hand, as the ADR's Consequences say: delete the files
   `bench/host/setup-ubuntu.sh` names, `systemctl unmask` the timers it masked, run
-  `update-grub`, reboot, and remove its runner. The script's header and each of its
+  `update-grub`, and reboot. The ADR also says to remove its runner; do not, since
+  the runner has a duty again (the next item). The script's header and each of its
   steps carry an `Undo:` line naming the file or the timer. The `host-governor`
   finding that step 5 expects appears only once the governor is stock again.
 - On `kip`, know what else the host runs. Since

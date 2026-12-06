@@ -142,7 +142,7 @@ reading behind that ruling:
   0125). A re-record takes two hours of both hosts (ADR 0110).
 
 What holds invariant 2 in every pull request meanwhile needs no quiet host: the
-allocation tests in `just test`, the bench's own refusal of an allocation in a
+allocation tests in `just test-light`, the bench's own refusal of an allocation in a
 measured loop, which `gates (linux)` runs on a hosted runner, and the lints of `just
 lint` for `async`, locks, the dependency allowlist and the padded slots.
 
