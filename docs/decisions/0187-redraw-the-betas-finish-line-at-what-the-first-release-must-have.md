@@ -73,7 +73,7 @@ artefact and stops before the publish, is the rehearsal.
 | 3. Nothing known lies about delivery | **In a smaller form.** No open work item or issue is an invariant-1 defect. Issues 17, 14 and 16 are closed, and work items 506, 509 and 496 are in Done (work item 368, its scope of 2026-12-13). Issue 238 is closed (work item 492), and so is issue 245, the hang that work item 338 closed (ADRs 0171, 0176 and 0177). Not held: issues 252 and 274, each a failure seen once, stay open and are not the release's; work items 279, 283, 285 and 334 follow the beta. |
 | 4. The frozen surfaces are named, and an upgrade across them has run | **In a smaller form.** The release ADR names the version of every `spec/` page and freezes the C ABI's (work item 490), and a client meets a driver it cannot work with as an error (work item 487). In place of a run from a candidate to 0.1.0, the upgrade gates run at the release's commit as they run on every pull request: a cluster upgraded one member at a time from the last tree of the cluster protocol's version before, and the log directories that Brigade's servers' trees wrote opened in place. A client against a driver of the other version follows the beta. |
 | 5. Honest and explainable to a stranger | **In a smaller form.** The README's status paragraph, `SECURITY.md` and the how-to for reporting a problem ship. The generated page of the release's own latency numbers follows the beta; the status paragraph says that 0.1.0 makes no claim against Aeron's numbers. |
-| 6. No fault is left to an operator's rule where a check can hold it | **In a smaller form.** A power loss, a lost log directory, a truncation that faulted midway and a second consensus module on one log directory are each held by a test and named by `doctor` (feature 3; ADRs 0143, 0144, 0145, 0148, 0152). Members started with different members strings (ADR 0134), and one member id run on two hosts with different logs (work item 470), stay an operator's rule, and their checks follow the beta. The members string's rules are stated in `spec/cluster.md`, "Changing a standby's mark", with `docs/how-to/promote-a-standby.md` as the procedure that keeps them, and in step 1 of `docs/how-to/run-a-cluster.md`: every member is given the same string. The member id's rule is stated in the prerequisites of `docs/how-to/run-a-cluster.md`, written with this decision: each member id runs on one host at a time, and a member that has run on another host is not started again on the log directory of the host before. Before 0.1.0, work item 470 states the same rule in `spec/cluster.md`, "A member's start", with its ADR, 0173, and a line in the how-to for replacing a member. |
+| 6. No fault is left to an operator's rule where a check can hold it | **In a smaller form.** A power loss, a lost log directory, a truncation that faulted midway and a second consensus module on one log directory are each held by a test and named by `doctor` (feature 3; ADRs 0143, 0144, 0145, 0148, 0152). Members started with different members strings (ADR 0134), and one member id run on two hosts with different logs (work item 470), stay an operator's rule, and their checks follow the beta. The members string's rules are stated in `spec/cluster.md`, "Changing a standby's mark", with `docs/how-to/promote-a-standby.md` as the procedure that keeps them, and in step 1 of `docs/how-to/run-a-cluster.md`: every member is given the same string. The member id's rule is stated in the prerequisites of `docs/how-to/run-a-cluster.md`, written with this decision: each member id runs on one host at a time, and a member that has run on another host is not started again on the log directory of the host before. Before 0.1.0, as feature 3's part that is left, work item 470 states the same rule in `spec/cluster.md`, "A member's start", with its ADR, 0173, and a line in the how-to for replacing a member. |
 | 7. A leader that stops, in any way, is replaced within a stated bound | **Not held by 0.1.0.** A leader whose process ends or whose host is lost is replaced in about 11 s, and its sessions follow the next leader in each of the six languages. A leader stopped on purpose, one whose consensus module is silent while its driver runs, one whose service is gone and one whose recorder cannot sync have no bound that `spec/cluster.md` states and no test that holds one. The fault suite over `cavalry run` processes, and what a client is told about a message in flight, follow the beta. |
 | 8. Redundancy is restored while the cluster runs, and the cluster runs for days | **Not held by 0.1.0.** A standby is promoted by restarts (ADR 0134), and `cavalry snapshot` asks the leader for a snapshot (ADR 0147). A start from a peer's snapshot, a lost member replaced on a new host, a purge while a member runs, a command that shows a cluster, the job across three hosts and the candidate's soak are not. What a run of weeks shows is the old soak's: one driver recording on `kip` since 2026-10-31, read once and ended cleanly (work item 525). |
 | 9. What Brigade's server runs is a gate here, and the release carries its data | **In a smaller form.** The feed's shape is a test in `just test`, the log directories of 620a2e29 and d265af82 open in place in `just conformance`, and Brigade's server suite against `master` is green at the release's commit. After the publish, Brigade's server is built once from the published crates, beside `just quickstart` from the published artefacts (work item 371). That build is a trial here. Moving the server's own dependency to the published version is a change for Brigade's team, not Cavalry's. The server of AppShapes' own team does not run a candidate through a soak week. The notice to the owner at the release says which of conditions 6 to 8 hold and which do not. It does not say that the cluster is ready for the server's second node: that notice, which work item 312 asks for, waits on conditions 7 and 8. |
@@ -84,7 +84,7 @@ artefact and stops before the publish, is the rehearsal.
 | --- | --- | --- | --- |
 | 1 | Run the latency gate each night as a coarse check | 361 | Done on 2026-11-21 |
 | 2 | Hold what Brigade's server runs | 362 | Done on 2026-11-22 |
-| 3 | Hold invariant 1 through the faults that an operator's rule holds today | 363 | Stays whole. Its parts are in Done; it closes when its own "Done when" holds |
+| 3 | Hold invariant 1 through the faults that an operator's rule holds today | 363 | Stays whole, and takes in one part that is not done: work item 470's statement of condition 6's rule of one member id on one host, in `spec/cluster.md` and in a how-to. This decision places that statement in feature 3, the feature of the faults that an operator's rule holds. Its other parts are in Done. It closes when that statement has landed and its own "Done when" holds |
 | 4 | Replace a leader however it stops | 364 | Follows the beta, with work items 280, 343 and 355 |
 | 5 | Restore a cluster's redundancy while it runs | 365 | Follows the beta |
 | 6 | Finish the service and the session in every language | 366 | Ten of its fifteen parts are in Done. Work item 325's fault, a Python handler's integer that does not fit 32 bits, is closed on `master`: since work item 460 the Python client's trampoline holds the action a service's handler returned to an int32 and treats one outside it as no action (ADR 0162). The rest follows the beta: more than 10 sessions, a session message longer than one frame, work item 322, a session's refusal of a message that is too long, which still gives a Rust caller the frame's lengths and not the message's, and the cluster round of `just conformance` that ends the leader |
@@ -96,10 +96,12 @@ artefact and stops before the publish, is the rehearsal.
 | 12 | Cut the candidate, soak it, and release 0.1.0 | 371 | Stays in part: the changelog's fold, the version's heading, the tag, `just quickstart` from the published artefacts, one build of Brigade's server from the published crates, the release's commit checked as `docs/how-to/check-a-commit-before-a-release.md` says, Brigade's server suite green at it, and the notice to the owner of which conditions hold. Work item 525, one read of the old soak, stands in for the candidate's soak |
 
 The order is short. Feature 3 is first in the order of work, since a defect of
-invariant 1 blocks a release. Feature 8 fits anywhere, but issues 14 and 16 change
-`spec/client-protocol.md`, so they come before the release ADR. Feature 10 comes
-before feature 11, which names the packages' pages. Feature 12 waits for all, and for
-work item 525. ADR 0138's order across chains, feature 2's gate before work item 287,
+invariant 1 blocks a release. Its part that is left, work item 470's statement,
+changes `spec/cluster.md`, so it comes before the release ADR, work item 490, which
+names the version of every `spec/` page (condition 4). Feature 8 fits anywhere, but
+issues 14 and 16 change `spec/client-protocol.md`, so they come before the release
+ADR as well. Feature 10 comes before feature 11, which names the packages' pages.
+Feature 12 waits for all, and for work item 525. ADR 0138's order across chains, feature 2's gate before work item 287,
 is kept and is done; its other, feature 10's freeze after features 6 and 7, goes with
 them.
 
@@ -126,7 +128,8 @@ release team's cut moved after the line. A later slice's ADR takes them up.
   tell each other the voters their strings name, a purge while a member runs, and a
   command that shows a cluster (ADR 0138, feature 5; ADRs 0145 and 0152).
 - The check that one member id does not run on two hosts with different logs, its
-  counter and its `doctor` finding (work item 470).
+  counter and its `doctor` finding (work item 470). Work item 470's statement of the
+  rule is not on this list: it is feature 3's, before 0.1.0.
 - More than 10 sessions, a session message longer than one frame, a session's
   refusal of a message that is too long that gives a Rust caller the message's
   lengths and not the frame's (work item 322), and the cluster round of `just
@@ -231,8 +234,10 @@ connected (work item 525).
 
 Easier: the release waits on the work that is left of features 3, 8, 10, 11 and 12,
 and on work item 525, where ADR 0138's line waited on twelve features and a week of
-soak; `/next-task` hands out none of the cut features; the C ABI and the cluster
-protocol can be frozen without waiting for features 6 and 7.
+soak. What is left of feature 3 is work item 470's statement of the rule of one
+member id on one host, before the release ADR. `/next-task` hands out none of the cut
+features. The C ABI and the cluster protocol can be frozen without waiting for
+features 6 and 7.
 
 Harder: a beta user's cluster replaces a lost leader in about 11 s, and nothing more.
 A leader stopped on purpose costs the same 11 s, a member lost after its peers purged

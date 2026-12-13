@@ -39,9 +39,10 @@ users: version 0.1.0, published.
   a smaller form: the beta's cluster fails over as it does on `master`, in about 11 s
   when a leader's process or host is lost.
 - **What is left.** Since 2026-12-13, five of ADR 0138's twelve features, three of
-  them in part: feature 3, the faults an operator's rule held, whose parts are in
-  Done; feature 8, the debts a beta user would meet; and features 10, 11 and 12, the
-  release itself. Features 1 and 2 are done. Features 4, 5, 7 and 9, and the rest of
+  them in part. Feature 3, the faults an operator's rule held, has its parts in Done
+  but one: work item 470's statement of the rule of one member id on one host, in
+  `spec/cluster.md` and a how-to, which comes before the release ADR. Feature 8 is
+  the debts a beta user would meet. Features 10, 11 and 12 are the release itself. Features 1 and 2 are done. Features 4, 5, 7 and 9, and the rest of
   feature 6, follow the beta (ADR 0187, "Left for after the beta").
 - **When.** No estimate for ADR 0187's line is on this page. The estimate of
   2026-11-21, three to five weeks for twelve features and a week of soak, was for ADR
@@ -208,7 +209,7 @@ commit of ADR 0187 it does not yet name them.
 | A host loses power | Since 2026-11-22, held by work item 287, three pull requests on `master`: the driver cuts each recording a crash left live to what it had synced, and the member starts on its directory again (ADR 0143, ADR 0144). A test over three drivers has all three hosts lose power together. A member that lost power under a driver of an earlier version, a build of `master` before commit dfbbe930 of 2026-11-22 that no release carries, is not started on its directory, which nothing refuses: it is started on a new one, as the next row says | A check at the start | Done |
 | A member's log directory is lost | Since 2026-11-22 the member is started on a new log directory, and it comes back with no vote on what it forgot (ADR 0145). It takes a leader only once it has heard every other member, so it follows no leader that a later term deposed. Then it withholds its vote and seeks no leadership for as long as it holds its vote floor, which it clears once it has joined its leader's live log in one run with its log at or past the floor and past its leader's answer to that run, and so holds every committed entry it could have acknowledged, a new leadership term the leader's sender held back by flow control included, and an entry a late report of its earlier run commits (since 2026-11-25, ADR 0161, ADR 0163, work items 411 and 463). `cluster.vote_floor`, `cluster.floor_answer`, `cluster.vote_floors_cleared`, `cluster.votes_withheld` and `cluster.leaders_withheld` say so, and `cavalry doctor` names a member that holds a vote floor, with where its log is and whether its leader has answered it, and one that has taken no leader yet. While another member is stopped it follows no leader, and while it withholds, a cluster of three elects a leader only while both other members run. Since 2026-11-26 a member that holds nothing, its log empty and no candidate term stored, stands and votes only once every other voter has reported in its election (ADR 0174, work item 476). So two members of three whose logs are empty, both lost or one lost and the other never caught up, wait for the third, which holds the log, while it is stopped; before, they elected as a new cluster and started an empty history. Once the third runs, they withhold and it leads. A new cluster elects only once each of its members has run. `cluster.voters_unheard` and `cavalry doctor`'s `cluster-no-leader` show the wait. Tests of three members in memory hold each of these cases | The member comes back with no vote on what it forgot | Done, feature 3 |
 | Members are started with different members strings | Three rules that no member checks (ADR 0134) | Members tell each other, and `doctor` names the one | After the beta; `spec/cluster.md`, "Changing a standby's mark", states the rules, and [Promote a standby to a voter](../how-to/promote-a-standby.md) is the procedure that keeps them |
-| One member id is run on two hosts with different logs | Found on 2026-11-25 (work item 470): a second run on one host is refused, but two hosts that each hold the address of the member's endpoints can both run it, and no member checks that. A committed entry can then be lost | Refused, with a counter and a `doctor` finding | After the beta; the prerequisites of [Run a cluster of three members](../how-to/run-a-cluster.md) state the rule: one host at a time |
+| One member id is run on two hosts with different logs | Found on 2026-11-25 (work item 470): a second run on one host is refused, but two hosts that each hold the address of the member's endpoints can both run it, and no member checks that. A committed entry can then be lost | Refused, with a counter and a `doctor` finding | After the beta; the prerequisites of [Run a cluster of three members](../how-to/run-a-cluster.md) state the rule: one host at a time. Work item 470 states it in `spec/cluster.md` before the release ADR (feature 3) |
 | A member is lost after the logs were purged | It cannot be replaced: no member starts from a peer's snapshot | Replaced on a new host while the cluster runs | After the beta |
 | A client has messages in flight at a leader change | Its session follows the next leader. A message in an entry that was cut is lost, and the client is not told which | Specified, and held in six languages | After the beta |
 
@@ -282,7 +283,7 @@ form, or not:
 | 3. Nothing known lies about delivery | Smaller: issues 17, 14 and 16 and work items 506, 509 and 496 (work item 368). Issues 252 and 274 and work items 279, 283, 285 and 334 follow the beta |
 | 4. The frozen surfaces are named and an upgrade across them has run | Smaller: the release ADR and a client's refusal of a driver; the upgrade gates at the release's commit, with no candidate |
 | 5. Honest and explainable to a stranger | Smaller: no generated latency page |
-| 6. No fault is left to an operator's rule where a check can hold it | Smaller: two faults stay an operator's rule. The members string's rules are in `spec/cluster.md`, "Changing a standby's mark", and [Promote a standby to a voter](../how-to/promote-a-standby.md). The rule of one member id on one host at a time is in the prerequisites of [Run a cluster of three members](../how-to/run-a-cluster.md), and work item 470 states it in `spec/cluster.md` before 0.1.0 |
+| 6. No fault is left to an operator's rule where a check can hold it | Smaller: two faults stay an operator's rule. The members string's rules are in `spec/cluster.md`, "Changing a standby's mark", and [Promote a standby to a voter](../how-to/promote-a-standby.md). The rule of one member id on one host at a time is in the prerequisites of [Run a cluster of three members](../how-to/run-a-cluster.md). Before the release ADR, work item 470, feature 3's last part, states it in `spec/cluster.md`, "A member's start" |
 | 7. A leader that stops, in any way, is replaced within a stated bound | Not held: a lost leader is replaced in about 11 s, and the other ways follow the beta |
 | 8. Redundancy is restored while the cluster runs, and the cluster runs for days | Not held: one read of the old soak (work item 525) |
 | 9. What Brigade's server runs is a gate here, and the release carries its data | Smaller: one trial build of the server from the published crates after the publish; no soak week for the server of AppShapes' own team; the notice at the release says which conditions hold, and the notice of work item 312, that the cluster is ready for the server's second node, waits on conditions 7 and 8 |
@@ -319,7 +320,7 @@ beta. A feature after the beta is closed on the Board and is not work for 0.1.0.
 | --- | --- | --- | --- | --- | --- |
 | 1 | Run the latency gate each night as a coarse check. **Done on 2026-11-21** | 361 | Parks work item 198 beside 358 | 2 | First |
 | 2 | Hold what Brigade's server runs. **Done on 2026-11-22** | 362 | | 3 | Release |
-| 3 | Hold invariant 1 through the faults that an operator's rule holds today | 363 | Work items 287, 286, 277, 288, 282, 281 | 13 | Cluster |
+| 3 | Hold invariant 1 through the faults that an operator's rule holds today. **Its parts are in Done but work item 470's statement of the rule of one member id on one host, which ADR 0187 places in it, before the release ADR** | 363 | Work items 287, 286, 277, 288, 282, 281 | 13 | Cluster |
 | 4 | Replace a leader however it stops. **After the beta (ADR 0187)** | 364 | Work items 280, 343, 355 | 11 | Cluster |
 | 5 | Restore a cluster's redundancy while it runs. **After the beta (ADR 0187)** | 365 | | 13 | Cluster |
 | 6 | Finish the service and the session in every language. **Ten of fifteen parts done, and work item 325's fault closed by work item 460; the rest, work item 322 among it, after the beta (ADR 0187)** | 366 | Work items 335, 322, 325 | 18 | Client |
@@ -361,8 +362,11 @@ What has landed:
   [What Brigade's server runs](#what-brigades-server-runs) has the rest.
 
 How the order was chosen, for ADR 0138's twelve features. Since 2026-12-13 the order
-is ADR 0187's: feature 3 first, feature 8 anywhere but issues 14 and 16 before the
-release ADR, feature 10 and then feature 11, and feature 12 last, after work item 525.
+is ADR 0187's: feature 3 first, its last part, work item 470's statement of the rule
+of one member id on one host, before the release ADR; feature 8 anywhere but issues
+14 and 16 before the release ADR; feature 10 and then feature 11; and feature 12
+last, after work item 525. The release ADR, work item 490, names the version of every
+`spec/` page, so each change to `spec/` that 0.1.0 holds lands before it.
 
 
 - **Feature 1 is first** because every later change under `crates/` is paced by the
