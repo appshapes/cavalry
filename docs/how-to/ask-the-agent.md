@@ -164,6 +164,26 @@ branch locally; GitHub has already deleted it on origin.
   run whose `review` job itself reads `cancelled` held no finished session: the review
   of a newer head took its place, or after sixty minutes it hit the job's timeout,
   which runs nothing again (card 213). Add the `review` label to the pull request to run it again. Pull requests from forks are not reviewed by the agent, only by a person.
+- **No review starts, and `dispatch review` shows a startup failure.** `gh run list
+  --workflow "dispatch review" --limit 5` lists the pull request's runs as
+  `startup_failure`, with no job, and no `review pr` run follows. Adding the `review`
+  label ends the same way. GitHub restricts `pull_request_target`, the workflow's
+  trigger, on public repositories by default. The workflow runs only because an Actions
+  policy of the repository allows that event for `.github/workflows/dispatch-review.yml`
+  ([ADR 0184](../decisions/0184-allow-pull-request-target-for-dispatch-review-by-an-actions-policy.md)).
+  The run's page on github.com names the reason; `gh run view <run id>` says only "a
+  workflow file issue". List the repository's policies:
+
+  ```sh
+  gh api -H "X-GitHub-Api-Version: 2026-03-10" repos/<owner>/<repository>/actions/policies
+  ```
+
+  When none is named "Allow pull_request_target for dispatch review", make it again
+  with the command in the header of `.github/workflows/dispatch-review.yml`. That needs
+  a token that may administer the repository. GitHub answers with the new policy's id.
+  When the policy is there, check that its events include every trigger under the
+  workflow's `on:`. Then add the `review` label to the pull request: the next run of
+  `dispatch review` succeeds and starts the reviewer.
 - **The pull request is approved but not merged.** Either it has no `auto-merge`
   label, or a required check failed, or the merge was disarmed since the approval: a
   push, yours or the agent's, or a review that requested changes on the approved head,
