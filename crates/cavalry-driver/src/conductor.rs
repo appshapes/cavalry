@@ -338,32 +338,56 @@ enum Head {
     Other,
 }
 
-/// What the first eight bytes of the file at `path`, a `counters`, `command-ring` or
-/// `broadcast-buffer`, say of it: a driver's when they are `magic`, which its creator
-/// writes last; one whose creation was not finished when they are not written yet,
-/// zero or fewer than eight bytes of zero, as a `command-ring` that is `not-ready` is;
-/// and not a driver's otherwise, or when it is not a regular file. The type is read
+/// Where a file of a driver's name keeps its eight bytes of magic, each page's
+/// "Header" ([`file_head`]).
+#[derive(Clone, Copy)]
+enum MagicAt {
+    /// At offset 0 of the file: `counters` (`spec/counters-file.md`).
+    Start,
+    /// At offset 0 of a trailer of this many bytes, the file's last: `command-ring`
+    /// (`spec/command-ring.md`) and `broadcast-buffer` (`spec/broadcast-buffer.md`),
+    /// whose offset 0 holds the ring's first record.
+    Trailer(u64),
+}
+
+/// What the magic of the file at `path`, a `counters`, `command-ring` or
+/// `broadcast-buffer`, says of it, read where `at` says the file's page keeps it: a
+/// driver's when the eight bytes there are `magic`, which its creator writes last; one
+/// whose creation was not finished when they are not written yet, eight zero bytes as
+/// a `command-ring` that is `not-ready` has; and not a driver's otherwise, or when it
+/// is not a regular file. A file too short to hold its magic there, `counters` shorter
+/// than eight bytes or a ring shorter than its trailer, was cut short before it was
+/// sized: it is one whose creation was not finished when every byte of it is zero, and
+/// not a driver's otherwise. At most a trailer's bytes are read. The type is read
 /// before the file is opened, so a pipe of that name is not opened.
-fn file_head(path: &Path, magic: &[u8; 8]) -> Head {
-    use std::io::Read;
-    if !std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file()) {
-        return Head::Other;
-    }
-    let Ok(mut file) = File::open(path) else {
+fn file_head(path: &Path, magic: &[u8; 8], at: MagicAt) -> Head {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
         return Head::Other;
     };
-    let mut head = [0u8; 8];
-    let mut read = 0;
-    while read < head.len() {
-        match file.read(&mut head[read..]) {
-            Ok(0) => break,
-            Ok(n) => read += n,
-            Err(_) => return Head::Other,
-        }
+    if !metadata.is_file() {
+        return Head::Other;
     }
-    if &head == magic {
+    // Where the magic starts and how many bytes are read from there: its eight, or, for
+    // a ring shorter than its trailer, which has no magic, the whole file from 0.
+    let (offset, span) = match at {
+        MagicAt::Start => (Some(0), 8),
+        MagicAt::Trailer(trailer) => match metadata.len().checked_sub(trailer) {
+            Some(offset) => (Some(offset), 8),
+            None => (None, trailer),
+        },
+    };
+    let mut bytes = Vec::new();
+    let read = File::open(path).and_then(|mut file| {
+        file.seek(SeekFrom::Start(offset.unwrap_or(0)))?;
+        file.take(span).read_to_end(&mut bytes)
+    });
+    if read.is_err() {
+        return Head::Other;
+    }
+    if offset.is_some() && bytes == *magic {
         Head::Magic
-    } else if head[..read].iter().all(|&byte| byte == 0) {
+    } else if bytes.iter().all(|&byte| byte == 0) {
         Head::Unwritten
     } else {
         Head::Other
@@ -390,9 +414,11 @@ fn is_pid_file(path: &Path) -> bool {
 /// `None` when a driver may start in it (ADR 0188). Known to be a driver's is any
 /// state a start, a stop or a crash leaves, by one of two marks:
 ///
-/// - a `counters`, `command-ring` or `broadcast-buffer` whose magic is written, as
-///   every driver of every version leaves when it has started: the directory is a
-///   driver's whatever else is in it;
+/// - a `counters`, `command-ring` or `broadcast-buffer` whose magic is written, where
+///   its page's "Header" puts it, as every driver of every version leaves when it has
+///   started: the directory is a driver's whatever else is in it. That is offset 0 of
+///   `counters`, and offset 0 of the trailer at the end of each ring, whose offset 0
+///   holds the ring's first record ([`file_head`]);
 /// - or every entry is a name a driver or its clients create, and among them is a
 ///   `pid` file, or one of those three files not yet finished, its magic unwritten: a
 ///   crash after the pid and before `counters` leaves the first, and a crash of a
@@ -420,12 +446,18 @@ fn foreign_entries(
         entries += 1;
         let path = entry.path();
         let magic = match name.to_str() {
-            Some("counters") => Some(&counters::layout::MAGIC),
-            Some("command-ring") => Some(&command_ring::layout::MAGIC),
-            Some("broadcast-buffer") => Some(&broadcast::layout::MAGIC),
+            Some("counters") => Some((&counters::layout::MAGIC, MagicAt::Start)),
+            Some("command-ring") => Some((
+                &command_ring::layout::MAGIC,
+                MagicAt::Trailer(command_ring::layout::TRAILER_LENGTH as u64),
+            )),
+            Some("broadcast-buffer") => Some((
+                &broadcast::layout::MAGIC,
+                MagicAt::Trailer(broadcast::layout::TRAILER_LENGTH as u64),
+            )),
             _ => None,
         };
-        match magic.map(|magic| file_head(&path, magic)) {
+        match magic.map(|(magic, at)| file_head(&path, magic, at)) {
             Some(Head::Magic) => return Ok(None),
             Some(Head::Unwritten) => marked = true,
             Some(Head::Other) => stranger = true,
@@ -8670,12 +8702,19 @@ mod tests {
                 "{name}: the log stays"
             );
         }
+        // A ring keeps its magic at offset 0 of its trailer, the file's last bytes; its
+        // offset 0 is the ring's first record.
+        let ring = |magic: &[u8; 8], trailer: usize| {
+            let mut file = vec![0u8; command_ring::layout::MIN_CAPACITY as usize + trailer];
+            let at = file.len() - trailer;
+            file[at..at + 8].copy_from_slice(magic);
+            file
+        };
         let kept = take("state-earlier-version-and-a-stranger", &|dir| {
             let mut file = counters::layout::MAGIC.to_vec();
             file.resize(64, 0);
             std::fs::write(dir.join("counters"), &file).expect("writes");
-            let mut file = broadcast::layout::MAGIC.to_vec();
-            file.resize(64, 0);
+            let file = ring(&broadcast::layout::MAGIC, broadcast::layout::TRAILER_LENGTH);
             std::fs::write(dir.join("broadcast-buffer"), &file).expect("writes");
             std::fs::write(dir.join("notes.txt"), b"a person's").expect("writes");
         });
@@ -8684,6 +8723,167 @@ mod tests {
             b"a person's",
             "an entry that is not a driver's stays"
         );
+        // A ring's magic alone marks the directory, whatever else is beside it, with no
+        // `counters` to return first: the state a start that removed `counters` and
+        // stopped leaves, beside an entry that is not a driver's.
+        for (name, file, magic, trailer) in [
+            (
+                "state-command-ring-and-a-stranger",
+                "command-ring",
+                command_ring::layout::MAGIC,
+                command_ring::layout::TRAILER_LENGTH,
+            ),
+            (
+                "state-broadcast-buffer-and-a-stranger",
+                "broadcast-buffer",
+                broadcast::layout::MAGIC,
+                broadcast::layout::TRAILER_LENGTH,
+            ),
+        ] {
+            let kept = take(name, &|dir| {
+                std::fs::write(dir.join(PID_FILE_NAME), b"4242\n").expect("writes");
+                std::fs::write(dir.join(file), ring(&magic, trailer)).expect("writes");
+                std::fs::write(dir.join("notes.txt"), b"a person's").expect("writes");
+            });
+            assert!(
+                kept.path().join("notes.txt").is_file(),
+                "{name}: an entry that is not a driver's stays"
+            );
+        }
+        // A ring sized and not ready, its trailer's magic still zero, beside a `pid`.
+        take("state-ring-sized-not-ready", &|dir| {
+            std::fs::write(dir.join(PID_FILE_NAME), b"4242\n").expect("writes");
+            std::fs::write(
+                dir.join("command-ring"),
+                ring(&[0; 8], command_ring::layout::TRAILER_LENGTH),
+            )
+            .expect("writes");
+        });
+    }
+
+    /// The magic is read where each page keeps it (ADR 0188): at offset 0 of
+    /// `counters`, and at offset 0 of the trailer at the end of `command-ring` and
+    /// `broadcast-buffer`, whose offset 0 holds the ring's first record. A driver's
+    /// files as a driver makes them, its broadcast buffer having carried an event: a
+    /// start that removed `counters`, or `counters` and `command-ring`, and stopped
+    /// after its `pid` leaves a directory the next start takes, removing the rest. A
+    /// ring whose offset 0 holds the magic and whose trailer does not is no mark.
+    #[test]
+    fn a_drivers_files_are_known_by_the_magic_where_each_page_keeps_it() {
+        use cavalry_shm::{broadcast, command_ring};
+        let made = |name: &str| {
+            let dir = TestDir::new(name);
+            std::fs::create_dir_all(dir.path()).expect("the directory");
+            drop(CountersFile::create(dir.path(), spec::COUNTERS_CAPACITY).expect("counters"));
+            std::fs::create_dir(dir.path().join(CLIENT_LOCK_DIRECTORY)).expect("clients/");
+            drop(
+                CommandRing::create(dir.path(), spec::COMMAND_RING_CAPACITY)
+                    .expect("the command ring"),
+            );
+            let buffer = BroadcastBuffer::create(dir.path(), spec::BROADCAST_CAPACITY)
+                .expect("the broadcast buffer");
+            buffer
+                .transmitter()
+                .expect("its transmitter")
+                .transmit(1, b"an event")
+                .expect("transmits");
+            drop(buffer);
+            // What the test rests on: the event is at offset 0, and the magic is not.
+            let file = std::fs::read(dir.path().join("broadcast-buffer")).expect("reads");
+            assert_ne!(file[..8], [0u8; 8], "the first record is at offset 0");
+            assert_ne!(file[..8], broadcast::layout::MAGIC);
+            let trailer = file.len() - broadcast::layout::TRAILER_LENGTH;
+            assert_eq!(file[trailer..trailer + 8], broadcast::layout::MAGIC);
+            dir
+        };
+        for (name, removed) in [
+            ("made-counters-removed", &["counters"][..]),
+            (
+                "made-counters-and-ring-removed",
+                &["counters", "command-ring"][..],
+            ),
+        ] {
+            let dir = made(name);
+            for file in removed {
+                std::fs::remove_file(dir.path().join(file)).expect("removes");
+            }
+            std::fs::write(dir.path().join(PID_FILE_NAME), b"4242\n").expect("writes");
+            let lock = prepare_dir(dir.path(), &dir.path().join("log"))
+                .unwrap_or_else(|error| panic!("{name}: the starter takes it: {error}"));
+            assert_eq!(
+                holder_pid(&dir.path().join(PID_FILE_NAME)),
+                i64::from(std::process::id()),
+                "{name}"
+            );
+            for gone in [
+                "counters",
+                "command-ring",
+                "broadcast-buffer",
+                CLIENT_LOCK_DIRECTORY,
+            ] {
+                assert!(!dir.path().join(gone).exists(), "{name}: {gone} is removed");
+            }
+            drop(lock);
+        }
+        // Each ring as a driver makes it is a mark by itself, beside an entry that is
+        // not a driver's, which stays.
+        for (name, ring) in [
+            ("made-command-ring-and-a-stranger", "command-ring"),
+            ("made-broadcast-buffer-and-a-stranger", "broadcast-buffer"),
+        ] {
+            let dir = made(name);
+            for file in ["counters", "command-ring", "broadcast-buffer"] {
+                if file != ring {
+                    std::fs::remove_file(dir.path().join(file)).expect("removes");
+                }
+            }
+            std::fs::write(dir.path().join(PID_FILE_NAME), b"4242\n").expect("writes");
+            std::fs::write(dir.path().join("notes.txt"), b"a person's").expect("writes");
+            let lock = prepare_dir(dir.path(), &dir.path().join("log"))
+                .unwrap_or_else(|error| panic!("{name}: the starter takes it: {error}"));
+            assert!(!dir.path().join(ring).exists(), "{name}: {ring} is removed");
+            assert_eq!(
+                std::fs::read(dir.path().join("notes.txt")).expect("reads"),
+                b"a person's",
+                "{name}: an entry that is not a driver's stays"
+            );
+            drop(lock);
+        }
+        // The magic at a ring's offset 0, with its trailer zero, is no mark.
+        for (name, ring, magic, trailer) in [
+            (
+                "offset-zero-command-ring",
+                "command-ring",
+                command_ring::layout::MAGIC,
+                command_ring::layout::TRAILER_LENGTH,
+            ),
+            (
+                "offset-zero-broadcast-buffer",
+                "broadcast-buffer",
+                broadcast::layout::MAGIC,
+                broadcast::layout::TRAILER_LENGTH,
+            ),
+        ] {
+            let dir = TestDir::new(name);
+            std::fs::create_dir_all(dir.path()).expect("the directory");
+            let mut file = vec![0u8; command_ring::layout::MIN_CAPACITY as usize + trailer];
+            file[..8].copy_from_slice(&magic);
+            std::fs::write(dir.path().join(ring), &file).expect("writes");
+            std::fs::write(dir.path().join(PID_FILE_NAME), b"4242\n").expect("writes");
+            std::fs::write(dir.path().join("notes.txt"), b"a person's").expect("writes");
+            assert!(
+                matches!(
+                    prepare_dir(dir.path(), &dir.path().join("log")),
+                    Err(DriverError::NotDriverDirectory { entries: 3, .. })
+                ),
+                "{name}"
+            );
+            assert_eq!(
+                std::fs::read(dir.path().join(ring)).expect("reads"),
+                file,
+                "{name}"
+            );
+        }
     }
 
     /// The names a starter removes are the directory's table and no other.

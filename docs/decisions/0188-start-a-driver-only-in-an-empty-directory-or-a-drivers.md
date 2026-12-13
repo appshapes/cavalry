@@ -51,11 +51,17 @@ With the lock taken and before it writes anything, the starter checks that the
 directory is empty or a driver's, and refuses any other with `not-driver-directory`,
 having written, removed and created nothing. A directory is a driver's by either of
 two marks. One: a `counters`, `command-ring` or `broadcast-buffer` in it is a regular
-file whose first eight bytes are its page's magic, whatever else is beside it. Two:
-every entry has a name of the page's table, and among them is a `pid` that is a
-regular file of at most 32 bytes, empty or holding a pid in decimal, or one of those
-three files that is a regular file whose first eight bytes are zero, or shorter than
-eight bytes and all zero. A name alone is no mark. The entry that holds the starter's
+file that holds its page's magic where its page's "Header" puts it, whatever else is
+beside it. For `counters` that is the file's first eight bytes
+(`spec/counters-file.md`). For `command-ring` and `broadcast-buffer` it is the first
+eight bytes of the trailer, the file's last 768 and 512 bytes (`spec/command-ring.md`
+and `spec/broadcast-buffer.md`, "File"), and the file's first bytes are the ring's first
+record. Two: every entry has a name of the page's table, and among them is a `pid`
+that is a regular file of at most 32 bytes, empty or holding a pid in decimal, or one
+of those three files that is a regular file whose magic, read where its page puts it,
+is eight zero bytes, or that is too short to hold its magic there, shorter than eight
+bytes for `counters` and than its trailer for a ring, and all zero. A name alone is
+no mark. The entry that holds the starter's
 own log directory, when the log directory is inside the driver directory as the two
 paths are given, is not counted at all. Then the starter writes its pid and removes
 only the entries whose names are in the table, the `.tmp` of a member's
@@ -118,6 +124,16 @@ On the laptop (macOS, Apple silicon), at the branch's head:
     directory is elsewhere.
   - `a_drivers_names_are_the_tables`: the names a starter removes, and names that look
     close but are not removed.
+  - `a_drivers_files_are_known_by_the_magic_where_each_page_keeps_it`: a driver's
+    files as `CountersFile::create`, `CommandRing::create` and
+    `BroadcastBuffer::create` make them, the broadcast buffer having carried one event,
+    so its first record, not its magic, is at offset 0. With `counters`, or `counters`
+    and `command-ring`, removed and a `pid` written, as a start that stopped part of the
+    way through its removal leaves them, the next start takes the directory and
+    removes the rest. Each ring alone beside `notes.txt` is a mark, and `notes.txt`
+    stays. A ring whose magic is at offset 0 and not at its trailer is no mark. The
+    first version of this change read every file's magic at offset 0. That refused the
+    first of these states, and a review found it (pull request 417).
 - `crates/cavalry-driver/tests/driver.rs`:
   - `a_directory_that_is_not_a_drivers_is_refused_with_nothing_changed`:
     `Driver::start` refuses a person's directory, and the directory then holds only
@@ -139,12 +155,13 @@ Easier:
 - An entry that someone put into a driver's directory is kept.
 
 Harder:
-- The starter reads the directory once more, and the first eight bytes of each of the
-  three files it finds there, before its first write. This is one more step on the
-  control plane, once per start.
+- The starter reads the directory once more, and the eight bytes of magic of each of
+  the three files it finds there, where each page puts them, before its first write: at
+  most a ring's trailer, 768 bytes, for a ring too short to hold one. This is one more
+  step on the control plane, once per start.
 - A directory whose every entry has a driver's name, with a numeric or empty `pid`, or
-  a file of zeros named `counters`, `command-ring` or `broadcast-buffer`, among them,
-  is still taken for a driver's. Its entries with a driver's names are removed. A
+  a file named `counters`, `command-ring` or `broadcast-buffer` whose magic is eight
+  zero bytes where its page puts it, among them, is still taken for a driver's. Its entries with a driver's names are removed. A
   person's directory has to look like that to lose them.
 - A driver of an earlier version, started in any directory, still removes everything,
   as it always did. That includes a downgrade.

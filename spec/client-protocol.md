@@ -109,12 +109,18 @@ exactly one takes the lock, and the other is refused, at any offset between them
 With the lock taken, and before it writes anything, the starter checks that the
 directory is empty or a driver's (ADR 0188). A directory is a driver's by either of
 two marks. A `counters`, `command-ring` or `broadcast-buffer` in it is a regular file
-whose first eight bytes are its page's magic: every driver of every version leaves one
-once it has started, and the directory is a driver's whatever else is in it. Or every
-entry in it has a name of the table above, and among them is a `pid` that is a regular
-file of at most 32 bytes, empty or holding a pid in decimal, or a `counters`,
-`command-ring` or `broadcast-buffer` that is a regular file whose first eight bytes
-are zero, or that is shorter than eight bytes and holds only zeros. Those are the
+that holds its page's magic where its page's "Header" puts it: every driver of every
+version leaves one once it has started, and the directory is a driver's whatever else
+is in it. The magic of `counters` is its first eight bytes (`spec/counters-file.md`).
+The magic of `command-ring` and of `broadcast-buffer` is the first eight bytes of the
+trailer, the file's last 768 and 512 bytes (`spec/command-ring.md` and
+`spec/broadcast-buffer.md`, "File"); the first bytes of a ring are its first record.
+Or every entry in it has a name of the table above, and among them is a `pid` that is
+a regular file of at most 32 bytes, empty or holding a pid in decimal, or a
+`counters`, `command-ring` or `broadcast-buffer` that is a regular file whose magic
+is eight zero bytes, read where its page puts it, or that is too short to hold its
+magic there, shorter than eight bytes for `counters` and than its trailer for a ring,
+and holds only zeros. Those are the
 states a start that was cut short leaves: `pid` alone, or beside the names of what it
 was removing, after a crash before `counters`; a file still being created, as a
 `command-ring` that is `not-ready` is; the files of a driver of an earlier version,
