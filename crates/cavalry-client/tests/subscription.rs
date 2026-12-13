@@ -531,8 +531,16 @@ fn a_controlled_poll_hands_an_aborted_fragment_over_again_and_holds_its_publishe
     assert_eq!(refused, Offer::BackPressured);
     assert!(accepted > 0);
     assert_eq!(position(&subscription, a), 192, "nothing was taken");
+    // The wait reads its own failure (work item 555): at 5 s it goes on to 60 s, and a
+    // failure says how many of the accepted messages came by 5 s, and whether the rest
+    // came late or never.
     let mut delivered = 0u64;
-    assert!(wait_until(Duration::from_secs(5), || {
+    let began = Instant::now();
+    let mut at_five = None;
+    let mut last_fragment = Duration::ZERO;
+    let mut polls = 0u64;
+    while delivered < accepted && began.elapsed() < Duration::from_secs(60) {
+        let before = delivered;
         subscription
             .controlled_poll(
                 |body, _| {
@@ -543,8 +551,26 @@ fn a_controlled_poll_hands_an_aborted_fragment_over_again_and_holds_its_publishe
                 64,
             )
             .expect("polls");
-        delivered == accepted
-    }));
+        polls += 1;
+        if delivered > before {
+            last_fragment = began.elapsed();
+        }
+        if at_five.is_none() && began.elapsed() >= Duration::from_secs(5) {
+            at_five = Some(delivered);
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(
+        delivered == accepted && at_five.is_none(),
+        "delivered {delivered} of {accepted} accepted messages in {} ms, over {polls} \
+         polls of up to 64 fragments; by 5 s: {at_five:?}; the last fragment came at {} ms",
+        began.elapsed().as_millis(),
+        last_fragment.as_millis()
+    );
+    eprintln!(
+        "555 reading: delivered {accepted} in {} ms over {polls} polls",
+        began.elapsed().as_millis()
+    );
 
     // A closed client's subscription refuses the controlled poll as it refuses a poll.
     first.close().expect("closes");
