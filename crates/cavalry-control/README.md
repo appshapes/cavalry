@@ -168,13 +168,15 @@ cavalry doctor: /tmp/cavalry-control-readme-4242, checks run: 1
   1 failed, 0 warnings
 ```
 
-On Linux the four host checks run too, so the header reads `checks run: 5`, and a
-laptop whose governor is not `performance` adds a `WARN host-governor` line; a host with
-isolated CPUs adds a `note host-isolated-cpus` line recommending busy-spin there. A
-directory that exists adds `driver-directory-backing`, a warning on Linux when it is not
-on a filesystem in memory, and on Linux `driver-directory-room` and
-`driver-memory-limit`, each silent where there is room, the first also for a directory
-that does not exist yet; a running driver adds `conductor-idle-strategy`.
+On Linux the four host checks and `driver-directory-room` run too, so the header reads
+`checks run: 6`. `driver-directory-room` reads the nearest directory above the one that
+does not exist yet, and adds a `WARN driver-directory-room` line only where that
+filesystem has less room than a log. A laptop whose governor is not `performance` adds a
+`WARN host-governor` line; a host with isolated CPUs adds a `note host-isolated-cpus`
+line recommending busy-spin there. A directory that exists adds
+`driver-directory-backing`, a warning on Linux when it is not on a filesystem in memory,
+and on Linux `driver-directory-room` and `driver-memory-limit`, each silent where there
+is room; a running driver adds `conductor-idle-strategy`.
 
 ## What to read next
 
