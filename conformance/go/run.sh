@@ -137,9 +137,11 @@ done
     exit 1
 }
 
-# The member the round reads beside, and the recording that holds its log: member 1,
-# unless it joined its leader's log late and so holds its log in two recordings, and
-# then another (conformance/log-member.sh; ADR 0103).
+# The member the package's test below reads beside: member 1, unless it joined its
+# leader's log late and so holds its log in two recordings, and then another
+# (conformance/log-member.sh; ADR 0103). The test needs a member with a log and checks
+# no recording, so one choice serves it; the committed log round after it chooses for
+# itself.
 chosen=$(conformance/log-member.sh "$cluster") || {
     echo "conformance/go: no member holds its log in one recording; the members said:" >&2
     cat "$cluster"/member-*.out >&2 || true
@@ -162,12 +164,15 @@ grep -q '^--- PASS: TestACommittedLogAtTheTablesBound ' <<<"$bound" || {
     exit 1
 }
 
-echo "conformance/go: run committed_log beside member $member"
-(cd conformance/go && go run ./committed_log "$cluster/member-$member" "$member" "$recording") || {
-    echo "conformance/go: committed_log failed beside member $member; the members said:" >&2
-    cat "$cluster"/member-*.out >&2 || true
-    exit 1
+# The committed log round beside one member and the recording that holds its log, run
+# again, at most three rounds in all, when a later term moved that member's log to
+# another of its recordings after the choice (conformance/committed-log-round.sh). Go
+# runs the program from its module's directory.
+. conformance/committed-log-round.sh
+go_committed_log() {
+    (cd conformance/go && go run ./committed_log "$@")
 }
+committed_log_round go committed_log "$cluster" go_committed_log || exit 1
 
 # The cluster round, after the committed log's: a service beside each member and a
 # session on the runner's first driver. The committed log round left the cluster as it
