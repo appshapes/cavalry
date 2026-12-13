@@ -90,11 +90,14 @@ reports it running with a new pid.
   entries that are not the driver's first. It is most often a mistyped `--dir` or
   `CAVALRY_DIR`. Give the driver a directory that is empty or not there yet, or the
   default, which needs neither. A directory that a driver used before is taken, even
-  after a crash, and only the driver's own files are removed from it. A log directory
-  you keep inside it with `--log-dir` stays and is never counted. One case is refused:
-  a crash early in a start, before the driver made its files, in a directory where you
-  put entries of your own beside them. The message names them; move them out and start
-  again.
+  after a crash. Only the driver's own names are removed from it, the names in the
+  table of
+  [`spec/client-protocol.md`, "The driver directory"](../reference/client-protocol.md#the-driver-directory).
+  A log directory you keep inside it with `--log-dir`, under a name that is not in the
+  table, such as `log`, stays and is never counted. One case is refused: a crash early
+  in a start, before the driver made its files, in a directory where you put entries of
+  your own beside them. The message names yours first, up to three of them. Move out
+  every entry whose name is not in the table, and start again.
 - **`FAIL driver-heartbeat ... stopped without closing`.** A driver's heartbeat is
   older than ten seconds and is not −1. Either its process was killed with SIGKILL or
   crashed: its counters are still readable, and the next `cavalry run` takes the
