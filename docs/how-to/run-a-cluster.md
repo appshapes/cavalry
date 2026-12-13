@@ -118,7 +118,12 @@ committed once a quorum, two of three, has it on disk.
    nothing tells the two apart. A new cluster elects its first leader only
    once every member has started: three members that have heard one another elect a
    leader within a second, and two that run while the third has not started wait
-   for it, for as long as it takes. Before its first vote a member of a new cluster
+   for it, for as long as it takes. About 1 start in 100 takes one leader heartbeat
+   timeout more, about 11 s, and an election after a lost leader can take about 21 s
+   in place of 11 s. In both, a follower is handed a log image of a term its leader
+   gave up, waits out the timeout, and then elects again; nothing is lost (work item
+   510, [ADR 0187](../decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md)).
+   Before its first vote a member of a new cluster
    holds nothing, its log empty and no
    [candidate term](../glossary.md) stored, and it votes only once it has heard
    every member (work item 476).
