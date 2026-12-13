@@ -226,6 +226,11 @@ jobs:
       # step that needs the runner's Docker and a registry, quay.io: the pull is
       # 556 MB and took 10 s on this runner, and the step 18 s more with nothing
       # built (run 45827238634). On macOS it uses the runner's own Python 3.
+      # Then the .NET client's package, AppShapes.Cavalry (work item 483), packed with the
+      # library under runtimes/<rid>/native/, restored from a folder into a new project
+      # outside the checkout, and the README's example run there, then the same package
+      # without its library, which must fail. At the floor the SDK is the one setup-dotnet
+      # installed above, mounted into the container by scripts/floor.sh as a tool root.
       - run: just package
       # The replay gate of invariant 1 (CLAUDE.md, gate 1): a recorded log replayed
       # twice, and three cluster members' recordings of one log. It starts a cluster, as

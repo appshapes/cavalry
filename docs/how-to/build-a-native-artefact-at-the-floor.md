@@ -24,6 +24,8 @@ Linux for everything it builds.
   toolchain, at the host's paths. On a Mac the host's toolchain cannot run in a Linux
   container, so the first run installs one into a Docker volume named
   `cavalry-floor-toolchain`, which takes about a minute, once.
+- On Linux, for `just package`, the .NET 10 SDK on the `PATH`, as `just conformance`
+  needs it. `scripts/floor.sh` mounts it into the container read-only, at its own path.
 - A connection to `quay.io` for the first run, which pulls the image. On x86-64 it
   is 556 MB to download, by the sizes the registry lists for its layers, and 1.6 GB
   on disk, as `docker image inspect` reports it.
@@ -93,9 +95,13 @@ Linux for everything it builds.
 
    On Linux, `just package` starts the container by itself and does everything in
    it: steps 2 and 3, a driver, the Python client's wheel, its install into a new
-   environment, and the client README's example against the driver. On a Mac, `just
-   package` builds the macOS package; `scripts/floor.sh bash scripts/package.sh` runs
-   the Linux one from a Mac.
+   environment, and the client README's example against the driver; then the .NET
+   client's package, its restore into a new project, and the same example. The .NET
+   SDK there is the host's own, which `scripts/floor.sh` mounts into the container as
+   a tool root: .NET's own builds run on glibc 2.28. On a Mac, `just package` builds
+   the macOS packages; `scripts/floor.sh bash scripts/package.sh` runs the Linux
+   ones from a Mac, all but the .NET package, since the Mac's .NET SDK cannot run in a
+   Linux container, and a line says it is left out.
 
 ## How to verify it worked
 
@@ -105,6 +111,8 @@ Linux for everything it builds.
   ```text
   package: python: built cavalry_client-0.1.0-py3-none-manylinux_2_28_x86_64.whl, ...
   package: python: installed into a new environment outside the checkout; the README's example printed `1000 messages over cavalry:ipc, position 64000`; ...
+  package: dotnet: packed AppShapes.Cavalry.0.1.0.nupkg, ... with runtimes/linux-x64/native/libcavalry_ffi.so inside, ...
+  package: dotnet: restored into a new project outside the checkout from a folder; the README's example printed `1000 messages over cavalry:ipc, position 64000`; ...
   ```
 
 - On Linux, a file from `target/floor/` starts on your own system, whose glibc is

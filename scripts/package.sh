@@ -5,12 +5,13 @@
 # `master`, and on macOS each week at `master`'s head and at a release, as it runs the
 # other gates (ADR 0170).
 #
-# Today there is one package, the Python client's (clients/python/README.md, "The
-# package"). The script builds the driver and cavalry-ffi's shared library in release,
+# Two packages today: the Python client's (clients/python/README.md, "The package") and
+# the .NET client's (clients/dotnet/README.md, "The package"). The script builds the driver and cavalry-ffi's shared library in release,
 # starts a driver on a directory of its own, and runs scripts/package-python.py, which
 # builds the wheel, installs it into a new environment outside the checkout, runs the
 # client README's example there against this driver, and shows that the same wheel
-# without its library fails. A client's package joins here with a script of its own.
+# without its library fails; then scripts/package-dotnet.py, which does the same for
+# the .NET client's NuGet package. A client's package joins here with a script of its own.
 #
 # On Linux all of this runs at the floor, glibc 2.28, in the container that
 # scripts/floor.sh starts, which needs Docker (ADR 0178;
@@ -67,3 +68,19 @@ grep -q 'is running' <<<"$running" || { echo "package: the driver did not report
 
 echo "package: the Python client's package, with $(python3 --version)"
 python3 scripts/package-python.py
+
+# The .NET client's package (work item 483; clients/dotnet/README.md, "The package"):
+# AppShapes.Cavalry, packed with the library under runtimes/<rid>/native/, restored from
+# a folder into a new project outside the checkout, and the README's example run there;
+# then the same package without its library, which must fail. At the floor the .NET SDK
+# is the host's, which scripts/floor.sh mounts as a tool root.
+# From a Mac, scripts/floor.sh runs this in the floor's container with a toolchain it
+# installs there (CAVALRY_FLOOR_INSTALL), and the Mac's own .NET SDK cannot run in a
+# Linux container: there alone the .NET package is left out, and the line says so. On
+# Linux a missing SDK fails the gate.
+if [ -n "${CAVALRY_FLOOR_INSTALL:-}" ] && ! command -v dotnet >/dev/null 2>&1; then
+    echo "package: the .NET client's package is left out: this is the floor's container started from a Mac, where the Mac's .NET SDK cannot run; just package builds it on macOS itself and on Linux"
+else
+    echo "package: the .NET client's package, with .NET SDK $(dotnet --version 2>/dev/null || echo 'none on the path')"
+    python3 scripts/package-dotnet.py
+fi
