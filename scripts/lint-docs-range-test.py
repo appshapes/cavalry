@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Tests of the range `scripts/lint-docs.py` reads in a run that is neither a pull
 request's nor a push's: at a branch it is the branch's own change, and at the default
-branch or a tag the last commit (work item 479). In a made-up repository with a
-made-up origin.
+branch or a tag the last commit (work item 479). And of a pull request's: it begins
+at the merge base, so a change that lands on the base during the run is not read as
+the pull request's (work item 568). In a made-up repository with a made-up origin.
 
 Run by `just test` through `test-scripts`. Python 3.9 standard library and `git`
 (ADR 0003).
@@ -49,8 +50,10 @@ class Range(unittest.TestCase):
         return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.org", *args], cwd=self.root,
                               check=True, capture_output=True, text=True).stdout.strip()
 
-    def commit(self, name):
-        (self.root / name).write_text(name + "\n", encoding="utf-8")
+    def commit(self, name, text=None):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text or name + "\n", encoding="utf-8")
         self.git("add", name)
         self.git("commit", "-q", "-m", name)
         return self.git("rev-parse", "HEAD")
@@ -102,9 +105,54 @@ class Range(unittest.TestCase):
         self.commit("three")
         self.assertEqual(self.picked("workflow_dispatch", "refs/heads/work"), ("HEAD~1", "HEAD"))
 
-    def test_a_pull_request_and_a_set_range_are_read_as_before(self):
+    def pull_request_merged_before_master_moved(self):
+        """A pull request's run as GitHub makes it: the checkout is the merge of the
+        branch into `master` as it was when the run began; then a change with a page
+        under spec/ and its accepted ADR lands on `master` before the job fetches it."""
+        self.git("switch", "-q", "-c", "work")
+        self.commit("three")
+        self.git("switch", "-q", "--detach", self.master[-1])
+        self.git("merge", "-q", "--no-ff", "-m", "merge work into master", "work")
+        merge = self.git("rev-parse", "HEAD")
+        self.git("switch", "-q", "master")
+        self.commit("spec/a-page.md")
+        moved = self.commit("docs/decisions/0001-a-decision.md", "# 1. A decision\n\n- **Status:** Accepted\n")
+        self.git("update-ref", "refs/remotes/origin/master", moved)
+        self.git("switch", "-q", "--detach", merge)
         os.environ["GITHUB_BASE_REF"] = "master"
-        self.assertEqual(self.picked("pull_request", "refs/pull/1/merge"), ("origin/master", "HEAD"))
+        return merge
+
+    def test_a_pull_request_reads_from_the_merge_base(self):
+        self.pull_request_merged_before_master_moved()
+        self.assertEqual(self.picked("pull_request", "refs/pull/1/merge"), (self.master[-1], "HEAD"))
+        self.assertEqual(self.picked("pull_request_target", "refs/pull/1/merge"), (self.master[-1], "HEAD"))
+        self.assertEqual(self.lint.changed_files(self.master[-1], "HEAD"), ["three"])
+
+    def test_a_change_that_lands_on_the_base_during_the_run_is_not_the_pull_requests(self):
+        """Run 49157612768 of pull request 418: spec/ changed on `master` with its ADR
+        after the merge was made, and the pull request touched neither. It gave
+        "spec/ changed with no ADR" when the range was the base's tip against HEAD."""
+        self.pull_request_merged_before_master_moved()
+        os.environ["GITHUB_EVENT_NAME"] = "pull_request"
+        os.environ["GITHUB_REF"] = "refs/pull/1/merge"
+        self.lint.findings.clear()
+        label, count = self.lint.check_change()
+        self.assertEqual(self.lint.findings, [])
+        self.assertEqual(count, 1, label)
+
+    def test_a_pull_request_without_its_base_in_the_checkout_gets_the_finding_that_says_so(self):
+        """As in a checkout of depth 1: the run goes on to its other checks and prints
+        the finding that names LINT_DOCS_RANGE, instead of stopping at git's error."""
+        self.git("update-ref", "-d", "refs/remotes/origin/master")
+        os.environ["GITHUB_BASE_REF"] = "master"
+        os.environ["GITHUB_EVENT_NAME"] = "pull_request"
+        os.environ["GITHUB_REF"] = "refs/pull/1/merge"
+        self.assertEqual(self.lint.pick_range(), ("origin/master", "HEAD"))
+        self.lint.findings.clear()
+        self.lint.check_change()
+        self.assertEqual(self.lint.findings, ["change: base origin/master is not a commit; set LINT_DOCS_RANGE"])
+
+    def test_a_set_range_is_read_as_given(self):
         os.environ["LINT_DOCS_RANGE"] = "HEAD~1..HEAD"
         self.assertEqual(self.picked("workflow_dispatch", "refs/heads/work"), ("HEAD~1", "HEAD"))
 
