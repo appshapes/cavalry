@@ -243,8 +243,16 @@ fn a_live_directory_is_refused_and_a_dead_one_is_remade() {
         "a closed driver leaves -1 in the heartbeat"
     );
     // A dead driver's directory: a ring whose heartbeat is older than the driver timeout.
+    // The log directory inside it is a name no driver makes in its directory, and stays
+    // with what is in it: a starter that removed everything removed the log with it at
+    // every restart (ADR 0188).
+    std::fs::write(dir.path().join("log").join("kept"), b"in the log").expect("writes");
     let again = Driver::start(dir.path(), dir.path().join("log"))
         .expect("the next driver remakes the directory");
+    assert_eq!(
+        std::fs::read(dir.path().join("log").join("kept")).expect("the log stays"),
+        b"in the log"
+    );
     let second_start = CommandRing::open(dir.path(), false)
         .expect("opens")
         .header()
@@ -253,7 +261,8 @@ fn a_live_directory_is_refused_and_a_dead_one_is_remade() {
     again.close().expect("closes");
 
     // A half-created directory, the ring missing, is a dead driver's too, and what a
-    // driver that has gone left beside its files goes with them.
+    // driver that has gone left beside its files goes with them. An entry of a name no
+    // driver makes is not the driver's, and stays (ADR 0188).
     std::fs::remove_file(dir.path().join("command-ring")).expect("remove the ring");
     std::fs::write(dir.path().join("left-behind"), b"a file").expect("a stray file");
     std::fs::create_dir_all(dir.path().join("publications/left")).expect("a stray directory");
@@ -261,9 +270,63 @@ fn a_live_directory_is_refused_and_a_dead_one_is_remade() {
         .expect("starts on a half directory");
     assert!(dir.path().join("command-ring").is_file());
     assert!(dir.path().join("pid").is_file());
-    assert!(!dir.path().join("left-behind").exists());
+    assert_eq!(
+        std::fs::read(dir.path().join("left-behind")).expect("it stays"),
+        b"a file"
+    );
     assert!(!dir.path().join("publications/left").exists());
     third.close().expect("closes");
+}
+
+/// A directory that is not a driver's, given to `Driver::start`, is refused with
+/// `not-driver-directory` before anything is written in it, and the message names the
+/// directory, what is in it, what to do next and the page that explains it. Emptied,
+/// it is taken (`spec/client-protocol.md`, "The driver directory"; ADR 0188).
+#[test]
+fn a_directory_that_is_not_a_drivers_is_refused_with_nothing_changed() {
+    let dir = TestDir::new("not-a-drivers");
+    std::fs::create_dir_all(dir.path().join("images")).expect("a person's directory");
+    std::fs::write(dir.path().join("images").join("photo.png"), b"a photo").expect("writes");
+    std::fs::write(dir.path().join("report.txt"), b"a report").expect("writes");
+    let refused = Driver::start(dir.path(), dir.path().join("log"))
+        .expect_err("a person's directory is refused");
+    assert_eq!(refused.reason(), "not-driver-directory");
+    let said = refused.to_string();
+    assert!(said.contains(&dir.path().display().to_string()), "{said}");
+    assert!(said.contains("holds 2 entries"), "{said}");
+    assert!(said.contains("`report.txt`, `images`"), "{said}");
+    assert!(said.contains("give it a directory that is empty"), "{said}");
+    assert!(
+        said.contains("docs/reference/client-protocol.md#the-driver-directory"),
+        "{said}"
+    );
+    let mut left: Vec<String> = std::fs::read_dir(dir.path())
+        .expect("reads")
+        .map(|entry| {
+            entry
+                .expect("an entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    left.sort();
+    assert_eq!(
+        left,
+        ["images", "report.txt"],
+        "no pid, no log, nothing created"
+    );
+    assert_eq!(
+        std::fs::read(dir.path().join("images").join("photo.png")).expect("reads"),
+        b"a photo"
+    );
+
+    std::fs::remove_dir_all(dir.path().join("images")).expect("removes");
+    std::fs::remove_file(dir.path().join("report.txt")).expect("removes");
+    let driver =
+        Driver::start(dir.path(), dir.path().join("log")).expect("the emptied directory is taken");
+    assert!(dir.path().join("counters").is_file());
+    driver.close().expect("closes");
 }
 
 /// The three files of a driver directory, made as a driver makes them, with a heartbeat

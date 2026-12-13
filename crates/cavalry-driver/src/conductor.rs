@@ -165,10 +165,17 @@ pub(crate) struct DirLock {
 /// directory was. A pid there is a driver of this version, which held this lock and
 /// has gone, whatever its heartbeat says. No pid is a directory that is new, or a
 /// driver of an earlier version, which holds no lock and is told by the command
-/// ring's heartbeat as before. Then the starter writes its own pid and removes
-/// everything else in the directory, for the files it is about to create with
-/// create-new semantics. The lock it returns is the driver's for its life.
-pub(crate) fn prepare_dir(dir: &Path) -> Result<DirLock, DriverError> {
+/// ring's heartbeat as before. Before either, a directory that is not empty and is not
+/// known to be a driver's is refused, `not-driver-directory`, with nothing written
+/// ([`foreign_entries`]; ADR 0188). The entry that holds `log_dir`, the starter's own
+/// log directory, when that is inside `dir` as the two paths are given and its name is
+/// not one of the table's, is not counted:
+/// a crash before `counters` has its magic leaves it beside `pid`, and it may have been
+/// made before the first start. Then the starter writes its own pid and removes every
+/// name a driver or its clients create, for the files it is about to create with
+/// create-new semantics, and leaves any other entry. The lock it returns is the
+/// driver's for its life.
+pub(crate) fn prepare_dir(dir: &Path, log_dir: &Path) -> Result<DirLock, DriverError> {
     let io = |what: &'static str, source: std::io::Error| DriverError::Io {
         what,
         path: dir.to_path_buf(),
@@ -189,6 +196,25 @@ pub(crate) fn prepare_dir(dir: &Path) -> Result<DirLock, DriverError> {
         Err(TryLockError::Error(source)) => {
             return Err(io("lock the directory", source));
         }
+    }
+    // Before the first write: a directory that is not empty and is not known to be a
+    // driver's is refused with nothing changed (ADR 0188).
+    let log_entry =
+        log_dir
+            .strip_prefix(dir)
+            .ok()
+            .and_then(|inside| match inside.components().next() {
+                Some(std::path::Component::Normal(name)) => Some(name),
+                _ => None,
+            });
+    if let Some(foreign) = foreign_entries(dir, log_entry)
+        .map_err(|source| io("read the driver's directory", source))?
+    {
+        return Err(DriverError::NotDriverDirectory {
+            dir: dir.to_path_buf(),
+            entries: foreign.entries,
+            names: foreign.names,
+        });
     }
     if holder_pid(&pid_path) == 0 {
         // No driver of this version left its pid here: one of an earlier version, which
@@ -222,12 +248,13 @@ pub(crate) fn prepare_dir(dir: &Path) -> Result<DirLock, DriverError> {
     // the next one to know that a driver of this version was here.
     std::fs::write(&pid_path, format!("{}\n", std::process::id()))
         .map_err(|source| io("write the directory's pid file", source))?;
-    // What the driver that has gone left: everything but the pid file just written.
+    // What the driver that has gone left: every name a driver or its clients create,
+    // but the pid file just written. Any other entry is not a driver's, and stays.
     let entries =
         std::fs::read_dir(dir).map_err(|source| io("read the driver's directory", source))?;
     for entry in entries {
         let entry = entry.map_err(|source| io("read the driver's directory", source))?;
-        if entry.file_name() == PID_FILE_NAME {
+        if entry.file_name() == PID_FILE_NAME || !is_driver_name(&entry.file_name()) {
             continue;
         }
         let path = entry.path();
@@ -265,6 +292,219 @@ pub(crate) fn prepare_dir(dir: &Path) -> Result<DirLock, DriverError> {
         })?;
     }
     Ok(DirLock { _dir: lock })
+}
+
+/// How many names of a refused directory its error names.
+const FOREIGN_NAMES: usize = 3;
+
+/// What a directory that is not a driver's holds: how many entries, and up to
+/// [`FOREIGN_NAMES`] of their names, those that are not a driver's first, each group in
+/// order, for the error that refuses it.
+struct Foreign {
+    entries: usize,
+    names: Vec<String>,
+}
+
+/// Whether `name` is one a driver or its clients create in the directory, but `pid`
+/// (`spec/client-protocol.md`, "The driver directory"): what a starter removes. Every
+/// version's names are among these: names were added over the versions, and none was
+/// renamed or dropped.
+fn is_driver_name(name: &std::ffi::OsStr) -> bool {
+    let Some(name) = name.to_str() else {
+        return false;
+    };
+    if matches!(
+        name,
+        "counters" | "command-ring" | "broadcast-buffer" | "publications" | "images" | "clients"
+    ) {
+        return true;
+    }
+    // A cluster member's `log-recordings-<member id>`, the id in decimal from 0 upward,
+    // and its `.tmp` while it is written (ADR 0103).
+    name.strip_prefix(cavalry_proto::cluster::LOG_RECORDINGS_FILE_PREFIX)
+        .map(|id| {
+            id.strip_suffix(cavalry_proto::cluster::LOG_RECORDINGS_TMP_SUFFIX)
+                .unwrap_or(id)
+        })
+        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// What the head of a file of a driver's name says of it ([`file_head`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Head {
+    /// The file's magic: a driver's.
+    Magic,
+    /// Not written yet: a driver's whose creation was not finished.
+    Unwritten,
+    /// Anything else: not a driver's.
+    Other,
+}
+
+/// Where a file of a driver's name keeps its eight bytes of magic, each page's
+/// "Header" ([`file_head`]).
+#[derive(Clone, Copy)]
+enum MagicAt {
+    /// At offset 0 of the file: `counters` (`spec/counters-file.md`).
+    Start,
+    /// At offset 0 of a trailer of this many bytes, the file's last: `command-ring`
+    /// (`spec/command-ring.md`) and `broadcast-buffer` (`spec/broadcast-buffer.md`),
+    /// whose offset 0 holds the ring's first record.
+    Trailer(u64),
+}
+
+/// What the magic of the file at `path`, a `counters`, `command-ring` or
+/// `broadcast-buffer`, says of it, read where `at` says the file's page keeps it: a
+/// driver's when the eight bytes there are `magic`, which its creator writes last; one
+/// whose creation was not finished when they are not written yet, eight zero bytes as
+/// a `command-ring` that is `not-ready` has; and not a driver's otherwise, or when it
+/// is not a regular file. A file too short to hold its magic there, `counters` shorter
+/// than eight bytes or a ring shorter than its trailer, was cut short before it was
+/// sized: it is one whose creation was not finished when every byte of it is zero, and
+/// not a driver's otherwise. At most a trailer's bytes are read. The type is read
+/// before the file is opened, so a pipe of that name is not opened.
+fn file_head(path: &Path, magic: &[u8; 8], at: MagicAt) -> Head {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
+        return Head::Other;
+    };
+    if !metadata.is_file() {
+        return Head::Other;
+    }
+    // Where the magic starts and how many bytes are read from there: its eight, or, for
+    // a ring shorter than its trailer, which has no magic, the whole file from 0.
+    let (offset, span) = match at {
+        MagicAt::Start => (Some(0), 8),
+        MagicAt::Trailer(trailer) => match metadata.len().checked_sub(trailer) {
+            Some(offset) => (Some(offset), 8),
+            None => (None, trailer),
+        },
+    };
+    let mut bytes = Vec::new();
+    let read = File::open(path).and_then(|mut file| {
+        file.seek(SeekFrom::Start(offset.unwrap_or(0)))?;
+        file.take(span).read_to_end(&mut bytes)
+    });
+    if read.is_err() {
+        return Head::Other;
+    }
+    if offset.is_some() && bytes == *magic {
+        Head::Magic
+    } else if bytes.iter().all(|&byte| byte == 0) {
+        Head::Unwritten
+    } else {
+        Head::Other
+    }
+}
+
+/// The longest pid file a driver writes, with room: an i64 in decimal and a line break
+/// are at most 21 bytes.
+const PID_FILE_LIMIT: u64 = 32;
+
+/// Whether the pid file at `path` is a driver's: a regular file of at most
+/// [`PID_FILE_LIMIT`] bytes that is empty, as a write cut short leaves it, or holds a
+/// pid in decimal. A longer file is not read.
+fn is_pid_file(path: &Path) -> bool {
+    std::fs::symlink_metadata(path)
+        .is_ok_and(|metadata| metadata.is_file() && metadata.len() <= PID_FILE_LIMIT)
+        && std::fs::read_to_string(path).is_ok_and(|text| {
+            let text = text.trim();
+            text.is_empty() || text.parse::<i64>().is_ok()
+        })
+}
+
+/// What the directory holds when it is not empty and not known to be a driver's, or
+/// `None` when a driver may start in it (ADR 0188). Known to be a driver's is any
+/// state a start, a stop or a crash leaves, by one of two marks:
+///
+/// - a `counters`, `command-ring` or `broadcast-buffer` whose magic is written, where
+///   its page's "Header" puts it, as every driver of every version leaves when it has
+///   started: the directory is a driver's whatever else is in it. That is offset 0 of
+///   `counters`, and offset 0 of the trailer at the end of each ring, whose offset 0
+///   holds the ring's first record ([`file_head`]);
+/// - or every entry is a name a driver or its clients create, and among them is a
+///   `pid` file, or one of those three files not yet finished, its magic unwritten: a
+///   crash after the pid and before `counters` leaves the first, and a crash of a
+///   driver of an earlier version, which writes no `pid`, while it made its first file
+///   leaves the second.
+///
+/// A name alone is not a mark: `images/`, `clients/` and `publications/` are names a
+/// person's own directory can have, and each would be removed whole. `log_entry`, the
+/// entry that holds the starter's own log directory, is not counted at all, unless its
+/// name is one of the table's, which the removal would take whole.
+fn foreign_entries(
+    dir: &Path,
+    log_entry: Option<&std::ffi::OsStr>,
+) -> std::io::Result<Option<Foreign>> {
+    use cavalry_shm::{broadcast, command_ring, counters};
+    let mut entries = 0;
+    // The first names in order of the entries that are not a driver's, and of those that
+    // are, each kept to a bound however many the directory holds.
+    let mut strangers: Vec<String> = Vec::with_capacity(FOREIGN_NAMES + 1);
+    let mut known: Vec<String> = Vec::with_capacity(FOREIGN_NAMES + 1);
+    let mut marked = false;
+    let mut stranger = false;
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        // The entry that holds the starter's log directory is passed over, unless its
+        // name is one of the table's, `pid` among them: the removal takes such an entry
+        // whole, so passing over a person's `images/` that holds the log directory would
+        // remove it, and a `pid/` is where the starter writes its pid.
+        if log_entry == Some(name.as_os_str()) && !is_driver_name(&name) && name != PID_FILE_NAME {
+            continue;
+        }
+        entries += 1;
+        let path = entry.path();
+        let magic = match name.to_str() {
+            Some("counters") => Some((&counters::layout::MAGIC, MagicAt::Start)),
+            Some("command-ring") => Some((
+                &command_ring::layout::MAGIC,
+                MagicAt::Trailer(command_ring::layout::TRAILER_LENGTH as u64),
+            )),
+            Some("broadcast-buffer") => Some((
+                &broadcast::layout::MAGIC,
+                MagicAt::Trailer(broadcast::layout::TRAILER_LENGTH as u64),
+            )),
+            _ => None,
+        };
+        let not_a_drivers = match magic.map(|(magic, at)| file_head(&path, magic, at)) {
+            Some(Head::Magic) => return Ok(None),
+            Some(Head::Unwritten) => {
+                marked = true;
+                false
+            }
+            Some(Head::Other) => true,
+            None if name == PID_FILE_NAME => {
+                let pid = is_pid_file(&path);
+                marked |= pid;
+                !pid
+            }
+            None => !is_driver_name(&name),
+        };
+        stranger |= not_a_drivers;
+        let names = if not_a_drivers {
+            &mut strangers
+        } else {
+            &mut known
+        };
+        let shown = name.to_string_lossy().into_owned();
+        let at = names.partition_point(|kept| *kept < shown);
+        if at < FOREIGN_NAMES {
+            names.insert(at, shown);
+            names.truncate(FOREIGN_NAMES);
+        }
+    }
+    if entries == 0 || (marked && !stranger) {
+        return Ok(None);
+    }
+    // The entries to move out first: a refusal after a crash early in a start names a
+    // person's entries before the driver's names beside them.
+    let names = strangers
+        .into_iter()
+        .chain(known)
+        .take(FOREIGN_NAMES)
+        .collect();
+    Ok(Some(Foreign { entries, names }))
 }
 
 /// The pid in the directory's pid file, or 0 when the file is not there or holds no
@@ -8293,9 +8533,12 @@ mod tests {
     #[test]
     fn a_starter_is_refused_while_another_holds_the_lock_and_takes_over_when_it_lets_go() {
         let dir = TestDir::new("lock-held");
-        let held = prepare_dir(dir.path()).expect("the first takes the directory");
-        std::fs::write(dir.path().join("counters"), b"the first's file").expect("writes");
-        match prepare_dir(dir.path()) {
+        let held = prepare_dir(dir.path(), &dir.path().join("log"))
+            .expect("the first takes the directory");
+        let mut counters = cavalry_shm::counters::layout::MAGIC.to_vec();
+        counters.resize(64, 0);
+        std::fs::write(dir.path().join("counters"), counters).expect("writes");
+        match prepare_dir(dir.path(), &dir.path().join("log")) {
             Err(DriverError::Active { pid, .. }) => {
                 assert_eq!(pid, i64::from(std::process::id()));
             }
@@ -8303,7 +8546,8 @@ mod tests {
         }
         assert!(dir.path().join("counters").is_file(), "nothing was removed");
         drop(held);
-        let taken = prepare_dir(dir.path()).expect("the second takes the directory");
+        let taken = prepare_dir(dir.path(), &dir.path().join("log"))
+            .expect("the second takes the directory");
         assert!(
             !dir.path().join("counters").exists(),
             "what the first left is gone"
@@ -8313,6 +8557,455 @@ mod tests {
             i64::from(std::process::id())
         );
         drop(taken);
+    }
+
+    /// A directory that is not a driver's is refused before anything is written in it
+    /// (ADR 0188): a person's files, a `pid` of theirs beside them, and directories with
+    /// a driver's names, `images/` and `clients/`, all stay as they were. The error
+    /// names the directory, how many entries it holds and the first of their names.
+    #[test]
+    fn a_directory_that_is_not_a_drivers_is_refused_and_nothing_in_it_changes() {
+        let dir = TestDir::new("foreign");
+        std::fs::create_dir_all(dir.path().join("images")).expect("a directory");
+        std::fs::write(dir.path().join("images").join("photo"), b"a photo").expect("writes");
+        std::fs::create_dir_all(dir.path().join("clients")).expect("a directory");
+        std::fs::write(dir.path().join("notes.txt"), b"notes").expect("writes");
+        std::fs::write(dir.path().join(PID_FILE_NAME), b"77\n").expect("writes");
+        match prepare_dir(dir.path(), &dir.path().join("log")) {
+            Err(DriverError::NotDriverDirectory { entries, names, .. }) => {
+                assert_eq!(entries, 4);
+                assert_eq!(
+                    names,
+                    ["notes.txt", "clients", "images"],
+                    "a person's first"
+                );
+            }
+            other => panic!("refused as not-driver-directory: {other:?}"),
+        }
+        assert_eq!(
+            std::fs::read(dir.path().join("images").join("photo")).expect("reads"),
+            b"a photo"
+        );
+        assert!(dir.path().join("clients").is_dir());
+        assert_eq!(
+            std::fs::read(dir.path().join("notes.txt")).expect("reads"),
+            b"notes"
+        );
+        assert_eq!(
+            holder_pid(&dir.path().join(PID_FILE_NAME)),
+            77,
+            "the pid is theirs"
+        );
+        // Names alone are not a mark: a person's `images/` and `clients/`, with no
+        // `pid` beside them, stay.
+        std::fs::remove_file(dir.path().join("notes.txt")).expect("removes");
+        std::fs::remove_file(dir.path().join(PID_FILE_NAME)).expect("removes");
+        assert!(matches!(
+            prepare_dir(dir.path(), &dir.path().join("log")),
+            Err(DriverError::NotDriverDirectory { entries: 2, .. })
+        ));
+        // Nor is a file of a driver's name that is not a driver's, or one whose magic
+        // is not written beside an entry that no driver makes.
+        std::fs::write(dir.path().join("notes.txt"), b"notes").expect("writes");
+        std::fs::write(dir.path().join("broadcast-buffer"), [0u8; 64]).expect("writes");
+        assert!(matches!(
+            prepare_dir(dir.path(), &dir.path().join("log")),
+            Err(DriverError::NotDriverDirectory { entries: 4, .. })
+        ));
+        assert!(dir.path().join("images").join("photo").is_file());
+        std::fs::write(dir.path().join("counters"), b"a spreadsheet").expect("writes");
+        // The names, as the page gives their order: first the entries that are not a
+        // driver's, the person's `counters` and `notes.txt`; then the rest, the unfinished
+        // `broadcast-buffer` first of `broadcast-buffer`, `clients` and `images`.
+        match prepare_dir(dir.path(), &dir.path().join("log")) {
+            Err(DriverError::NotDriverDirectory { entries, names, .. }) => {
+                assert_eq!(entries, 5);
+                assert_eq!(names, ["counters", "notes.txt", "broadcast-buffer"]);
+            }
+            other => panic!("refused as not-driver-directory: {other:?}"),
+        }
+        assert!(dir.path().join("broadcast-buffer").is_file());
+        assert_eq!(
+            std::fs::read(dir.path().join("counters")).expect("reads"),
+            b"a spreadsheet"
+        );
+        // A start that crashed part of the way through its removal, beside a person's
+        // entry: the refusal names the person's entry first, the one to move out.
+        let crashed = TestDir::new("foreign-crashed");
+        std::fs::create_dir_all(crashed.path().join("clients")).expect("a directory");
+        std::fs::create_dir_all(crashed.path().join("images")).expect("a directory");
+        std::fs::write(crashed.path().join("log-recordings-1"), b"a member's").expect("writes");
+        std::fs::write(crashed.path().join(PID_FILE_NAME), b"4242\n").expect("writes");
+        std::fs::write(crashed.path().join("notes.txt"), b"notes").expect("writes");
+        match prepare_dir(crashed.path(), &crashed.path().join("log")) {
+            Err(DriverError::NotDriverDirectory { entries, names, .. }) => {
+                assert_eq!(entries, 5);
+                assert_eq!(names, ["notes.txt", "clients", "images"]);
+            }
+            other => panic!("refused as not-driver-directory: {other:?}"),
+        }
+        // The entry that holds the log directory is not passed over under a name of the
+        // table, which the removal takes whole: a person's `images/` that holds it stays.
+        let images = TestDir::new("foreign-log-under-images");
+        std::fs::create_dir_all(images.path().join("images").join("log")).expect("a directory");
+        std::fs::write(images.path().join("images").join("photo"), b"a photo").expect("writes");
+        match prepare_dir(images.path(), &images.path().join("images").join("log")) {
+            Err(DriverError::NotDriverDirectory { entries, names, .. }) => {
+                assert_eq!(entries, 1);
+                assert_eq!(names, ["images"]);
+            }
+            other => panic!("refused as not-driver-directory: {other:?}"),
+        }
+        assert_eq!(
+            std::fs::read(images.path().join("images").join("photo")).expect("it stays"),
+            b"a photo"
+        );
+        // Nor under the name `pid`, which is in the table: it is counted, and refused as a
+        // `pid` that is no pid file, where passing over it left the starter to fail at
+        // writing its pid.
+        let pid_dir = TestDir::new("foreign-log-under-pid");
+        std::fs::create_dir_all(pid_dir.path().join(PID_FILE_NAME).join("log"))
+            .expect("a directory");
+        match prepare_dir(
+            pid_dir.path(),
+            &pid_dir.path().join(PID_FILE_NAME).join("log"),
+        ) {
+            Err(DriverError::NotDriverDirectory { entries, names, .. }) => {
+                assert_eq!(entries, 1);
+                assert_eq!(names, [PID_FILE_NAME]);
+            }
+            other => panic!("refused as not-driver-directory: {other:?}"),
+        }
+        assert!(pid_dir.path().join(PID_FILE_NAME).join("log").is_dir());
+        // An entry is passed over only when it holds the starter's own log directory: a
+        // `log/` beside a `pid`, with the log directory elsewhere, is a stranger.
+        let other = TestDir::new("foreign-log");
+        std::fs::create_dir_all(other.path().join("log")).expect("a directory");
+        std::fs::write(other.path().join(PID_FILE_NAME), b"4242\n").expect("writes");
+        assert!(matches!(
+            prepare_dir(other.path(), &dir.path().join("elsewhere")),
+            Err(DriverError::NotDriverDirectory { entries: 2, .. })
+        ));
+        assert!(other.path().join("log").is_dir());
+    }
+
+    /// Every state a start, a stop or a crash leaves is a driver's directory, and a
+    /// driver starts in it (ADR 0188): a `pid` alone, or beside a driver's names, after
+    /// a crash before `counters`; a `counters` whose creation was cut short, its magic
+    /// not written; a `command-ring` that is not ready; a driver's files with no `pid`,
+    /// as a driver of an earlier version left them. In each, the starter removes the
+    /// driver's names and leaves any other entry.
+    #[test]
+    fn every_state_a_driver_leaves_is_a_drivers_directory_and_other_entries_stay() {
+        use cavalry_shm::{broadcast, command_ring, counters};
+        let take = |name: &str, setup: &dyn Fn(&Path)| {
+            let dir = TestDir::new(name);
+            std::fs::create_dir_all(dir.path()).expect("the directory");
+            setup(dir.path());
+            let lock = prepare_dir(dir.path(), &dir.path().join("log"))
+                .unwrap_or_else(|error| panic!("{name}: the starter takes it: {error}"));
+            assert_eq!(
+                holder_pid(&dir.path().join(PID_FILE_NAME)),
+                i64::from(std::process::id()),
+                "{name}"
+            );
+            for gone in [
+                "counters",
+                "command-ring",
+                "broadcast-buffer",
+                "clients",
+                "images",
+            ] {
+                assert!(!dir.path().join(gone).exists(), "{name}: {gone} is removed");
+            }
+            for gone in ["log-recordings-2", "log-recordings-2.tmp"] {
+                assert!(!dir.path().join(gone).exists(), "{name}: {gone} is removed");
+            }
+            drop(lock);
+            dir
+        };
+        take("state-pid-alone", &|dir| {
+            std::fs::write(dir.join(PID_FILE_NAME), b"").expect("writes");
+        });
+        take("state-pid-and-names", &|dir| {
+            std::fs::write(dir.join(PID_FILE_NAME), b"4242\n").expect("writes");
+            std::fs::create_dir_all(dir.join("clients")).expect("a directory");
+            std::fs::create_dir_all(dir.join("images")).expect("a directory");
+            std::fs::write(dir.join("log-recordings-2"), b"a member's").expect("writes");
+            std::fs::write(dir.join("log-recordings-2.tmp"), b"a member's").expect("writes");
+        });
+        take("state-counters-cut-short", &|dir| {
+            std::fs::write(dir.join("counters"), [0u8; 4096]).expect("writes");
+            std::fs::create_dir_all(dir.join("clients")).expect("a directory");
+        });
+        take("state-counters-empty", &|dir| {
+            std::fs::write(dir.join("counters"), b"").expect("writes");
+        });
+        take("state-ring-not-ready", &|dir| {
+            let mut head = command_ring::layout::MAGIC.to_vec();
+            head.fill(0);
+            std::fs::write(dir.join("command-ring"), head).expect("writes");
+        });
+        // The starter's own log directory inside the driver directory is not counted: a
+        // crash after `pid` and before `counters` has its magic, which spans the log's
+        // recovery, leaves it beside `pid`; an operator may make it before the first
+        // start; and a driver of an earlier version that crashed in its log's recovery
+        // left it alone.
+        let log = |dir: &Path| {
+            std::fs::create_dir_all(dir.join("log")).expect("the log directory");
+            std::fs::write(dir.join("log").join("catalog"), b"recordings").expect("writes");
+        };
+        for (name, setup) in [
+            (
+                "state-crash-with-the-log-inside",
+                &(|dir: &Path| {
+                    log(dir);
+                    std::fs::write(dir.join(PID_FILE_NAME), b"4242\n").expect("writes");
+                    std::fs::create_dir_all(dir.join("clients")).expect("a directory");
+                }) as &dyn Fn(&Path),
+            ),
+            (
+                "state-crash-with-the-log-inside-and-counters-unwritten",
+                &|dir: &Path| {
+                    log(dir);
+                    std::fs::write(dir.join(PID_FILE_NAME), b"4242\n").expect("writes");
+                    std::fs::write(dir.join("counters"), b"").expect("writes");
+                },
+            ),
+            ("state-log-made-before-the-first-start", &|dir: &Path| {
+                log(dir)
+            }),
+        ] {
+            let kept = take(name, setup);
+            assert_eq!(
+                std::fs::read(kept.path().join("log").join("catalog")).expect("reads"),
+                b"recordings",
+                "{name}: the log stays"
+            );
+        }
+        // A ring keeps its magic at offset 0 of its trailer, the file's last bytes; its
+        // offset 0 is the ring's first record.
+        let ring = |magic: &[u8; 8], trailer: usize| {
+            let mut file = vec![0u8; command_ring::layout::MIN_CAPACITY as usize + trailer];
+            let at = file.len() - trailer;
+            file[at..at + 8].copy_from_slice(magic);
+            file
+        };
+        // The log directory under a name of the table, beside a `pid`: the entry is
+        // counted, as a driver's name, and the `pid` marks the directory.
+        {
+            let dir = TestDir::new("state-pid-and-the-log-under-a-table-name");
+            std::fs::create_dir_all(dir.path().join("images").join("log")).expect("a directory");
+            std::fs::write(dir.path().join(PID_FILE_NAME), b"4242\n").expect("writes");
+            let lock = prepare_dir(dir.path(), &dir.path().join("images").join("log"))
+                .expect("the pid marks the directory");
+            assert!(!dir.path().join("images").exists(), "removed with its name");
+            drop(lock);
+        }
+        let kept = take("state-earlier-version-and-a-stranger", &|dir| {
+            let mut file = counters::layout::MAGIC.to_vec();
+            file.resize(64, 0);
+            std::fs::write(dir.join("counters"), &file).expect("writes");
+            let file = ring(&broadcast::layout::MAGIC, broadcast::layout::TRAILER_LENGTH);
+            std::fs::write(dir.join("broadcast-buffer"), &file).expect("writes");
+            std::fs::write(dir.join("notes.txt"), b"a person's").expect("writes");
+        });
+        assert_eq!(
+            std::fs::read(kept.path().join("notes.txt")).expect("reads"),
+            b"a person's",
+            "an entry that is not a driver's stays"
+        );
+        // A ring's magic alone marks the directory, whatever else is beside it, with no
+        // `counters` to return first: the state a start that removed `counters` and
+        // stopped leaves, beside an entry that is not a driver's.
+        for (name, file, magic, trailer) in [
+            (
+                "state-command-ring-and-a-stranger",
+                "command-ring",
+                command_ring::layout::MAGIC,
+                command_ring::layout::TRAILER_LENGTH,
+            ),
+            (
+                "state-broadcast-buffer-and-a-stranger",
+                "broadcast-buffer",
+                broadcast::layout::MAGIC,
+                broadcast::layout::TRAILER_LENGTH,
+            ),
+        ] {
+            let kept = take(name, &|dir| {
+                std::fs::write(dir.join(PID_FILE_NAME), b"4242\n").expect("writes");
+                std::fs::write(dir.join(file), ring(&magic, trailer)).expect("writes");
+                std::fs::write(dir.join("notes.txt"), b"a person's").expect("writes");
+            });
+            assert!(
+                kept.path().join("notes.txt").is_file(),
+                "{name}: an entry that is not a driver's stays"
+            );
+        }
+        // A ring sized and not ready, its trailer's magic still zero, beside a `pid`.
+        take("state-ring-sized-not-ready", &|dir| {
+            std::fs::write(dir.join(PID_FILE_NAME), b"4242\n").expect("writes");
+            std::fs::write(
+                dir.join("command-ring"),
+                ring(&[0; 8], command_ring::layout::TRAILER_LENGTH),
+            )
+            .expect("writes");
+        });
+    }
+
+    /// The magic is read where each page keeps it (ADR 0188): at offset 0 of
+    /// `counters`, and at offset 0 of the trailer at the end of `command-ring` and
+    /// `broadcast-buffer`, whose offset 0 holds the ring's first record. A driver's
+    /// files as a driver makes them, its broadcast buffer having carried an event: a
+    /// start that removed `counters`, or `counters` and `command-ring`, and stopped
+    /// after its `pid` leaves a directory the next start takes, removing the rest. A
+    /// ring whose offset 0 holds the magic and whose trailer does not is no mark.
+    #[test]
+    fn a_drivers_files_are_known_by_the_magic_where_each_page_keeps_it() {
+        use cavalry_shm::{broadcast, command_ring};
+        let made = |name: &str| {
+            let dir = TestDir::new(name);
+            std::fs::create_dir_all(dir.path()).expect("the directory");
+            drop(CountersFile::create(dir.path(), spec::COUNTERS_CAPACITY).expect("counters"));
+            std::fs::create_dir(dir.path().join(CLIENT_LOCK_DIRECTORY)).expect("clients/");
+            drop(
+                CommandRing::create(dir.path(), spec::COMMAND_RING_CAPACITY)
+                    .expect("the command ring"),
+            );
+            let buffer = BroadcastBuffer::create(dir.path(), spec::BROADCAST_CAPACITY)
+                .expect("the broadcast buffer");
+            buffer
+                .transmitter()
+                .expect("its transmitter")
+                .transmit(1, b"an event")
+                .expect("transmits");
+            drop(buffer);
+            // What the test rests on: the event is at offset 0, and the magic is not.
+            let file = std::fs::read(dir.path().join("broadcast-buffer")).expect("reads");
+            assert_ne!(file[..8], [0u8; 8], "the first record is at offset 0");
+            assert_ne!(file[..8], broadcast::layout::MAGIC);
+            let trailer = file.len() - broadcast::layout::TRAILER_LENGTH;
+            assert_eq!(file[trailer..trailer + 8], broadcast::layout::MAGIC);
+            dir
+        };
+        for (name, removed) in [
+            ("made-counters-removed", &["counters"][..]),
+            (
+                "made-counters-and-ring-removed",
+                &["counters", "command-ring"][..],
+            ),
+        ] {
+            let dir = made(name);
+            for file in removed {
+                std::fs::remove_file(dir.path().join(file)).expect("removes");
+            }
+            std::fs::write(dir.path().join(PID_FILE_NAME), b"4242\n").expect("writes");
+            let lock = prepare_dir(dir.path(), &dir.path().join("log"))
+                .unwrap_or_else(|error| panic!("{name}: the starter takes it: {error}"));
+            assert_eq!(
+                holder_pid(&dir.path().join(PID_FILE_NAME)),
+                i64::from(std::process::id()),
+                "{name}"
+            );
+            for gone in [
+                "counters",
+                "command-ring",
+                "broadcast-buffer",
+                CLIENT_LOCK_DIRECTORY,
+            ] {
+                assert!(!dir.path().join(gone).exists(), "{name}: {gone} is removed");
+            }
+            drop(lock);
+        }
+        // Each ring as a driver makes it is a mark by itself, beside an entry that is
+        // not a driver's, which stays.
+        for (name, ring) in [
+            ("made-command-ring-and-a-stranger", "command-ring"),
+            ("made-broadcast-buffer-and-a-stranger", "broadcast-buffer"),
+        ] {
+            let dir = made(name);
+            for file in ["counters", "command-ring", "broadcast-buffer"] {
+                if file != ring {
+                    std::fs::remove_file(dir.path().join(file)).expect("removes");
+                }
+            }
+            std::fs::write(dir.path().join(PID_FILE_NAME), b"4242\n").expect("writes");
+            std::fs::write(dir.path().join("notes.txt"), b"a person's").expect("writes");
+            let lock = prepare_dir(dir.path(), &dir.path().join("log"))
+                .unwrap_or_else(|error| panic!("{name}: the starter takes it: {error}"));
+            assert!(!dir.path().join(ring).exists(), "{name}: {ring} is removed");
+            assert_eq!(
+                std::fs::read(dir.path().join("notes.txt")).expect("reads"),
+                b"a person's",
+                "{name}: an entry that is not a driver's stays"
+            );
+            drop(lock);
+        }
+        // The magic at a ring's offset 0, with its trailer zero, is no mark.
+        for (name, ring, magic, trailer) in [
+            (
+                "offset-zero-command-ring",
+                "command-ring",
+                command_ring::layout::MAGIC,
+                command_ring::layout::TRAILER_LENGTH,
+            ),
+            (
+                "offset-zero-broadcast-buffer",
+                "broadcast-buffer",
+                broadcast::layout::MAGIC,
+                broadcast::layout::TRAILER_LENGTH,
+            ),
+        ] {
+            let dir = TestDir::new(name);
+            std::fs::create_dir_all(dir.path()).expect("the directory");
+            let mut file = vec![0u8; command_ring::layout::MIN_CAPACITY as usize + trailer];
+            file[..8].copy_from_slice(&magic);
+            std::fs::write(dir.path().join(ring), &file).expect("writes");
+            std::fs::write(dir.path().join(PID_FILE_NAME), b"4242\n").expect("writes");
+            std::fs::write(dir.path().join("notes.txt"), b"a person's").expect("writes");
+            assert!(
+                matches!(
+                    prepare_dir(dir.path(), &dir.path().join("log")),
+                    Err(DriverError::NotDriverDirectory { entries: 3, .. })
+                ),
+                "{name}"
+            );
+            assert_eq!(
+                std::fs::read(dir.path().join(ring)).expect("reads"),
+                file,
+                "{name}"
+            );
+        }
+    }
+
+    /// The names a starter removes are the directory's table and no other.
+    #[test]
+    fn a_drivers_names_are_the_tables() {
+        use std::ffi::OsStr;
+        for name in [
+            "counters",
+            "command-ring",
+            "broadcast-buffer",
+            "publications",
+            "images",
+            "clients",
+            "log-recordings-0",
+            "log-recordings-12.tmp",
+        ] {
+            assert!(is_driver_name(OsStr::new(name)), "{name}");
+        }
+        for name in [
+            "pid",
+            "notes.txt",
+            "log-recordings-",
+            "log-recordings-x",
+            "log-recordings-1.bak",
+            "log-recordings--1",
+            "counters.old",
+            "Images",
+        ] {
+            assert!(!is_driver_name(OsStr::new(name)), "{name}");
+        }
     }
 
     /// `spec/client-protocol.md`, "Commands": a driver's session ids start at a random
@@ -8336,7 +9029,7 @@ mod tests {
     #[test]
     fn the_producer_position_is_loaded_once_per_interval_and_its_move_is_not_work() {
         let dir = TestDir::new("producer-cadence");
-        prepare_dir(dir.path()).expect("the directory is prepared");
+        prepare_dir(dir.path(), &dir.path().join("log")).expect("the directory is prepared");
         let (requests, _requests) = spsc::queue::<Request>(4);
         let (_replies, replies) = spsc::queue::<Reply>(4);
         let link = RecorderLink {
@@ -8464,7 +9157,7 @@ mod recording {
     impl Harness {
         pub(super) fn new(test: &str) -> Self {
             let dir = TestDir::new(test);
-            prepare_dir(dir.path()).expect("the directory is prepared");
+            prepare_dir(dir.path(), &dir.path().join("log")).expect("the directory is prepared");
             let log_dir = dir.path().join("log");
             let now = now_nanos();
             let (log, recovery) = LogDir::open(&log_dir, now).expect("the log directory opens");
@@ -19533,7 +20226,7 @@ mod receiving {
     #[test]
     fn a_udp_subscription_is_refused_while_the_receivers_queue_is_full() {
         let dir = super::tests::TestDir::new("udp-queue-full");
-        prepare_dir(dir.path()).expect("the directory is prepared");
+        prepare_dir(dir.path(), &dir.path().join("log")).expect("the directory is prepared");
         let (requests, _requests) = spsc::queue::<Request>(4);
         let (_replies, replies) = spsc::queue::<Reply>(4);
         let link = RecorderLink {
@@ -19635,7 +20328,7 @@ mod clocks {
 
     fn alone(test: &str) -> Alone {
         let dir = TestDir::new(test);
-        prepare_dir(dir.path()).expect("the directory is prepared");
+        prepare_dir(dir.path(), &dir.path().join("log")).expect("the directory is prepared");
         let (requests, recorder_requests) = spsc::queue::<Request>(4);
         let (recorder_replies, replies) = spsc::queue::<Reply>(4);
         let link = RecorderLink {
