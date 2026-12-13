@@ -34,7 +34,12 @@ beside the names the starter was removing, after a crash before `counters`; a
 `counters`, `command-ring` or `broadcast-buffer` whose magic is not written yet, as a
 creator writes it last (`spec/counters-file.md`, `spec/command-ring.md`,
 `spec/broadcast-buffer.md`), which is the `command-ring` that is `not-ready`; and the
-files of a driver of an earlier version, which writes no `pid`. Two other sentences of
+files of a driver of an earlier version, which writes no `pid`. A log directory kept
+inside the driver directory adds one more: the starter takes the driver directory
+before it opens and recovers its log directory, and creates `counters` after, so a
+crash anywhere in that span leaves the log directory beside `pid` and no magic, and a
+driver of an earlier version that crashed there left the log directory alone. An
+operator may also make the log directory before the first start. Two other sentences of
 the page rest on the removal. A client's attach (ADR 0179), and the look after an open
 by name of pull request 414 (work item 509), hold because "a driver that starts removes
 everything the driver before it left, `clients/` with it, before it creates a file of
@@ -50,8 +55,10 @@ file whose first eight bytes are its page's magic, whatever else is beside it. T
 every entry has a name of the page's table, and among them is a `pid` that is a
 regular file of at most 32 bytes, empty or holding a pid in decimal, or one of those
 three files that is a regular file whose first eight bytes are zero, or shorter than
-eight bytes and all zero. A name alone is no mark. Then the starter writes its pid and
-removes only the entries whose names are in the table, the `.tmp` of a member's
+eight bytes and all zero. A name alone is no mark. The entry that holds the starter's
+own log directory, when the log directory is inside the driver directory as the two
+paths are given, is not counted at all. Then the starter writes its pid and removes
+only the entries whose names are in the table, the `.tmp` of a member's
 `log-recordings-<member id>` among them and `publications/`, `images/` and `clients/`
 whole, and leaves every other entry where it is. The refusal names the directory, how
 many entries it holds and the first three of their names in order. It says to give the
@@ -59,8 +66,8 @@ driver a directory that is empty or not there yet, by `--dir` or `CAVALRY_DIR`, 
 default, and it names `docs/reference/client-protocol.md#the-driver-directory`. No
 configuration key is added. The sentence that the attach and pull request 414 rest on
 stays true and is not changed: a driver and its clients make only the table's names,
-so what the driver before left is gone, `clients/` whole, before the starter creates
-anything but `pid`.
+and a log directory kept there is no file a client opens, so what the driver before
+left is gone, `clients/` whole, before the starter creates anything but `pid`.
 
 ## Alternatives considered
 
@@ -80,6 +87,11 @@ anything but `pid`.
   kept inside the driver directory would still be removed at every restart, and so
   would anything a person put beside a driver's files. Removing by name costs one
   match on each entry's name.
+- **A `pid` that holds a pid as a mark whatever is beside it.** It would take the
+  directory after a crash in the span before `counters` whatever was kept there. But a
+  person's directory can hold a `pid` of another program's beside `images/` or
+  `clients/`, and each would be removed whole. Passing over the starter's own log
+  directory covers every state the driver itself leaves, and nothing more.
 - **A marker file, written when a driver first takes a directory.** It adds a name to
   the table and gives nothing the magic does not already give. A driver of an earlier
   version writes no marker, so its directory still has to be known by its magic.
@@ -97,8 +109,13 @@ On the laptop (macOS, Apple silicon), at the branch's head:
     and a `pid` holding 77; `images/` and `clients/` alone; a `counters` holding text;
     and a zero `broadcast-buffer` beside `notes.txt`.
   - `every_state_a_driver_leaves_is_a_drivers_directory_and_other_entries_stay`: the
-    starter takes each state of the Context. In each, the table's names are gone, and
-    an entry that is not a driver's stays.
+    starter takes each state of the Context, the three with the log directory inside
+    the driver directory among them. In each, the table's names are gone, and an entry
+    that is not a driver's, the log directory with what is in it, stays. With the log
+    directory's entry counted as the others are, the test fails: the state that a crash
+    after `pid` leaves beside `log/` is refused.
+  - In the first test, a `log/` beside a `pid` is refused when the starter's log
+    directory is elsewhere.
   - `a_drivers_names_are_the_tables`: the names a starter removes, and names that look
     close but are not removed.
 - `crates/cavalry-driver/tests/driver.rs`:
@@ -131,6 +148,11 @@ Harder:
   person's directory has to look like that to lose them.
 - A driver of an earlier version, started in any directory, still removes everything,
   as it always did. That includes a downgrade.
+- An entry that a person put into a driver's directory, other than the log directory,
+  is refused after a crash in the span before `counters` has its magic. The message
+  names it, and the operator moves it out and starts again. The paths are compared as
+  given: a log directory named by another path to the same place, through a link or
+  `..`, is counted as any entry is.
 
 A driver or a client that makes a new name in the directory adds it to the page's table
 and to `is_driver_name` in the same change. Until both have it, a starter leaves the
@@ -145,7 +167,8 @@ made, or if the driver directory should hold anything other than the table's nam
 - GitHub issue 17, raised in the review of pull request 15.
 - `spec/client-protocol.md`, "The driver directory".
 - `crates/cavalry-driver/src/conductor.rs`, `prepare_dir`, `foreign_entries`,
-  `is_driver_name` and `file_head`; `crates/cavalry-driver/src/error.rs`,
+  `is_driver_name` and `file_head`; `crates/cavalry-driver/src/lib.rs`,
+  `Driver::start_with_threads`; `crates/cavalry-driver/src/error.rs`,
   `DriverError::NotDriverDirectory`.
 - `docs/how-to/run-the-driver.md`, "When it does not work".
 - ADR 0079 (the directory's lock), ADR 0103 (a member's `log-recordings-<member id>`),

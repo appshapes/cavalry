@@ -296,7 +296,8 @@ In Aeron, this is the media driver ([glossary](../../docs/glossary.md)).
   is not empty and holds no driver's files, with `not-driver-directory`, and changes
   nothing there. In a driver's directory it removes only the names that
   `spec/client-protocol.md`'s table gives a driver and its clients, and leaves every
-  other entry, a log directory kept there among them (ADR 0188).
+  other entry, a log directory kept there among them; the entry that holds its own log
+  directory is not counted in the check (ADR 0188).
 - Report a recording's position before the operating system holds the bytes, or a
   synced position before a sync made them durable; clean a recorded byte before the
   recorder has written it; or share a log directory with another driver (invariant 1).

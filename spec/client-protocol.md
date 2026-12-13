@@ -119,11 +119,15 @@ states a start that was cut short leaves: `pid` alone, or beside the names of wh
 was removing, after a crash before `counters`; a file still being created, as a
 `command-ring` that is `not-ready` is; the files of a driver of an earlier version,
 with no `pid`. A name alone is not a mark: `images/`, `clients/` and `publications/`
-are names a person's own directory can have. A directory that is neither empty nor a
-driver's is refused with `not-driver-directory`, naming the directory, how many
-entries it holds and the first three of their names in order, and saying to start the
-driver on a directory that is empty or not there yet. The starter lets go of the lock
-and has written, removed and created nothing.
+are names a person's own directory can have. The entry that holds the starter's own
+log directory (`spec/durable-log.md`), when the log directory is inside the driver
+directory as the two paths are given, is not counted at all: a crash after `pid` and
+before `counters` has its magic, a span that holds the log's recovery, leaves it
+beside `pid`, and an operator may make it before the first start. A directory that is
+neither empty nor a driver's is refused with `not-driver-directory`, naming the
+directory, how many entries it holds and the first three of their names in order, and
+saying to start the driver on a directory that is empty or not there yet. The starter
+lets go of the lock and has written, removed and created nothing.
 
 `pid` holds the pid of the driver that took the directory, in decimal, and a line
 break. With the lock taken, it tells the starter whose the directory was. A pid there
