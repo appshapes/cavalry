@@ -101,7 +101,9 @@ pre-release:
 # objdump prints, with the one floor that three files name (work item 481), and the
 # light tests' selection: the list of the heavy tests read, checked and turned into
 # cargo's commands on a made-up workspace, and where the heavy tests run, by the
-# workflows' own lines (work item 553). Standard library only, no network.
+# workflows' own lines (work item 553), and the committed log round's choice again in
+# conformance/committed-log-round.sh, against a stub round and made-up files of the
+# members' log's recordings (work item 566). Standard library only, no network.
 test-scripts:
     python3 scripts/release-notes-email-test.py
     python3 scripts/release-notes-test.py
@@ -124,6 +126,7 @@ test-scripts:
     python3 clients/lint-test.py
     python3 clients/package-test.py
     python3 scripts/package-dotnet-test.py
+    python3 conformance/committed-log-round-test.py
 
 # Latency and throughput harness (CLAUDE.md, gate 2; ADR 0015): HdrHistogram p50, p99,
 # p99.99 and max of claim and commit, of publish to delivery, and of the slot-padding

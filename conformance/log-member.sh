@@ -20,8 +20,10 @@
 # The member chosen here does not always stay such a member. A later term can make it
 # catch up through a replay, which gives position 0 to another of its recordings after
 # this script has printed its choice. A round that then opens the log finds that
-# recording and refuses it, before it reads anything, and the runner's round, through
-# conformance/committed-log-round.sh, chooses again, at most three rounds in all.
+# recording and refuses it, before it polls or writes anything, and the runner's round,
+# through conformance/committed-log-round.sh, chooses again, at most three rounds in
+# all. A choice of the refused member and recording again fails the round at once: the
+# member's file would still name the refused recording, so the log did not move.
 set -euo pipefail
 cluster=$1
 

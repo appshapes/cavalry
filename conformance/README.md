@@ -42,11 +42,23 @@ The member the script chooses does not always stay such a member. A later term c
 it catch up through a replay, which gives position 0 to another of its recordings after
 the choice (ADR 0103). The round then opens the log, finds that recording, and refuses
 it: "the log is member 1's recording 1, not member 1's recording 0". Every client's
-round makes that check first, before it reads anything, so `committed_log_round` runs
-the round again on that refusal, after a new choice, at most three rounds in all. Any
-other failure fails the runner at once, a refusal that names another member among them.
-Pull request 417's `gates (linux)` run 49150860883 failed this way before the round chose
-again (work item 566).
+round makes that check before it polls or writes anything, so `committed_log_round`
+runs the round again on that refusal, after a new choice, at most three rounds in all.
+Any other failure fails the runner at once, a refusal that names another member among
+them. Pull request 417's `gates (linux)` run 49150860883 failed this way before the
+round chose again (work item 566).
+
+The round runs again only when the new choice differs from the refused one. A member
+writes its file before it names a recording, the rename replaces the file whole, and
+its recording ids only grow (`spec/cluster.md`, "The log's recordings"). So once the
+member's log has moved, its file never again shows the refused recording as its live
+recording from 0, and `log-member.sh` cannot choose the same member and recording
+again. When it does, the member's own file still says that the refused recording holds
+position 0. The round's open then named a recording its member did not name, which is
+the client's error or the core's (`CommittedLog::open`), not a moved log, and the
+runner fails at once with what the members said. `committed-log-round-test.py`, which
+`just test-scripts` runs, holds each of these cases against a stub round and made-up
+files of the members' log's recordings.
 
 A runner picks a loopback port by binding a socket to port 0, reading the port the
 system gave and closing the socket. Nothing holds that port afterwards, so a second
