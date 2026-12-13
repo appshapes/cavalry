@@ -447,9 +447,10 @@ fn foreign_entries(
         let entry = entry?;
         let name = entry.file_name();
         // The entry that holds the starter's log directory is passed over, unless its
-        // name is one of the table's: the removal takes such an entry whole, so passing
-        // over a person's `images/` that holds the log directory would remove it.
-        if log_entry == Some(name.as_os_str()) && !is_driver_name(&name) {
+        // name is one of the table's, `pid` among them: the removal takes such an entry
+        // whole, so passing over a person's `images/` that holds the log directory would
+        // remove it, and a `pid/` is where the starter writes its pid.
+        if log_entry == Some(name.as_os_str()) && !is_driver_name(&name) && name != PID_FILE_NAME {
             continue;
         }
         entries += 1;
@@ -8659,6 +8660,23 @@ mod tests {
             std::fs::read(images.path().join("images").join("photo")).expect("it stays"),
             b"a photo"
         );
+        // Nor under the name `pid`, which is in the table: it is counted, and refused as a
+        // `pid` that is no pid file, where passing over it left the starter to fail at
+        // writing its pid.
+        let pid_dir = TestDir::new("foreign-log-under-pid");
+        std::fs::create_dir_all(pid_dir.path().join(PID_FILE_NAME).join("log"))
+            .expect("a directory");
+        match prepare_dir(
+            pid_dir.path(),
+            &pid_dir.path().join(PID_FILE_NAME).join("log"),
+        ) {
+            Err(DriverError::NotDriverDirectory { entries, names, .. }) => {
+                assert_eq!(entries, 1);
+                assert_eq!(names, [PID_FILE_NAME]);
+            }
+            other => panic!("refused as not-driver-directory: {other:?}"),
+        }
+        assert!(pid_dir.path().join(PID_FILE_NAME).join("log").is_dir());
         // An entry is passed over only when it holds the starter's own log directory: a
         // `log/` beside a `pid`, with the log directory elsewhere, is a stranger.
         let other = TestDir::new("foreign-log");
@@ -8773,6 +8791,17 @@ mod tests {
             file[at..at + 8].copy_from_slice(magic);
             file
         };
+        // The log directory under a name of the table, beside a `pid`: the entry is
+        // counted, as a driver's name, and the `pid` marks the directory.
+        {
+            let dir = TestDir::new("state-pid-and-the-log-under-a-table-name");
+            std::fs::create_dir_all(dir.path().join("images").join("log")).expect("a directory");
+            std::fs::write(dir.path().join(PID_FILE_NAME), b"4242\n").expect("writes");
+            let lock = prepare_dir(dir.path(), &dir.path().join("images").join("log"))
+                .expect("the pid marks the directory");
+            assert!(!dir.path().join("images").exists(), "removed with its name");
+            drop(lock);
+        }
         let kept = take("state-earlier-version-and-a-stranger", &|dir| {
             let mut file = counters::layout::MAGIC.to_vec();
             file.resize(64, 0);
