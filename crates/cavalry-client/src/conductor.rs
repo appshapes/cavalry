@@ -1694,6 +1694,15 @@ mod tests {
 
         // The conductor is held; the first publication ends; the driver frees the
         // record; the subscriber's thread polls on, as it would.
+        //
+        // A held conductor sends no keepalive. So the hold, from here to its release
+        // below, must stay under the client liveness timeout, 10 s
+        // (`cavalry_driver::spec::CLIENT_LIVENESS_TIMEOUT`). Past it the driver times
+        // the subscriber's client out, and the test fails with its report. The hold
+        // spans four things: the driver's free of the record, the counter reuse timeout
+        // and 200 ms, 300 ms of polls, and the publisher's fill. The free waits out no
+        // publication linger, because the subscriber has read to the end. The whole
+        // test runs in about 2.2 s on the Linux runner.
         hold.store(true, std::sync::atomic::Ordering::Release);
         first.close().expect("the first publication closes");
         wait_within("the driver did not free the first image's position", || {
