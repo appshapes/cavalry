@@ -62,18 +62,21 @@ or one of those three files that is a regular file whose magic, read where its p
 puts it, is eight zero bytes, or that is too short to hold its magic there, shorter
 than eight bytes for `counters` and than its trailer for a ring, and all zero. A name
 alone is no mark. The entry that holds the starter's own log directory, when the log
-directory is inside the driver directory as the two paths are given, is not counted at
-all. Then the starter writes its pid and removes only the entries whose names are in
-the table, the `.tmp` of a member's `log-recordings-<member id>` among them and
-`publications/`, `images/` and `clients/` whole, and leaves every other entry where it
-is. The refusal names the directory, how many entries it holds and up to three of
-their names: first those of the entries that are not a driver's, which are a name that
-is not in the table, a `pid` that is not a pid file as above, and a `counters`,
-`command-ring` or `broadcast-buffer` whose magic is neither written nor zero or that
-is not a regular file; then the rest; each group in order. So a refusal after a crash
-early in a start names a person's entries, a `counters` of their own among them,
-before the driver's names beside them. It says to give the driver a directory that is
-empty or not there yet, by `--dir` or `CAVALRY_DIR`, or the default, and it names
+directory is inside the driver directory as the two paths are given and the entry's
+name is not in the table, is not counted at all: under a name of the table it is
+counted as any entry is, since the removal would take it whole, and a person's
+`images/` holding the log directory is refused. Then the starter writes its pid and
+removes only the entries whose names are in the table, the `.tmp` of a member's
+`log-recordings-<member id>` among them and `publications/`, `images/` and `clients/`
+whole, and leaves every other entry where it is. The refusal names the directory, how
+many entries it holds and up to three of their names: first those of the entries that
+are not a driver's, which are a name that is not in the table, a `pid` that is not a
+pid file as above, and a `counters`, `command-ring` or `broadcast-buffer` whose magic
+is neither written nor zero or that is not a regular file; then the rest; each group
+in order. So a refusal after a crash early in a start names a person's entries, a
+`counters` of their own among them, before the driver's names beside them. It says to
+give the driver a directory that is empty or not there yet, by `--dir` or
+`CAVALRY_DIR`, or the default, and it names
 `docs/reference/client-protocol.md#the-driver-directory`. No configuration key is
 added. The sentence that the attach and pull request 414 rest on stays true and is not
 changed: a driver and its clients make only the table's names, and a log directory
@@ -170,9 +173,11 @@ Harder:
   person's directory has to look like that to lose them.
 - A driver of an earlier version, started in any directory, still removes everything,
   as it always did. That includes a downgrade.
-- Only the check passes over the entry that holds the log directory. The removal does
-  not, so a log directory kept under a name of the table, `--log-dir D/publications/log`,
-  is still removed at each start, as it was before this change.
+- The check passes over the entry that holds the log directory only under a name that
+  is not in the table. Under a name of the table the removal takes it whole, so a log
+  directory kept there, `--log-dir D/publications/log`, is still removed at each start
+  of a driver whose directory it is, as it was before this change; in a directory that
+  is not a driver's, that entry is counted, and the start is refused.
 - An entry that a person put into a driver's directory, other than the log directory,
   is refused after a crash in the span before `counters` has its magic. The message
   names it, and the operator moves it out and starts again. The paths are compared as

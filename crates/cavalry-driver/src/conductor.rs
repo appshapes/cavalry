@@ -168,7 +168,8 @@ pub(crate) struct DirLock {
 /// ring's heartbeat as before. Before either, a directory that is not empty and is not
 /// known to be a driver's is refused, `not-driver-directory`, with nothing written
 /// ([`foreign_entries`]; ADR 0188). The entry that holds `log_dir`, the starter's own
-/// log directory, when that is inside `dir` as the two paths are given, is not counted:
+/// log directory, when that is inside `dir` as the two paths are given and its name is
+/// not one of the table's, is not counted:
 /// a crash before `counters` has its magic leaves it beside `pid`, and it may have been
 /// made before the first start. Then the starter writes its own pid and removes every
 /// name a driver or its clients create, for the files it is about to create with
@@ -428,7 +429,8 @@ fn is_pid_file(path: &Path) -> bool {
 ///
 /// A name alone is not a mark: `images/`, `clients/` and `publications/` are names a
 /// person's own directory can have, and each would be removed whole. `log_entry`, the
-/// entry that holds the starter's own log directory, is not counted at all.
+/// entry that holds the starter's own log directory, is not counted at all, unless its
+/// name is one of the table's, which the removal would take whole.
 fn foreign_entries(
     dir: &Path,
     log_entry: Option<&std::ffi::OsStr>,
@@ -444,7 +446,10 @@ fn foreign_entries(
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name();
-        if log_entry == Some(name.as_os_str()) {
+        // The entry that holds the starter's log directory is passed over, unless its
+        // name is one of the table's: the removal takes such an entry whole, so passing
+        // over a person's `images/` that holds the log directory would remove it.
+        if log_entry == Some(name.as_os_str()) && !is_driver_name(&name) {
             continue;
         }
         entries += 1;
@@ -8638,6 +8643,22 @@ mod tests {
             }
             other => panic!("refused as not-driver-directory: {other:?}"),
         }
+        // The entry that holds the log directory is not passed over under a name of the
+        // table, which the removal takes whole: a person's `images/` that holds it stays.
+        let images = TestDir::new("foreign-log-under-images");
+        std::fs::create_dir_all(images.path().join("images").join("log")).expect("a directory");
+        std::fs::write(images.path().join("images").join("photo"), b"a photo").expect("writes");
+        match prepare_dir(images.path(), &images.path().join("images").join("log")) {
+            Err(DriverError::NotDriverDirectory { entries, names, .. }) => {
+                assert_eq!(entries, 1);
+                assert_eq!(names, ["images"]);
+            }
+            other => panic!("refused as not-driver-directory: {other:?}"),
+        }
+        assert_eq!(
+            std::fs::read(images.path().join("images").join("photo")).expect("it stays"),
+            b"a photo"
+        );
         // An entry is passed over only when it holds the starter's own log directory: a
         // `log/` beside a `pid`, with the log directory elsewhere, is a stranger.
         let other = TestDir::new("foreign-log");
