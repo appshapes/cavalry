@@ -818,12 +818,15 @@ const ELECTION_COUNTERS: [&str; 18] = [
 ];
 
 /// How long a three-member start's elections may take in these tests, 30 s. A start
-/// can take one leader heartbeat timeout and an election more: a follower that took the
-/// term of a leader that has since given it up waits out the leader heartbeat timeout,
-/// 10 s, for that leader's log before it canvasses again (work item 512). That start
-/// closed in 11.7 s in work item 510's measure. A bound of 10 s is the timeout itself,
-/// and it cannot tell a start that settles after it from one that never does; 30 s says
-/// that a start did not settle.
+/// can take one leader heartbeat timeout and an election more, in two ways that end
+/// by themselves. A follower handed a log image of a term its leader gave up, which
+/// still lingers, waits out the leader heartbeat timeout, 10 s, for the image it asked
+/// for, and fails its election (work item 510: 2 of 200 starts on a laptop, the slowest
+/// 10,038 ms). A follower that took the term of a leader that has since given it up
+/// waits out the same timeout for that leader's log before it canvasses again (work
+/// item 512: 11.7 s in work item 510's measure). Both are left for after the beta (ADR
+/// 0187). A bound of 10 s is the timeout itself, and it cannot tell a start that
+/// settles after it from one that never does; 30 s says that a start did not settle.
 const ELECTION_BOUND: Duration = Duration::from_secs(30);
 
 /// The leader heartbeat timeout (`spec/cluster.md`, "Roles and the election"), the
@@ -880,7 +883,7 @@ fn wait_for_elections(
     }
     if began.elapsed() > LEADER_HEARTBEAT_TIMEOUT {
         eprintln!(
-            "{what} in {} ms, past the leader heartbeat timeout (work item 512):\n{}",
+            "{what} in {} ms, past the leader heartbeat timeout (work items 510 and 512):\n{}",
             began.elapsed().as_millis(),
             election_report(dirs, members)
         );
