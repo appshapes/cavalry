@@ -84,16 +84,17 @@ reports it running with a new pid.
   driver per host is the shape. A driver whose process is stopped, by a debugger or
   `SIGSTOP`, still holds the directory, and the refusal still names it; a driver that
   was killed holds nothing, and the next `cavalry run` takes the directory over.
-- **`driver refused (not-driver-directory)`.** The directory is not empty and holds
-  no driver's files, so the driver removed nothing there and did not start. The message
-  names the directory, how many entries it holds and the first three of their names. It
-  is most often a mistyped `--dir` or `CAVALRY_DIR`. Give the driver a directory that is
-  empty or not there yet, or the default, which needs neither. A directory that a driver
-  used before is taken, even after a crash, and only the driver's own files are removed
-  from it. A log directory you keep inside it with `--log-dir` stays and is never
-  counted. One case is refused: a crash early in a start, before the driver made its
-  files, in a directory where you put entries of your own beside them. The message
-  names them; move them out and start again.
+- **`driver refused (not-driver-directory)`.** The directory is not empty and holds no
+  driver's files, so the driver removed nothing there and did not start. The message
+  names the directory, how many entries it holds and up to three of their names, the
+  entries that are not the driver's first. It is most often a mistyped `--dir` or
+  `CAVALRY_DIR`. Give the driver a directory that is empty or not there yet, or the
+  default, which needs neither. A directory that a driver used before is taken, even
+  after a crash, and only the driver's own files are removed from it. A log directory
+  you keep inside it with `--log-dir` stays and is never counted. One case is refused:
+  a crash early in a start, before the driver made its files, in a directory where you
+  put entries of your own beside them. The message names them; move them out and start
+  again.
 - **`FAIL driver-heartbeat ... stopped without closing`.** A driver's heartbeat is
   older than ten seconds and is not −1. Either its process was killed with SIGKILL or
   crashed: its counters are still readable, and the next `cavalry run` takes the

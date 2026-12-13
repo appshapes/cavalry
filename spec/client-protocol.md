@@ -117,23 +117,23 @@ trailer, the file's last 768 and 512 bytes (`spec/command-ring.md` and
 `spec/broadcast-buffer.md`, "File"); the first bytes of a ring are its first record.
 Or every entry in it has a name of the table above, and among them is a `pid` that is
 a regular file of at most 32 bytes, empty or holding a pid in decimal, or a
-`counters`, `command-ring` or `broadcast-buffer` that is a regular file whose magic
-is eight zero bytes, read where its page puts it, or that is too short to hold its
-magic there, shorter than eight bytes for `counters` and than its trailer for a ring,
-and holds only zeros. Those are the
-states a start that was cut short leaves: `pid` alone, or beside the names of what it
-was removing, after a crash before `counters`; a file still being created, as a
-`command-ring` that is `not-ready` is; the files of a driver of an earlier version,
-with no `pid`. A name alone is not a mark: `images/`, `clients/` and `publications/`
-are names a person's own directory can have. The entry that holds the starter's own
-log directory (`spec/durable-log.md`), when the log directory is inside the driver
-directory as the two paths are given, is not counted at all: a crash after `pid` and
-before `counters` has its magic, a span that holds the log's recovery, leaves it
-beside `pid`, and an operator may make it before the first start. A directory that is
-neither empty nor a driver's is refused with `not-driver-directory`, naming the
-directory, how many entries it holds and the first three of their names in order, and
-saying to start the driver on a directory that is empty or not there yet. The starter
-lets go of the lock and has written, removed and created nothing.
+`counters`, `command-ring` or `broadcast-buffer` that is a regular file whose magic is
+eight zero bytes, read where its page puts it, or that is too short to hold its magic
+there, shorter than eight bytes for `counters` and than its trailer for a ring, and
+holds only zeros. Those are the states a start that was cut short leaves: `pid` alone,
+or beside the names of what it was removing, after a crash before `counters`; a file
+still being created, as a `command-ring` that is `not-ready` is; the files of a driver
+of an earlier version, with no `pid`. A name alone is not a mark: `images/`,
+`clients/` and `publications/` are names a person's own directory can have. The entry
+that holds the starter's own log directory (`spec/durable-log.md`), when the log
+directory is inside the driver directory as the two paths are given, is not counted at
+all: a crash after `pid` and before `counters` has its magic, a span that holds the
+log's recovery, leaves it beside `pid`, and an operator may make it before the first
+start. A directory that is neither empty nor a driver's is refused with
+`not-driver-directory`, naming the directory, how many entries it holds and up to
+three of their names, those not in the table first, each group in order, and saying to
+start the driver on a directory that is empty or not there yet. The starter lets go of
+the lock and has written, removed and created nothing.
 
 `pid` holds the pid of the driver that took the directory, in decimal, and a line
 break. With the lock taken, it tells the starter whose the directory was. A pid there

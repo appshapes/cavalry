@@ -33,7 +33,8 @@ pub enum DriverError {
         dir: PathBuf,
         /// How many entries it holds.
         entries: usize,
-        /// The first of their names in order, at most three.
+        /// At most three of their names: those that are not a driver's first, each group
+        /// in order.
         names: Vec<String>,
     },
     /// The operating system refused a step on the directory or a thread.

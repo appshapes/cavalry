@@ -294,7 +294,7 @@ fn a_directory_that_is_not_a_drivers_is_refused_with_nothing_changed() {
     let said = refused.to_string();
     assert!(said.contains(&dir.path().display().to_string()), "{said}");
     assert!(said.contains("holds 2 entries"), "{said}");
-    assert!(said.contains("`images`, `report.txt`"), "{said}");
+    assert!(said.contains("`report.txt`, `images`"), "{said}");
     assert!(said.contains("give it a directory that is empty"), "{said}");
     assert!(
         said.contains("docs/reference/client-protocol.md#the-driver-directory"),

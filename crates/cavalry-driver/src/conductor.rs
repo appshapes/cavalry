@@ -296,8 +296,9 @@ pub(crate) fn prepare_dir(dir: &Path, log_dir: &Path) -> Result<DirLock, DriverE
 /// How many names of a refused directory its error names.
 const FOREIGN_NAMES: usize = 3;
 
-/// What a directory that is not a driver's holds: how many entries, and the first
-/// [`FOREIGN_NAMES`] of their names in order, for the error that refuses it.
+/// What a directory that is not a driver's holds: how many entries, and up to
+/// [`FOREIGN_NAMES`] of their names, those that are not a driver's first, each group in
+/// order, for the error that refuses it.
 struct Foreign {
     entries: usize,
     names: Vec<String>,
@@ -434,7 +435,10 @@ fn foreign_entries(
 ) -> std::io::Result<Option<Foreign>> {
     use cavalry_shm::{broadcast, command_ring, counters};
     let mut entries = 0;
-    let mut names: Vec<String> = Vec::with_capacity(FOREIGN_NAMES + 1);
+    // The first names in order of the entries that are not a driver's, and of those that
+    // are, each kept to a bound however many the directory holds.
+    let mut strangers: Vec<String> = Vec::with_capacity(FOREIGN_NAMES + 1);
+    let mut known: Vec<String> = Vec::with_capacity(FOREIGN_NAMES + 1);
     let mut marked = false;
     let mut stranger = false;
     for entry in std::fs::read_dir(dir)? {
@@ -457,20 +461,26 @@ fn foreign_entries(
             )),
             _ => None,
         };
-        match magic.map(|(magic, at)| file_head(&path, magic, at)) {
+        let not_a_drivers = match magic.map(|(magic, at)| file_head(&path, magic, at)) {
             Some(Head::Magic) => return Ok(None),
-            Some(Head::Unwritten) => marked = true,
-            Some(Head::Other) => stranger = true,
-            None if name == PID_FILE_NAME => {
-                if is_pid_file(&path) {
-                    marked = true;
-                } else {
-                    stranger = true;
-                }
+            Some(Head::Unwritten) => {
+                marked = true;
+                false
             }
-            None => stranger |= !is_driver_name(&name),
-        }
-        // The first names in order, kept to a bound however many the directory holds.
+            Some(Head::Other) => true,
+            None if name == PID_FILE_NAME => {
+                let pid = is_pid_file(&path);
+                marked |= pid;
+                !pid
+            }
+            None => !is_driver_name(&name),
+        };
+        stranger |= not_a_drivers;
+        let names = if not_a_drivers {
+            &mut strangers
+        } else {
+            &mut known
+        };
         let shown = name.to_string_lossy().into_owned();
         let at = names.partition_point(|kept| *kept < shown);
         if at < FOREIGN_NAMES {
@@ -481,6 +491,13 @@ fn foreign_entries(
     if entries == 0 || (marked && !stranger) {
         return Ok(None);
     }
+    // The entries to move out first: a refusal after a crash early in a start names a
+    // person's entries before the driver's names beside them.
+    let names = strangers
+        .into_iter()
+        .chain(known)
+        .take(FOREIGN_NAMES)
+        .collect();
     Ok(Some(Foreign { entries, names }))
 }
 
@@ -8551,7 +8568,11 @@ mod tests {
         match prepare_dir(dir.path(), &dir.path().join("log")) {
             Err(DriverError::NotDriverDirectory { entries, names, .. }) => {
                 assert_eq!(entries, 4);
-                assert_eq!(names, ["clients", "images", "notes.txt"]);
+                assert_eq!(
+                    names,
+                    ["notes.txt", "clients", "images"],
+                    "a person's first"
+                );
             }
             other => panic!("refused as not-driver-directory: {other:?}"),
         }
@@ -8596,6 +8617,21 @@ mod tests {
             std::fs::read(dir.path().join("counters")).expect("reads"),
             b"a spreadsheet"
         );
+        // A start that crashed part of the way through its removal, beside a person's
+        // entry: the refusal names the person's entry first, the one to move out.
+        let crashed = TestDir::new("foreign-crashed");
+        std::fs::create_dir_all(crashed.path().join("clients")).expect("a directory");
+        std::fs::create_dir_all(crashed.path().join("images")).expect("a directory");
+        std::fs::write(crashed.path().join("log-recordings-1"), b"a member's").expect("writes");
+        std::fs::write(crashed.path().join(PID_FILE_NAME), b"4242\n").expect("writes");
+        std::fs::write(crashed.path().join("notes.txt"), b"notes").expect("writes");
+        match prepare_dir(crashed.path(), &crashed.path().join("log")) {
+            Err(DriverError::NotDriverDirectory { entries, names, .. }) => {
+                assert_eq!(entries, 5);
+                assert_eq!(names, ["notes.txt", "clients", "images"]);
+            }
+            other => panic!("refused as not-driver-directory: {other:?}"),
+        }
         // An entry is passed over only when it holds the starter's own log directory: a
         // `log/` beside a `pid`, with the log directory elsewhere, is a stranger.
         let other = TestDir::new("foreign-log");
