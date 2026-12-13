@@ -116,6 +116,7 @@ Linux for everything it builds.
   ```text
   package: python: built cavalry_client-0.1.0-py3-none-manylinux_2_28_x86_64.whl, ...
   package: python: installed into a new environment outside the checkout; the README's example printed `1000 messages over cavalry:ipc, position 64000`; ...
+  package: dotnet: .NET SDK ..., /usr/share/dotnet/dotnet, with invariant globalization at the floor
   package: dotnet: packed AppShapes.Cavalry.0.1.0.nupkg, ... with runtimes/linux-x64/native/libcavalry_ffi.so inside, ...
   package: dotnet: restored into a new project outside the checkout from a folder; the README's example printed `1000 messages over cavalry:ipc, position 64000`; ...
   ```
@@ -153,6 +154,16 @@ Linux for everything it builds.
 - **`glibc-floor: ... loads lib<name>.so`.** A dependency links a system library
   that a system of the floor may not have. Link it statically, or leave the
   dependency out.
+- **`package: dotnet: dotnet is not on the path`.** The host has no .NET SDK on its
+  `PATH`, or `scripts/floor.sh` left it out: a line of its own above, beginning
+  `floor: dotnet resolves to`, says so when the SDK sits in a system directory.
+  Install Microsoft's build, as the prerequisites say, and run the command again.
+- **`package: dotnet: the host's .NET SDK, ..., is on the path but does not run at
+  the floor`.** The SDK was mounted, and it cannot run on glibc 2.28: it is a
+  distribution's own build, linked against the host's newer glibc. The message
+  quotes what `dotnet --version` printed. Install Microsoft's build, as the
+  prerequisites say, put it ahead of the distribution's on the `PATH`, and run the
+  command again.
 - **`floor: the image has glibc ..., not 2.28`.** `scripts/floor.sh` names an image
   that is not the floor's. `python3 scripts/glibc-floor-test.py` says which of the
   three files that name the floor disagrees.

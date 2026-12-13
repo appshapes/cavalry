@@ -77,10 +77,13 @@ python3 scripts/package-python.py
 # From a Mac, scripts/floor.sh runs this in the floor's container with a toolchain it
 # installs there (CAVALRY_FLOOR_INSTALL), and the Mac's own .NET SDK cannot run in a
 # Linux container: there alone the .NET package is left out, and the line says so. On
-# Linux a missing SDK fails the gate.
+# Linux a missing SDK fails the gate. The SDK's version is printed by
+# scripts/package-dotnet.py, which runs `dotnet --version` with the environment the
+# floor needs, invariant globalization, and says whether the SDK is not on the path or
+# does not run: run here, without it, the floor's SDK would fail for want of ICU.
 if [ -n "${CAVALRY_FLOOR_INSTALL:-}" ] && ! command -v dotnet >/dev/null 2>&1; then
     echo "package: the .NET client's package is left out: this is the floor's container started from a Mac, where the Mac's .NET SDK cannot run; just package builds it on macOS itself and on Linux"
 else
-    echo "package: the .NET client's package, with .NET SDK $(dotnet --version 2>/dev/null || echo 'none on the path')"
+    echo "package: the .NET client's package"
     python3 scripts/package-dotnet.py
 fi
