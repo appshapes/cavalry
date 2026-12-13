@@ -159,8 +159,10 @@ lint` for `async`, locks, the dependency allowlist and the padded slots.
 
 Read on 2026-11-21 against Aeron's open-source Transport, Archive and Cluster. "Feature
 n" is a feature of the roadmap below. "Out" is the list in ADR 0138 of what is after
-the line. "After the beta" is what ADR 0187 moved after it on 2026-12-13, and the
-README's status paragraph names each such row as absent.
+the line. "After the beta" is what ADR 0187 moved after it on 2026-12-13. By 0.1.0
+the README's status paragraph is to name each such row as absent, with its
+workaround where there is one: work item 370 writes that paragraph, and at the
+commit of ADR 0187 it does not yet name them.
 
 | What the team reaches for | State at 20741de3 | Lands |
 | --- | --- | --- |
@@ -276,7 +278,7 @@ form, or not:
 | Condition | What 0.1.0 holds, by ADR 0187 |
 | --- | --- |
 | 1. Installed, not cloned | As written, but for where its proof runs: CI's Linux runner, `just pre-release` on a Mac and the release workflow's builds |
-| 2. What an Aeron user reaches for first is there, or is named as absent | Not held: timers and snapshots are there in six languages; the rest is named as absent in the README |
+| 2. What an Aeron user reaches for first is there, or is named as absent | Not held: timers and snapshots are there in six languages; the rest is to be named as absent in the README's status paragraph by 0.1.0 (work item 370) |
 | 3. Nothing known lies about delivery | Smaller: issues 17, 14 and 16 and work items 506, 509 and 496 (work item 368) |
 | 4. The frozen surfaces are named and an upgrade across them has run | Smaller: the release ADR and a client's refusal of a driver; the upgrade gates at the release's commit, with no candidate |
 | 5. Honest and explainable to a stranger | Smaller: no generated latency page |
