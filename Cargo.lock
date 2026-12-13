@@ -105,6 +105,7 @@ dependencies = [
  "cavalry-log",
  "cavalry-proto",
  "cavalry-shm",
+ "nix",
 ]
 
 [[package]]

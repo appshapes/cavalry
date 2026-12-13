@@ -25,7 +25,12 @@ is allowed here.
   come while fewer were registered, though the counters do not say whether an add was
   held when it came (ADR 0049, ADR 0153, ADR 0154; work item 452). The checks of the
   configuration keys are here: the filesystem under the driver directory (`driver-directory-backing`)
-  and under the log directory (`log-directory-backing`), on Linux the pid of the
+  and under the log directory (`log-directory-backing`), on Linux whether the driver
+  directory's filesystem has the room for the log of one `cavalry:ipc` publication,
+  said before the driver refuses one and before a driver has run, and for a directory
+  in memory whether the memory limit of the driver's control group is below one, where
+  the kernel can kill a process of the group and nothing is refused first
+  (`driver-directory-room`, `driver-memory-limit`, ADR 0185), on Linux the pid of the
   cluster member's consensus module that holds the log directory, read from
   `/proc/locks` without trying the lock, and for a member's directory with no holder
   visible, that none is visible from here, or elsewhere that the hold cannot be read
@@ -163,11 +168,15 @@ cavalry doctor: /tmp/cavalry-control-readme-4242, checks run: 1
   1 failed, 0 warnings
 ```
 
-On Linux the four host checks run too, so the header reads `checks run: 5`, and a
-laptop whose governor is not `performance` adds a `WARN host-governor` line; a host with
-isolated CPUs adds a `note host-isolated-cpus` line recommending busy-spin there. A
-directory that exists adds `driver-directory-backing`, a warning on Linux when it is not
-on a filesystem in memory, and a running driver adds `conductor-idle-strategy`.
+On Linux the four host checks and `driver-directory-room` run too, so the header reads
+`checks run: 6`. `driver-directory-room` reads the nearest directory above the one that
+does not exist yet, and adds a `WARN driver-directory-room` line only where that
+filesystem has less room than a log. A laptop whose governor is not `performance` adds a
+`WARN host-governor` line; a host with isolated CPUs adds a `note host-isolated-cpus`
+line recommending busy-spin there. A directory that exists adds
+`driver-directory-backing`, a warning on Linux when it is not on a filesystem in memory,
+and on Linux `driver-directory-room` and `driver-memory-limit`, each silent where there
+is room; a running driver adds `conductor-idle-strategy`.
 
 ## What to read next
 
