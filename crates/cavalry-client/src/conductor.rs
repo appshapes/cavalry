@@ -167,7 +167,7 @@ pub(crate) struct Shared {
     /// The client's lock, where it could take one. Everything of the client that can
     /// store into a counter holds this state, so the lock is let go when the last of
     /// them is dropped (`spec/client-protocol.md`, "The records a client writes").
-    _lock: Option<crate::owned::ClientLock>,
+    lock: Option<crate::owned::ClientLock>,
 }
 
 /// The client's state word in a 128-byte slot of its own: a publisher loads it on
@@ -183,7 +183,7 @@ impl Shared {
             state: StateSlot(AtomicI32::new(0)),
             last_sent: AtomicI64::new(now),
             pending: AtomicI64::new(NO_PENDING),
-            _lock: lock,
+            lock,
         }
     }
 
@@ -195,6 +195,23 @@ impl Shared {
 
     fn pending(&self) -> i64 {
         self.pending.load(Ordering::Acquire)
+    }
+
+    /// Whether every file of the driver directory this client opened by its name
+    /// before this call is of the driver it attached to: its lock file is still found
+    /// through its handle on `clients/` ([`crate::by_name`]; ADR 0186). When it is not,
+    /// or the look fails, the client is closed with `client-timeout`, and the error is
+    /// the client's reason to be closed. A state with no lock, which only a test makes,
+    /// passes.
+    pub(crate) fn attached(&self) -> Result<(), Closed> {
+        let Some(lock) = &self.lock else {
+            return Ok(());
+        };
+        if matches!(lock.attached(), Ok(true)) {
+            return Ok(());
+        }
+        self.close(Closed::ClientTimeout);
+        Err(self.closed().unwrap_or(Closed::ClientTimeout))
     }
 
     /// Why the client is closed, or `None` while it is open.
@@ -864,11 +881,13 @@ fn announced(
 ) -> Result<ImageEvent, Closed> {
     let (counters, shared) = owner;
     let (directory, log_id) = log_name;
-    let log = match LogBuffers::open_named(dir, directory, log_id, false) {
-        Ok(log) => Some(log),
-        Err(LogError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(_) => return Err(Closed::Corrupt),
-    };
+    let log = crate::by_name::open(shared, || {
+        match LogBuffers::open_named(dir, directory, log_id, false) {
+            Ok(log) => Ok(Some(log)),
+            Err(LogError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(_) => Err(Closed::Corrupt),
+        }
+    })?;
     let record = u32::try_from(position_counter_id).map_err(|_| Closed::Corrupt)?;
     // The record is this image's while its key begins with the image's correlation id
     // and session id (`spec/log-buffer.md`, "Counters"): freed, it holds no counter,
@@ -2116,6 +2135,35 @@ mod tests {
             of(image, session, record, not_a_log).err(),
             Some(Closed::Corrupt)
         );
+
+        // The look after the open (ADR 0186): with the client's lock file where it was
+        // made, the image is handed out; once its `clients/` was removed and made
+        // again, as a driver that starts does, the same log is not, and the client is
+        // closed with `client-timeout`.
+        let locks = dir.with_extension("locks");
+        let _ = std::fs::remove_dir_all(&locks);
+        std::fs::create_dir_all(locks.join("clients")).expect("a directory of locks");
+        let handle = cavalry_shm::client_lock::ClientsDir::open(&locks).expect("the handle");
+        let lock = crate::owned::ClientLock::take(&handle, 1).expect("the lock");
+        let shared = Arc::new(super::Shared::new(0, Some(lock)));
+        let looked = |shared: &Arc<super::Shared>| {
+            announced(
+                &dir,
+                (&counters, shared),
+                image,
+                session,
+                record,
+                log,
+                String::new(),
+            )
+        };
+        assert!(matches!(looked(&shared), Ok(ImageEvent::Available { .. })));
+        assert_eq!(shared.closed(), None);
+        std::fs::remove_dir_all(locks.join("clients")).expect("removed");
+        std::fs::create_dir(locks.join("clients")).expect("made again");
+        assert_eq!(looked(&shared).err(), Some(Closed::ClientTimeout));
+        assert_eq!(shared.closed(), Some(Closed::ClientTimeout));
+        let _ = std::fs::remove_dir_all(&locks);
 
         drop(subscription);
         drop(publication);

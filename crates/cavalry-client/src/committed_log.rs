@@ -22,6 +22,7 @@ use cavalry_shm::counters::{CounterId, CounterValue, CountersReader};
 use cavalry_shm::log::Positions;
 
 use crate::client::Cavalry;
+use crate::conductor::Shared;
 use crate::error::ClientError;
 use crate::replay::Replay;
 use crate::subscription::{Fault, Image, Subscription};
@@ -187,6 +188,7 @@ fn synced_position(counters: &CountersReader, recording_id: i64) -> Option<i64> 
 /// The file is read once, whole, and no further than the longest file's length: one
 /// byte more is a file too long, which the length's check refuses.
 fn recording_at(
+    shared: &Shared,
     dir: &Path,
     member: MemberKey,
     live_recording_id: i64,
@@ -208,29 +210,38 @@ fn recording_at(
     }
     let member_id = i32::from_le_bytes(member);
     let path = dir.join(format!("{LOG_RECORDINGS_FILE_PREFIX}{member_id}"));
-    let file = match std::fs::File::open(&path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(FromFile::Absent);
-        }
-        Err(source) => {
+    // Opened and read by its name, and handed on only once the client's lock file is
+    // found where it was made: the file is then of the driver this client attached
+    // to (ADR 0186).
+    let read = crate::by_name::open(shared, || {
+        let file = match std::fs::File::open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(None);
+            }
+            Err(source) => {
+                return Err(ClientError::Io {
+                    what: WHAT,
+                    path: path.clone(),
+                    source: unreadable(source),
+                });
+            }
+        };
+        let mut bytes = Vec::with_capacity(MAX_LOG_RECORDINGS_LENGTH + 1);
+        // A `usize` widens to a `u64` without loss.
+        let limit = (MAX_LOG_RECORDINGS_LENGTH + 1) as u64;
+        if let Err(source) = file.take(limit).read_to_end(&mut bytes) {
             return Err(ClientError::Io {
                 what: WHAT,
-                path,
+                path: path.clone(),
                 source: unreadable(source),
             });
         }
+        Ok(Some(bytes))
+    })?;
+    let Some(bytes) = read else {
+        return Ok(FromFile::Absent);
     };
-    let mut bytes = Vec::with_capacity(MAX_LOG_RECORDINGS_LENGTH + 1);
-    // A `usize` widens to a `u64` without loss.
-    let limit = (MAX_LOG_RECORDINGS_LENGTH + 1) as u64;
-    if let Err(source) = file.take(limit).read_to_end(&mut bytes) {
-        return Err(ClientError::Io {
-            what: WHAT,
-            path,
-            source: unreadable(source),
-        });
-    }
     match LogRecordings::read(&bytes, member_id) {
         Ok(file) if file.live_recording_id() == live_recording_id => {
             let recording_id = file.recording_at(position);
@@ -328,9 +339,14 @@ impl Bound {
     /// no file and the counter no longer holds the id this bound read. With no file
     /// and the same id, the member is of a version that writes none, and the answer
     /// is its live recording.
-    fn recording_to_replay(&self, dir: &Path, position: i64) -> Result<Option<Found>, ClientError> {
+    fn recording_to_replay(
+        &self,
+        shared: &Shared,
+        dir: &Path,
+        position: i64,
+    ) -> Result<Option<Found>, ClientError> {
         Ok(
-            match recording_at(dir, self.member, self.recording_id, position)? {
+            match recording_at(shared, dir, self.member, self.recording_id, position)? {
                 FromFile::Recording(found) => Some(found),
                 FromFile::Another => None,
                 FromFile::Absent => self.names_its_recording().then_some(Found {
@@ -487,7 +503,8 @@ impl CommittedLog {
         // The file is read after the counter: a file of the recording the counter
         // named is the member's log as it was while it named it, and with no file the
         // counter is loaded again (`spec/cluster.md`, "The service").
-        let Some(found) = bound.recording_to_replay(client.dir(), position)? else {
+        let Some(found) = bound.recording_to_replay(client.shared(), client.dir(), position)?
+        else {
             return Ok(None);
         };
         let Found { recording_id, part } = found;
@@ -1194,7 +1211,7 @@ mod tests {
         };
         let replayed = |bound: &Bound| {
             bound
-                .recording_to_replay(&dir, 96)
+                .recording_to_replay(&crate::conductor::Shared::new(0, None), &dir, 96)
                 .expect("no file is no error")
         };
 

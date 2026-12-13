@@ -727,6 +727,12 @@ fn what_a_client_without_its_lock_leaves_unreleased_is_out_of_use() {
     // A third, kept past the client's close and dropped then.
     let late = add(&mut client, 3);
     let late_record = late.id();
+    // A handle that writes no record, kept past the client's close. Added before the
+    // file goes: a client whose lock file is gone opens no log by its name, since it
+    // can no longer tell that the log is its driver's (ADR 0186).
+    let publication = client
+        .add_publication("cavalry:ipc", STREAM + 6)
+        .expect("a publication");
     // The driver has answered the client, so it read the client's first command and
     // found its lock held. Now another hand removes the file.
     std::fs::remove_file(cavalry_shm::client_lock::path(
@@ -735,10 +741,8 @@ fn what_a_client_without_its_lock_leaves_unreleased_is_out_of_use() {
         ".lock",
     ))
     .expect("the client's lock file, removed by another hand");
-    // Two handles that write no record, kept past the client's close.
-    let publication = client
-        .add_publication("cavalry:ipc", STREAM + 6)
-        .expect("a publication");
+    // A second handle that writes no record, kept past the client's close: a
+    // subscription opens no log until an image comes, and none comes on its stream.
     let subscription = client
         .add_subscription("cavalry:ipc", STREAM + 7)
         .expect("a subscription");
