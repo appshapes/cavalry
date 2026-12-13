@@ -35,6 +35,8 @@ Checks:
           commit where its head left the base's history)
 
 The range: $LINT_DOCS_RANGE if set; in CI, origin/<base>...HEAD for a pull request,
+which begins at the merge base of the two, so that what lands on the base while the
+run waits is not read, backwards, as the pull request's own (work item 568);
 <before>..<after> for a push (HEAD~1..HEAD when <before> is the null commit), and for
 a run by hand, by a schedule or by a call, origin/<default>...HEAD at a branch that is
 not the default one and HEAD~1..HEAD at the default branch or a tag; on a
@@ -270,7 +272,12 @@ def pick_range() -> tuple[str | None, str | None]:
         return split_range(env)
     event = os.environ.get("GITHUB_EVENT_NAME")
     if event == "pull_request" or event == "pull_request_target":
-        return f"origin/{os.environ['GITHUB_BASE_REF']}", "HEAD"
+        # From the merge base, not from the base's tip: the checkout's HEAD is the merge
+        # made when the run began, and origin/<base> is fetched later (work item 568).
+        # With no merge base, as in a checkout without origin/<base>, the base's name is
+        # returned, and check_change says it is not a commit and to set LINT_DOCS_RANGE.
+        base = f"origin/{os.environ['GITHUB_BASE_REF']}"
+        return git("merge-base", base, "HEAD", check=False).strip() or base, "HEAD"
     if event == "push":
         before = None
         path = os.environ.get("GITHUB_EVENT_PATH")
