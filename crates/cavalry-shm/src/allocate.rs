@@ -189,10 +189,19 @@ mod linux {
             format!(": the file needs {length} bytes and the filesystem has {free} free")
         });
         let errno = error.raw_os_error().map(Errno::from_raw);
+        // A want of room is the how-to's entry for doctor's finding, which says what to
+        // do; every other refusal is the directory's key (work item 496; ADR 0185).
+        let see = match errno {
+            Some(Errno::ENOSPC | Errno::EDQUOT) => {
+                "docs/how-to/run-the-driver.md#when-it-does-not-work"
+            }
+            _ => "docs/reference/config.md#dir",
+        };
         let what = match errno {
             Some(Errno::ENOSPC | Errno::EDQUOT) => {
                 "the driver directory's filesystem has no room for it: give it room or \
-                 move it with --dir, and run `cavalry doctor` (driver-directory-backing)"
+                 move it with --dir; `cavalry doctor` says how much a log needs and what \
+                 the filesystem has (driver-directory-room)"
                     .to_string()
             }
             Some(Errno::EINTR) => format!(
@@ -211,10 +220,7 @@ mod linux {
         };
         io::Error::new(
             error.kind(),
-            format!(
-                "could not give the file its room ({error}){short}; {what}; see \
-                 docs/reference/config.md#dir"
-            ),
+            format!("could not give the file its room ({error}){short}; {what}; see {see}"),
         )
     }
 
@@ -465,7 +471,19 @@ mod linux {
                 );
                 assert_eq!(said.contains("has no room for it"), no_room, "{said}");
                 assert_eq!(said.contains("not for want of room"), !no_room, "{said}");
-                assert!(said.contains("docs/reference/config.md#dir"), "{said}");
+                // A want of room names doctor's finding of it and the how-to's entry
+                // that says what to do (work item 496); anything else, the key.
+                assert_eq!(said.contains("(driver-directory-room)"), no_room, "{said}");
+                assert_eq!(
+                    said.ends_with("see docs/how-to/run-the-driver.md#when-it-does-not-work"),
+                    no_room,
+                    "{said}"
+                );
+                assert_eq!(
+                    said.ends_with("see docs/reference/config.md#dir"),
+                    !no_room,
+                    "{said}"
+                );
                 std::fs::remove_file(path).expect("removed");
             }
         }
@@ -493,6 +511,7 @@ mod linux {
                 "{said}"
             );
             assert!(said.contains("has no room for it"), "{said}");
+            assert!(said.contains("(driver-directory-room)"), "{said}");
             std::fs::remove_file(path).expect("removed");
         }
 
