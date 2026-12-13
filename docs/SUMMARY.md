@@ -248,3 +248,4 @@ under `docs/` is listed here; `just lint-docs` fails on one that is not.
 - [0184. Allow `pull_request_target` for `dispatch review` alone, by an Actions policy of the repository](decisions/0184-allow-pull-request-target-for-dispatch-review-by-an-actions-policy.md)
 - [0187. Redraw the beta's finish line at what the first release must have](decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md)
 - [0186. Look for the client's lock file after each open by name](decisions/0186-look-for-the-clients-lock-file-after-each-open-by-name.md)
+- [0185. Have doctor say when the driver directory or its memory limit has no room for a log](decisions/0185-have-doctor-say-when-the-driver-directory-or-its-memory-limit-has-no-room-for-a-log.md)

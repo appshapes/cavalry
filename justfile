@@ -413,6 +413,10 @@ shm-exhaustion dir:
         said=$(CAVALRY_SHM_TEST_FULL_DIR={{dir}}/cavalry-shm cargo test -p cavalry-shm --lib allocate::linux::tests -- --ignored --test-threads=1 2>&1) || { echo "$said"; exit 1; }
         echo "$said"
         grep -q "^test result: ok. 3 passed" <<<"$said" || { echo "shm-exhaustion: the three tests of the allocation in a directory with no room did not all run; they are the ignored tests of crates/cavalry-shm/src/allocate.rs" >&2; exit 1; }
+        echo "shm-exhaustion: doctor's finding of a driver directory with no room for a log (work item 496)"
+        said=$(CAVALRY_CONTROL_TEST_FULL_DIR={{dir}}/cavalry-control cargo test -p cavalry-control --lib doctor::tests::doctor_says_that_a_filesystem_smaller_than_a_log_holds_none -- --exact --ignored 2>&1) || { echo "$said"; exit 1; }
+        echo "$said"
+        grep -q "^test result: ok. 1 passed" <<<"$said" || { echo "shm-exhaustion: doctor's test of a filesystem smaller than a log did not run; its name is in the justfile's recipe and in crates/cavalry-control/src/doctor.rs" >&2; exit 1; }
     fi
 
 # Miri on the unsafe crate: the layout, cell and conformance tests, which run on plain

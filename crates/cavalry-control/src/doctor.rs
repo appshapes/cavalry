@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use cavalry_driver::IdleStrategy;
+use cavalry_driver::spec::IPC_TERM_LENGTH;
 use cavalry_log::catalog::CatalogReader;
 use cavalry_log::layout::{Descriptor, State as SlotState, locate};
 use cavalry_proto::client_protocol::{CLIENT_GONE_SUFFIX, CLIENT_LOCK_DIRECTORY};
@@ -94,6 +95,9 @@ const DOC_DIRECTORY: &str = "docs/reference/client-protocol.md#the-driver-direct
 const DOC_RING_FULL: &str = "docs/reference/command-ring.md#when-the-ring-is-full";
 const DOC_RING_REJECTS: &str = "docs/reference/command-ring.md#what-a-reader-rejects";
 const DOC_COUNTERS_FULL: &str = "docs/reference/counters-file.md#when-the-file-is-full";
+/// Where a driver directory with no room for a log, and a memory limit below one, are
+/// explained, with what to do (ADR 0185).
+const DOC_DIRECTORY_ROOM: &str = "docs/how-to/run-the-driver.md#when-it-does-not-work";
 /// Where a registry refused as full and the adds held in it are explained, with what
 /// to do (work item 452).
 const DOC_HELD_ADDS: &str = "docs/how-to/publish-between-two-hosts.md#when-it-does-not-work";
@@ -357,10 +361,23 @@ fn examine_in(dir: &Path, log_dir: Option<&Path>, cluster: Option<&Cluster>) -> 
             ),
             doc: DOC_DIRECTORY,
         });
+        // Where the driver will create it is already there, and its room is what a
+        // driver started now would meet (ADR 0185).
+        if cfg!(target_os = "linux") {
+            let filesystem = nearest_existing(dir).and_then(filesystem_bytes);
+            checks += room_check(dir, filesystem, &mut findings);
+        }
         let host = host_checks(&mut findings);
         return finish(dir, findings, checks + host);
     }
     checks += backing_check(dir, &mut findings);
+    // What the driver refuses a log for, said before it refuses one (ADR 0185). Both
+    // are Linux's: there a log is given its room when it is created (ADR 0175), and
+    // only there is a control group read.
+    if cfg!(target_os = "linux") {
+        checks += room_check(dir, filesystem_bytes(dir), &mut findings);
+        checks += memory_limit_check(dir, driver_memory_limit(dir), &mut findings);
+    }
 
     checks += 1;
     let running = match CommandRing::open(dir, false) {
@@ -715,27 +732,39 @@ struct Filesystem {
     free: u64,
 }
 
-/// The filesystem under `path`, read from `df -P -k`, which every Unix has; `None`
-/// when it cannot be run or read, which is not a finding.
+/// The filesystem under `path`: its size, and the bytes free to a user who is not
+/// the superuser, which is `df`'s "Available". Read in this process, so that an image
+/// that holds the binary and no `df` is read too (ADR 0185): with `statvfs(3)`, and on
+/// macOS with `statfs(2)`, whose block counts are 64 bits wide where that system's
+/// `statvfs` has 32 and reads a volume of 16 TiB or more as less. `None` when the call
+/// fails, which is not a finding.
 fn filesystem_bytes(path: &Path) -> Option<Filesystem> {
-    let output = std::process::Command::new("df")
-        .args(["-P", "-k"])
-        .arg(path)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
+    /// The C library's block counts and sizes are of different widths on different
+    /// systems: widened here so that the lines below are the same on each.
+    fn wide(count: impl Into<u128>) -> u64 {
+        u64::try_from(count.into()).unwrap_or(u64::MAX)
     }
-    let text = String::from_utf8_lossy(&output.stdout);
-    // POSIX output: a header, then one line whose second field is the 1K blocks and
-    // whose fourth is the available ones.
-    let line = text.lines().nth(1)?;
-    let mut fields = line.split_whitespace();
-    let total: u64 = fields.nth(1)?.parse().ok()?;
-    let available: u64 = fields.nth(1)?.parse().ok()?;
+    #[cfg(target_os = "macos")]
+    let (blocks, available, block) = {
+        let said = nix::sys::statfs::statfs(path).ok()?;
+        (
+            wide(said.blocks()),
+            wide(said.blocks_available()),
+            wide(said.block_size()),
+        )
+    };
+    #[cfg(not(target_os = "macos"))]
+    let (blocks, available, block) = {
+        let said = nix::sys::statvfs::statvfs(path).ok()?;
+        (
+            wide(said.blocks()),
+            wide(said.blocks_available()),
+            wide(said.fragment_size()),
+        )
+    };
     Some(Filesystem {
-        total: total.saturating_mul(1024),
-        free: available.saturating_mul(1024),
+        total: blocks.saturating_mul(block),
+        free: available.saturating_mul(block),
     })
 }
 
@@ -3792,6 +3821,270 @@ fn backing_check(dir: &Path, findings: &mut Vec<Finding>) -> usize {
     1
 }
 
+/// The bytes the log of one `cavalry:ipc` publication takes in the driver directory:
+/// three terms of 64 MiB and the page of metadata (`spec/log-buffer.md`, "File").
+fn ipc_log_bytes() -> u64 {
+    3 * u64::from(IPC_TERM_LENGTH) + 4096
+}
+
+/// The directory whose filesystem a driver directory is on or will be on: `dir`
+/// itself where it exists, and else the nearest directory above it that does, which
+/// is where the driver will create it. A relative path's last parent is the working
+/// directory, which it is relative to (`config.toml`, `dir`). `None` where no part
+/// of the path exists.
+fn nearest_existing(dir: &Path) -> Option<&Path> {
+    dir.ancestors()
+        .map(|path| {
+            if path.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                path
+            }
+        })
+        .find(|path| path.is_dir())
+}
+
+/// The check of the driver directory's room (ADR 0185): a filesystem with less free
+/// than the log of one `cavalry:ipc` publication is where the driver refuses the next
+/// one with error code 12, and one whose whole size is less, as a container's
+/// `/dev/shm` of 64 MiB is, refuses every one. The refusal's message names this check,
+/// which says so before the first refusal, and before a driver has run. Apart from
+/// [`examine_in`] so a test can give it a filesystem. Two answers are no finding:
+/// `None`, a filesystem that could not be read, and one that reports no size at all,
+/// as a tmpfs with no size and a ramfs do, which the driver does not look at either
+/// (ADR 0175).
+fn room_check(dir: &Path, filesystem: Option<Filesystem>, findings: &mut Vec<Finding>) -> usize {
+    let Some(filesystem) = filesystem else {
+        return 1;
+    };
+    let log = ipc_log_bytes();
+    if filesystem.total == 0 || filesystem.free >= log {
+        return 1;
+    }
+    const MIB: u64 = 1024 * 1024;
+    let needs = "the log of one cavalry:ipc publication takes 192 MiB and 4 KiB";
+    let message = if filesystem.total < log {
+        format!(
+            "the filesystem under the driver directory {} is {} MiB in all, and {needs}: the \
+             driver refuses every one with error code 12, and a cluster member's service asks \
+             for one when it starts; where this is a container's /dev/shm, which Docker makes \
+             64 MiB unless it is told otherwise, start the container with a larger one, \
+             --shm-size=1g; or set {}=<a directory on a filesystem with room> for the driver \
+             and its clients",
+            dir.display(),
+            filesystem.total / MIB,
+            DIR_KEY.env
+        )
+    } else {
+        format!(
+            "the filesystem under the driver directory {} has {} MiB free of {} MiB, and \
+             {needs}: the driver refuses the next one with error code 12 and counts it in \
+             driver.log_create_failed; close publications that are not used, give the \
+             filesystem room, or set {}=<a directory on a filesystem with room> for the \
+             driver and its clients",
+            dir.display(),
+            filesystem.free / MIB,
+            filesystem.total / MIB,
+            DIR_KEY.env
+        )
+    };
+    findings.push(Finding {
+        check: "driver-directory-room",
+        level: Level::Warn,
+        message,
+        doc: DOC_DIRECTORY_ROOM,
+    });
+    1
+}
+
+/// The check of the memory limit on the driver's control group (ADR 0185), for a
+/// driver directory in memory: the pages of every shared file the driver creates
+/// there count against the limit, and where it is less than the log of one
+/// `cavalry:ipc` publication the kernel can kill a process of the group when the
+/// driver creates one, which no refusal precedes. `limit` is the driver's pid and its
+/// group's limit in bytes; `None`, a driver that is not seen, a directory that is not
+/// in memory or a group with no limit, is no finding.
+fn memory_limit_check(dir: &Path, limit: Option<(u32, u64)>, findings: &mut Vec<Finding>) -> usize {
+    let Some((pid, limit)) = limit else {
+        return 1;
+    };
+    if limit >= ipc_log_bytes() {
+        return 1;
+    }
+    findings.push(Finding {
+        check: "driver-memory-limit",
+        level: Level::Warn,
+        message: format!(
+            "the control group of the driver at {} (pid {pid}) has a memory limit of {} MiB, \
+             and the log of one cavalry:ipc publication takes 192 MiB and 4 KiB of it, the \
+             directory being in memory: the kernel can kill a process of the group when the \
+             driver creates one, and the driver refuses nothing first; raise the limit, \
+             --memory with Docker, above what the driver's logs take together with the \
+             group's processes",
+            dir.display(),
+            limit / (1024 * 1024)
+        ),
+        doc: DOC_DIRECTORY_ROOM,
+    });
+    1
+}
+
+/// The pid of the driver on `dir` and the memory limit of its control group, in
+/// bytes, on Linux, for a directory in memory ([`limit_of_a_driver_in_memory`]).
+/// The limit is read from the driver's group as doctor's own mount of the
+/// hierarchy shows it ([`MemoryGroup`], [`memory_limit_under`]).
+fn driver_memory_limit(dir: &Path) -> Option<(u32, u64)> {
+    let canonical = dir.canonicalize().ok()?;
+    limit_of_a_driver_in_memory(&backing(&canonical), driver_pid(dir), |pid| {
+        let membership = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
+        let own = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+        let (root, group, limit) = MemoryGroup::of(&membership)?.place();
+        let (own_root, own, _) = MemoryGroup::of(&own)?.place();
+        // Doctor reads the driver's group through its own mount of that hierarchy:
+        // a driver whose memory controller is of the other version is not read.
+        (root == own_root).then_some(())?;
+        memory_limit_under(Path::new(root), own, group, limit)
+    })
+}
+
+/// [`driver_memory_limit`] with what it reads given: what the directory is on, the
+/// driver's pid, and the limit of a pid's group. `None` where the directory is on a
+/// device, whose pages the kernel can write back and give up under pressure, or is
+/// not known to be in memory; where no driver is seen ([`driver_pid`]); and where
+/// its group has no limit that is read.
+fn limit_of_a_driver_in_memory(
+    backing: &Backing,
+    pid: Option<u32>,
+    limit_of: impl FnOnce(u32) -> Option<u64>,
+) -> Option<(u32, u64)> {
+    if *backing != Backing::Memory {
+        return None;
+    }
+    let pid = pid?;
+    Some((pid, limit_of(pid)?))
+}
+
+/// The pid of the driver on `dir`: the process that holds the lock a driver takes on
+/// its directory for its life, read from `/proc/locks` ([`flock_holders`]). The
+/// command ring's header holds a pid too, but of the driver's own pid namespace, and a
+/// doctor in another would read some other process under it; a holder this lists is
+/// of doctor's own namespace. `None` where none is listed: no driver, a driver in
+/// another pid namespace, or a host that is not Linux.
+fn driver_pid(dir: &Path) -> Option<u32> {
+    flock_holders(dir).first().copied()
+}
+
+/// The control group that holds a process's memory limit, from the text of its
+/// `/proc/<pid>/cgroup` (`cgroups(7)`).
+#[derive(Debug, PartialEq, Eq)]
+enum MemoryGroup<'a> {
+    /// Control groups of version 2: the line `0::<path>`.
+    Unified(&'a str),
+    /// Version 1's memory controller: the line `<n>:<controllers>:<path>` whose
+    /// controllers name `memory`.
+    Legacy(&'a str),
+}
+
+impl<'a> MemoryGroup<'a> {
+    /// A version 1 line that names `memory` wins: on a host with both versions the
+    /// controller is where that line says. A path that does not begin at the root is
+    /// not taken.
+    fn of(membership: &'a str) -> Option<Self> {
+        let rooted = |group: &'a str| Some(group.trim()).filter(|group| group.starts_with('/'));
+        let legacy = membership.lines().find_map(|line| {
+            let mut fields = line.splitn(3, ':');
+            let (_, controllers, group) = (fields.next()?, fields.next()?, fields.next()?);
+            controllers
+                .split(',')
+                .any(|controller| controller == "memory")
+                .then_some(group)
+        });
+        if let Some(group) = legacy {
+            return rooted(group).map(Self::Legacy);
+        }
+        membership
+            .lines()
+            .find_map(|line| line.strip_prefix("0::"))
+            .and_then(rooted)
+            .map(Self::Unified)
+    }
+
+    /// Where the group's limit is read: the directory the hierarchy is mounted at, the
+    /// group's path under it, and the name of the file that holds the limit. Version
+    /// 2 is mounted at `/sys/fs/cgroup` and a limit is `memory.max` (`cgroups(7)`).
+    /// Version 1's memory controller is at `/sys/fs/cgroup/memory` by the convention
+    /// of systemd and of the container runtimes, which the kernel does not fix, and a
+    /// limit is `memory.limit_in_bytes`. A host with both versions whose memory
+    /// controller is in version 2 mounts that elsewhere, and nothing is found there.
+    fn place(&self) -> (&'static str, &'a str, &'static str) {
+        match *self {
+            Self::Unified(group) => ("/sys/fs/cgroup", group, "memory.max"),
+            Self::Legacy(group) => ("/sys/fs/cgroup/memory", group, "memory.limit_in_bytes"),
+        }
+    }
+}
+
+/// The lowest limit of the control group `group` and of each group above it, each
+/// read from its file `limit` under `root`, where doctor sees the hierarchy mounted:
+/// a limit on a parent binds its children. `own` is doctor's own group, which says
+/// what that mount shows.
+///
+/// Where `own` is a directory under `root`, the mount shows the hierarchy from its
+/// top, as on a host and in a container with a control group namespace of its own,
+/// where `own` is `/`: `group` is walked from the top. Where it is not, the mount
+/// shows doctor's own group at its top, as in a container with no such namespace,
+/// whose paths are the host's: only a `group` that is `own` or under it is there,
+/// and it is walked from `own`. Any other is another container's, which this mount
+/// does not show, and the answer is `None` and never doctor's own limit.
+///
+/// `None` also where no group on the way has a limit. The walk is as long as the
+/// group's path is deep.
+fn memory_limit_under(root: &Path, own: &str, group: &str, limit: &str) -> Option<u64> {
+    // A group's name is one component: anything else is not a path under `root`.
+    let parts = |path: &'_ str| -> Option<Vec<String>> {
+        path.split('/')
+            .filter(|part| !part.is_empty())
+            .map(|part| (part != "." && part != "..").then(|| part.to_string()))
+            .collect()
+    };
+    let (own, group) = (parts(own)?, parts(group)?);
+    let from_the_top = own
+        .iter()
+        .fold(root.to_path_buf(), |path, part| path.join(part))
+        .is_dir();
+    let walked = if from_the_top {
+        &group[..]
+    } else {
+        group.strip_prefix(&own[..])?
+    };
+    let mut lowest: Option<u64> = None;
+    let mut lower = |path: &Path| {
+        if let Some(found) = memory_limit_in(path, limit) {
+            lowest = Some(lowest.map_or(found, |lowest| lowest.min(found)));
+        }
+    };
+    // The top: a container's own limit where the mount shows its group there, and
+    // on a host no file in version 2 and the number for no limit in version 1.
+    lower(root);
+    let mut path = root.to_path_buf();
+    for part in walked {
+        path.push(part);
+        lower(&path);
+    }
+    lowest
+}
+
+/// A group's limit in bytes, from its file `limit`; `None` for version 2's `max`,
+/// which is no limit, and for a file that is not there or does not hold a number.
+/// Version 1 writes no limit as a number near 2^63, which is above any log's length.
+fn memory_limit_in(group: &Path, limit: &str) -> Option<u64> {
+    std::fs::read_to_string(group.join(limit))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
 /// The pids that hold a lock of `flock(2)` on `path`, from `/proc/locks` on Linux:
 /// how doctor names the consensus module that holds a log directory without trying
 /// the lock itself (ADR 0152). Elsewhere there is no such table, and none is named.
@@ -6763,6 +7056,417 @@ mod tests {
     }
 
     #[test]
+    fn a_driver_directory_with_less_room_than_a_log_warns_before_a_refusal() {
+        let dir = Path::new("/dev/shm/cavalry-room");
+        assert_eq!(ipc_log_bytes(), 201_330_688);
+
+        // A container's /dev/shm as Docker makes it: 64 MiB in all, which holds no
+        // such log even when it is empty.
+        let mut findings = Vec::new();
+        let container = Some(Filesystem {
+            total: 64 * MIB,
+            free: 64 * MIB,
+        });
+        assert_eq!(room_check(dir, container, &mut findings), 1);
+        let found = messages(&findings, "driver-directory-room");
+        assert_eq!(found.len(), 1, "{findings:?}");
+        assert_eq!(
+            found[0],
+            "the filesystem under the driver directory /dev/shm/cavalry-room is 64 MiB in \
+             all, and the log of one cavalry:ipc publication takes 192 MiB and 4 KiB: the \
+             driver refuses every one with error code 12, and a cluster member's service \
+             asks for one when it starts; where this is a container's /dev/shm, which \
+             Docker makes 64 MiB unless it is told otherwise, start the container with a \
+             larger one, --shm-size=1g; or set CAVALRY_DIR=<a directory on a filesystem \
+             with room> for the driver and its clients"
+        );
+        assert_eq!(findings[0].level, Level::Warn);
+        assert_eq!(findings[0].doc, DOC_DIRECTORY_ROOM);
+
+        // A filesystem that could hold one and has not the room for the next.
+        let mut findings = Vec::new();
+        let taken = Some(Filesystem {
+            total: 256 * MIB,
+            free: 148 * MIB,
+        });
+        assert_eq!(room_check(dir, taken, &mut findings), 1);
+        let found = messages(&findings, "driver-directory-room");
+        assert_eq!(found.len(), 1, "{findings:?}");
+        assert_eq!(
+            found[0],
+            "the filesystem under the driver directory /dev/shm/cavalry-room has 148 MiB \
+             free of 256 MiB, and the log of one cavalry:ipc publication takes 192 MiB and \
+             4 KiB: the driver refuses the next one with error code 12 and counts it in \
+             driver.log_create_failed; close publications that are not used, give the \
+             filesystem room, or set CAVALRY_DIR=<a directory on a filesystem with room> \
+             for the driver and its clients"
+        );
+
+        // One byte short of a log is short.
+        let mut findings = Vec::new();
+        let short = Some(Filesystem {
+            total: 1024 * MIB,
+            free: ipc_log_bytes() - 1,
+        });
+        room_check(dir, short, &mut findings);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+    }
+
+    #[test]
+    fn a_driver_directory_with_room_for_a_log_has_no_room_finding() {
+        let dir = Path::new("/dev/shm/cavalry-room");
+        let mut findings = Vec::new();
+        // Exactly a log's room, more than it, and a filesystem that could not be read.
+        let exactly = Some(Filesystem {
+            total: 1024 * MIB,
+            free: ipc_log_bytes(),
+        });
+        let plenty = Some(Filesystem {
+            total: 16 * 1024 * MIB,
+            free: 8 * 1024 * MIB,
+        });
+        assert_eq!(room_check(dir, exactly, &mut findings), 1);
+        assert_eq!(room_check(dir, plenty, &mut findings), 1);
+        assert_eq!(room_check(dir, None, &mut findings), 1);
+        // A tmpfs with no size, and a ramfs, report no blocks at all: that is no
+        // size to be short of, and the driver creates a log there.
+        let unsized_tmpfs = Some(Filesystem { total: 0, free: 0 });
+        assert_eq!(room_check(dir, unsized_tmpfs, &mut findings), 1);
+        assert!(findings.is_empty(), "{findings:?}");
+
+        // And on the test's own directory, which has the room wherever the tests
+        // run: the whole report holds neither finding, for the directory and for one
+        // under it that does not exist yet. That the checks run where there is no
+        // room is `just shm-exhaustion`'s test, below; elsewhere than on Linux they
+        // do not run at all.
+        let own = TestDir::new("room");
+        let has_room = filesystem_bytes(&own.0).is_none_or(|said| said.free >= ipc_log_bytes());
+        for dir in [own.0.clone(), own.0.join("not-yet")] {
+            let report = examine(&dir);
+            if has_room {
+                assert!(
+                    !report
+                        .findings
+                        .iter()
+                        .any(|f| f.check == "driver-directory-room"
+                            || f.check == "driver-memory-limit"),
+                    "{report}"
+                );
+            }
+        }
+    }
+
+    /// Where `just shm-exhaustion` names a directory on a small tmpfs, 64 MiB in CI:
+    /// the one test that needs a filesystem with no room for a log runs there.
+    const FULL_DIR: &str = "CAVALRY_CONTROL_TEST_FULL_DIR";
+
+    #[test]
+    #[ignore = "needs a directory on a tmpfs smaller than a log: just shm-exhaustion <dir>"]
+    fn doctor_says_that_a_filesystem_smaller_than_a_log_holds_none() {
+        let root =
+            PathBuf::from(std::env::var(FULL_DIR).expect("it names a directory on a small tmpfs"));
+        std::fs::create_dir_all(&root).expect("the directory");
+        let said = filesystem_bytes(&root).expect("the filesystem is read");
+        assert!(
+            said.total > 0 && said.total < ipc_log_bytes(),
+            "{} is on a filesystem of {} bytes, which is not smaller than a log",
+            root.display(),
+            said.total
+        );
+        // The whole of doctor, for a directory that is there and for one that a driver
+        // has not created yet: each report has the one line, and it says the size.
+        for dir in [root.clone(), root.join("not-yet").join("cavalry")] {
+            let report = examine(&dir);
+            let found: Vec<&Finding> = report
+                .findings
+                .iter()
+                .filter(|finding| finding.check == "driver-directory-room")
+                .collect();
+            assert_eq!(found.len(), 1, "{report}");
+            assert_eq!(found[0].level, Level::Warn);
+            assert!(
+                found[0].message.contains(&format!(
+                    "the filesystem under the driver directory {} is {} MiB in all",
+                    dir.display(),
+                    said.total / MIB
+                )),
+                "{report}"
+            );
+            assert!(
+                found[0]
+                    .message
+                    .contains("the driver refuses every one with error code 12"),
+                "{report}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_missing_driver_directory_is_read_where_the_driver_will_create_it() {
+        let own = TestDir::new("nearest");
+        assert_eq!(nearest_existing(&own.0), Some(own.0.as_path()));
+        assert_eq!(
+            nearest_existing(&own.0.join("not-yet")),
+            Some(own.0.as_path())
+        );
+        assert_eq!(
+            nearest_existing(&own.0.join("not-yet").join("nor-this")),
+            Some(own.0.as_path())
+        );
+        // A file is not a directory a driver directory can be under.
+        let file = own.0.join("a-file");
+        std::fs::write(&file, b"x").expect("the file");
+        assert_eq!(
+            nearest_existing(&file.join("under-it")),
+            Some(own.0.as_path())
+        );
+        // A relative path that does not exist yet is relative to the working
+        // directory, which is there.
+        assert_eq!(
+            nearest_existing(Path::new("cavalry-doctor-not-yet")),
+            Some(Path::new("."))
+        );
+        assert_eq!(
+            nearest_existing(Path::new("cavalry-doctor-not-yet/nor-this")),
+            Some(Path::new("."))
+        );
+        // The filesystem is read in this process, and says a size and no more free
+        // than it.
+        let said = filesystem_bytes(&own.0).expect("statvfs answers here");
+        assert!(said.total > 0 && said.free <= said.total, "{said:?}");
+        assert_eq!(filesystem_bytes(&own.0.join("not-yet")), None);
+    }
+
+    #[test]
+    fn a_memory_limit_below_a_log_warns_and_one_at_or_above_it_does_not() {
+        let dir = Path::new("/dev/shm/cavalry-limit");
+        let mut findings = Vec::new();
+        assert_eq!(
+            memory_limit_check(dir, Some((4242, 128 * MIB)), &mut findings),
+            1
+        );
+        let found = messages(&findings, "driver-memory-limit");
+        assert_eq!(found.len(), 1, "{findings:?}");
+        assert_eq!(
+            found[0],
+            "the control group of the driver at /dev/shm/cavalry-limit (pid 4242) has a \
+             memory limit of 128 MiB, and the log of one cavalry:ipc publication takes 192 \
+             MiB and 4 KiB of it, the directory being in memory: the kernel can kill a \
+             process of the group when the driver creates one, and the driver refuses \
+             nothing first; raise the limit, --memory with Docker, above what the driver's \
+             logs take together with the group's processes"
+        );
+        assert_eq!(findings[0].level, Level::Warn);
+        assert_eq!(findings[0].doc, DOC_DIRECTORY_ROOM);
+
+        // One byte short of a log is short.
+        let mut findings = Vec::new();
+        memory_limit_check(dir, Some((4242, ipc_log_bytes() - 1)), &mut findings);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+
+        // A limit of a log's length or more, version 1's number for no limit, no
+        // limit, and a driver that is not seen.
+        let mut findings = Vec::new();
+        memory_limit_check(dir, Some((4242, ipc_log_bytes())), &mut findings);
+        memory_limit_check(dir, Some((4242, 4 * 1024 * MIB)), &mut findings);
+        memory_limit_check(dir, Some((4242, 9_223_372_036_854_771_712)), &mut findings);
+        assert_eq!(memory_limit_check(dir, None, &mut findings), 1);
+        assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
+    fn a_process_memory_group_is_read_from_its_membership() {
+        // Version 2 alone: one line, the root group of a container's own namespace
+        // or a path on a host.
+        assert_eq!(MemoryGroup::of("0::/\n"), Some(MemoryGroup::Unified("/")));
+        assert_eq!(
+            MemoryGroup::of("0::/system.slice/docker-0123abcd.scope\n"),
+            Some(MemoryGroup::Unified("/system.slice/docker-0123abcd.scope"))
+        );
+        // Version 1: the line whose controllers name memory, alone or among others,
+        // wherever it stands, and beside a version 2 line on a host with both.
+        assert_eq!(
+            MemoryGroup::of("12:pids:/a\n7:memory:/docker/0123\n1:name=systemd:/b\n"),
+            Some(MemoryGroup::Legacy("/docker/0123"))
+        );
+        assert_eq!(
+            MemoryGroup::of("4:cpu,cpuacct:/a\n3:hugetlb,memory:/kubepods/pod1\n0::/c\n"),
+            Some(MemoryGroup::Legacy("/kubepods/pod1"))
+        );
+        // A host with both whose memory controller is in version 2.
+        assert_eq!(
+            MemoryGroup::of("1:name=systemd:/user.slice\n0::/user.slice\n"),
+            Some(MemoryGroup::Unified("/user.slice"))
+        );
+        // A controller whose name only holds the word, nothing, and a path that does
+        // not begin at the root.
+        assert_eq!(MemoryGroup::of("5:memory_x:/a\n"), None);
+        assert_eq!(MemoryGroup::of(""), None);
+        assert_eq!(MemoryGroup::of("0::relative\n"), None);
+        assert_eq!(MemoryGroup::of("7:memory:relative\n"), None);
+    }
+
+    #[test]
+    fn each_versions_limit_is_read_at_its_own_place() {
+        assert_eq!(
+            MemoryGroup::Unified("/a/b").place(),
+            ("/sys/fs/cgroup", "/a/b", "memory.max")
+        );
+        assert_eq!(
+            MemoryGroup::Legacy("/docker/0123").place(),
+            (
+                "/sys/fs/cgroup/memory",
+                "/docker/0123",
+                "memory.limit_in_bytes"
+            )
+        );
+    }
+
+    #[test]
+    fn a_groups_memory_limit_is_the_lowest_of_its_own_and_its_parents() {
+        let root = TestDir::new("cgroup");
+        let group = |path: &str, file: &str, limit: &str| {
+            let dir = root.0.join(path);
+            std::fs::create_dir_all(&dir).expect("the group");
+            std::fs::write(dir.join(file), limit).expect("its limit");
+        };
+        let max = "memory.max";
+        group("kubepods", max, "max\n");
+        group("kubepods/pod1", max, "134217728\n");
+        group("kubepods/pod1/driver", max, "max\n");
+        group("kubepods/pod2", max, "4294967296\n");
+        group("kubepods/pod2/driver", max, "268435456\n");
+        group("free/driver", max, "max\n");
+        group("odd", max, "a lot\n");
+        group("user/doctor", max, "max\n");
+
+        // A host: doctor's own group is under the mount, which shows the hierarchy
+        // from its top. The parent's limit binds a child that has none; a child's
+        // lower one is its own; no limit anywhere, a file that is not a number and a
+        // group that is not there are none.
+        let under = |group: &str| memory_limit_under(&root.0, "/user/doctor", group, max);
+        assert_eq!(under("/kubepods/pod1/driver"), Some(134_217_728));
+        assert_eq!(under("/kubepods/pod2/driver"), Some(268_435_456));
+        assert_eq!(under("/kubepods/pod2"), Some(4_294_967_296));
+        assert_eq!(under("/free/driver"), None);
+        assert_eq!(under("/odd"), None);
+        assert_eq!(under("/absent"), None);
+        assert_eq!(under("/"), None);
+        // A path that leaves the hierarchy is not followed, the driver's or doctor's.
+        assert_eq!(under("/kubepods/../kubepods/pod1"), None);
+        assert_eq!(
+            memory_limit_under(&root.0, "/user/../user/doctor", "/kubepods/pod1", max),
+            None
+        );
+
+        // Version 1's file, in the same tree: its number for no limit is a number,
+        // and the lowest is still the one that binds.
+        let legacy = "memory.limit_in_bytes";
+        group("kubepods", legacy, "9223372036854771712\n");
+        group("kubepods/pod1", legacy, "9223372036854771712\n");
+        group("kubepods/pod1/driver", legacy, "104857600\n");
+        let under_legacy = |group: &str| memory_limit_under(&root.0, "/user/doctor", group, legacy);
+        assert_eq!(under_legacy("/kubepods/pod1/driver"), Some(104_857_600));
+        assert_eq!(
+            under_legacy("/kubepods/pod1"),
+            Some(9_223_372_036_854_771_712)
+        );
+        // The other version's file is not read for it.
+        assert_eq!(under_legacy("/free/driver"), None);
+    }
+
+    #[test]
+    fn a_containers_limit_is_read_at_the_top_of_its_own_mount_and_never_for_another() {
+        // A container with a control group namespace of its own: every process in it
+        // reads `/` for its group, and the mount's top holds the container's limit.
+        let root = TestDir::new("cgroup-namespace");
+        let max = "memory.max";
+        std::fs::write(root.0.join(max), "134217728\n").expect("the top's limit");
+        assert_eq!(
+            memory_limit_under(&root.0, "/", "/", max),
+            Some(134_217_728)
+        );
+        // A driver that another namespace holds reads as a path that leaves this one.
+        assert_eq!(memory_limit_under(&root.0, "/", "/../0123", max), None);
+
+        // A container with no such namespace, as with version 1: the paths are the
+        // host's, and the mount shows doctor's own group at its top. A driver in
+        // that group, or in one under it, is read there.
+        let root = TestDir::new("cgroup-bound");
+        let legacy = "memory.limit_in_bytes";
+        std::fs::write(root.0.join(legacy), "134217728\n").expect("the top's limit");
+        std::fs::create_dir_all(root.0.join("inner")).expect("a group under it");
+        std::fs::write(root.0.join("inner").join(legacy), "67108864\n").expect("its limit");
+        let own = "/docker/doctors";
+        assert_eq!(
+            memory_limit_under(&root.0, own, "/docker/doctors", legacy),
+            Some(134_217_728)
+        );
+        assert_eq!(
+            memory_limit_under(&root.0, own, "/docker/doctors/inner", legacy),
+            Some(67_108_864)
+        );
+        // A driver in another container, seen through a shared pid namespace, is not
+        // in this mount: doctor's own limit is not said to be the driver's.
+        assert_eq!(
+            memory_limit_under(&root.0, own, "/docker/drivers", legacy),
+            None
+        );
+        assert_eq!(memory_limit_under(&root.0, own, "/docker", legacy), None);
+        assert_eq!(memory_limit_under(&root.0, own, "/", legacy), None);
+    }
+
+    #[test]
+    fn a_limit_is_read_for_a_driver_that_is_seen_on_a_directory_in_memory() {
+        let disk = Backing::Disk {
+            fstype: "ext4".to_string(),
+            mount: "/".to_string(),
+        };
+        let limit = |pid: u32| {
+            assert_eq!(pid, 4242);
+            Some(128 * MIB)
+        };
+        assert_eq!(
+            limit_of_a_driver_in_memory(&Backing::Memory, Some(4242), limit),
+            Some((4242, 128 * MIB))
+        );
+        // A directory on a device, and one that cannot be told, have none, whatever
+        // the group's limit is; nor has a driver that is not seen, or a group with no
+        // limit.
+        assert_eq!(limit_of_a_driver_in_memory(&disk, Some(4242), limit), None);
+        assert_eq!(
+            limit_of_a_driver_in_memory(&Backing::Unknown, Some(4242), limit),
+            None
+        );
+        assert_eq!(
+            limit_of_a_driver_in_memory(&Backing::Memory, None, limit),
+            None
+        );
+        assert_eq!(
+            limit_of_a_driver_in_memory(&Backing::Memory, Some(4242), |_| None),
+            None
+        );
+    }
+
+    #[test]
+    fn the_drivers_pid_is_the_holder_of_its_directorys_lock() {
+        let dir = TestDir::new("holder");
+        // Nobody holds it: no driver is seen, on any system.
+        assert_eq!(driver_pid(&dir.0), None);
+        assert_eq!(driver_memory_limit(&dir.0), None);
+        // This process takes the lock a driver takes, on the directory itself.
+        let lock = std::fs::File::open(&dir.0).expect("the directory opens");
+        lock.try_lock().expect("nobody else holds it");
+        if cfg!(target_os = "linux") {
+            assert_eq!(driver_pid(&dir.0), Some(std::process::id()));
+        } else {
+            // Only Linux lists a lock's holder.
+            assert_eq!(driver_pid(&dir.0), None);
+        }
+        drop(lock);
+    }
+
+    #[test]
     fn low_free_space_names_the_stopped_recording_a_purge_frees_the_most_of() {
         let dir = TestDir::new("low-space");
         let log_dir = catalog_with_three(&dir);
@@ -6859,9 +7563,9 @@ mod tests {
     }
 
     #[test]
-    fn the_filesystem_is_read_from_df() {
-        let dir = TestDir::new("df");
-        let filesystem = filesystem_bytes(&dir.0).expect("df runs here");
+    fn the_filesystem_under_a_directory_is_read() {
+        let dir = TestDir::new("filesystem");
+        let filesystem = filesystem_bytes(&dir.0).expect("statvfs answers here");
         assert!(filesystem.total >= filesystem.free, "{filesystem:?}");
         assert!(filesystem.total > 0, "{filesystem:?}");
     }
