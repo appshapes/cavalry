@@ -46,9 +46,12 @@ users: version 0.1.0, published.
 - **When.** No estimate for ADR 0187's line is on this page. The estimate of
   2026-11-21, three to five weeks for twelve features and a week of soak, was for ADR
   0138's line, and "The estimate" below keeps it as it was.
-- **What waits on a person.** A runner on the third lab host, an account and a
-  credential on each package registry, a restart of one server, and the choice of
-  whom to invite. The table below has each.
+- **What waits on a person.** An account and a credential on each package registry,
+  the setting that publishes the book and a contact address for `SECURITY.md`, a stop
+  of the soak that has run on `kip` since 2026-10-31 once work item 525 has read it,
+  and the choice of whom to invite. Since 2026-12-13 (ADR 0187) the three hosts'
+  addresses for the job across hosts and a restart of AppShapes' own Brigade server on
+  a candidate are not asked for. The table below has each.
 - **What the plan no longer does.** It measures no pull request on the bench hosts.
   The latency gate runs each night as a coarse check until the slice after the line,
   in which Cavalry is measured against Aeron.
