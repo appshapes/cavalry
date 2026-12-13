@@ -251,3 +251,4 @@ under `docs/` is listed here; `just lint-docs` fails on one that is not.
 - [0186. Look for the client's lock file after each open by name](decisions/0186-look-for-the-clients-lock-file-after-each-open-by-name.md)
 - [0185. Have doctor say when the driver directory or its memory limit has no room for a log](decisions/0185-have-doctor-say-when-the-driver-directory-or-its-memory-limit-has-no-room-for-a-log.md)
 - [0188. Start a driver only in an empty directory or a driver's, and remove only a driver's names](decisions/0188-start-a-driver-only-in-an-empty-directory-or-a-drivers.md)
+- [0192. Make the nine crates publishable, pin the family to one exact version, and dry-run their publish in CI](decisions/0192-make-the-nine-crates-publishable-and-dry-run-their-publish-in-ci.md)
