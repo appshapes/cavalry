@@ -604,6 +604,8 @@ built with, whatever its environment says: a `CAVALRY_FFI_LIBRARY` left in a she
 work in a checkout would otherwise give it another build of the library, and the ABI
 version check passes two builds of one version
 ([ADR 0166](../../docs/decisions/0166-carry-the-native-library-inside-a-clients-package-and-look-for-it-there-first.md)).
+The cost: a program that added the package cannot load another library through the
+variable, and the .NET client has no other way to name one yet.
 When no place holds a library, the `CavalryException` from `FindLibrary` names every
 path it tried, in order, and what to do.
 

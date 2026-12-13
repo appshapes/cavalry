@@ -211,6 +211,20 @@ def main():
     if shutil.which("dotnet") is None:
         fail("dotnet is not on the path: install the .NET 10 SDK, which `just conformance` needs too, and run "
              f"this again; at the floor, scripts/floor.sh mounts the host's own; {HELP}")
+    if os.environ.get("CAVALRY_AT_FLOOR"):
+        # At the floor the SDK is the host's, and only a build of Microsoft's runs on glibc
+        # 2.28: a distribution's own is linked against the host's newer glibc.
+        try:
+            tried = subprocess.run(["dotnet", "--version"], capture_output=True, text=True, timeout=STEP_SECONDS,
+                                   env=environment(os.path.join(tempfile.gettempdir(), "cavalry-dotnet-probe")))
+        except subprocess.TimeoutExpired:
+            tried = None
+        if tried is None or tried.returncode != 0:
+            fail("the host's .NET SDK does not run at the floor, glibc 2.28"
+                 + (f": it printed {(tried.stdout + tried.stderr).strip()!r}" if tried else "")
+                 + ". A distribution's own SDK is built for the host's glibc; install Microsoft's build, with "
+                 "Microsoft's dotnet-install script or from packages.microsoft.com, and run this again; see "
+                 "docs/how-to/build-a-native-artefact-at-the-floor.md#prerequisites")
     if not os.environ.get("CAVALRY_DIR"):
         fail(f"CAVALRY_DIR is not set: the example runs against the driver that scripts/package.sh starts, and "
              f"this script is run by it; {HELP}")

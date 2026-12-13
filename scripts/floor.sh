@@ -84,6 +84,14 @@ if [ "$(uname -s)" = Linux ]; then
         found="$(command -v "$program" 2>/dev/null)" || continue
         bin="$(dirname "$(readlink -f "$found")")"
         if [ "$programs" = . ]; then tool_root="$bin"; else tool_root="${bin%/"$programs"}"; fi
+        # A root that is a system directory would be mounted over the container's own,
+        # whose programs are the floor's: a snap's program resolves to /usr/bin/snap, for
+        # one. Such a tool is left out, and the gate that needs it says it is missing.
+        case "$tool_root" in
+            / | /bin | /sbin | /lib | /lib64 | /usr | /usr/bin | /usr/sbin | /usr/lib | /usr/lib64 | /usr/local | /usr/local/bin | /usr/local/lib | /opt | /snap | /snap/bin | /etc | /tmp | /home)
+                echo "floor: $program resolves to $(readlink -f "$found"), whose directory $tool_root is a system directory and is not mounted over the container's: install $program under a directory of its own, as Microsoft's dotnet-install script does for .NET, and run this again; $HELP" >&2
+                continue ;;
+        esac
         arguments+=(-v "$tool_root:$tool_root:ro")
         floor_path="$floor_path${floor_path:+:}$bin"
     done

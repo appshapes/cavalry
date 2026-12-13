@@ -25,7 +25,12 @@ Linux for everything it builds.
   container, so the first run installs one into a Docker volume named
   `cavalry-floor-toolchain`, which takes about a minute, once.
 - On Linux, for `just package`, the .NET 10 SDK on the `PATH`, as `just conformance`
-  needs it. `scripts/floor.sh` mounts it into the container read-only, at its own path.
+  needs it, in Microsoft's own build: from Microsoft's `dotnet-install.sh` script, from
+  `packages.microsoft.com`, or from `actions/setup-dotnet` in CI. `scripts/floor.sh`
+  mounts it into the container read-only, at its own path, and Microsoft's build runs
+  on glibc 2.28. A distribution's own SDK, such as Ubuntu's package `dotnet-sdk-10.0`,
+  is built for the host's newer glibc and does not run there, and a snap's resolves to
+  a system directory, which `scripts/floor.sh` does not mount.
 - A connection to `quay.io` for the first run, which pulls the image. On x86-64 it
   is 556 MB to download, by the sizes the registry lists for its layers, and 1.6 GB
   on disk, as `docker image inspect` reports it.
