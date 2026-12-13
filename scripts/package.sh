@@ -2,8 +2,9 @@
 # The clients' packages, each built with the native library inside and installed as a
 # user installs it (work item 469, the first part of work item 369; ADR 0166). `just
 # package` runs it; CI runs it on Linux for every pull request and every commit on
-# `master`, and on macOS each week at `master`'s head and at a release, as it runs the
-# other gates (ADR 0170).
+# `master`, and on macOS each week at `master`'s head and at no other time, as it runs
+# the other gates (ADRs 0170 and 0182). Before a release a Mac runs it in `just
+# pre-release` (docs/how-to/check-a-commit-before-a-release.md).
 #
 # Two packages today: the Python client's (clients/python/README.md, "The package") and
 # the .NET client's (clients/dotnet/README.md, "The package"). The script builds the driver and cavalry-ffi's shared library in release,

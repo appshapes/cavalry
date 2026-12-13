@@ -629,8 +629,12 @@ the old one.
 
 `just package` does all of this with a driver of its own (`scripts/package.sh`,
 `scripts/package-dotnet.py`), after the Python client's package. CI runs it on Linux
-for every pull request and every commit on `master`, and on macOS each week and at a
-release. On Linux it runs in the floor's container, glibc 2.28, with the runner's own
+for every pull request and every commit on `master`, and on macOS each week at
+`master`'s head, and at no other time
+([ADR 0182](../../docs/decisions/0182-run-the-macos-gates-each-week-and-not-at-a-release.md)).
+Before a release, a Mac runs it in `just pre-release`
+([Check a commit before a release](../../docs/how-to/check-a-commit-before-a-release.md)).
+On Linux it runs in the floor's container, glibc 2.28, with the runner's own
 .NET SDK mounted there (`scripts/floor.sh`, its tool roots). The script packs a copy of
 `clients/dotnet`, without its build output and its example, with the library `cargo`
 built and the RID read from that library's own header, never from the machine that
