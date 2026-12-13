@@ -583,23 +583,29 @@ public final class Abi {
     /** The jar's library copied out to a new directory of this process's own,
      * {@code cavalry-ffi-<pid>-<random>} under {@code java.io.tmpdir}, which only this user
      * may read or write, so no other user can put a file there before it is loaded. A
-     * process makes one at a time, and removes it once it is loaded ({@link #load}). Only a
+     * process makes one, and removes it once it is loaded ({@link #load}), or at once when
+     * the copy itself fails; a later call returns the same path. Only a
      * process killed between the copy and the load leaves its directory, one file, for the
      * system's cleaner of temporary files: nothing here removes what another process made. */
     static synchronized Path copyOut(String resource, String name) {
-        if (copied != null && Files.isRegularFile(copied)) {
+        if (copied != null) {
+            // Made once: once loaded, its name is removed and this stays the path it was loaded from.
             return copied;
         }
         Path temp = Paths.get(System.getProperty("java.io.tmpdir"));
+        Path copy = null;
         try {
             Path directory = Files.createTempDirectory(temp, COPY_PREFIX + ProcessHandle.current().pid() + "-");
-            Path copy = directory.resolve(name);
+            copy = directory.resolve(name);
             try (InputStream in = Abi.class.getResourceAsStream(resource)) {
                 Files.copy(in, copy);
             }
             copied = copy;
             return copy;
         } catch (IOException e) {
+            if (copy != null) {
+                remove(copy);
+            }
             throw new CavalryException("findLibrary", 0, "the library the jar holds could not be copied out to a"
                 + " new directory under " + temp + " for the JVM to load (" + e + "); start Java with"
                 + " -Djava.io.tmpdir=<a directory this user may write and load code from>; see"
@@ -626,7 +632,9 @@ public final class Abi {
     static SymbolLookup load(Path library) {
         boolean copy = library.equals(copied);
         try {
-            return SymbolLookup.libraryLookup(library, ARENA);
+            // A bare name, with no directory, is the system loader's to find; a path is opened as it is.
+            return library.getParent() == null ? SymbolLookup.libraryLookup(library.toString(), ARENA)
+                : SymbolLookup.libraryLookup(library, ARENA);
         } catch (IllegalArgumentException e) {
             if (copy) {
                 throw new CavalryException("findLibrary", 0, "the library the jar holds was copied to " + library

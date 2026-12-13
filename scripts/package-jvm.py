@@ -105,6 +105,28 @@ def rid():
         fail(f"{LIBRARY} is {error}; {HELP}")
 
 
+def at_the_floor():
+    """On Linux, the library must need no glibc newer than the floor, 2.28, which the
+    README's table promises for the jar (ADR 0178): read as scripts/package-python.py reads
+    it, with objdump and scripts/glibc-floor.py."""
+    if not sys.platform.startswith("linux"):
+        return
+    if shutil.which("objdump") is None:
+        fail(f"objdump is not installed, and it reads the glibc version the library needs; install binutils, or "
+             f"build at the floor with scripts/floor.sh, whose image has it; {HELP}")
+    floor = module("glibc_floor", "scripts", "glibc-floor.py")
+    _, versions = floor.read(run(["objdump", "-p", LIBRARY], "objdump's reading of the library's version references"))
+    try:
+        newest = floor.newest(versions)
+    except floor.FloorError as error:
+        fail(f"{LIBRARY}: {error}")
+    if newest is not None and newest > floor.FLOOR:
+        fail(f"{LIBRARY} needs glibc {newest[0]}.{newest[1]}, and the jar promises {floor.FLOOR[0]}.{floor.FLOOR[1]}: "
+             f"build the library and the jar at the floor, `scripts/floor.sh cargo build --release -p cavalry-ffi "
+             f"--lib` and then `scripts/floor.sh python3 scripts/package-jvm.py build target/package`, which write "
+             f"under target/floor/; see docs/how-to/build-a-native-artefact-at-the-floor.md")
+
+
 def build(directory, library=True):
     """The jar, written into `directory`; its path. `library=False` leaves the library out,
     which is the gate's control."""
@@ -120,6 +142,7 @@ def build(directory, library=True):
                          for name in os.listdir(os.path.join(CLIENT, "src", PACKAGE)) if name.endswith(".java"))
         run(["javac", "--release", "25", "-Xlint:all", "-Werror", "-d", classes] + sources, "the client's compile")
         if library:
+            at_the_floor()
             native = os.path.join(classes, PACKAGE, "native", rid())
             os.makedirs(native)
             shutil.copyfile(LIBRARY, os.path.join(native, os.path.basename(LIBRARY)))

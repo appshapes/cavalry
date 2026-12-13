@@ -565,6 +565,10 @@ cargo build --release -p cavalry-ffi --lib            # libcavalry_ffi, which th
 python3 scripts/package-jvm.py build target/package   # writes the jar and prints its path
 ```
 
+On Linux, run both through `scripts/floor.sh`, which runs a command at the floor,
+glibc 2.28, and writes under `target/floor/`
+([Build a native artefact at the floor](../../docs/how-to/build-a-native-artefact-at-the-floor.md)):
+the build refuses a library that needs a newer glibc than the table above promises.
 The second command prints `target/package/cavalry-0.1.0.jar`, as an absolute path. It
 compiles `clients/jvm/src` with the JDK's `javac --release 25`, with every lint a
 warning and every warning an error. It puts the library `cargo` built under
@@ -601,9 +605,10 @@ the variable. When no place holds a library, the `CavalryException` from `findLi
 names every place it tried, in order, and what to do. `Abi.library()` returns the
 path the library was loaded from.
 
-**The copy's bound.** A process makes one copy, one file in one directory. It removes
-the file and the directory as soon as the library is loaded: the loaded library stays
-mapped, and only its name goes. A copy that could not be loaded is removed too. Only a
+**The copy's bound.** A process makes one copy, one file in one directory, and a later
+call of `findLibrary` returns the same path. It removes the file and the directory as
+soon as the library is loaded: the loaded library stays mapped, and only its name
+goes. A copy that could not be written, or could not be loaded, is removed too. Only a
 process killed in the moment between the copy and the load leaves its directory, with
 the one file, for the system's cleaner of temporary files. The client removes nothing
 another process made.
