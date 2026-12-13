@@ -463,7 +463,9 @@ fn examine_in(dir: &Path, log_dir: Option<&Path>, cluster: Option<&Cluster>) -> 
                 level: Level::Fail,
                 message: format!(
                     "the command ring at {} cannot be read: {error}; the directory is not a \
-                     driver's, or a driver died while creating it; `cavalry run` remakes it",
+                     driver's, or a driver died while creating it; `cavalry run` remakes it in \
+                     a driver's directory, and refuses any other with `not-driver-directory`, \
+                     naming what is in it",
                     dir.display()
                 ),
                 doc: DOC_RING_REJECTS,
@@ -1011,7 +1013,9 @@ fn counters_checks(
                 level: if running { Level::Fail } else { Level::Warn },
                 message: format!(
                     "the counters file at {} cannot be read: {error}; the file is corrupt, from \
-                     another version, or not a driver's; restart the driver, which remakes it",
+                     another version, or not a driver's; restart the driver: it remakes the \
+                     file in a driver's directory, and refuses any other with \
+                     `not-driver-directory`, naming what is in it",
                     dir.display()
                 ),
                 doc: DOC_COUNTERS_REJECTS,
@@ -3440,7 +3444,9 @@ fn read_static(
                 level: Level::Fail,
                 message: format!(
                     "counter {name} cannot be read: {error}; the counters file is corrupt or \
-                     not a driver's; restart the driver, which remakes it"
+                     not a driver's; restart the driver: it remakes the file in a driver's \
+                     directory, and refuses any other with `not-driver-directory`, naming what \
+                     is in it"
                 ),
                 doc: DOC_COUNTERS_REJECTS,
             });
