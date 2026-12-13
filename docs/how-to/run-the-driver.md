@@ -15,7 +15,10 @@ In Aeron, this is the media driver ([glossary](../glossary.md)).
 - No other driver on this host for the same user, or a directory of your own for this
   one: `--dir <path>`. A second driver on the same directory is refused with
   `driver-active`, which names the directory and the pid, however close together the
-  two were started: the first holds a lock on the directory until it stops.
+  two were started: the first holds a lock on the directory until it stops. A
+  directory of your own is one that is empty or not there yet: a directory that holds
+  anything but a driver's files is refused with `not-driver-directory`, and nothing in
+  it changes.
 
 ## Steps
 
@@ -81,6 +84,13 @@ reports it running with a new pid.
   driver per host is the shape. A driver whose process is stopped, by a debugger or
   `SIGSTOP`, still holds the directory, and the refusal still names it; a driver that
   was killed holds nothing, and the next `cavalry run` takes the directory over.
+- **`driver refused (not-driver-directory)`.** The directory is not empty and holds
+  no driver's files, so the driver removed nothing there and did not start. The message
+  names the directory, how many entries it holds and the first three of their names. It
+  is most often a mistyped `--dir` or `CAVALRY_DIR`. Give the driver a directory that is
+  empty or not there yet, or the default, which needs neither. A directory that a driver
+  used before is always taken, even after a crash, and only the driver's own files are
+  removed from it.
 - **`FAIL driver-heartbeat ... stopped without closing`.** A driver's heartbeat is
   older than ten seconds and is not −1. Either its process was killed with SIGKILL or
   crashed: its counters are still readable, and the next `cavalry run` takes the

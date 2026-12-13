@@ -247,3 +247,4 @@ under `docs/` is listed here; `just lint-docs` fails on one that is not.
 - [0183. Run the heavy tests on kip each night, and the light tests on the hosted runners](decisions/0183-run-the-heavy-tests-on-kip-each-night-and-the-light-tests-on-the-hosted-runners.md)
 - [0184. Allow `pull_request_target` for `dispatch review` alone, by an Actions policy of the repository](decisions/0184-allow-pull-request-target-for-dispatch-review-by-an-actions-policy.md)
 - [0187. Redraw the beta's finish line at what the first release must have](decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md)
+- [0188. Start a driver only in an empty directory or a driver's, and remove only a driver's names](decisions/0188-start-a-driver-only-in-an-empty-directory-or-a-drivers.md)
