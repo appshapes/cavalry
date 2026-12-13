@@ -282,10 +282,10 @@ form, or not:
 | 3. Nothing known lies about delivery | Smaller: issues 17, 14 and 16 and work items 506, 509 and 496 (work item 368). Issues 252 and 274 and work items 279, 283, 285 and 334 follow the beta |
 | 4. The frozen surfaces are named and an upgrade across them has run | Smaller: the release ADR and a client's refusal of a driver; the upgrade gates at the release's commit, with no candidate |
 | 5. Honest and explainable to a stranger | Smaller: no generated latency page |
-| 6. No fault is left to an operator's rule where a check can hold it | Smaller: two faults stay an operator's rule. The members string's rules are in `spec/cluster.md`, "Changing a standby's mark", and [Promote a standby to a voter](../how-to/promote-a-standby.md). The rule of one member id on one host at a time is in the prerequisites of [Run a cluster of three members](../how-to/run-a-cluster.md) |
+| 6. No fault is left to an operator's rule where a check can hold it | Smaller: two faults stay an operator's rule. The members string's rules are in `spec/cluster.md`, "Changing a standby's mark", and [Promote a standby to a voter](../how-to/promote-a-standby.md). The rule of one member id on one host at a time is in the prerequisites of [Run a cluster of three members](../how-to/run-a-cluster.md), and work item 470 states it in `spec/cluster.md` before 0.1.0 |
 | 7. A leader that stops, in any way, is replaced within a stated bound | Not held: a lost leader is replaced in about 11 s, and the other ways follow the beta |
 | 8. Redundancy is restored while the cluster runs, and the cluster runs for days | Not held: one read of the old soak (work item 525) |
-| 9. What Brigade's server runs is a gate here, and the release carries its data | Smaller: no soak week for the server of AppShapes' own team; the server's build from the published crates follows the beta, since the first crates published are 0.1.0's own; and the notice of work item 312 waits on conditions 7 and 8 |
+| 9. What Brigade's server runs is a gate here, and the release carries its data | Smaller: one trial build of the server from the published crates after the publish; no soak week for the server of AppShapes' own team; the notice at the release says which conditions hold, and the notice of work item 312, that the cluster is ready for the server's second node, waits on conditions 7 and 8 |
 
 Their state as it was read for ADR 0138:
 
