@@ -457,8 +457,11 @@ public final class Abi {
     static SymbolLookup load(Path library) {
         boolean copy = library.equals(copied);
         try {
-            // A bare name, with no directory, is the system loader's to find; a path is opened as it is.
-            return library.getParent() == null ? SymbolLookup.libraryLookup(library.toString(), ARENA)
+            // A file is opened as it is, a name in the working directory included (ADR 0166:
+            // a value that names a file behaves as before). A bare name that is no file
+            // here is the system loader's to find.
+            return library.getParent() == null && !Files.isRegularFile(library)
+                ? SymbolLookup.libraryLookup(library.toString(), ARENA)
                 : SymbolLookup.libraryLookup(library, ARENA);
         } catch (IllegalArgumentException e) {
             if (copy) {
