@@ -99,11 +99,11 @@ The order is short. Feature 3 is first in the order of work, since a defect of
 invariant 1 blocks a release. Its part that is left, work item 470's statement,
 changes `spec/cluster.md`, so it comes before the release ADR, work item 490, which
 names the version of every `spec/` page (condition 4). Feature 8 fits anywhere, but
-issues 14 and 16 change `spec/client-protocol.md`, so they come before the release
-ADR as well. Feature 10 comes before feature 11, which names the packages' pages.
-Feature 12 waits for all, and for work item 525. ADR 0138's order across chains, feature 2's gate before work item 287,
-is kept and is done; its other, feature 10's freeze after features 6 and 7, goes with
-them.
+issues 14 and 16 change `spec/client-protocol.md`, so they come before the release ADR
+as well. Feature 10 comes before feature 11, which names the packages' pages. Feature
+12 waits for all, and for work item 525. ADR 0138's order across chains, feature 2's
+gate before work item 287, is kept and is done; its other, feature 10's freeze after
+features 6 and 7, goes with them.
 
 ### Left for after the beta
 

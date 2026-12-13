@@ -41,11 +41,12 @@ users: version 0.1.0, published.
 - **What is left.** Since 2026-12-13, five of ADR 0138's twelve features, three of
   them in part. Feature 3, the faults an operator's rule held, has its parts in Done
   but one: work item 470's statement of the rule of one member id on one host, in
-  `spec/cluster.md` and in
-  [Promote a standby to a voter](../how-to/promote-a-standby.md#replace-a-lost-voter-with-a-standby),
-  which comes before the release ADR. Feature 8 is
-  the debts a beta user would meet. Features 10, 11 and 12 are the release itself. Features 1 and 2 are done. Features 4, 5, 7 and 9, and the rest of
-  feature 6, follow the beta (ADR 0187, "Left for after the beta").
+  `spec/cluster.md` and in [Promote a standby to a
+  voter](../how-to/promote-a-standby.md#replace-a-lost-voter-with-a-standby), which
+  comes before the release ADR. Feature 8 is the debts a beta user would meet.
+  Features 10, 11 and 12 are the release itself. Features 1 and 2 are done. Features
+  4, 5, 7 and 9, and the rest of feature 6, follow the beta (ADR 0187, "Left for after
+  the beta").
 - **When.** No estimate for ADR 0187's line is on this page. The estimate of
   2026-11-21, three to five weeks for twelve features and a week of soak, was for ADR
   0138's line, and "The estimate" below keeps it as it was.

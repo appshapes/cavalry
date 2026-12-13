@@ -107,11 +107,15 @@ to `master` while this one runs.
   left of each. Features 1 and 2 are done. Features 3, 8 and 10 stay, 8 as its scope
   of 2026-12-13 names it. Features 11 and 12 stay in the parts that the table names.
   Features 4, 5, 7 and 9, the rest of feature 6, and every line of ADR 0187's section
-  "Left for after the beta" follow the beta: none of them is a task, and their work
-  items are closed on the board. The order is ADR 0187's. Feature 3 comes first.
-  Feature 8 fits anywhere, but issues 14 and 16 come before the release ADR, work
-  item 490. Feature 10 comes before feature 11. Feature 12 waits for all, and for work
-  item 525.
+  "Left for after the beta" follow the beta, and none of them is a task. A work item
+  that follows the beta whole is closed on the board. A work item that stays in part
+  is a task only for the part that ADR 0187 keeps: work items 370, 371 and 470, whose
+  kept part is the statement in `spec/cluster.md` of the rule of one member id on one
+  host, feature 3's last part. Work item 312 waits on conditions 7 and 8. The order is
+  ADR 0187's. Feature 3 comes first, and work item 470's statement comes before the
+  release ADR, work item 490. Feature 8 fits anywhere, but issues 14 and 16 come
+  before the release ADR too. Feature 10 comes before feature 11. Feature 12 waits for
+  all, and for work item 525.
 - For every feature of the slice and every open work item:
   `git log --oneline origin/master --grep '^<n>:'`. A commit before 5bbd2ad8 names a
   Trello card by its number, so for the five work items ADR 0113 renumbered, grep the
