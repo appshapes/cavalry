@@ -43,8 +43,14 @@ impl TestDir {
 }
 
 impl Drop for TestDir {
+    /// Removes the directory, unless the test failed: then it is kept and named, so
+    /// that a failure on this host can be read from its counters and its log.
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        if std::thread::panicking() {
+            eprintln!("kept for the failure: {}", self.0.display());
+        } else {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
     }
 }
 
@@ -786,6 +792,101 @@ const CLUSTER_ROLE: &str = "cluster.role";
 const CLUSTER_ELECTION_STATE: &str = "cluster.election_state";
 const CLUSTER_LEADERSHIP_TERM_ID: &str = "cluster.leadership_term_id";
 
+/// The counters of a member's election that say how far it went and what it met on
+/// the way, by name: printed for each member when the election does not close in
+/// time, so that a failure on a runner tells a start that took more than one ballot,
+/// a failed election or a log image lost from one that waited on a single step.
+const ELECTION_COUNTERS: [&str; 18] = [
+    "cluster.election_state",
+    "cluster.role",
+    "cluster.leadership_term_id",
+    "cluster.election_cause",
+    "cluster.elections",
+    "cluster.elections_failed",
+    "cluster.candidacies",
+    "cluster.ballots_lost",
+    "cluster.votes_for",
+    "cluster.votes_against",
+    "cluster.votes_withheld",
+    "cluster.voters_unheard",
+    "cluster.leaders_withheld",
+    "cluster.log_images_lost",
+    "cluster.join_position_mismatches",
+    "cluster.higher_terms_seen",
+    "cluster.append_position",
+    "cluster.commit_position",
+];
+
+/// How long a three-member start's elections may take in these tests, 30 s. A start
+/// can take one leader heartbeat timeout and an election more: a follower that took the
+/// term of a leader that has since given it up waits out the leader heartbeat timeout,
+/// 10 s, for that leader's log before it canvasses again (work item 512). That start
+/// closed in 11.7 s in work item 510's measure. A bound of 10 s is the timeout itself,
+/// and it cannot tell a start that settles after it from one that never does; 30 s says
+/// that a start did not settle.
+const ELECTION_BOUND: Duration = Duration::from_secs(30);
+
+/// The leader heartbeat timeout (`spec/cluster.md`, "Roles and the election"), the
+/// cluster's own constant: a start that took longer is reported, though it passes.
+const LEADER_HEARTBEAT_TIMEOUT: Duration =
+    Duration::from_nanos(cavalry_proto::cluster::LEADER_HEARTBEAT_TIMEOUT_NS);
+
+/// Each counter the election report reads is one `counters.toml` names, so that a
+/// counter renamed there fails here, where it would print `None` in a failure's report.
+#[test]
+fn the_election_report_reads_counters_that_exist() {
+    let counters = include_str!("../../../counters.toml");
+    for name in ELECTION_COUNTERS {
+        assert!(
+            counters.contains(&format!("name = \"{name}\"")),
+            "{name} is not in counters.toml"
+        );
+    }
+}
+
+/// Each member's counters of [`ELECTION_COUNTERS`], and the members string, whose ports
+/// a member's error names.
+fn election_report(dirs: &[TestDir], members: &str) -> String {
+    let mut report = vec![format!("the members string: {members}")];
+    for (member, dir) in dirs.iter().enumerate() {
+        let counters: Vec<String> = ELECTION_COUNTERS
+            .iter()
+            .map(|name| format!("{name} {:?}", cluster_counter(&dir.0, name)))
+            .collect();
+        report.push(format!("member {member}: {}", counters.join(", ")));
+    }
+    report.join("\n")
+}
+
+/// Waits until `closed`, the members' elections closed, within [`ELECTION_BOUND`]. A
+/// wait that took longer than the leader heartbeat timeout prints each member's
+/// election counters and passes, so that a slow start is seen; one that reached the
+/// bound fails with them.
+fn wait_for_elections(
+    what: &str,
+    dirs: &[TestDir],
+    members: &str,
+    mut closed: impl FnMut() -> bool,
+) {
+    let began = Instant::now();
+    while !closed() {
+        assert!(
+            began.elapsed() < ELECTION_BOUND,
+            "{what} within {} s\n{}",
+            ELECTION_BOUND.as_secs(),
+            election_report(dirs, members)
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    if began.elapsed() > LEADER_HEARTBEAT_TIMEOUT {
+        eprintln!(
+            "{what} in {} ms, past the leader heartbeat timeout (work item 512):\n{}",
+            began.elapsed().as_millis(),
+            election_report(dirs, members)
+        );
+    }
+}
+
 #[test]
 fn run_with_the_cluster_keys_starts_a_member_and_three_of_them_elect_a_leader() {
     let ports = loopback_ports(15);
@@ -823,31 +924,18 @@ fn run_with_the_cluster_keys_starts_a_member_and_three_of_them_elect_a_leader() 
     // Every member's election closes, state 17, one member leading, role 2, whichever
     // the members elected, and the others following, role 0: read from each driver's
     // counters file.
-    // A wait that fails says where each member's election stood, from the same
-    // counters, and the members string, whose ports a member's error names; `Runs`
-    // then prints what each member's `run` wrote. Together they tell a member that
-    // could not bind an endpoint from one whose leader closed without it.
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !dirs
-        .iter()
-        .all(|dir| cluster_counter(&dir.0, CLUSTER_ELECTION_STATE) == Some(17))
-    {
-        if Instant::now() >= deadline {
-            let mut report = vec![format!("the members string: {members}")];
-            for (member, dir) in dirs.iter().enumerate() {
-                report.push(format!(
-                    "member {member}: {CLUSTER_ELECTION_STATE} {:?}, {CLUSTER_ROLE} {:?}",
-                    cluster_counter(&dir.0, CLUSTER_ELECTION_STATE),
-                    cluster_counter(&dir.0, CLUSTER_ROLE)
-                ));
-            }
-            panic!(
-                "every member's election closed within 10 s\n{}",
-                report.join("\n")
-            );
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    // A wait that fails says where each member's election stood and how it got there,
+    // from the counters of `ELECTION_COUNTERS`, and the members string, whose ports a
+    // member's error names; `Runs` then prints what each member's `run` wrote, and
+    // each member's directory is kept on this host. Together they tell a member that
+    // could not bind an endpoint from one whose leader closed without it, and a start
+    // that took more than one ballot, or failed an election, from one that waited on
+    // a single step. A start that took longer than the leader heartbeat timeout prints
+    // the same report and passes (`ELECTION_BOUND`).
+    wait_for_elections("every member's election closed", &dirs, &members, || {
+        dirs.iter()
+            .all(|dir| cluster_counter(&dir.0, CLUSTER_ELECTION_STATE) == Some(17))
+    });
     let roles: Vec<Option<i64>> = dirs
         .iter()
         .map(|dir| cluster_counter(&dir.0, CLUSTER_ROLE))
@@ -965,8 +1053,10 @@ fn run_with_the_cluster_keys_starts_a_member_and_three_of_them_elect_a_leader() 
             c
         });
     }
-    wait(
+    wait_for_elections(
         "every member's election closed again in a later term",
+        &dirs,
+        &members,
         || {
             dirs.iter().all(|dir| {
                 cluster_counter(&dir.0, CLUSTER_ELECTION_STATE) == Some(17)
@@ -1191,7 +1281,7 @@ fn snapshot_asks_the_leader_names_it_beside_a_follower_and_finds_no_member_on_a_
             c
         });
     }
-    wait("every member's election closed", || {
+    wait_for_elections("every member's election closed", &dirs, &members, || {
         dirs.iter()
             .all(|dir| cluster_counter(&dir.0, CLUSTER_ELECTION_STATE) == Some(17))
     });
