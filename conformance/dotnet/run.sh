@@ -126,22 +126,14 @@ done
     exit 1
 }
 
-# The member the round reads beside, and the recording that holds its log: member 1,
-# unless it joined its leader's log late and so holds its log in two recordings, and
-# then another (conformance/log-member.sh; ADR 0103).
-chosen=$(conformance/log-member.sh "$cluster") || {
-    echo "conformance/dotnet: no member holds its log in one recording; the members said:" >&2
-    cat "$cluster"/member-*.out >&2 || true
-    exit 1
-}
-read -r member recording <<<"$chosen"
-
-echo "conformance/dotnet: run CommittedLog beside member $member"
-dotnet conformance/dotnet/CommittedLog/bin/Release/net10.0/CommittedLog.dll "$cluster/member-$member" "$member" "$recording" || {
-    echo "conformance/dotnet: CommittedLog failed beside member $member; the members said:" >&2
-    cat "$cluster"/member-*.out >&2 || true
-    exit 1
-}
+# The committed log round beside one member and the recording that holds its log:
+# member 1, unless it joined its leader's log late and so holds its log in two
+# recordings, and then another (conformance/log-member.sh; ADR 0103). The round is run
+# again, at most three rounds in all, when a later term moved that member's log to
+# another of its recordings after the choice (conformance/committed-log-round.sh).
+. conformance/committed-log-round.sh
+committed_log_round dotnet CommittedLog "$cluster" \
+    dotnet conformance/dotnet/CommittedLog/bin/Release/net10.0/CommittedLog.dll || exit 1
 
 # The cluster round, after the committed log's: a service beside each member and a
 # session on the runner's first driver. The committed log round left the cluster as it

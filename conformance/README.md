@@ -23,7 +23,8 @@ bounded at 10 s, and one that runs out says how far it got.
 | `dotnet/` | C#, `Quickstart` and then `Readme`, the example of `clients/dotnet/README.md`, then `CommittedLog` beside one of three cluster members that `run.sh` starts with `cavalry run`, then `Cluster`, the cluster round, beside all three, then `Snapshot`, the snapshot round, beside all three, then `Closed`, a service's poll after its driver's stop (ADR 0155), through `run.sh` over `clients/dotnet` | the runner's `dotnet`, whose SDK builds the client and whose runtime binds the shared library when the client loads; `run.sh` sets `CAVALRY_FFI_LIBRARY` to the library it has just built, since the client takes that variable's path before the checkout's and a value from the caller's shell would be tested in its place (work item 504); the README's example alone runs without the variable, as the reader runs it, so that the client's own search for the checkout's library is tested too | ADR 0046 (card 209); ADR 0124 (work item 229); ADR 0149 (work item 335) |
 
 A committed log round reads beside a member whose log is one recording that begins at
-position 0, and checks the recording's id. Each `run.sh` asks `log-member.sh` which
+position 0, and checks the recording's id. Each `run.sh` runs the round through
+`committed_log_round`, in `committed-log-round.sh`, which asks `log-member.sh` which
 member that is: member 1, unless it joined its leader's log late and holds its log in
 two recordings, and then member 0 or member 2. The script reads each member's file of
 its log's recordings in its driver directory (`spec/cluster.md`, "The log's recordings";
@@ -36,6 +37,16 @@ integers through `od` in hex, because
 `od`'s signed decimal of eight bytes is wrong on macOS 26.6, and before it reads a file
 it reads eight bytes it knows to be 4096 and chooses no member on a host that reads them
 otherwise.
+
+The member the script chooses does not always stay such a member. A later term can make
+it catch up through a replay, which gives position 0 to another of its recordings after
+the choice (ADR 0103). The round then opens the log, finds that recording, and refuses
+it: "the log is member 1's recording 1, not member 1's recording 0". Every client's
+round makes that check first, before it reads anything, so `committed_log_round` runs
+the round again on that refusal, after a new choice, at most three rounds in all. Any
+other failure fails the runner at once, a refusal that names another member among them.
+Pull request 417's `gates (linux)` run 49150860883 failed this way before the round chose
+again (work item 566).
 
 A runner picks a loopback port by binding a socket to port 0, reading the port the
 system gave and closing the socket. Nothing holds that port afterwards, so a second
