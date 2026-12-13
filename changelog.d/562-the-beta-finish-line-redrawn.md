@@ -11,3 +11,9 @@
   which supersedes ADR 0138 in part;
   [Where is Cavalry, and what is left before the beta?](docs/explanation/where-cavalry-is-and-what-is-left.md);
   work item 562).
+- [Run a cluster of three members](docs/how-to/run-a-cluster.md) now states the rule
+  that holds a committed entry when one member id could run on two hosts: run each
+  member id on one host at a time, end its process before you start it on another
+  host, and do not start it again on the log directory of the host before. No member
+  checks this rule yet; its check follows the beta (work item 470,
+  [ADR 0187](docs/decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md)).
