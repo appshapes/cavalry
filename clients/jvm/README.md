@@ -611,12 +611,21 @@ soon as the library is loaded: the loaded library stays mapped, and only its nam
 goes. A copy that could not be written, or could not be loaded, is removed too. Only a
 process killed in the moment between the copy and the load leaves its directory, with
 the one file, for the system's cleaner of temporary files. The client removes nothing
-another process made.
+another process made. A process id cannot show that the process which made a copy
+has ended: an id is reused, and containers that share `/tmp` each number their
+processes from 1.
 
 **A directory that forbids execution.** Where `java.io.tmpdir` is on a filesystem
 mounted `noexec`, which forbids loading code from it, the copy cannot be loaded. The
 client then fails with a `CavalryException` that names the copy and the cause. Start
 Java with `-Djava.io.tmpdir=` set to a directory that allows execution.
+
+**How these errors reach a program.** The client finds and loads the library while
+the JVM initialises the class `Abi`, at the client's first use. So a
+`CavalryException` thrown then, by the search above or by the load, arrives as the
+cause of an `ExceptionInInitializerError`, and a later use of the client throws
+`NoClassDefFoundError`. A `catch (CavalryException e)` around `new Client()` does not
+catch it. The cause's message says what to do.
 
 ### How a program depends on it, and how that is checked
 
