@@ -279,13 +279,13 @@ form, or not:
 | --- | --- |
 | 1. Installed, not cloned | As written, but for where its proof runs: CI's Linux runner, `just pre-release` on a Mac and the release workflow's builds |
 | 2. What an Aeron user reaches for first is there, or is named as absent | Not held: timers and snapshots are there in six languages; the rest is to be named as absent in the README's status paragraph by 0.1.0 (work item 370) |
-| 3. Nothing known lies about delivery | Smaller: issues 17, 14 and 16 and work items 506, 509 and 496 (work item 368) |
+| 3. Nothing known lies about delivery | Smaller: issues 17, 14 and 16 and work items 506, 509 and 496 (work item 368). Issues 252 and 274 and work items 279, 283, 285 and 334 follow the beta |
 | 4. The frozen surfaces are named and an upgrade across them has run | Smaller: the release ADR and a client's refusal of a driver; the upgrade gates at the release's commit, with no candidate |
 | 5. Honest and explainable to a stranger | Smaller: no generated latency page |
 | 6. No fault is left to an operator's rule where a check can hold it | Smaller: two faults stay an operator's rule. The members string's rules are in `spec/cluster.md`, "Changing a standby's mark", and [Promote a standby to a voter](../how-to/promote-a-standby.md). The rule of one member id on one host at a time is in the prerequisites of [Run a cluster of three members](../how-to/run-a-cluster.md) |
 | 7. A leader that stops, in any way, is replaced within a stated bound | Not held: a lost leader is replaced in about 11 s, and the other ways follow the beta |
 | 8. Redundancy is restored while the cluster runs, and the cluster runs for days | Not held: one read of the old soak (work item 525) |
-| 9. What Brigade's server runs is a gate here, and the release carries its data | Smaller: no soak week for the server of AppShapes' own team, and the notice of work item 312 waits on conditions 7 and 8 |
+| 9. What Brigade's server runs is a gate here, and the release carries its data | Smaller: no soak week for the server of AppShapes' own team; the server's build from the published crates follows the beta, since the first crates published are 0.1.0's own; and the notice of work item 312 waits on conditions 7 and 8 |
 
 Their state as it was read for ADR 0138:
 
@@ -322,9 +322,9 @@ beta. A feature after the beta is closed on the Board and is not work for 0.1.0.
 | 3 | Hold invariant 1 through the faults that an operator's rule holds today | 363 | Work items 287, 286, 277, 288, 282, 281 | 13 | Cluster |
 | 4 | Replace a leader however it stops. **After the beta (ADR 0187)** | 364 | Work items 280, 343, 355 | 11 | Cluster |
 | 5 | Restore a cluster's redundancy while it runs. **After the beta (ADR 0187)** | 365 | | 13 | Cluster |
-| 6 | Finish the service and the session in every language. **Ten of fifteen parts done; the rest after the beta (ADR 0187)** | 366 | Work items 335, 322, 325 | 18 | Client |
+| 6 | Finish the service and the session in every language. **Ten of fifteen parts done, and work item 325's fault closed by work item 460; the rest, work item 322 among it, after the beta (ADR 0187)** | 366 | Work items 335, 322, 325 | 18 | Client |
 | 7 | Give an Aeron user what they reach for first. **After the beta (ADR 0187)** | 367 | Work item 478 | 12 | Client |
-| 8 | Clear the debts a beta user would meet. **For 0.1.0: issues 17, 14 and 16, work items 506, 509 and 496 (ADR 0187)** | 368 | Issues 14, 16, 17, 238, 245, 252, 274; work items 279, 283, 285, 334, 338 | 10 | Any |
+| 8 | Clear the debts a beta user would meet. **For 0.1.0: issues 17, 14 and 16, work items 506, 509 and 496; issues 252 and 274 and work items 279, 283, 285 and 334 after the beta (ADR 0187)** | 368 | Issues 14, 16, 17, 238, 245, 252, 274; work items 279, 283, 285, 334, 338 | 10 | Any |
 | 9 | Prove the cluster under faults, on one host and across three. **After the beta (ADR 0187)** | 232 | The gate across three hosts of ADR 0052, changed | 6 | Cluster |
 | 10 | Freeze the surfaces and package the release | 369 | | 13 | Release |
 | 11 | Write for the stranger who comes from Aeron. **In part for 0.1.0 (ADR 0187)** | 370 | | 8 | Release |

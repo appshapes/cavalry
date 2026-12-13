@@ -76,7 +76,7 @@ artefact and stops before the publish, is the rehearsal.
 | 6. No fault is left to an operator's rule where a check can hold it | **In a smaller form.** A power loss, a lost log directory, a truncation that faulted midway and a second consensus module on one log directory are each held by a test and named by `doctor` (feature 3; ADRs 0143, 0144, 0145, 0148, 0152). Members started with different members strings (ADR 0134), and one member id run on two hosts with different logs (work item 470), stay an operator's rule, and their checks follow the beta. The members string's rules are stated in `spec/cluster.md`, "Changing a standby's mark", with `docs/how-to/promote-a-standby.md` as the procedure that keeps them, and in step 1 of `docs/how-to/run-a-cluster.md`: every member is given the same string. The member id's rule is stated in the prerequisites of `docs/how-to/run-a-cluster.md`, written with this decision: each member id runs on one host at a time, and a member that has run on another host is not started again on the log directory of the host before. |
 | 7. A leader that stops, in any way, is replaced within a stated bound | **Not held by 0.1.0.** A leader whose process ends or whose host is lost is replaced in about 11 s, and its sessions follow the next leader in each of the six languages. A leader stopped on purpose, one whose consensus module is silent while its driver runs, one whose service is gone and one whose recorder cannot sync have no bound that `spec/cluster.md` states and no test that holds one. The fault suite over `cavalry run` processes, and what a client is told about a message in flight, follow the beta. |
 | 8. Redundancy is restored while the cluster runs, and the cluster runs for days | **Not held by 0.1.0.** A standby is promoted by restarts (ADR 0134), and `cavalry snapshot` asks the leader for a snapshot (ADR 0147). A start from a peer's snapshot, a lost member replaced on a new host, a purge while a member runs, a command that shows a cluster, the job across three hosts and the candidate's soak are not. What a run of weeks shows is the old soak's: one driver recording on `kip` since 2026-10-31, read once and ended cleanly (work item 525). |
-| 9. What Brigade's server runs is a gate here, and the release carries its data | **In a smaller form.** The feed's shape is a test in `just test`, the log directories of 620a2e29 and d265af82 open in place in `just conformance`, and Brigade's server suite against `master` is green at the release's commit. The server of AppShapes' own team does not run a candidate through a soak week. The notice that work item 312 asks for, that the cluster is ready for the server's second node, waits on conditions 7 and 8. |
+| 9. What Brigade's server runs is a gate here, and the release carries its data | **In a smaller form.** The feed's shape is a test in `just test`, the log directories of 620a2e29 and d265af82 open in place in `just conformance`, and Brigade's server suite against `master` is green at the release's commit. The server of AppShapes' own team does not run a candidate through a soak week. Brigade's server is not built from the published crates before the release: with no candidate, the first crates published are 0.1.0's own, so the server's build from them, in place of its git pin, follows the beta. The notice that work item 312 asks for, that the cluster is ready for the server's second node, waits on conditions 7 and 8. |
 
 ### The twelve features, for 0.1.0
 
@@ -87,7 +87,7 @@ artefact and stops before the publish, is the rehearsal.
 | 3 | Hold invariant 1 through the faults that an operator's rule holds today | 363 | Stays whole. Its parts are in Done; it closes when its own "Done when" holds |
 | 4 | Replace a leader however it stops | 364 | Follows the beta, with work items 280, 343 and 355 |
 | 5 | Restore a cluster's redundancy while it runs | 365 | Follows the beta |
-| 6 | Finish the service and the session in every language | 366 | Ten of its fifteen parts are in Done. The rest follows the beta: more than 10 sessions, a session message longer than one frame, and the cluster round of `just conformance` that ends the leader |
+| 6 | Finish the service and the session in every language | 366 | Ten of its fifteen parts are in Done. Work item 325's fault, a Python handler's integer that does not fit 32 bits, is closed on `master`: since work item 460 the Python client's trampoline holds the action a service's handler returned to an int32 and treats one outside it as no action (ADR 0162). The rest follows the beta: more than 10 sessions, a session message longer than one frame, work item 322, a session's refusal of a message that is too long, which still gives a Rust caller the frame's lengths and not the message's, and the cluster round of `just conformance` that ends the leader |
 | 7 | Give an Aeron user what they reach for first | 367 | Follows the beta, with work item 478 |
 | 8 | Clear the debts a beta user would meet | 368 | Stays as its scope of 2026-12-13 names it: issues 17, 14 and 16, work items 506, 509 and 496 |
 | 9 | Prove the cluster under faults, on one host and across three | 232 | Follows the beta |
@@ -127,9 +127,12 @@ release team's cut moved after the line. A later slice's ADR takes them up.
   command that shows a cluster (ADR 0138, feature 5; ADRs 0145 and 0152).
 - The check that one member id does not run on two hosts with different logs, its
   counter and its `doctor` finding (work item 470).
-- More than 10 sessions, a session message longer than one frame, and the cluster
-  round of `just conformance` that ends the leader while each client has messages in
-  flight (ADR 0138, feature 6).
+- More than 10 sessions, a session message longer than one frame, a session's
+  refusal of a message that is too long that gives a Rust caller the message's
+  lengths and not the frame's (work item 322), and the cluster round of `just
+  conformance` that ends the leader while each client has messages in flight, with
+  what a client is told about a message that was in flight (ADR 0138, feature 6 and
+  condition 7).
 - A whole message handed to a subscriber, a list and a description of recordings,
   `cavalry counters`, an `alias` on any channel and a refusal of each Aeron key that
   names its page (ADR 0138, feature 7).
@@ -142,6 +145,13 @@ release team's cut moved after the line. A later slice's ADR takes them up.
 - A soak of the candidate, three members for seven days with a fault each day, and the
   server of AppShapes' own team on the candidate (ADR 0138, feature 12 and condition
   9).
+- Brigade's server built from the published crates, and the notice to the owner that
+  the cluster is ready for the server's second node, once conditions 7 and 8 hold
+  (ADR 0138, condition 9; work item 312).
+- The cause of issues 252 and 274 and of work item 334, each a test that failed with
+  no cause found yet, found or bounded; and work items 279, 283 and 285, which ADR
+  0138 named among the known defects that a user would meet first (ADR 0138, feature
+  8 and condition 3).
 - A client against a driver of the other version in `conformance/upgrade/` (ADR 0138,
   condition 4).
 - The division of `cavalry-ffi`'s allocation test, so that its windows on one driver
@@ -240,12 +250,14 @@ left after the line is needed before they can run, for the ADR that brings it ba
 ## References
 
 - Work item 562 on the Brigade Board, which carried this decision; work items 361 to
-  371, 232, 470, 478 and 525, which it places; work item 561 and ADR 0184, the owner's
+  371, 232, 470, 478 and 525, which it places; work items 279, 283, 285, 312, 322 and
+  334 and GitHub issues 252 and 274, which it leaves for after the beta; work item 325,
+  whose fault work item 460 closed (ADR 0162); work item 561 and ADR 0184, the owner's
   first ruling
 - [ADR 0138](0138-draw-the-finish-line-at-a-beta-that-is-an-alternative-to-aeron-and-build-it-sixth.md),
   the line this decision redraws in part
 - ADR 0134, ADR 0143, ADR 0144, ADR 0145, ADR 0146, ADR 0147, ADR 0148, ADR 0149,
-  ADR 0151, ADR 0152, ADR 0153, ADR 0154, ADR 0157, ADR 0167, ADR 0168, ADR 0171,
+  ADR 0151, ADR 0152, ADR 0153, ADR 0154, ADR 0157, ADR 0162, ADR 0167, ADR 0168, ADR 0171,
   ADR 0176, ADR 0177, ADR 0182, ADR 0183
 - [Where is Cavalry, and what is left before the beta?](../explanation/where-cavalry-is-and-what-is-left.md);
   `docs/how-to/check-a-commit-before-a-release.md`; `README.md`
