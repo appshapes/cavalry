@@ -100,11 +100,18 @@ to `master` while this one runs.
   builds. When its Revisit clause has fired (`just quickstart` passes on both runners),
   the slice is done, and until the next slice's ADR is Accepted, writing it is the task.
   The slice in hand is the sixth, the beta release:
-  `docs/decisions/0138-draw-the-finish-line-at-a-beta-that-is-an-alternative-to-aeron-and-build-it-sixth.md`.
-  Its Decision names twelve features, each with its work item's number, and three
-  chains in which they run side by side: 3, 4, 5 and then 9; 6 and then 7; 2, 10 and
-  then 11. Feature 1 comes before all, feature 8 fits anywhere, and feature 12 waits
-  for all.
+  `docs/decisions/0138-draw-the-finish-line-at-a-beta-that-is-an-alternative-to-aeron-and-build-it-sixth.md`,
+  as `docs/decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md`
+  redrew it on 2026-12-13. ADR 0138's Decision names twelve features, each with its
+  work item's number. ADR 0187's table "The twelve features, for 0.1.0" says what is
+  left of each. Features 1 and 2 are done. Features 3, 8 and 10 stay, 8 as its scope
+  of 2026-12-13 names it. Features 11 and 12 stay in the parts that the table names.
+  Features 4, 5, 7 and 9, the rest of feature 6, and every line of ADR 0187's section
+  "Left for after the beta" follow the beta: none of them is a task, and their work
+  items are closed on the board. The order is ADR 0187's. Feature 3 comes first.
+  Feature 8 fits anywhere, but issues 14 and 16 come before the release ADR, work
+  item 490. Feature 10 comes before feature 11. Feature 12 waits for all, and for work
+  item 525.
 - For every feature of the slice and every open work item:
   `git log --oneline origin/master --grep '^<n>:'`. A commit before 5bbd2ad8 names a
   Trello card by its number, so for the five work items ADR 0113 renumbered, grep the
@@ -216,10 +223,12 @@ Highest first. Within one rule, the slice ADR's order, then the work item's list
    says that step 1 of `docs/how-to/implement-a-feature.md`, writing the work item, is
    the first move. The
    features after it follow in the slice's order, each waiting on the one before.
-   Where the slice ADR gives chains, as ADR 0138 does, a feature waits only on the
-   one before it in its chain and on the orders the ADR names across chains: the first
-   feature not done of each chain is a candidate, in the slice's order, and a feature
-   that an active session's line names is that session's.
+   Where the slice ADR gives chains, a feature waits only on the one before it in its
+   chain and on the orders the ADR names across chains: the first feature not done of
+   each chain is a candidate, in the slice's order, and a feature that an active
+   session's line names is that session's. For the sixth slice the order is ADR
+   0187's, and a feature or a part that ADR 0187 moved after the beta is never a
+   candidate.
 7. **A decision whose ruling or evidence now exists.** An open work item tagged
    `decision` and `cavalry` says what it waits on. When the ruling is a comment on
    it, or the evidence it names is on `master`, writing its ADR with the change it
