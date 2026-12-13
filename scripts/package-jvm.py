@@ -22,9 +22,11 @@ The gate makes a directory outside the checkout and in it:
    the jar alone on the class path, from that directory and without
    `CAVALRY_FFI_LIBRARY`. It must print the line the README promises.
 3. A second program, run with `CAVALRY_FFI_LIBRARY` naming the checkout's library, prints
-   the library the client loaded. It must be the copy of the jar's, in a directory
-   `cavalry-ffi-<pid>-*` under the `java.io.tmpdir` it was given, and that directory must
-   be gone when the program has ended: the copy is removed once it is loaded.
+   the library the client loaded, then what a second call of `Abi.findLibrary` returns.
+   The first must be the copy of the jar's, in a directory `cavalry-ffi-<pid>-*` under
+   the `java.io.tmpdir` it was given, and the second the same path: a process makes one
+   copy. That directory must be gone when the program has ended, and no other made: the
+   copy is removed once it is loaded, and the second call copies nothing.
 4. On Linux, where `/dev/shm` is mounted `noexec`, as Docker mounts a container's: the
    example with `java.io.tmpdir` there must fail with the client's error, which says
    to give a directory that allows execution, and leave nothing there.
@@ -33,6 +35,18 @@ The gate makes a directory outside the checkout and in it:
    reachable by some other path, and step 2 would have proven nothing. Run again with
    `CAVALRY_FFI_LIBRARY` naming a path that holds no file, it must fail with the
    client's error that says so.
+6. The same jar without the library, with `CAVALRY_FFI_LIBRARY` the bare name
+   `libcavalry_ffi.so` (`.dylib` on macOS), with no directory in it, twice:
+   (a) Run from a directory of its own that holds a copy of the library, the example
+       must print the README's line: a name that is a file in the working directory
+       opens as that file. On Linux the system loader does not look in the working
+       directory, so this run fails if the client hands the name to the loader.
+   (b) Run from the gate's directory, which holds no library, with the system loader's
+       search path, `LD_LIBRARY_PATH` (`DYLD_LIBRARY_PATH` on macOS), naming the
+       directory of (a), the example must print the line too: a bare name that is no
+       file goes to the system loader. On macOS a `java` that the system restricts,
+       `/usr/bin/java` or a hardened runtime that does not allow the variable, loses it
+       from its environment; there (b) is not tried, and a line says so.
 
 It exits 1 at the first step that does not hold, with what the step printed. Python 3.9
 standard library only (ADR 0003).
@@ -55,6 +69,8 @@ PACKAGE = "com/appshapes/cavalry"
 HELP = "see clients/jvm/README.md#the-package"
 STEP_SECONDS = 300
 NATIVE_ACCESS = "--enable-native-access=ALL-UNNAMED"
+# The system loader's search path, which it reads for a bare name (step 6, (b)).
+LOADER_PATH = "DYLD_LIBRARY_PATH" if sys.platform == "darwin" else "LD_LIBRARY_PATH"
 
 
 def fail(what):
@@ -165,12 +181,14 @@ def build(directory, library=True):
     return jar
 
 
-def java(arguments, directory, temp, library=None):
+def java(arguments, directory, temp, library=None, env=None):
     """`java` with the native access the client needs and `java.io.tmpdir` at `temp`, run
-    from `directory`, without CAVALRY_FFI_LIBRARY unless `library` names one."""
+    from `directory`, without CAVALRY_FFI_LIBRARY unless `library` names one, and with the
+    names of `env` set over this process's environment."""
     names = {name: value for name, value in os.environ.items() if name != "CAVALRY_FFI_LIBRARY"}
     if library:
         names["CAVALRY_FFI_LIBRARY"] = library
+    names.update(env or {})
     try:
         return subprocess.run(["java", NATIVE_ACCESS, f"-Djava.io.tmpdir={temp}"] + arguments, capture_output=True,
                               text=True, timeout=STEP_SECONDS, cwd=directory, env=names)
@@ -180,6 +198,19 @@ def java(arguments, directory, temp, library=None):
 
 def copies(temp):
     return sorted(name for name in os.listdir(temp) if name.startswith("cavalry-ffi-"))
+
+
+def reached(directory, temp, env):
+    """The value of LOADER_PATH that `java`, started with `env`, finds in its own
+    environment, or None. On macOS the loader removes DYLD_LIBRARY_PATH from the
+    environment of a program the system restricts, `/usr/bin/java` or a hardened runtime
+    without the entitlement that allows it, and then does not search it either."""
+    probe = os.path.join(directory, "Reached.java")
+    with open(probe, "w", encoding="utf-8") as f:
+        f.write("public class Reached {\n    public static void main(String[] arguments) {\n"
+                "        System.out.println(System.getenv(arguments[0]));\n    }\n}\n")
+    result = java([probe, LOADER_PATH], directory, temp, env=env)
+    return result.stdout.strip() if result.returncode == 0 else None
 
 
 def noexec_directory():
@@ -273,23 +304,31 @@ def main():
             fail(f"the README's example printed {result.stdout!r} with the jar, not the line the README says the "
                  f"reader will see, {expected!r}")
 
-        # 3. The library loaded is the jar's copy, even with the variable set, and the copy is gone after.
+        # 3. The library loaded is the jar's copy, even with the variable set; a second call
+        # of findLibrary returns the same path and copies nothing; and the copy is gone after.
         where = os.path.join(work, "Where.java")
         with open(where, "w", encoding="utf-8") as f:
             f.write("public class Where {\n    public static void main(String[] arguments) {\n"
-                    "        System.out.println(com.appshapes.cavalry.Abi.library());\n    }\n}\n")
+                    "        System.out.println(com.appshapes.cavalry.Abi.library());\n"
+                    "        System.out.println(com.appshapes.cavalry.Abi.findLibrary());\n    }\n}\n")
         result = java(["-cp", jar, where], work, temp, LIBRARY)
-        loaded = result.stdout.strip().splitlines()[-1] if result.returncode == 0 and result.stdout.strip() else ""
+        lines = result.stdout.strip().splitlines() if result.returncode == 0 else []
+        loaded, again = (lines[-2], lines[-1]) if len(lines) >= 2 else ("", "")
         directory = os.path.dirname(loaded)
         if os.path.dirname(directory) != temp or not os.path.basename(directory).startswith("cavalry-ffi-"):
             fail(f"the client with the jar on its class path loaded {loaded!r}, which is not a copy in a directory "
                  f"cavalry-ffi-<pid>-* under {temp}: the jar's own library must come first, even with "
                  f"CAVALRY_FFI_LIBRARY set; it printed {result.stdout!r} and {result.stderr!r}; {HELP}")
+        if again != loaded:
+            fail(f"a second call of Abi.findLibrary returned {again!r}, and the library was loaded from {loaded!r}: "
+                 f"a process makes one copy of the jar's library, and a later call returns its path; {HELP}")
         left = copies(temp)
         if left:
-            fail(f"after the programs ended, {temp} still holds {left}: a copy must be removed once it is loaded")
+            fail(f"after the programs ended, {temp} still holds {left}: a copy must be removed once it is loaded, "
+                 f"and a second call of findLibrary must make none")
         print(f"package: jvm: ran from a directory outside the checkout with the jar alone; the README's example "
-              f"printed `{expected}`; the library is the jar's, copied out and removed once it was loaded")
+              f"printed `{expected}`; the library is the jar's, copied out once, the same path at a second call "
+              f"of findLibrary, and removed once it was loaded")
 
         # 4. A temporary directory that forbids execution.
         noexec = noexec_directory()
@@ -335,6 +374,40 @@ def main():
                      f"example did not fail with the client's error: {part!r} is not in {result.stderr!r}")
         print("package: jvm: the same jar without its library fails as it must, with the client's error that lists "
               "the places it tried, and with CAVALRY_FFI_LIBRARY naming no file, with the error that says so")
+
+        # 6. The variable a bare name, with the jar that holds no library, so the variable is reached.
+        # (a) A bare name that is a file in the working directory: that file is opened. On
+        # Linux the system loader does not look in the working directory, so this run fails
+        # if the client hands the name to the loader.
+        bare = "libcavalry_ffi" + SUFFIX
+        named = os.path.join(work, "named")
+        os.makedirs(named)
+        shutil.copyfile(LIBRARY, os.path.join(named, bare))
+        result = java(["-cp", control, example], named, temp, bare)
+        if result.returncode != 0 or expected not in result.stdout.splitlines():
+            fail(f"with a jar that holds no library and CAVALRY_FFI_LIBRARY={bare}, run from {named}, which holds "
+                 f"that file, the example did not print {expected!r}: a bare name that is a file in the working "
+                 f"directory must open as that file; it exited {result.returncode} and printed {result.stdout!r} "
+                 f"and {result.stderr!r}; {HELP}")
+        print(f"package: jvm: with CAVALRY_FFI_LIBRARY={bare}, a bare name, run from a directory that holds that "
+              f"file, the README's example printed `{expected}`: the client opens the file")
+        # (b) The same bare name, run from `work`, which holds no library: the system loader's
+        # to find, on its search path, which names the directory of (a).
+        before = os.environ.get(LOADER_PATH)
+        search = {LOADER_PATH: named + (os.pathsep + before if before else "")}
+        if sys.platform == "darwin" and reached(work, temp, search) != search[LOADER_PATH]:
+            print(f"package: jvm: a bare name found by the system loader is not tried here: {LOADER_PATH} does not "
+                  f"reach this java, which macOS restricts, so its loader would not search it; it is on Linux")
+        else:
+            result = java(["-cp", control, example], work, temp, bare, search)
+            if result.returncode != 0 or expected not in result.stdout.splitlines():
+                fail(f"with a jar that holds no library, CAVALRY_FFI_LIBRARY={bare} and {LOADER_PATH} naming {named}, "
+                     f"run from {work}, which holds no library, the example did not print {expected!r}: a bare name "
+                     f"that is no file in the working directory must go to the system loader; it exited "
+                     f"{result.returncode} and printed {result.stdout!r} and {result.stderr!r}; {HELP}")
+            print(f"package: jvm: with CAVALRY_FFI_LIBRARY={bare}, run from a directory that does not hold that file, "
+                  f"and {LOADER_PATH} naming one that does, the README's example printed `{expected}`: the system "
+                  f"loader finds the name")
     return 0
 
 

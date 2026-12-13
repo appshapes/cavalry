@@ -658,10 +658,12 @@ its tool roots). The steps:
 2. It runs the Example's program with the jar alone on the class path, from that
    directory, without `CAVALRY_FFI_LIBRARY`. It fails unless the program prints the
    Example's line.
-3. A second program prints `Abi.library()`, with `CAVALRY_FFI_LIBRARY` set to the
-   checkout's library. It must name a copy in a `cavalry-ffi-` directory under the
-   `java.io.tmpdir` it was given, and that directory must be gone after the program
-   ends.
+3. A second program prints `Abi.library()`, then what a second call of
+   `Abi.findLibrary()` returns, with `CAVALRY_FFI_LIBRARY` set to the checkout's
+   library. The first must name a copy in a `cavalry-ffi-` directory under the
+   `java.io.tmpdir` it was given, and the second the same path: a process makes one
+   copy. That directory must be gone after the program ends, and no other may be
+   there.
 4. On Linux, where a container's `/dev/shm` is mounted `noexec`, it runs the program
    with `java.io.tmpdir` there. The program must fail with the error above and leave
    nothing behind.
@@ -670,6 +672,17 @@ its tool roots). The steps:
    reached by another path, and the first run would have proven nothing. With
    `CAVALRY_FFI_LIBRARY` naming a path that holds no file, it must fail with the error
    that says so.
+6. With the jar built without the library, and `CAVALRY_FFI_LIBRARY` set to the bare
+   name `libcavalry_ffi.so` (`libcavalry_ffi.dylib` on macOS), the program must print
+   the Example's line twice. First it runs from a directory that holds a copy of the
+   library: a name that is a file in the working directory opens as that file. On
+   Linux the system loader does not look in the working directory, so this run fails
+   if the client hands the name to it. Then it runs from a directory that holds no
+   library, with `LD_LIBRARY_PATH` (`DYLD_LIBRARY_PATH` on macOS) naming the library's
+   directory: a bare name that is no file goes to the system loader, which finds it
+   there. On macOS a `java` that the system restricts, `/usr/bin/java` or a hardened
+   runtime that does not allow the variable, loses `DYLD_LIBRARY_PATH` from its
+   environment. There the second run is not tried, and a line says so.
 
 ## The runtime's side of the boundary
 
