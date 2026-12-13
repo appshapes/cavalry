@@ -42,6 +42,7 @@ under `docs/` is listed here; `just lint-docs` fails on one that is not.
 - [Check a commit before a release](how-to/check-a-commit-before-a-release.md)
 - [Find a wait that does not return](how-to/find-a-wait-that-does-not-return.md)
 - [Build a native artefact at the floor](how-to/build-a-native-artefact-at-the-floor.md)
+- [Check that the crates would publish](how-to/check-that-the-crates-would-publish.md)
 
 # Reference
 
