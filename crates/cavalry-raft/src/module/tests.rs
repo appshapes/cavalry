@@ -2759,6 +2759,61 @@ fn log_recordings_of(module: &ConsensusModule) -> (i64, i64, Vec<(i64, i64, i64)
     )
 }
 
+/// A member whose client's lock file is gone writes its file of its log's recordings
+/// no more, under either name, and leaves both names alone at its close: they may be
+/// the next driver's member's files by then (`spec/cluster.md`, "The log's
+/// recordings"; ADR 0186). Here another hand removes the lock file, which is what the
+/// member's look finds after its driver was replaced or timed its client out.
+#[test]
+fn a_member_whose_lock_file_is_gone_neither_writes_nor_removes_its_file() {
+    let mut pair = pair("recordings-lock-gone");
+    pair.member
+        .io
+        .write_log_recordings(7, 0)
+        .expect("the file is written");
+    assert_eq!(log_recordings_of(&pair.member).0, 7);
+    let lock = cavalry_shm::client_lock::path(
+        &pair.member_driver_dir,
+        pair.member.io.client.client_id(),
+        ".lock",
+    );
+    std::fs::remove_file(&lock).expect("the member's lock file, removed by another hand");
+
+    let refused = pair
+        .member
+        .io
+        .write_log_recordings(8, 0)
+        .expect_err("a member whose lock file is gone writes nothing");
+    assert!(
+        refused.to_string().contains("client-timeout"),
+        "the member stops with its client's close: {refused}"
+    );
+    assert_eq!(
+        log_recordings_of(&pair.member).0,
+        7,
+        "the file is the one written before"
+    );
+    assert!(
+        !pair.member.io.recordings_tmp_path.exists(),
+        "nothing is written under the other name"
+    );
+
+    let Pair {
+        member,
+        leader,
+        member_driver_dir,
+        ..
+    } = pair;
+    let recordings = member.io.recordings_path.clone();
+    let _ = member.close();
+    assert!(
+        recordings.exists(),
+        "the close leaves the name alone: {}",
+        member_driver_dir.display()
+    );
+    leader.close().expect("the leader closes");
+}
+
 /// What the file of a member's log's recordings lists (`spec/cluster.md`, "The log's
 /// recordings"; ADR 0103). In a catch-up, once the live recording is the member's
 /// log: the replay's recording, which is still being made, from where it begins to

@@ -5,7 +5,7 @@ It enforces the parts of CLAUDE.md that rustc and clippy cannot see on their own
 Every crate's Cargo.toml declares `[package.metadata.cavalry] data_plane = true|false`.
 "Data plane" is the CLAUDE.md definition: code a message passes through between
 `try_claim` on the publisher and the fragment handler on the subscriber. This script
-reads `cargo metadata` and runs nine checks:
+reads `cargo metadata` and runs ten checks:
 
   1. flags       every crate declares data_plane; a data-plane crate also declares
                  allowed-dependencies.
@@ -39,6 +39,20 @@ reads `cargo metadata` and runs nine checks:
                  0047), so an allocation test that reads `allocations` alone passes a
                  `Vec` that grows on the per-message path (CLAUDE.md, invariant 2;
                  card 211).
+ 10. by name     under the src/ of cavalry-client and cavalry-raft, outside test
+                 modules, every open, read, write, rename or removal of a file by
+                 its path is inside a `by_name::open(...)` call, which looks for
+                 the client's lock file after the open, or carries a comment
+                 `// by name: <why>` on its line or the line above. A path names
+                 the file of whichever driver holds the directory now, so a client
+                 stopped across a driver's restart would open the next driver's
+                 log (ADR 0186; work item 509). The forms are LogBuffers::open,
+                 open_named and open_image, File::open and File::create,
+                 OpenOptions, and std::fs's read, read_to_string, write, rename,
+                 remove_file, copy and hard_link. The attach's own opens, of the
+                 command ring, the broadcast buffer, the counters file and
+                 `clients/`, are other forms and are not matched: they come
+                 before the client has a lock file to look for (ADR 0179).
 
 Python 3.9 standard library only, so it runs on a laptop and on both CI runners
 without anything to install.
@@ -138,6 +152,19 @@ def strip_attributes(src):
             out.append(src[i])
             i += 1
     return "".join(out)
+
+
+def closing(text, at, open_char, close_char):
+    """The offset just past the bracket that closes the one at `at`, or the end."""
+    depth = 0
+    for i in range(at, len(text)):
+        if text[i] == open_char:
+            depth += 1
+        elif text[i] == close_char:
+            depth -= 1
+            if depth == 0:
+                return i + 1
+    return len(text)
 
 
 def line_of(text, offset):
@@ -339,6 +366,52 @@ def main():
                     "not work\")",
                 )
 
+    # 10. by name
+    by_name_forms = re.compile(
+        r"\bLogBuffers\s*::\s*open(?:_named|_image)?\b"
+        r"|\bFile\s*::\s*(?:open|create)\b"
+        r"|\bOpenOptions\b"
+        r"|\bfs\s*::\s*(?:read|read_to_string|write|rename|remove_file|copy|hard_link)\b"
+    )
+    for name in ("cavalry-client", "cavalry-raft"):
+        src_dir = manifest(name).parent / "src"
+        for path in sorted(src_dir.rglob("*.rs")):
+            if path.name == "tests.rs" or "tests" in path.relative_to(src_dir).parts:
+                continue
+            raw = path.read_text(encoding="utf-8")
+            clean = strip_rust(raw)
+            # Test modules are blanked: they open what a test makes.
+            for m in re.finditer(r"#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*mod\s+\w+\s*\{", clean):
+                end = closing(clean, m.end() - 1, "{", "}")
+                clean = clean[: m.start()] + blank(clean[m.start() : end]) + clean[end:]
+            extents = [
+                (m.end() - 1, closing(clean, m.end() - 1, "(", ")"))
+                for m in re.finditer(r"\bby_name\s*::\s*open\s*\(", clean)
+            ]
+            raw_lines = raw.split("\n")
+            for m in by_name_forms.finditer(clean):
+                if any(start < m.start() < end for start, end in extents):
+                    continue
+                line = line_of(clean, m.start())
+                marked = any(
+                    re.search(r"//\s*by name:\s*\S", raw_lines[i])
+                    for i in (line - 1, line - 2)
+                    if 0 <= i < len(raw_lines)
+                )
+                if marked:
+                    continue
+                find(
+                    rel(path),
+                    line,
+                    f"`{m.group(0)}` opens, writes or removes a file by its path: a path "
+                    "names the file of whichever driver holds the directory now. Open a "
+                    "file of the driver directory inside `crate::by_name::open(...)`, or "
+                    "for another crate write, then `Cavalry::confirm_attached`, then "
+                    "rename; a file of another directory, or an exception the spec "
+                    "names, carries `// by name: <why>` on its line or the line above "
+                    "(ADR 0186)",
+                )
+
     if findings:
         print("\n".join(findings))
         print(
@@ -348,7 +421,7 @@ def main():
         )
         return 1
     data_plane_count = sum(1 for dp in flags.values() if dp)
-    print(f"lint-workspace: {len(packages)} crates, {data_plane_count} data plane, 9 checks, ok")
+    print(f"lint-workspace: {len(packages)} crates, {data_plane_count} data plane, 10 checks, ok")
     return 0
 
 

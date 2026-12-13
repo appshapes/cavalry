@@ -1641,11 +1641,14 @@ impl ClientIo {
     /// keeps, in the order they begin, and after them its recording of a catch-up's
     /// replay while it still makes it, with what that recording has synced. One that
     /// holds nothing has no entry. The file is written whole under its other name
-    /// and renamed, so that a service reads this file or the one before it. A write
-    /// and a rename, four system calls, in the duty cycle in which the member names a
-    /// recording, and again in each cycle while one of them fails. A write that
-    /// succeeds allocates nothing: the bytes and both paths were made at the member's
-    /// start. One that fails clones the path into its error.
+    /// and renamed, so that a service reads this file or the one before it. Before
+    /// each, the member looks for its client's lock file, and stops when it is gone
+    /// ([`Cavalry::confirm_attached`]; ADR 0186). A write and a rename with a look
+    /// before each, eight system calls, in the duty cycle in which the member names a
+    /// recording, and again in each cycle while one of them fails. A write and a rename that succeed
+    /// allocate nothing: the bytes and both paths were made at the member's start, and
+    /// the look writes the lock file's name on the stack. One that fails clones the
+    /// path into its error.
     fn write_log_recordings(
         &mut self,
         live_recording_id: i64,
@@ -1681,12 +1684,22 @@ impl ClientIo {
             source: std::io::Error::new(std::io::ErrorKind::InvalidData, RefusedList(error)),
         })?;
         let bytes = self.recordings_file.get(..length).unwrap_or(&[]);
+        // Each name is this driver's directory's only while the client's lock file is
+        // still where it was made, so the member looks before each step by name: a
+        // member whose driver was replaced since it attached stops there, and writes
+        // neither the next driver's member's file nor its file under the other name.
+        // A step that lands after its look is the exception `spec/cluster.md` names,
+        // "The log's recordings" (ADR 0186).
+        self.client.confirm_attached()?;
+        // by name: after the look, the exception spec/cluster.md names (ADR 0186).
         std::fs::write(&self.recordings_tmp_path, bytes).map_err(|source| {
             RaftError::LogRecordings {
                 path: self.recordings_tmp_path.clone(),
                 source,
             }
         })?;
+        self.client.confirm_attached()?;
+        // by name: after the look, the exception spec/cluster.md names (ADR 0186).
         std::fs::rename(&self.recordings_tmp_path, &self.recordings_path).map_err(|source| {
             RaftError::LogRecordings {
                 path: self.recordings_path.clone(),
@@ -3109,6 +3122,7 @@ fn hold_log_dir(log_dir: &Path) -> Result<std::fs::File, RaftError> {
         what,
         source,
     };
+    // by name: the log directory, not the driver's, and held for the module's life.
     let dir = std::fs::File::open(log_dir).map_err(|source| refused("open", source))?;
     match dir.try_lock() {
         Ok(()) => Ok(dir),
@@ -4050,15 +4064,26 @@ impl ConsensusModule {
         if let Some(log) = session_log {
             let _ = log.close(&mut client);
         }
+        // The two names are this driver's directory's only while the client's lock
+        // file is still where it was made: looked for before the client closes and
+        // lets its lock go. A member whose driver was replaced since it attached
+        // leaves the names alone, which may be the next driver's member's files by
+        // now (ADR 0186).
+        let attached = client.confirm_attached().is_ok();
         let closed = client.close();
         // The file, and what a write that failed left under its other name. A file
         // that is not there was never written: the member named no recording. Any
         // other error is ignored too: a file left behind names a recording that the
         // counter no longer names, so no service reads a log from it
         // (`spec/cluster.md`, "The service"), and the driver removes it with the rest
-        // of its directory when it next starts.
-        let _ = std::fs::remove_file(recordings_path);
-        let _ = std::fs::remove_file(recordings_tmp_path);
+        // of its directory when it next starts. A remove that lands after the look is
+        // the exception `spec/cluster.md` names, "The log's recordings".
+        if attached {
+            // by name: after the look, the exception spec/cluster.md names (ADR 0186).
+            let _ = std::fs::remove_file(recordings_path);
+            // by name: as above.
+            let _ = std::fs::remove_file(recordings_tmp_path);
+        }
         Ok(closed?)
     }
 }

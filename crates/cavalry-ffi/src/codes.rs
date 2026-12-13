@@ -175,7 +175,8 @@ pub const CAVALRY_CLOSED_BY_USER: i32 = 1;
 pub const CAVALRY_CLOSED_DRIVER_CLOSED: i32 = 2;
 /// Why a client closed: the driver's heartbeat went stale.
 pub const CAVALRY_CLOSED_DRIVER_TIMEOUT: i32 = 3;
-/// Why a client closed: the driver timed this client out.
+/// Why a client closed: the driver timed this client out, or another driver has
+/// started in its directory (ADR 0186).
 pub const CAVALRY_CLOSED_CLIENT_TIMEOUT: i32 = 4;
 /// Why a client closed: the broadcast buffer lapped this client.
 pub const CAVALRY_CLOSED_LAPPED: i32 = 5;
