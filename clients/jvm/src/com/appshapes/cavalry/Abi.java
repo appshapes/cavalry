@@ -9,10 +9,15 @@ import java.lang.foreign.MemoryLayout;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.StructLayout;
 import java.lang.foreign.SymbolLookup;
+import java.io.IOException;
+import java.io.InputStream;
 import java.lang.invoke.MethodHandle;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 
 import static java.lang.foreign.ValueLayout.ADDRESS;
 import static java.lang.foreign.ValueLayout.JAVA_BOOLEAN;
@@ -278,7 +283,7 @@ public final class Abi {
     static final Linker LINKER = Linker.nativeLinker();
     static final Arena ARENA = Arena.global();
     static final Path LIBRARY = findLibrary();
-    static final SymbolLookup LOOKUP = SymbolLookup.libraryLookup(LIBRARY, ARENA);
+    static final SymbolLookup LOOKUP = load(LIBRARY);
 
     static final MethodHandle cavalry_init;
     static final MethodHandle cavalry_close;
@@ -493,16 +498,63 @@ public final class Abi {
         cavalry_version_full = LINKER.downcallHandle(LOOKUP.findOrThrow("cavalry_version_full"), FunctionDescriptor.of(ADDRESS));
     }
 
-    /** The shared library: {@code CAVALRY_FFI_LIBRARY} when set, else
-     * {@code target/release/libcavalry_ffi} of the checkout this package sits in, which
-     * {@code cargo build --release -p cavalry-ffi --lib} writes, found by walking up from
-     * the directory these classes were loaded from. */
+    /** The prefix of the directory a copy of the jar's library is made in, under
+     * {@code java.io.tmpdir}: {@code cavalry-ffi-<pid>-<random>}. */
+    static final String COPY_PREFIX = "cavalry-ffi-";
+
+    /** This process's copy of the jar's library, made once and removed once it is loaded. */
+    private static Path copied;
+
+    /** The path the library was loaded from. For the library the jar holds, this is the
+     * copy {@link #findLibrary} made, which is removed once it is loaded: the loaded library
+     * stays mapped, and the name is gone. */
+    public static Path library() {
+        return LIBRARY;
+    }
+
+    /** The platform this JVM runs on, as the jar names its directories of libraries:
+     * {@code linux-x64}, {@code linux-arm64}, {@code osx-x64} or {@code osx-arm64}, the
+     * runtime identifiers .NET uses; null for another. */
+    static String platform() {
+        String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+        String arch = System.getProperty("os.arch", "").toLowerCase(Locale.ROOT);
+        String system = os.contains("mac") ? "osx" : os.contains("linux") ? "linux" : null;
+        String machine = arch.equals("amd64") || arch.equals("x86_64") ? "x64"
+            : arch.equals("aarch64") || arch.equals("arm64") ? "arm64" : null;
+        return system == null || machine == null ? null : system + "-" + machine;
+    }
+
+    /** The shared library, from the first of three places that holds one (ADR 0166;
+     * clients/jvm/README.md, "The package"). The jar's own, at
+     * {@code com/appshapes/cavalry/native/<platform>/libcavalry_ffi}, which is copied out to
+     * a new directory of this process's under {@code java.io.tmpdir}, since the JVM loads a
+     * library from a file and not from inside a jar; so a program that depends on the jar
+     * loads the library it was built with whatever the environment says. Then
+     * {@code CAVALRY_FFI_LIBRARY}, when it is set: a path, or a bare name with no directory
+     * in it, which the system loader finds. Then {@code target/release/libcavalry_ffi} of the
+     * checkout these classes sit in, which {@code cargo build --release -p cavalry-ffi --lib}
+     * writes, found by walking up from the directory they were loaded from. When none holds
+     * one, the error names every place it tried. */
     public static Path findLibrary() {
+        String suffix = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("mac") ? ".dylib" : ".so";
+        String name = "libcavalry_ffi" + suffix;
+        String platform = platform();
+        String resource = platform == null ? null : "native/" + platform + "/" + name;
+        if (resource != null && Abi.class.getResource(resource) != null) {
+            return copyOut(resource, name);
+        }
         String set = System.getenv("CAVALRY_FFI_LIBRARY");
         if (set != null && !set.isEmpty()) {
-            return Paths.get(set);
+            Path path = Paths.get(set);
+            if (Files.isRegularFile(path) || path.getParent() == null) {
+                return path;
+            }
+            throw new CavalryException("findLibrary", 0, "CAVALRY_FFI_LIBRARY is set to " + set + ", and no file is"
+                + " there; the classes are not in a jar that holds a library for this platform. Set"
+                + " CAVALRY_FFI_LIBRARY to the path of " + name + ", or unset it to load the one of the checkout"
+                + " these classes sit in; see clients/jvm/README.md#the-package");
         }
-        String suffix = System.getProperty("os.name", "").toLowerCase().contains("mac") ? ".dylib" : ".so";
+        List<String> tried = new ArrayList<>();
         Path here;
         try {
             here = Paths.get(Abi.class.getProtectionDomain().getCodeSource().getLocation().toURI()).toAbsolutePath();
@@ -510,15 +562,85 @@ public final class Abi {
             here = Paths.get("").toAbsolutePath();
         }
         for (int up = 0; up < 8 && here != null; up++) {
-            Path candidate = here.resolve("target").resolve("release").resolve("libcavalry_ffi" + suffix);
+            Path candidate = here.resolve("target").resolve("release").resolve(name);
             if (Files.exists(candidate)) {
                 return candidate;
             }
+            tried.add(candidate.toString());
             here = here.getParent();
         }
-        throw new CavalryException("findLibrary", 0, "libcavalry_ffi" + suffix + " was not found: build it with"
+        throw new CavalryException("findLibrary", 0, name + " was not found. Tried, in order: "
+            + (resource == null ? "no library of the jar's, since it holds none for os.name "
+                + System.getProperty("os.name") + " and os.arch " + System.getProperty("os.arch")
+                : "com/appshapes/cavalry/" + resource + " among these classes, where the jar com.appshapes:cavalry"
+                + " holds it")
+            + "; CAVALRY_FFI_LIBRARY, which is not set; and a checkout's build, at " + String.join(", ", tried)
+            + ". Depend on the jar built for this platform, or build the library with"
             + " `cargo build --release -p cavalry-ffi --lib` in the checkout, or set CAVALRY_FFI_LIBRARY to its path;"
-            + " see clients/jvm/README.md");
+            + " see clients/jvm/README.md#the-package");
+    }
+
+    /** The jar's library copied out to a new directory of this process's own,
+     * {@code cavalry-ffi-<pid>-<random>} under {@code java.io.tmpdir}, which only this user
+     * may read or write, so no other user can put a file there before it is loaded. A
+     * process makes one at a time, and removes it once it is loaded ({@link #load}). Only a
+     * process killed between the copy and the load leaves its directory, one file, for the
+     * system's cleaner of temporary files: nothing here removes what another process made. */
+    static synchronized Path copyOut(String resource, String name) {
+        if (copied != null && Files.isRegularFile(copied)) {
+            return copied;
+        }
+        Path temp = Paths.get(System.getProperty("java.io.tmpdir"));
+        try {
+            Path directory = Files.createTempDirectory(temp, COPY_PREFIX + ProcessHandle.current().pid() + "-");
+            Path copy = directory.resolve(name);
+            try (InputStream in = Abi.class.getResourceAsStream(resource)) {
+                Files.copy(in, copy);
+            }
+            copied = copy;
+            return copy;
+        } catch (IOException e) {
+            throw new CavalryException("findLibrary", 0, "the library the jar holds could not be copied out to a"
+                + " new directory under " + temp + " for the JVM to load (" + e + "); start Java with"
+                + " -Djava.io.tmpdir=<a directory this user may write and load code from>; see"
+                + " clients/jvm/README.md#the-package");
+        }
+    }
+
+    /** Removes this process's copy, the one file by its name and then its directory,
+     * never recursively and never anything another process made. A step that fails leaves
+     * the rest, for the system's cleaner of temporary files. */
+    static void remove(Path copy) {
+        try {
+            Files.deleteIfExists(copy);
+            Files.deleteIfExists(copy.getParent());
+        } catch (IOException | RuntimeException e) {
+            // Left for the system's cleaner of temporary files.
+        }
+    }
+
+    /** Loads the library at {@code library}; a copy of the jar's is removed once it is
+     * loaded, or once it could not be. A copy that cannot be loaded is most often in a
+     * directory on a filesystem mounted {@code noexec}, which forbids loading code from it,
+     * and the error says so and what to do. */
+    static SymbolLookup load(Path library) {
+        boolean copy = library.equals(copied);
+        try {
+            return SymbolLookup.libraryLookup(library, ARENA);
+        } catch (IllegalArgumentException e) {
+            if (copy) {
+                throw new CavalryException("findLibrary", 0, "the library the jar holds was copied to " + library
+                    + " and could not be loaded (" + e.getMessage() + "): the usual cause is a directory on a"
+                    + " filesystem mounted noexec, which forbids loading code from it, as java.io.tmpdir is on"
+                    + " some hosts. Start Java with -Djava.io.tmpdir=<a directory that allows execution>; see"
+                    + " clients/jvm/README.md#the-package");
+            }
+            throw e;
+        } finally {
+            if (copy) {
+                remove(library);
+            }
+        }
     }
 
     /** The ABI's error code of this thread's last failed call ({@code cavalry_errcode}): what a
