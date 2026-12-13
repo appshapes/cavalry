@@ -25,9 +25,20 @@ retention commands the soak runs do is
   [ADR 0034](../decisions/0034-run-the-gate-on-grip-and-the-soak-on-kip.md), so
   un-tune it first, by hand, as the ADR's Consequences say: delete the files
   `bench/host/setup-ubuntu.sh` names, `systemctl unmask` the timers it masked, run
-  `update-grub`, reboot, and remove its runner. The script's header and each of its
+  `update-grub`, and reboot. The ADR also says to remove its runner; do not, since
+  the runner has a duty again (the next item). The script's header and each of its
   steps carry an `Undo:` line naming the file or the timer. The `host-governor`
   finding that step 5 expects appears only once the governor is stock again.
+- On `kip`, know what else the host runs. Since
+  [ADR 0183](../decisions/0183-run-the-heavy-tests-on-kip-each-night-and-the-light-tests-on-the-hosted-runners.md)
+  that runner, registered again on 2026-11-26 under the user `runner`, has work: the
+  workflow `heavy` runs
+  `just test` there each night from 05:37 UTC, and when a person starts it
+  ([Read the nightly run of the heavy tests](read-the-nightly-run-of-the-heavy-tests.md)).
+  The tests run at a lower priority than the soak, `nice -n 10`, with their
+  directories on the root volume and their drivers in directories of their own, so
+  they take no stream and no file of the soak's. A course of step 6 that moves each
+  night at that time is read with the night's run beside it.
 - Ubuntu Server 24.04 LTS or later, with one administrative user, key-only SSH and
   passwordless `sudo` for that user, as the bench hosts have
   ([Set up a bench host](set-up-a-bench-host.md)), so that a session can maintain the

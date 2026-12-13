@@ -52,6 +52,26 @@ committed once a quorum, two of three, has it on disk.
   waits for. Once the stopped member runs again, it leads
   ([ADR 0174](../decisions/0174-have-a-member-that-holds-nothing-vote-only-once-every-voter-has-reported.md)).
   A volume spares the wait.
+- Each member id run on one host at a time. A second run of one member id on the
+  same host is refused, by its driver, or because the endpoints of its entry in the
+  members string are in use. Each member binds those endpoints on its own host, so
+  two hosts can both run one member id when each holds the address that the
+  endpoints name: a host name that each host resolves to itself, through a hosts
+  file or split DNS, or an address that moves from one host to the other. No member
+  checks this in this version. A leader counts the
+  acknowledgements of whichever run its messages reach as that member's, so one run
+  can acknowledge an entry that the other run's log lacks. A leader elected later
+  can then lack an entry that the cluster committed, and the entry is lost (work
+  item 470; its check follows the beta,
+  [ADR 0187](../decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md)).
+  To move a member to another host, end its process on the first host, and make sure
+  that it has ended, before you start the member on the second host, on the log
+  directory it had or on a new one, as the bullet before says. Once it has run on the
+  second host, do not start it on the first host's log directory again: that
+  directory can lack entries the member acknowledged on the second. A count of
+  `cluster.floor_answers_ignored` that keeps rising in `cavalry doctor` while
+  `cluster.floor_answer` stays −1 can be the sign of two hosts that run as one member
+  id.
 - Every member on this version of Cavalry. A member of a version in which the member
   with the lowest id was the leader casts no vote, so the two are not one cluster,
   and a log directory that version wrote is refused here. To move a cluster from
@@ -98,7 +118,12 @@ committed once a quorum, two of three, has it on disk.
    nothing tells the two apart. A new cluster elects its first leader only
    once every member has started: three members that have heard one another elect a
    leader within a second, and two that run while the third has not started wait
-   for it, for as long as it takes. Before its first vote a member of a new cluster
+   for it, for as long as it takes. About 1 start in 100 takes one leader heartbeat
+   timeout more, about 11 s, and an election after a lost leader can take about 21 s
+   in place of 11 s. In both, a follower is handed a log image of a term its leader
+   gave up, waits out the timeout, and then elects again; nothing is lost (work item
+   510, [ADR 0187](../decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md)).
+   Before its first vote a member of a new cluster
    holds nothing, its log empty and no
    [candidate term](../glossary.md) stored, and it votes only once it has heard
    every member (work item 476).

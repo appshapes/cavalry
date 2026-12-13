@@ -24,8 +24,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use cavalry_proto::client_protocol::{CLIENT_LOCK_DIRECTORY, CLIENT_LOCK_SUFFIX};
-use nix::fcntl::{OFlag, open, openat};
-use nix::sys::stat::Mode;
+use nix::errno::Errno;
+use nix::fcntl::{AtFlags, OFlag, open, openat};
+use nix::sys::stat::{Mode, fstatat};
 use nix::unistd::{UnlinkatFlags, unlinkat};
 
 /// A handle on `clients/` of a driver's directory: on the directory that had that name
@@ -65,6 +66,50 @@ impl ClientsDir {
             Mode::from_bits_truncate(0o666),
         )?;
         Ok(File::from(file))
+    }
+
+    /// A second handle on the same directory, which a client keeps with its lock for
+    /// its life, after the attach that opened the first.
+    pub fn try_clone(&self) -> io::Result<Self> {
+        Ok(Self {
+            dir: self.dir.try_clone()?,
+        })
+    }
+
+    /// Whether `<client id>.lock` in the directory this handle is on is `file` itself:
+    /// the same device and inode, not a file of that name. `false` when the name is
+    /// not there: the directory has been removed, by a driver that has started in its
+    /// place, or the driver timed the client out and gave the file its `.gone` name.
+    ///
+    /// A client that finds its own lock file here after it opened another of the
+    /// driver's files by its name knows that file is of the driver it attached to. A
+    /// driver that starts removes everything the last one left, `clients/` with it,
+    /// before it creates anything, and a name removed from a removed directory never
+    /// comes back. So while the file is still found here, no later driver has created
+    /// anything, and the file opened before this look was the attached driver's
+    /// (`spec/client-protocol.md`, "The driver directory"; ADR 0186). Two system
+    /// calls, and nothing allocated.
+    pub fn holds(&self, client_id: i64, file: &File) -> io::Result<bool> {
+        use std::io::Write as _;
+        use std::os::unix::fs::MetadataExt as _;
+        // The name on the stack: a member looks in a duty cycle whose write allocates
+        // nothing. An `i64` is at most 20 characters and the suffix 5.
+        let mut name = [0u8; 32];
+        let length = {
+            let mut at = &mut name[..];
+            write!(at, "{client_id}{CLIENT_LOCK_SUFFIX}")?;
+            32 - at.len()
+        };
+        let named = match fstatat(&self.dir, &name[..length], AtFlags::AT_SYMLINK_NOFOLLOW) {
+            Ok(named) => named,
+            Err(Errno::ENOENT) => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        let held = file.metadata()?;
+        // The two fields' types are the platform's: `dev_t` is signed on macOS.
+        #[allow(clippy::unnecessary_cast, clippy::cast_sign_loss)]
+        let same = named.st_dev as u64 == held.dev() && named.st_ino as u64 == held.ino();
+        Ok(same)
     }
 
     /// Removes the lock file of client `client_id` from the directory this handle is
@@ -227,6 +272,65 @@ mod tests {
         // A client of the next driver opens its own handle and makes its file.
         let next = ClientsDir::open(&dir).expect("the next client's handle");
         next.create(1).expect("the next driver's client 1");
+        std::fs::remove_dir_all(&dir).expect("remove the directory");
+    }
+
+    /// The look a client makes after each open by name: its own lock file is found
+    /// through its handle while the directory is the one it attached to, and not once
+    /// the file has its `.gone` name, nor once the directory is removed, even when the
+    /// next driver's client of the same id has made a file of the same name.
+    #[test]
+    #[cfg_attr(miri, ignore)] // makes files in a directory, which Miri's isolation has none of
+    fn a_client_finds_its_own_lock_file_and_no_other_of_its_name() {
+        let dir = scratch("holds");
+        let clients = ClientsDir::open(&dir).expect("the handle");
+        let kept = clients.try_clone().expect("a second handle");
+        drop(clients);
+        let file = kept.create(7).expect("the file is made");
+        assert!(kept.holds(7, &file).expect("the look"), "its own file");
+        let other = std::fs::File::open(dir.join("clients")).expect("another file");
+        assert!(
+            !kept.holds(7, &other).expect("the look"),
+            "a file not its own"
+        );
+        assert!(
+            !kept.holds(8, &file).expect("the look"),
+            "another id's name"
+        );
+
+        // The driver timed the client out: the file has its `.gone` name.
+        std::fs::rename(path(&dir, 7, CLIENT_LOCK_SUFFIX), path(&dir, 7, ".gone"))
+            .expect("renamed");
+        assert!(
+            !kept.holds(7, &file).expect("the look"),
+            "a file named gone"
+        );
+        std::fs::rename(path(&dir, 7, ".gone"), path(&dir, 7, CLIENT_LOCK_SUFFIX))
+            .expect("renamed back");
+        assert!(
+            kept.holds(7, &file).expect("the look"),
+            "its own file again"
+        );
+
+        // The next driver: `clients/` removed and made anew, and its client 7's file
+        // made in it, under the same name.
+        std::fs::remove_dir_all(dir.join(CLIENT_LOCK_DIRECTORY)).expect("removed");
+        std::fs::create_dir(dir.join(CLIENT_LOCK_DIRECTORY)).expect("made again");
+        let next = ClientsDir::open(&dir).expect("the next client's handle");
+        let next_file = next.create(7).expect("the next driver's client 7");
+        assert!(
+            !kept.holds(7, &file).expect("the look"),
+            "the directory is gone"
+        );
+        assert!(
+            !kept.holds(7, &next_file).expect("the look"),
+            "the next driver's file is not found through the earlier handle"
+        );
+        assert!(next.holds(7, &next_file).expect("the look"));
+        assert!(
+            !next.holds(7, &file).expect("the look"),
+            "same name, another file"
+        );
         std::fs::remove_dir_all(&dir).expect("remove the directory");
     }
 }

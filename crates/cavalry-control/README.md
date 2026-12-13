@@ -30,7 +30,7 @@ is allowed here.
   said before the driver refuses one and before a driver has run, and for a directory
   in memory whether the memory limit of the driver's control group is below one, where
   the kernel can kill a process of the group and nothing is refused first
-  (`driver-directory-room`, `driver-memory-limit`, ADR 0181), on Linux the pid of the
+  (`driver-directory-room`, `driver-memory-limit`, ADR 0185), on Linux the pid of the
   cluster member's consensus module that holds the log directory, read from
   `/proc/locks` without trying the lock, and for a member's directory with no holder
   visible, that none is visible from here, or elsewhere that the hold cannot be read

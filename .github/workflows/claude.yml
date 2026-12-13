@@ -65,7 +65,7 @@ jobs:
         (github.event_name == 'issues' && github.event.action == 'assigned' && contains(github.event.issue.labels.*.name, 'claude')) ||
         (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'claude'))
       )
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     # Brigade's bound (ADR 0004, Evidence): its longest writer session ran 124 turns in about
     # 14 minutes; 200 turns at its slowest observed pace is about 67 minutes plus setup, so
     # 150 is twice the longest projected job. A hung agent must not burn six hours of the
@@ -201,11 +201,11 @@ jobs:
             echo "::warning::fixer-spec-pages gave no list of deny entries for spec/, so this run is denied all of spec/"
           fi
 
-      # The same toolchain steps as ci.yml, so `just lint` and `just test` work when the agent
+      # The same toolchain steps as ci.yml, so `just lint` and `just test-light` work when the agent
       # reaches for them, and the install stays out of the turn budget.
       - name: Install the Rust toolchain
         if: github.event_name != 'pull_request_review' || !startsWith(github.event.review.user.login, 'claude') || steps.fix_gate.outputs.proceed == 'true'
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
           components: clippy, rustfmt
@@ -216,7 +216,7 @@ jobs:
         # For `just docs`, which the writer runs before every push (.claude/agents/developer.md).
         # The same pin as ci.yml (ADR 0006); bump both together.
         if: github.event_name != 'pull_request_review' || !startsWith(github.event.review.user.login, 'claude') || steps.fix_gate.outputs.proceed == 'true'
-        uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
+        uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
           tool: mdbook@0.5.4
       - name: Restore the Rust cache
@@ -267,7 +267,7 @@ jobs:
         # a model with repository write access. Re-resolve the current `v1` when bumping:
         #   gh api repos/anthropics/claude-code-action/git/ref/tags/v1 --jq '.object.sha'
         #   (an annotated tag needs one more hop: gh api .../git/tags/<sha> --jq '.object.sha')
-        uses: anthropics/claude-code-action@5a856893345e332afa621934082d8c660c26d689 # v1.0.282
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
         with:
           # EXACTLY ONE login, explicit, never '*': claude, the Claude GitHub App, the actor of
           # the fixer's own push and of the changes-requested review that arms this job. Pull
@@ -485,7 +485,7 @@ jobs:
   open-pr:
     needs: agent
     if: github.event_name == 'issues'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5          # a branch lookup, a compare and one `gh pr create`; not a p90, a floor
     permissions:
       issues: write             # ONLY for the close-when-nothing-changed step, which uses GITHUB_TOKEN on purpose
@@ -638,7 +638,7 @@ jobs:
       github.event_name == 'pull_request_review_comment' ||
       github.event_name == 'issue_comment' ||
       github.event_name == 'pull_request')
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5          # a few deletes and a two-minute poll at most; not a p90, a floor
     permissions: {}             # the job token does nothing here: the approval authenticates with GH_ACTIONS_TOKEN
     steps:

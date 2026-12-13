@@ -40,13 +40,10 @@
 # job reads and nothing worth taking:
 #   - a token that reads this public repository, and no secret;
 #   - no credential left in either checkout;
-#   - a runner of GitHub's own, a machine made for the job and gone after it, and not the
-#     Blacksmith label that this repository's other jobs run on. On a Blacksmith runner
-#     the job could write two caches that those jobs read: the Actions cache, which
-#     Blacksmith serves from a store of its own and where the `gates` jobs and the
-#     agent's job keep their build cache, and a Go build cache that every job of a
-#     repository shares. Blacksmith documents no setting that takes one job out of
-#     either;
+#   - a runner of GitHub's own, a machine made for the job and gone after it. Every job
+#     of this repository runs on one since ADR 0180; this job did from its start (ADR
+#     0142), when the others ran on Blacksmith's, whose runners shared a Go build cache
+#     between a repository's jobs;
 #   - `cache-mode: none`, which closes GitHub's own cache store to every step of the
 #     job, whatever a step asks for. No job of this repository reads that store today.
 # What is left to a commit on Brigade's `master` that means harm is the job's own minutes,

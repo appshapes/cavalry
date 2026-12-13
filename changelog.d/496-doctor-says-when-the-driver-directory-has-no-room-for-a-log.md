@@ -5,5 +5,5 @@
   in memory it warns when the memory limit of the driver's control group is below that
   (`driver-memory-limit`). Each says what to change. Doctor reads a filesystem's room
   in its own process and no longer runs `df`
-  ([ADR 0181](docs/decisions/0181-have-doctor-say-when-the-driver-directory-or-its-memory-limit-has-no-room-for-a-log.md),
+  ([ADR 0185](docs/decisions/0185-have-doctor-say-when-the-driver-directory-or-its-memory-limit-has-no-room-for-a-log.md),
   [Run a driver and read doctor](docs/how-to/run-the-driver.md#when-it-does-not-work)).

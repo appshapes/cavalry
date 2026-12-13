@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 #![deny(missing_docs, rustdoc::broken_intra_doc_links)]
 
+mod by_name;
 mod client;
 mod cluster;
 mod committed_log;

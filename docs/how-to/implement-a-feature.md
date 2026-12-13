@@ -122,6 +122,13 @@ feature that followed this page, commit by commit.
      goes in the body. A pull request and `master`'s commit run it on Linux alone, and
      the macOS gates run each week, so those twenty runs are the only ones on the
      macOS runner that name the change.
+   - A test that starts a cluster member, a consensus module on a driver, is a heavy
+     test: its program gets a line in `heavy-tests.txt`, which `just lint` holds, and
+     the hosted runners do not run it, for a pull request or for those twenty runs.
+     It runs twenty times in a row on a Mac and on the host `kip` before the pull
+     request opens (the same page, steps 2 and 3), and after the merge `kip` runs it
+     each night
+     ([ADR 0183](../decisions/0183-run-the-heavy-tests-on-kip-each-night-and-the-light-tests-on-the-hosted-runners.md)).
    - A person: `/commit <work item>` runs the four gates, then `git add`, `git commit`,
      `git pull --no-edit` and `git push` to `master`. The message is the review record.
      Subject: `<work item>: <Imperative subject>`. Body: what changed, which invariant by
@@ -165,8 +172,9 @@ feature that followed this page, commit by commit.
 - `gh run list --branch master --workflow ci --commit <full sha>` shows the `ci` run
   green, with its one job, `gates (linux)`, passed. A red one is yours to fix forward
   in the same session. The run has no macOS job: the macOS gates run each week at
-  `master`'s head and at a release
-  ([ADR 0170](../decisions/0170-run-the-macos-gates-each-week-and-at-a-release-and-not-for-every-commit.md)),
+  `master`'s head
+  ([ADR 0170](../decisions/0170-run-the-macos-gates-each-week-and-at-a-release-and-not-for-every-commit.md);
+  [ADR 0182](../decisions/0182-run-the-macos-gates-each-week-and-not-at-a-release.md)),
   so a change that breaks macOS alone and passed the laptop's gates shows in the
   week's run
   ([Read the weekly run of the macOS gates](read-the-weekly-run-of-the-macos-gates.md)).

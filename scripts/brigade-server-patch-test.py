@@ -476,7 +476,7 @@ class Workflow(unittest.TestCase):
     def test_no_step_can_restore_or_save_a_cache_and_the_runner_keeps_none(self):
         self.assertEqual(block(self.code, "cache-mode"), "cache-mode: none\n")
         self.assertEqual(self.code.count("cache-mode"), 1)
-        # A runner of GitHub's own: a Blacksmith runner shares a Go build cache between a repository's jobs.
+        # A runner of GitHub's own, a machine made for the job and gone after it (ADRs 0142 and 0180).
         self.assertEqual(re.findall(r"runs-on: (.+)", self.code), ["ubuntu-24.04"])
 
     def test_its_actions_are_two_checkouts_and_go_pinned_to_the_commits_ci_pins(self):

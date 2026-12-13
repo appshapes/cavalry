@@ -21,6 +21,63 @@ test *ARGS: test-scripts
     cargo test --workspace --exclude cavalry-bench --exclude cavalry-conformance {{ARGS}}
     cargo test -p cavalry-bench {{ARGS}}
 
+# `just test` without the heavy tests, the tests that start cluster members on drivers,
+# which heavy-tests.txt lists (ADR 0183; work item 553): what CI's hosted runners run
+# for every pull request and every commit on `master`, since those tests' verdicts
+# came and went with a hosted runner's memory and disk. `just test` above runs every
+# test, on a developer's machine before a commit and on the host `kip` each night
+# (.github/workflows/heavy.yml). scripts/test-light.py selects the light tests with
+# cargo's own flags, a package at a time, and prints each command before it runs it.
+test-light: test-scripts
+    python3 scripts/test-light.py
+
+# heavy-tests.txt against the tree (ADR 0183): every line names a test program that is
+# there, every test name on a line is in its program's source, and test code that calls
+# `ConsensusModule::start` is listed: a test program whole, a library's unit tests by
+# their module. The script's header says what a reading of the source cannot see, which
+# is the author's to list.
+lint-tests:
+    python3 scripts/test-light.py --check
+
+# The CPU-throttle test of CLAUDE.md's gate 3 as the kernel throttles: one member of a
+# cluster of three under a cgroup's `CPUQuota` (crates/cavalry-raft/tests/throttle.rs).
+# The test is a heavy one, and `just test` runs it wherever it runs; but it takes a
+# cgroup only where `sudo` asks no password and `systemd-run` is there, which of the
+# machines that run the tests is CI's hosted Linux runner alone. On `kip` and on a Mac
+# it throttles by stopping and continuing the member's process. So this recipe is a
+# step of CI's Linux job, and it fails when the test passed without a cgroup, since
+# then nothing ran gate 3's own case (ADR 0183).
+throttle-cgroup:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    said=$(cargo test -p cavalry-raft --test throttle 2>&1 | tee /dev/stderr)
+    if ! grep -q -F "was throttled by its cgroup" <<<"$said"; then
+        echo "throttle-cgroup: the test passed, and it throttled its member without a cgroup. This recipe is for a host where 'sudo -n systemd-run --scope' runs: CI's Linux runner. The test's first line says what this host refused (crates/cavalry-raft/tests/throttle.rs)" >&2
+        exit 1
+    fi
+
+# Every gate that runs on any machine, at one commit, on the machine it is run on
+# (ADR 0183): the four that `/commit` runs, then the gates that CI's hosted runners
+# run for every change, then the bench harness as a report. The two steps of CI's that
+# need a Linux host's own means, `just shm-exhaustion` and `just throttle-cgroup`, are
+# not in it. It is the Mac's half of the check before a release
+# (docs/how-to/check-a-commit-before-a-release.md): no hosted macOS runner runs the
+# heavy tests, and none runs anything at a release (ADR 0182). It stops at the first
+# gate that fails. On Linux it needs what CI's job sets up, Docker for `just package`
+# among it.
+pre-release:
+    just lint
+    just test
+    just docs
+    just lint-docs
+    just conformance
+    just loom
+    just miri
+    just quickstart
+    just package
+    just replay-check
+    just bench --messages 5000000
+
 # The tests of the Python scripts that have them (ADR 0026): the release-notes email's
 # layout and its deterministic steps, against a made-up checkout and a fake GitHub API on
 # loopback, the latency gate's rule on made-up results (ADR 0029), and the udp pair's wait
@@ -41,8 +98,10 @@ test *ARGS: test-scripts
 # tree (work item 469), and the rule that a commit and a pull request body carry no
 # attribution lines: the project's settings, the skills' words and the check `/pr`
 # gives (work item 475), and the check of the glibc a native artefact needs, on what
-# objdump prints, with the one floor that three files name (work item 481). Standard
-# library only, no network.
+# objdump prints, with the one floor that three files name (work item 481), and the
+# light tests' selection: the list of the heavy tests read, checked and turned into
+# cargo's commands on a made-up workspace, and where the heavy tests run, by the
+# workflows' own lines (work item 553). Standard library only, no network.
 test-scripts:
     python3 scripts/release-notes-email-test.py
     python3 scripts/release-notes-test.py
@@ -59,6 +118,8 @@ test-scripts:
     python3 scripts/decisions-index-test.py
     python3 scripts/attribution-test.py
     python3 scripts/glibc-floor-test.py
+    python3 scripts/test-light-test.py
+    python3 scripts/heavy-workflow-test.py
     python3 clients/generate-test.py
     python3 clients/lint-test.py
     python3 clients/package-test.py
@@ -179,8 +240,9 @@ package:
     bash scripts/package.sh
 
 # clippy with workspace lints, fmt, the workspace lint, the counters lint and the
-# configuration lint below.
-lint: fmt-check clippy lint-workspace lint-counters lint-config lint-header lint-clients
+# configuration lint below, the header's and the clients', and the list of the heavy
+# tests above.
+lint: fmt-check clippy lint-workspace lint-counters lint-config lint-header lint-clients lint-tests
 
 # The committed C header is what cbindgen 0.29.4 writes from crates/cavalry-ffi, and
 # nothing else (spec/c-abi.md; ADR 0051): regenerate it to a temporary file and diff.
@@ -305,26 +367,53 @@ doctor:
     cargo run --quiet -p cavalry -- doctor
 
 # The driver on a directory with no room for a log, the "shm exhaustion" of CLAUDE.md's
-# gate 3 (ADR 0172): `dir` is a directory on a filesystem with less room than a
-# `cavalry:ipc` log's 192 MiB, as a container's default /dev/shm of 64 MiB is. A driver
-# whose directory is under it is asked five times for such a log: each ask is error
-# code 12, no log file is left, and the filesystem has afterwards the room it had. It
-# is Linux's failure, on a kernel that has the populate advice, 5.14 and later: making
-# a log's pages resident fails there on a filesystem that cannot back them. On an
-# earlier kernel the driver is killed by a bus error there (work item 497), and so is
-# this test; on macOS no page is refused at the map, and on a directory with room the
-# test fails and says that the directory has room. A test cannot mount a small
-# filesystem for itself, so `just test` passes this one over, CI's Linux job mounts 64
-# MiB and runs this, and the test's comment in
-# crates/cavalry-client/tests/publication.rs has the container to run it in by hand.
-# The recipe fails unless that one test ran and passed: a filter that matches no test
-# passes with nothing run.
+# gate 3 (ADR 0172, ADR 0175): `dir` is a directory on a filesystem with less room than
+# a `cavalry:ipc` log's 192 MiB, as a container's default /dev/shm of 64 MiB is. A
+# driver whose directory is under it is asked five times for such a log: each ask is
+# error code 12, no log file is left, and the filesystem has afterwards the room it
+# had. It is Linux's test: there the driver asks the filesystem for a new file's room
+# before it maps it, and is refused. On macOS a file is given its length alone and the
+# log is created (work item 505), so the test fails there; on a directory with room it
+# fails and says that the directory has room. A test cannot mount a small filesystem
+# for itself, so `just test` passes this one over, CI's Linux job mounts 64 MiB and runs
+# this, and the test's comment in crates/cavalry-client/tests/publication.rs has the
+# container to run it in by hand.
+#
+# On Linux it then runs the test again as a kernel before 5.14 runs it, one without the
+# populate advice, under scripts/no-populate-advice.c: there the pages of a mapping are
+# touched one by one, and before ADR 0175 the first touch of a page the filesystem could
+# not back killed the driver with a bus error. No runner has such a kernel, so the
+# advice is refused for the run. The other tests of that program then run under it too,
+# so that a log that does fit is created and used by the path such a kernel takes.
+# Last, on Linux, the three tests of crates/cavalry-shm/src/allocate.rs that need a
+# tmpfs with no room run in `dir`, which CI's is: the allocation refuses by itself with
+# no look at the free room before it, a file written through is refused by a write, and
+# a file removed and asked for again at once is given. They run one at a time, since
+# each counts the room the others take.
+# The recipe fails unless each test it names ran and passed each time: a filter that
+# matches no test passes with nothing run.
 shm-exhaustion dir:
     #!/usr/bin/env bash
     set -euo pipefail
-    said=$(CAVALRY_CLIENT_TEST_FULL_DIR={{dir}}/cavalry cargo test -p cavalry-client --test publication a_driver_whose_directory_has_no_room_leaves_no_log_file -- --exact --ignored --nocapture 2>&1) || { echo "$said"; exit 1; }
-    echo "$said"
-    grep -q "^test result: ok. 1 passed" <<<"$said" || { echo "shm-exhaustion: the test of a driver whose directory has no room did not run; its name is in the justfile's recipe" >&2; exit 1; }
+    no_room() {
+        local said
+        said=$(CAVALRY_CLIENT_TEST_FULL_DIR={{dir}}/cavalry ${1+"$@"} cargo test -p cavalry-client --test publication a_driver_whose_directory_has_no_room_leaves_no_log_file -- --exact --ignored --nocapture 2>&1) || { echo "$said"; exit 1; }
+        echo "$said"
+        grep -q "^test result: ok. 1 passed" <<<"$said" || { echo "shm-exhaustion: the test of a driver whose directory has no room did not run; its name is in the justfile's recipe and in crates/cavalry-client/tests/publication.rs" >&2; exit 1; }
+    }
+    no_room
+    if [ "$(uname -s)" = Linux ]; then
+        without="${CARGO_TARGET_DIR:-target}/no-populate-advice"
+        mkdir -p "$(dirname "$without")"
+        cc -O2 -Wall -Wextra -Werror -o "$without" scripts/no-populate-advice.c
+        echo "shm-exhaustion: again without the populate advice, as a kernel before 5.14 runs it"
+        no_room "$without"
+        "$without" cargo test -p cavalry-client --test publication
+        echo "shm-exhaustion: the allocation itself in a tmpfs with no room"
+        said=$(CAVALRY_SHM_TEST_FULL_DIR={{dir}}/cavalry-shm cargo test -p cavalry-shm --lib allocate::linux::tests -- --ignored --test-threads=1 2>&1) || { echo "$said"; exit 1; }
+        echo "$said"
+        grep -q "^test result: ok. 3 passed" <<<"$said" || { echo "shm-exhaustion: the three tests of the allocation in a directory with no room did not all run; they are the ignored tests of crates/cavalry-shm/src/allocate.rs" >&2; exit 1; }
+    fi
 
 # Miri on the unsafe crate: the layout, cell and conformance tests, which run on plain
 # memory. Miri has no file-backed mapping, so the file tests carry

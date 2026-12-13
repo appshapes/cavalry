@@ -27,13 +27,14 @@ a release on any registry, a cluster gated across hosts, wire encryption and
 authentication, an export of metrics, a console and discovery. The first release is
 a beta, version 0.1.0, and
 [what is left before it](docs/explanation/where-cavalry-is-and-what-is-left.md) is
-twelve features
+what ADR 0187 keeps of ADR 0138's twelve features
 ([ADR 0007](docs/decisions/0007-build-ipc-pub-sub-first.md),
 [ADR 0023](docs/decisions/0023-build-the-durable-log-second.md),
 [ADR 0039](docs/decisions/0039-build-udp-between-hosts-third.md),
 [ADR 0046](docs/decisions/0046-build-the-c-abi-and-the-clients-fourth.md),
 [ADR 0052](docs/decisions/0052-build-raft-on-the-durable-log-fifth.md),
-[ADR 0138](docs/decisions/0138-draw-the-finish-line-at-a-beta-that-is-an-alternative-to-aeron-and-build-it-sixth.md)).
+[ADR 0138](docs/decisions/0138-draw-the-finish-line-at-a-beta-that-is-an-alternative-to-aeron-and-build-it-sixth.md),
+[ADR 0187](docs/decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md)).
 
 ## Start here
 

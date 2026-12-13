@@ -29,6 +29,11 @@ pub enum Closed {
     DriverTimeout,
     /// The driver sent `client timeout` for this client: it saw no command for the
     /// client liveness timeout, and removed the client's publications and subscriptions.
+    /// Or the client's lock file was no longer where the client made it when the client
+    /// looked after opening a file of the driver directory by its name: that driver
+    /// timed the client out, or another driver has started in the directory since
+    /// (ADR 0186). In both, the client was paused or starved, and no driver that runs
+    /// counts it as its client.
     ClientTimeout,
     /// The broadcast buffer lapped this client: events were overwritten unread, so what
     /// the driver did is unknown, and a client that cannot know does not guess.
@@ -240,8 +245,10 @@ impl fmt::Display for ClientError {
                         "the driver's heartbeat went stale; check whether it is alive with \
                          `cavalry doctor`, and connect a new client",
                     Closed::ClientTimeout =>
-                        "the driver timed this client out: its conductor sent no command for 10 s, \
-                         which a paused or starved process does; connect a new client",
+                        "no driver that runs counts this client as its own: the driver timed it \
+                         out, as it does when the client's conductor sends no command for 10 s, \
+                         or another driver has started in the directory since this client \
+                         attached; a paused or starved process does either; connect a new client",
                     Closed::Lapped =>
                         "the broadcast buffer lapped this client: events were overwritten before \
                          it read them, so the state of its publications and subscriptions is \
@@ -377,6 +384,12 @@ impl From<CountersError> for ClientError {
 impl From<ProtocolError> for ClientError {
     fn from(error: ProtocolError) -> Self {
         ClientError::Protocol(error)
+    }
+}
+
+impl From<Closed> for ClientError {
+    fn from(reason: Closed) -> Self {
+        ClientError::Closed(reason)
     }
 }
 

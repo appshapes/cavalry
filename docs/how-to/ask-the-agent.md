@@ -45,8 +45,9 @@ first one. Why the loop is built this way is in ADR 0004
      issue closes, so an approval
      given while a check still runs merges nothing that check would stop. A pull
      request has no `gates (macos)` check: the macOS gates run each week at
-     `master`'s head and at a release
-     ([ADR 0170](../decisions/0170-run-the-macos-gates-each-week-and-at-a-release-and-not-for-every-commit.md)).
+     `master`'s head
+     ([ADR 0170](../decisions/0170-run-the-macos-gates-each-week-and-at-a-release-and-not-for-every-commit.md);
+     [ADR 0182](../decisions/0182-run-the-macos-gates-each-week-and-not-at-a-release.md)).
      The one required check is `gates (linux)`: no change takes a bench host, and the
      latency gate runs each night on `master`
      ([ADR 0139](../decisions/0139-run-the-latency-gate-each-night-as-a-coarse-check.md)).
@@ -54,10 +55,19 @@ first one. Why the loop is built this way is in ADR 0004
      approval, yours or the agent's, or a review that requests changes on the approved
      head, disarms the merge; the reviewer's approval of the new head arms it again.
 
-   The `gates` job runs `just lint`, `just test`, `just conformance`, `just loom`,
+   The `gates` job runs `just lint`, `just test-light`, `just conformance`, `just loom`,
    `just miri`, `just docs` and `just lint-docs`, on Linux for a pull request and for
    `master`. The `macos` workflow runs the same job on macOS each Monday and by hand
    ([Read the weekly run of the macOS gates](read-the-weekly-run-of-the-macos-gates.md)).
+   `just test-light` leaves out the heavy tests, the tests that start cluster members
+   on drivers: the `heavy` workflow runs `just test`, every test, on the host `kip`
+   each night and by hand, and is no check of a pull request
+   ([Read the nightly run of the heavy tests](read-the-nightly-run-of-the-heavy-tests.md)).
+   The agent runs `just test-light` too, so for a change to the cluster start the
+   heavy tests at the pull request's branch yourself, after you have read its diff:
+   `gh workflow run heavy.yml -f branch=<branch>`. `kip` is a machine of the house
+   that is not made new for each run, and the branch is code written from an issue's
+   text.
    The `bench` workflow runs `just bench` and `just
    bench-compare` on the two bench hosts, `bench` and `grip`, each night and on demand,
    and is no check of a pull request
@@ -154,6 +164,30 @@ branch locally; GitHub has already deleted it on origin.
   run whose `review` job itself reads `cancelled` held no finished session: the review
   of a newer head took its place, or after sixty minutes it hit the job's timeout,
   which runs nothing again (card 213). Add the `review` label to the pull request to run it again. Pull requests from forks are not reviewed by the agent, only by a person.
+- **No review starts, and `dispatch review` shows a startup failure.** Run
+  `gh run list --workflow "dispatch review" --limit 5 --json databaseId,headBranch,conclusion,createdAt`.
+  The runs whose `headBranch` is the pull request's branch read
+  `"conclusion":"startup_failure"`, and no `review pr` run follows. Find them by the
+  branch: a run that fails at startup has the workflow's name, "dispatch review", as its
+  title, not the pull request's. Without `--json`, `gh run list` in a terminal shows a
+  symbol in its STATUS column, not the word. Adding the `review` label ends the same
+  way. GitHub restricts `pull_request_target`, the workflow's trigger, on public
+  repositories by default. The workflow runs only because an Actions
+  policy of the repository allows that event for `.github/workflows/dispatch-review.yml`
+  ([ADR 0184](../decisions/0184-allow-pull-request-target-for-dispatch-review-by-an-actions-policy.md)).
+  The run's page on github.com names the reason; `gh run view <run id>` says only "a
+  workflow file issue". List the repository's policies:
+
+  ```sh
+  gh api -H "X-GitHub-Api-Version: 2026-03-10" repos/<owner>/<repository>/actions/policies
+  ```
+
+  When none is named "Allow pull_request_target for dispatch review", make it again
+  with the command in the header of `.github/workflows/dispatch-review.yml`. That needs
+  a token that may administer the repository. GitHub answers with the new policy's id.
+  When the policy is there, check that its events include every trigger under the
+  workflow's `on:`. Then add the `review` label to the pull request: the next run of
+  `dispatch review` succeeds and starts the reviewer.
 - **The pull request is approved but not merged.** Either it has no `auto-merge`
   label, or a required check failed, or the merge was disarmed since the approval: a
   push, yours or the agent's, or a review that requested changes on the approved head,

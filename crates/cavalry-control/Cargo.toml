@@ -27,7 +27,7 @@ cavalry-log = { path = "../cavalry-log" }
 cavalry-proto = { path = "../cavalry-proto" }
 # `statvfs`, which the standard library does not have: `doctor` reads a filesystem's
 # size and free room in its own process, where it ran `df` before, so that an image
-# with the binary and no `df` is read too (ADR 0181). The version the driver takes, so
+# with the binary and no `df` is read too (ADR 0185). The version the driver takes, so
 # nothing new enters the lock file, and its wrapper keeps `unsafe` out of this crate.
 nix = { version = "0.32", default-features = false, features = ["fs"] }
 

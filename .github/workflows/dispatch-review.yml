@@ -17,6 +17,27 @@
 # what lets this run without the owner's token. A `labeled` event counts only for the
 # `review` label; the writer opens its pull requests with `auto-merge` already on, and
 # that event must not start a second review.
+#
+# The Actions policy this workflow needs (ADR 0184). GitHub restricts
+# `pull_request_target` on public repositories by default, so this workflow runs only
+# because a policy of the repository's settings allows that event for this one path:
+# id 31416, "Allow pull_request_target for dispatch review". The policy is not in the
+# repository's files, and a fork or a repository made again from this one does not carry
+# it. Without it every run of this workflow ends in `startup_failure` with no job, no
+# review starts, and the run's page on github.com says "GitHub restricts
+# pull_request_target on public repositories by default. To allow the event trigger,
+# configure an Actions policy." (`gh run view` says only "a workflow file issue"). The
+# policy is an allow-list of events for this path: a trigger added under `on:` below is
+# added to it in the same change. To list the repository's policies:
+#
+#   gh api -H "X-GitHub-Api-Version: 2026-03-10" repos/<owner>/<repository>/actions/policies
+#
+# To make this one again, with a token that may administer the repository:
+#
+#   printf '%s' '{"name":"Allow pull_request_target for dispatch review","enforcement":"active","conditions":{"workflow_path":{"include":[".github/workflows/dispatch-review.yml"],"exclude":[]}},"rules":[{"type":"restrict_action_events","parameters":{"allowed_events":["pull_request_target"]}}]}' |
+#     gh api -X POST -H "X-GitHub-Api-Version: 2026-03-10" repos/<owner>/<repository>/actions/policies --input -
+#
+# GitHub answers 201 with the new policy's id. `exclude` is required, empty as it is.
 name: dispatch review
 
 on:
@@ -28,7 +49,7 @@ jobs:
     if: |
       github.event.pull_request.head.repo.full_name == github.repository &&
       (github.event.action != 'labeled' || github.event.label.name == 'review')
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5          # two API calls; not a p90, a floor
     permissions:
       actions: write            # `gh workflow run`
@@ -82,7 +103,7 @@ jobs:
       github.event.action == 'synchronize' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       contains(github.event.pull_request.labels.*.name, 'auto-merge')
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 2          # five API calls; not a p90, a floor
     permissions:
       contents: write           # `gh pr merge --disable-auto`

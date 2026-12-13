@@ -389,7 +389,8 @@
 #define CAVALRY_CLOSED_DRIVER_TIMEOUT 3
 
 /*
- Why a client closed: the driver timed this client out.
+ Why a client closed: the driver timed this client out, or another driver has
+ started in its directory (ADR 0186).
  */
 #define CAVALRY_CLOSED_CLIENT_TIMEOUT 4
 

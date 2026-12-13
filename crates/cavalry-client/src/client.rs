@@ -79,6 +79,33 @@ fn attach_step(step: u8) {
 #[inline(always)]
 fn attach_step(_step: u8) {}
 
+/// What a test does after an answer names a log and before the client opens it.
+#[cfg(test)]
+type BeforeLogOpen = Box<dyn FnOnce(i64)>;
+
+#[cfg(test)]
+thread_local! {
+    /// What a test does on this thread between the `publication ready` that names a
+    /// log and the client's open of it, called with the publication's registration id.
+    /// A test restarts the driver there, which is what a client that was stopped at
+    /// that moment finds when it is continued (work item 509).
+    pub(crate) static BEFORE_LOG_OPEN: std::cell::RefCell<Option<BeforeLogOpen>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The test's step, when a test set one; nothing outside a test.
+#[cfg(test)]
+fn before_log_open(registration_id: i64) {
+    if let Some(test) = BEFORE_LOG_OPEN.with(|test| test.borrow_mut().take()) {
+        test(registration_id);
+    }
+}
+
+/// The test's step, when a test set one; nothing outside a test.
+#[cfg(not(test))]
+#[inline(always)]
+fn before_log_open(_registration_id: i64) {}
+
 /// What a client has once its first command is written: its id, its lock, the
 /// producer that wrote the command, and the conductor's producer.
 type FirstCommand = (i64, crate::owned::ClientLock, Producer, Producer);
@@ -515,6 +542,8 @@ impl Cavalry {
             crate::conductor::PARK_FOR_TEST.get(),
             crate::conductor::PARK_FOR_TEST_ONCE.get(),
         );
+        #[cfg(test)]
+        let hold_for_test = crate::conductor::HOLD_FOR_TEST.with_borrow(Clone::clone);
         let handle = std::thread::Builder::new()
             .name("cavalry-client-conductor".to_string())
             .spawn(move || {
@@ -522,6 +551,7 @@ impl Cavalry {
                 {
                     crate::conductor::PARK_FOR_TEST.set(park_for_test.0);
                     crate::conductor::PARK_FOR_TEST_ONCE.set(park_for_test.1);
+                    crate::conductor::HOLD_FOR_TEST.set(hold_for_test);
                 }
                 conductor.run()
             })
@@ -762,7 +792,10 @@ impl Cavalry {
                         ),
                     });
                 }
-                let log = LogBuffers::open(&self.dir, registration_id, true)?;
+                before_log_open(registration_id);
+                let log = crate::by_name::open(&self.shared, || {
+                    LogBuffers::open(&self.dir, registration_id, true).map_err(ClientError::from)
+                })?;
                 let limit = self
                     .counters
                     .value(
@@ -1568,6 +1601,30 @@ impl Cavalry {
         &self.counters
     }
 
+    /// Whether every file of the driver directory this process opened, wrote or
+    /// renamed by its name before this call was of the driver this client attached
+    /// to: the client's lock file is still found, as the same file, through the handle
+    /// on `clients/` the client opened before its attach (`spec/client-protocol.md`,
+    /// "The driver directory"; ADR 0186). A driver that starts removes `clients/` with
+    /// everything the last one left before it creates anything, so while the lock file
+    /// is there no later driver has created a file.
+    ///
+    /// The client opens its own logs and files this way. This call is for another
+    /// crate that writes a file of the driver directory beside its client, as a
+    /// cluster member writes its file of its log's recordings: write, then call this,
+    /// then rename, and stop when it fails. It proves nothing about a step taken after
+    /// it. [`ClientError::Closed`] with [`Closed::ClientTimeout`] when the file is not
+    /// found, and the client is then closed: the driver timed the client out, or
+    /// another driver has started in the directory.
+    pub fn confirm_attached(&self) -> Result<(), ClientError> {
+        self.shared.attached().map_err(ClientError::from)
+    }
+
+    /// The client's state, for a file it opens by its name ([`crate::by_name`]).
+    pub(crate) fn shared(&self) -> &Shared {
+        &self.shared
+    }
+
     /// The counters file as the handles that check a record before they trust its
     /// value hold it ([`Recording`], [`CommittedLog`]).
     pub(crate) fn shared_counters(&self) -> Arc<CountersReader> {
@@ -2066,5 +2123,169 @@ mod tests {
             next.close().expect("the next driver closes");
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    /// The variable that names the directory of the driver the child runs.
+    const CHILD_DRIVER_DIR: &str = "CAVALRY_TEST_509_DIR";
+
+    /// The child process of the test below: a driver that runs until it is killed,
+    /// as a driver that crashes leaves its command ring's heartbeat as it was, and
+    /// does not mark the ring closed.
+    #[test]
+    #[ignore = "a child process of the test below; it runs until it is killed"]
+    fn a_driver_runs_until_it_is_killed() {
+        let dir = PathBuf::from(std::env::var_os(CHILD_DRIVER_DIR).expect("the directory"));
+        let _driver = Driver::start(&dir, dir.join("log")).expect("the child's driver");
+        println!("driver: ready");
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+
+    /// A client stopped after `publication ready` and before it opens the log that
+    /// answer names, while its driver crashes, another starts in the directory and
+    /// gives the same registration id to another client's publication, of another
+    /// stream. Continued, the client must not write into that publication's log: a
+    /// subscriber of the other stream would read the client's messages as its own
+    /// publisher's (work item 509).
+    #[test]
+    fn a_client_stopped_before_it_opens_its_log_does_not_write_the_next_drivers_log() {
+        let dir =
+            std::env::temp_dir().join(format!("cavalry-509-publication-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut child =
+            std::process::Command::new(std::env::current_exe().expect("this program's path"))
+                .args([
+                    "client::tests::a_driver_runs_until_it_is_killed",
+                    "--exact",
+                    "--ignored",
+                    "--nocapture",
+                    "--test-threads=1",
+                ])
+                .env(CHILD_DRIVER_DIR, &dir)
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .expect("the child starts");
+        let ready = {
+            use std::io::BufRead as _;
+            let mut said =
+                std::io::BufReader::new(child.stdout.take().expect("the child's output"));
+            let mut line = String::new();
+            loop {
+                line.clear();
+                if said.read_line(&mut line).expect("a line of the child's") == 0 {
+                    break false;
+                }
+                if line.contains("driver: ready") {
+                    break true;
+                }
+            }
+        };
+        if !ready {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the child's driver did not start");
+        }
+        let mut stopped = Cavalry::connect_to(&dir).expect("a client of the first driver");
+        // A subscriber of stream 1 on the first driver, so that the publication's limit
+        // there lets the stopped client write, as a stream in use does.
+        let own = stopped
+            .add_subscription("cavalry:ipc", 1)
+            .expect("a subscription of stream 1");
+
+        // Filled in at the stop: the driver that runs, the client whose publication
+        // has the stopped client's id, that publication and its subscription.
+        type Next = (Driver, Cavalry, Vec<Publication>, Subscription);
+        let next: Rc<RefCell<Option<Next>>> = Rc::new(RefCell::new(None));
+        let filled = Rc::clone(&next);
+        let at = dir.clone();
+        let mut crashed = Some(child);
+        BEFORE_LOG_OPEN.with(|test| {
+            *test.borrow_mut() = Some(Box::new(move |registration_id| {
+                // The first driver crashes: killed, by its own child handle.
+                let mut child = crashed.take().expect("the child");
+                child.kill().expect("the child is killed");
+                child.wait().expect("the child has ended");
+                let driver = Driver::start(&at, at.join("log")).expect("the next driver");
+                let mut other = Cavalry::connect_to(&at).expect("a client of the next driver");
+                // Ids begin again with the driver: add publications of stream 2, each
+                // a log of its own, until one has the stopped client's id.
+                let mut publications = Vec::new();
+                loop {
+                    let publication = other
+                        .add_exclusive_publication("cavalry:ipc", 2)
+                        .expect("a publication of stream 2");
+                    let id = publication.registration_id();
+                    publications.push(publication);
+                    if id == registration_id {
+                        break;
+                    }
+                    assert!(
+                        id < registration_id && publications.len() < 64,
+                        "the next driver gave id {id} past {registration_id}"
+                    );
+                }
+                // The subscription after them, so that it takes no id before them.
+                let subscription = other
+                    .add_subscription("cavalry:ipc", 2)
+                    .expect("a subscription of stream 2");
+                *filled.borrow_mut() = Some((driver, other, publications, subscription));
+            }));
+        });
+        let added = stopped.add_publication("cavalry:ipc", 1);
+        BEFORE_LOG_OPEN.with(|test| *test.borrow_mut() = None);
+        let (driver, other, publications, mut subscription) = next
+            .borrow_mut()
+            .take()
+            .expect("the driver was restarted at the stop");
+
+        // Whatever the add answered, nothing the stopped client writes reaches the
+        // subscriber of the other stream.
+        const MESSAGE: &[u8] = b"written by the client of the driver that crashed";
+        let refused = match added {
+            Ok(mut publication) => {
+                let deadline = Instant::now() + Duration::from_secs(1);
+                while publication.offer(MESSAGE).is_err() && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                None
+            }
+            Err(error) => Some(error),
+        };
+        let mut read = 0;
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < deadline {
+            subscription
+                .poll(
+                    |body, _| {
+                        if body == MESSAGE {
+                            read += 1;
+                        }
+                    },
+                    10,
+                )
+                .expect("the subscription polls");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let closed = stopped.closed();
+        drop(own);
+        drop(stopped);
+        drop(subscription);
+        drop(publications);
+        drop(other);
+        driver.close().expect("the next driver closes");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            read, 0,
+            "the subscriber of stream 2 read the stopped client's message as its own \
+             publisher's"
+        );
+        // The add is refused, and the client is closed: no driver that runs counts it
+        // as its client.
+        assert!(
+            matches!(refused, Some(ClientError::Closed(Closed::ClientTimeout))),
+            "the add's answer: {refused:?}"
+        );
+        assert_eq!(closed, Some(Closed::ClientTimeout));
     }
 }
