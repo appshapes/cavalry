@@ -217,12 +217,18 @@ its send endpoint stays open for the publication linger after it
   file could not be read; what was printed is whole, and `replay.failed` in `doctor`
   names the recording. The segment file needs restoring from a backup.
 - The last line ends in `read to position <position>`, stderr says which positions
-  `were not printed`, and the exit code is 1: the driver removed the replay's log
-  before the command had read it to the end. An ended replay's log stays for its
-  subscribers for the publication linger, 5 s, and the command's stdout held it up for
-  longer: a pager, or a pipe into a slow program. What was printed is whole and ends at
-  that position. Read faster, into a file for instance, or run the command again with
-  `--from` at that position for the rest.
+  `were not printed`, and the exit code is 1. What was printed is whole and ends at
+  that position. Stderr begins with one of two things:
+  - `the replay's image joined this command's subscription and went`: the driver
+    removed the replay's log before the command had read it to the end. An ended
+    replay's log stays for its subscribers for the publication linger, 5 s, and the
+    command's stdout held it up for longer: a pager, or a pipe into a slow program.
+    Read faster, into a file for instance, or run the command again with `--from` at
+    that position for the rest.
+  - `the replay's image never joined this command's subscription`: the replay ended and
+    the driver had announced no image of it to the command. The driver announces one to
+    every subscription on the stream when the replay starts, so this is not expected.
+    Run `cavalry doctor`, then the command again with `--from` at that position.
 - `client closed (driver-closed)`, or `closed` with another reason, no summary line,
   and the exit code is 1, over a `cavalry:udp` channel: the driver went, or the
   command's client timed out, was lapped or read a corrupt event, before the replay's

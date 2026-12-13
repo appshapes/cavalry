@@ -25,7 +25,7 @@ use cavalry::cluster::ConsensusModule;
 use cavalry::config::Config;
 use cavalry::{
     Cavalry, ClientError, Driver, FOLLOW_LENGTH, IdleStrategy, Idler, Image, NULL_LENGTH,
-    NULL_POSITION, Positions, Subscription, doctor, index,
+    NULL_POSITION, Positions, Replay, Subscription, doctor, index,
 };
 
 mod snapshot;
@@ -1180,7 +1180,8 @@ fn snapshot(config: &Config) -> ExitCode {
 /// Exit 1 with the driver's message when the command is refused,
 /// when the replay failed (`spec/client-protocol.md`, "Error codes" and `replay
 /// stopped`), when the replay's log went before the command had read it to the end,
-/// with the positions it did not print, and, over another channel, when no subscriber
+/// or its image never joined, with the positions it did not print, and, over another
+/// channel, when no subscriber
 /// on the endpoint answered the replay or the client closed before its end
 /// (invariant 1).
 fn replay(config: &Config, request: ReplayRequest) -> ExitCode {
@@ -1291,15 +1292,7 @@ fn replay_image(subscription: &Subscription, session_id: i32) -> Option<&Image> 
 }
 
 /// The subscription, the replay, and the lines, until the replay ended and its image
-/// has been read to the end position. Each line's position is the frame's, from its
-/// header and the image's positions (`spec/log-buffer.md`, "Positions"): a padding
-/// frame, at the end of a term or over an aborted or unblocked claim, is replayed as
-/// padding, prints nothing and moves the position, so a sum of the lines' lengths
-/// would be short from the first one on. An image that goes before it was read to the
-/// end is `Err`, with the positions not printed: the driver keeps an ended replay's log
-/// for its subscribers for the publication linger, 5 s (`spec/log-buffer.md`,
-/// "Closing"), and a command held up on its stdout for longer loses the rest, which a
-/// summary that read as complete would hide (invariant 1). A channel other than
+/// has been read to the end position, written to stdout. A channel other than
 /// `cavalry:ipc` is `replay_to_channel`'s: no subscription and no lines.
 fn replay_to_stdout(
     client: &mut Cavalry,
@@ -1308,25 +1301,59 @@ fn replay_to_stdout(
     length: i64,
     stream_id: i32,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    use std::io::Write as _;
     if request.channel != IPC_CHANNEL {
         return replay_to_channel(client, request, from, length, stream_id);
     }
+    let stdout = std::io::stdout();
+    let mut out = std::io::BufWriter::new(stdout.lock());
+    replay_lines(
+        client,
+        request,
+        (from, length, stream_id),
+        &mut out,
+        &mut |subscription, _| subscription.poll(|_, _| {}, 0),
+    )
+}
+
+/// The lines of a `cavalry:ipc` replay and its summary line, into `out`. Each line's
+/// position is the frame's, from its header and the image's positions
+/// (`spec/log-buffer.md`, "Positions"): a padding frame, at the end of a term or over
+/// an aborted or unblocked claim, is replayed as padding, prints nothing and moves the
+/// position, so a sum of the lines' lengths would be short from the first one on. A
+/// replay that ended before its image was read to the end is `Err`, with the positions
+/// not printed and whether the image had joined (`unread`), which a summary that read
+/// as complete would hide (invariant 1). `join` applies what the client's conductor
+/// queued for the subscription, the image among it, until the image has joined: a
+/// poll with a fragment limit of 0, and in a test a poll held back so that the
+/// replay's end comes first (work item 551).
+fn replay_lines(
+    client: &mut Cavalry,
+    request: &ReplayRequest,
+    (from, length, stream_id): (i64, i64, i32),
+    out: &mut dyn std::io::Write,
+    join: &mut dyn FnMut(&mut Subscription, &Replay) -> Result<usize, cavalry::Fault>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let mut subscription = client.add_subscription(IPC_CHANNEL, stream_id)?;
     let replay = client.start_replay(request.recording_id, from, length, stream_id, IPC_CHANNEL)?;
     let session_id = replay.session_id();
-    let stdout = std::io::stdout();
-    let mut out = std::io::BufWriter::new(stdout.lock());
     let mut messages = 0u64;
     let mut line = String::new();
     let mut read_to = replay.start_position();
     let mut positions: Option<Positions> = None;
     let ended = loop {
+        // The end is read before the poll, as `CommittedLog` reads it: the driver
+        // announces a replay's image before the replay can end, and the client's
+        // conductor queues the image for the subscription before it stores the end,
+        // so an end read here has its image, if one was announced, joined by the poll
+        // below. Read after the poll, an end the conductor stored in between finds the
+        // image still queued, and the command took it for an image that had gone and
+        // ended with nothing read (work item 551).
+        let ended = replay.ended();
         // The replay's image joins the subscription at a poll: until it has, a poll
         // with a fragment limit of 0 applies the images the driver announced and reads
         // no frame, so that the first frame printed has its position from the image.
         if positions.is_none() {
-            subscription.poll(|_, _| {}, 0)?;
+            join(&mut subscription, &replay)?;
             positions = replay_image(&subscription, session_id).map(Image::positions);
         }
         let delivered = match positions {
@@ -1357,11 +1384,12 @@ fn replay_to_stdout(
                 polled?
             }
         };
-        if let Some(image) = replay_image(&subscription, session_id) {
+        let held = replay_image(&subscription, session_id);
+        if let Some(image) = held {
             read_to = image.position();
         }
-        if let Some((end, reason)) = replay.ended()
-            && (read_to >= end || replay_image(&subscription, session_id).is_none())
+        if let Some((end, reason)) = ended
+            && (read_to >= end || held.is_none())
         {
             break (end, reason);
         }
@@ -1369,11 +1397,11 @@ fn replay_to_stdout(
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
     };
-    out.flush()?;
     let (end, reason) = ended;
     let said = ended_as(reason);
     let unread = read_to < end;
-    println!(
+    writeln!(
+        out,
         "replay {} of recording {} {said} at position {end}: {messages} messages from position {}{}",
         replay.replay_session_id(),
         request.recording_id,
@@ -1383,22 +1411,46 @@ fn replay_to_stdout(
         } else {
             String::new()
         }
-    );
+    )?;
+    out.flush()?;
     if unread {
-        return Err(format!(
-            "the driver removed the replay's log before this command had read it to the end: \
-             positions {read_to} to {end}, {} bytes, were not printed; an ended replay's log \
-             stays for its subscribers for the publication linger, 5 s, and stdout held this \
-             command up for longer; read faster, or run the command again with --from \
-             {read_to}; see docs/how-to/replay-a-recording.md#when-it-does-not-work",
-            end - read_to
-        )
-        .into());
+        return Err(self::unread(positions.is_some(), read_to, end).into());
     }
     if reason == Some(cavalry::ReplayStopReason::Failed) {
         return Err(failed_at(end).into());
     }
     Ok(())
+}
+
+/// The error of a `cavalry:ipc` replay that ended before the command had read its image
+/// to the end: the positions not printed, and which of two things happened. An image
+/// that joined and went was withdrawn by the driver, which keeps an ended replay's log
+/// for its subscribers for the publication linger, 5 s (`spec/log-buffer.md`,
+/// "Closing"): the command was held up on its stdout for longer. An image that never
+/// joined was not announced to the command's subscription before the replay's end,
+/// which the driver does for every subscription there when the replay starts
+/// (`spec/client-protocol.md`, "start replay"): the command cannot say why, and
+/// `cavalry doctor` is where to look.
+fn unread(joined: bool, read_to: i64, end: i64) -> String {
+    let bytes = end - read_to;
+    if joined {
+        format!(
+            "the replay's image joined this command's subscription and went before the \
+             command had read it to the end: positions {read_to} to {end}, {bytes} bytes, \
+             were not printed; an ended replay's log stays for its subscribers for the \
+             publication linger, 5 s, and stdout held this command up for longer; read \
+             faster, or run the command again with --from {read_to}; see \
+             docs/how-to/replay-a-recording.md#when-it-does-not-work"
+        )
+    } else {
+        format!(
+            "the replay's image never joined this command's subscription: the replay ended \
+             at position {end} and the driver had announced no image of it, so positions \
+             {read_to} to {end}, {bytes} bytes, were not printed; run `cavalry doctor`, \
+             then the command again with --from {read_to}; see \
+             docs/how-to/replay-a-recording.md#when-it-does-not-work"
+        )
+    }
 }
 
 /// `cavalry replay --channel <uri>` with a channel other than `cavalry:ipc`: the replay's
@@ -2337,5 +2389,124 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&log_dir);
+    }
+
+    /// Work item 551: the order that ended `cavalry replay` in the upgrade gate with
+    /// nothing read, about one run in three on CI. The driver announces the replay's
+    /// image before the replay ends, and the client's conductor queues the image for
+    /// the subscription and then stores the end. Here the command's first poll that
+    /// would join the image is held back, as if it had run just before the conductor
+    /// queued the image, and the replay is made to end during it: the recording it
+    /// follows stops, and the hold waits until the end is stored. So the command next
+    /// reads an end while its image is still queued. It must poll the image in, read
+    /// it to the end and print every message.
+    #[test]
+    fn a_replay_whose_end_is_seen_before_its_image_joins_is_read_to_the_end() {
+        let dir = std::env::temp_dir().join(format!("cavalry-replay-551-{}", std::process::id()));
+        let log_dir = dir.with_extension("log");
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&log_dir);
+        let driver = Driver::start_with(&dir, &log_dir, IdleStrategy::Backoff).expect("a driver");
+        let deadline = Instant::now() + Duration::from_secs(20);
+
+        let mut publisher = Cavalry::connect_to(&dir).expect("the publisher connects");
+        let mut publication = publisher
+            .add_publication(IPC_CHANNEL, 5_510)
+            .expect("the publication is added");
+        let recording = publisher
+            .start_recording(IPC_CHANNEL, 5_510)
+            .expect("the recording starts");
+        let recording_id = recording.recording_id();
+        for message in [b"one".as_slice(), b"two", b"three"] {
+            while publication.offer(message).is_err() {
+                assert!(Instant::now() < deadline, "the publication takes no offer");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+
+        let mut reader = Cavalry::connect_to(&dir).expect("the command's client connects");
+        let request = ReplayRequest {
+            recording_id,
+            from: Point::Position(0),
+            to: None,
+            stream_id: None,
+            follow: true,
+            channel: IPC_CHANNEL.to_string(),
+        };
+        let mut held = false;
+        let mut out = Vec::new();
+        let outcome = replay_lines(
+            &mut reader,
+            &request,
+            (0, FOLLOW_LENGTH, 5_511),
+            &mut out,
+            &mut |subscription, replay| {
+                if held {
+                    return subscription.poll(|_, _| {}, 0);
+                }
+                held = true;
+                assert!(
+                    replay.ended().is_none(),
+                    "the replay follows a live recording"
+                );
+                publisher
+                    .stop_recording(recording_id)
+                    .expect("the recording stops");
+                while replay.ended().is_none() {
+                    assert!(Instant::now() < deadline, "the replay does not end");
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Ok(0)
+            },
+        );
+        let printed = String::from_utf8(out).expect("the lines are text");
+        assert!(held, "the first join was held back");
+        assert!(outcome.is_ok(), "{outcome:?}\n{printed}");
+        let lines: Vec<&str> = printed.lines().collect();
+        assert_eq!(lines.len(), 4, "three messages and the summary: {printed}");
+        assert!(
+            lines[3].contains(" ended at position ")
+                && lines[3].ends_with(": 3 messages from position 0"),
+            "{printed}"
+        );
+
+        drop(reader);
+        drop(publication);
+        drop(publisher);
+        driver.close().expect("the driver closes");
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&log_dir);
+    }
+
+    /// Work item 551: the two ways a replay ends unread are told apart, each with the
+    /// positions not printed and where to read on.
+    #[test]
+    fn an_unread_replay_says_whether_its_image_joined() {
+        let went = unread(true, 192, 512);
+        assert!(
+            went.starts_with("the replay's image joined this command's subscription and went"),
+            "{went}"
+        );
+        assert!(
+            went.contains("positions 192 to 512, 320 bytes, were not printed"),
+            "{went}"
+        );
+        assert!(went.contains("--from 192"), "{went}");
+        let never = unread(false, 0, 512);
+        assert!(
+            never.starts_with("the replay's image never joined this command's subscription"),
+            "{never}"
+        );
+        assert!(
+            never.contains("positions 0 to 512, 512 bytes, were not printed"),
+            "{never}"
+        );
+        assert!(never.contains("`cavalry doctor`"), "{never}");
+        for message in [went, never] {
+            assert!(
+                message.ends_with("see docs/how-to/replay-a-recording.md#when-it-does-not-work"),
+                "{message}"
+            );
+        }
     }
 }

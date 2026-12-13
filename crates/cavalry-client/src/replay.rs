@@ -171,6 +171,17 @@ impl Replay {
     /// reader that has read every frame may therefore see `Some` here when the
     /// subscription no longer holds the image, and one that waits to see both at
     /// once waits for ever.
+    ///
+    /// The other order happens too: `Some` here before the replay's image has joined
+    /// the subscription. The driver announces the image before the replay can end, and
+    /// this client's conductor queues it for the subscription and then stores the end,
+    /// but the image joins only at the subscription's next poll. So read this first and
+    /// poll after it: an image still not held after that poll came and went, or never
+    /// came. Read the other way round, an end stored between the poll and the read is
+    /// taken for an image that went, with nothing read ([`CommittedLog`] keeps this
+    /// order).
+    ///
+    /// [`CommittedLog`]: crate::CommittedLog
     pub fn ended(&self) -> Option<(i64, Option<ReplayStopReason>)> {
         self.end
             .get()
