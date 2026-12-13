@@ -13,6 +13,13 @@
 //! The test stops a child process that holds a subscription with `SIGSTOP`, sent to that
 //! process by its id, as `cavalry-raft`'s throttle test does, and continues it with
 //! `SIGCONT` once another client holds the record the child's position was in.
+//!
+//! No test of this program chooses a port. A port is tried by binding a socket, and on
+//! macOS a socket is marked close-on-exec a moment after it is created, so a child
+//! started from another thread in that moment would keep the port, and a driver's bind
+//! of it would fail (`crates/cavalry-raft/tests/ports/mod.rs`, "What the rule does not
+//! cover"). The test of this rule over UDP is therefore a program of its own,
+//! `tests/stray_store_udp.rs`, which starts no child.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -21,10 +28,6 @@ use std::time::{Duration, Instant};
 
 use cavalry_client::{Cavalry, Fault, Offer};
 use cavalry_driver::Driver;
-// The one port these tests choose, from the one file that says how ports are taken
-// and why, which is `cavalry-raft`'s.
-#[path = "../../cavalry-raft/tests/ports/mod.rs"]
-mod ports;
 
 use cavalry_shm::counters::generated::{
     CLUSTER_COMMIT_POSITION, COUNTERS_HELD, COUNTERS_RETIRED, SUBSCRIPTION_POSITION,
@@ -531,54 +534,6 @@ fn a_handle_stores_its_release_word_once() {
 
     counter.close();
     drop(others);
-    drop(publication);
-    publisher.close().expect("the publisher closes");
-    driver.close().expect("the driver closes");
-}
-
-/// Over UDP a position's record is freed when the receiver says that its reader is
-/// gone, a cycle or more after its subscription went. It is held for its writer all
-/// the same: here the client is closed and its subscription is neither polled nor
-/// dropped, so nothing has said that its thread is done, and the client's process
-/// holds its lock.
-#[test]
-fn over_udp_a_position_is_held_until_its_writer_lets_it_go() {
-    let dir = TestDir::new("udp");
-    let driver = Driver::start(dir.path(), dir.path().join("log")).expect("the driver starts");
-    let channel = format!("cavalry:udp?endpoint=127.0.0.1:{}", ports::free_port());
-    let mut publisher = Cavalry::connect_to(dir.path()).expect("the publisher connects");
-    let mut subscriber = Cavalry::connect_to(dir.path()).expect("the subscriber connects");
-    let mut subscription = subscriber
-        .add_subscription(&channel, STREAM + 4)
-        .expect("the subscription");
-    let publication = publisher
-        .add_publication(&channel, STREAM + 4)
-        .expect("the publication");
-    wait("the image arrives", Duration::from_secs(20), || {
-        subscription.poll(|_, _| {}, 0).expect("polls");
-        (subscription.image_count() == 1).then_some(())
-    });
-    let held = |client: &Cavalry| {
-        client
-            .counters()
-            .read(COUNTERS_HELD.record())
-            .expect("counters.held")
-    };
-    assert_eq!(held(&publisher), 0);
-    subscriber.close().expect("the subscriber's client closes");
-    wait("the position is held", Duration::from_secs(10), || {
-        (held(&publisher) == 1).then_some(())
-    });
-    std::thread::sleep(Duration::from_millis(500));
-    assert_eq!(
-        held(&publisher),
-        1,
-        "held for as long as the subscription is neither polled nor dropped"
-    );
-    drop(subscription);
-    wait("the record is let go", Duration::from_secs(10), || {
-        (held(&publisher) == 0).then_some(())
-    });
     drop(publication);
     publisher.close().expect("the publisher closes");
     driver.close().expect("the driver closes");
