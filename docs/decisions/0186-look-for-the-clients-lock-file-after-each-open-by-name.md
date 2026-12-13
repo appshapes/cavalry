@@ -166,8 +166,8 @@ it for this ADR.
   `openat` and `renameat` through a handle:** this closes the member's exception, as
   `clients/` closes the lock file's. It is a layout change of the driver directory, for
   both the member and the service, and needs a version. It is not the beta's to carry
-  for a window an operator's rule already holds. Recorded in
-  `.brigade/audit/2026-12-13-the-member-file-under-a-directory-the-driver-removes.md`.
+  for a window an operator's rule already holds. Lost for now: the Revisit line under
+  Consequences says when to take it up.
 - **The driver's start removes `clients/` first and reads the rest after, and the
   member looks after its rename:** a look that fails then still cannot say whether
   the sweep has passed the new name. It closes nothing. Lost.
