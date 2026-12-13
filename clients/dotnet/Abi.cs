@@ -2,6 +2,7 @@
 // edit by hand, `just lint` regenerates and compares (clients/README.md; clients/dotnet/README.md).
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -581,32 +582,65 @@ public static unsafe partial class Abi
         CheckAbiVersion(ABI_VERSION);
     }
 
-    /// <summary>The shared library: <c>CAVALRY_FFI_LIBRARY</c> when set, else
-    /// <c>target/release/libcavalry_ffi</c> of the checkout this package sits in, which
+    /// <summary>The shared library, from the first of three places that holds one (ADR 0166;
+    /// clients/dotnet/README.md, "The package"). The runtime's own directories for native
+    /// libraries, which hold the package's <c>runtimes/&lt;rid&gt;/native/</c> library once a
+    /// project restores AppShapes.Cavalry, so that an installed package loads the library it
+    /// was built with whatever the environment says; only those directories are looked in,
+    /// never the system loader's path. Then <c>CAVALRY_FFI_LIBRARY</c>, when it is set: a
+    /// path, or a bare name with no directory in it, which is the system loader's to find.
+    /// Then <c>target/release/libcavalry_ffi</c> of the checkout this assembly sits in, which
     /// <c>cargo build --release -p cavalry-ffi --lib</c> writes, found by walking up from the
-    /// directory this assembly was loaded from.</summary>
+    /// directory this assembly was loaded from. When none holds one, the error names every
+    /// path it tried.</summary>
     public static string FindLibrary()
     {
-        string? set = Environment.GetEnvironmentVariable("CAVALRY_FFI_LIBRARY");
-        if (!string.IsNullOrEmpty(set))
-        {
-            return set;
-        }
         string suffix = OperatingSystem.IsMacOS() ? ".dylib" : ".so";
-        string location = typeof(Abi).Assembly.Location;
-        string? here = string.IsNullOrEmpty(location) ? Directory.GetCurrentDirectory() : Path.GetDirectoryName(location);
-        for (int up = 0; up < 8 && here != null; up++)
+        string name = "libcavalry_ffi" + suffix;
+        List<string> packaged = new List<string>();
+        string directories = AppContext.GetData("NATIVE_DLL_SEARCH_DIRECTORIES") as string ?? "";
+        foreach (string directory in directories.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
         {
-            string candidate = Path.Combine(here, "target", "release", "libcavalry_ffi" + suffix);
+            string candidate = Path.Combine(directory, name);
             if (File.Exists(candidate))
             {
                 return candidate;
             }
+            packaged.Add(candidate);
+        }
+        string? set = Environment.GetEnvironmentVariable("CAVALRY_FFI_LIBRARY");
+        if (!string.IsNullOrEmpty(set))
+        {
+            if (File.Exists(set) || Path.GetFileName(set) == set)
+            {
+                return set;
+            }
+            throw new CavalryException("FindLibrary", 0, "CAVALRY_FFI_LIBRARY is set to " + set + ", and no file is"
+                + " there; no AppShapes.Cavalry package of this project holds a library for this platform. Set"
+                + " CAVALRY_FFI_LIBRARY to the path of " + name + ", or unset it to load the one of the checkout"
+                + " this assembly sits in; see clients/dotnet/README.md#the-package");
+        }
+        List<string> tried = new List<string>();
+        string location = typeof(Abi).Assembly.Location;
+        string? here = string.IsNullOrEmpty(location) ? Directory.GetCurrentDirectory() : Path.GetDirectoryName(location);
+        for (int up = 0; up < 8 && here != null; up++)
+        {
+            string candidate = Path.Combine(here, "target", "release", name);
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+            tried.Add(candidate);
             here = Path.GetDirectoryName(here);
         }
-        throw new CavalryException("FindLibrary", 0, "libcavalry_ffi" + suffix + " was not found: build it with"
+        throw new CavalryException("FindLibrary", 0, name + " was not found. Tried, in order: "
+            + (packaged.Count == 0 ? "no directory of the runtime's for native libraries, since it named none"
+                : string.Join(", ", packaged) + ", the runtime's directories for native libraries, where a restored"
+                + " AppShapes.Cavalry package holds it")
+            + "; CAVALRY_FFI_LIBRARY, which is not set; and a checkout's build, at " + string.Join(", ", tried)
+            + ". Add the AppShapes.Cavalry package built for this platform, or build the library with"
             + " `cargo build --release -p cavalry-ffi --lib` in the checkout, or set CAVALRY_FFI_LIBRARY to its path;"
-            + " see clients/dotnet/README.md");
+            + " see clients/dotnet/README.md#the-package");
     }
 
     /// <summary>The reader of a count or a length a caller gave, for a value below zero: it

@@ -24,6 +24,13 @@ Linux for everything it builds.
   toolchain, at the host's paths. On a Mac the host's toolchain cannot run in a Linux
   container, so the first run installs one into a Docker volume named
   `cavalry-floor-toolchain`, which takes about a minute, once.
+- On Linux, for `just package`, the .NET 10 SDK on the `PATH`, as `just conformance`
+  needs it, in Microsoft's own build: from Microsoft's `dotnet-install.sh` script, from
+  `packages.microsoft.com`, or from `actions/setup-dotnet` in CI. `scripts/floor.sh`
+  mounts it into the container read-only, at its own path, and Microsoft's build runs
+  on glibc 2.28. A distribution's own SDK, such as Ubuntu's package `dotnet-sdk-10.0`,
+  is built for the host's newer glibc and does not run there, and a snap's resolves to
+  a system directory, which `scripts/floor.sh` does not mount.
 - A connection to `quay.io` for the first run, which pulls the image. On x86-64 it
   is 556 MB to download, by the sizes the registry lists for its layers, and 1.6 GB
   on disk, as `docker image inspect` reports it.
@@ -93,9 +100,13 @@ Linux for everything it builds.
 
    On Linux, `just package` starts the container by itself and does everything in
    it: steps 2 and 3, a driver, the Python client's wheel, its install into a new
-   environment, and the client README's example against the driver. On a Mac, `just
-   package` builds the macOS package; `scripts/floor.sh bash scripts/package.sh` runs
-   the Linux one from a Mac.
+   environment, and the client README's example against the driver; then the .NET
+   client's package, its restore into a new project, and the same example. The .NET
+   SDK there is the host's own, which `scripts/floor.sh` mounts into the container as
+   a tool root: .NET's own builds run on glibc 2.28. On a Mac, `just package` builds
+   the macOS packages; `scripts/floor.sh bash scripts/package.sh` runs the Linux
+   ones from a Mac, all but the .NET package, since the Mac's .NET SDK cannot run in a
+   Linux container, and a line says it is left out.
 
 ## How to verify it worked
 
@@ -105,6 +116,9 @@ Linux for everything it builds.
   ```text
   package: python: built cavalry_client-0.1.0-py3-none-manylinux_2_28_x86_64.whl, ...
   package: python: installed into a new environment outside the checkout; the README's example printed `1000 messages over cavalry:ipc, position 64000`; ...
+  package: dotnet: .NET SDK ..., /usr/share/dotnet/dotnet, with invariant globalization at the floor
+  package: dotnet: packed AppShapes.Cavalry.0.1.0.nupkg, ... with runtimes/linux-x64/native/libcavalry_ffi.so inside, ...
+  package: dotnet: restored into a new project outside the checkout from a folder; the README's example printed `1000 messages over cavalry:ipc, position 64000`; ...
   ```
 
 - On Linux, a file from `target/floor/` starts on your own system, whose glibc is
@@ -140,6 +154,16 @@ Linux for everything it builds.
 - **`glibc-floor: ... loads lib<name>.so`.** A dependency links a system library
   that a system of the floor may not have. Link it statically, or leave the
   dependency out.
+- **`package: dotnet: dotnet is not on the path`.** The host has no .NET SDK on its
+  `PATH`, or `scripts/floor.sh` left it out: a line of its own above, beginning
+  `floor: dotnet resolves to`, says so when the SDK sits in a system directory.
+  Install Microsoft's build, as the prerequisites say, and run the command again.
+- **`package: dotnet: the host's .NET SDK, ..., is on the path but does not run at
+  the floor`.** The SDK was mounted, and it cannot run on glibc 2.28: it is a
+  distribution's own build, linked against the host's newer glibc. The message
+  quotes what `dotnet --version` printed. Install Microsoft's build, as the
+  prerequisites say, put it ahead of the distribution's on the `PATH`, and run the
+  command again.
 - **`floor: the image has glibc ..., not 2.28`.** `scripts/floor.sh` names an image
   that is not the floor's. `python3 scripts/glibc-floor-test.py` says which of the
   three files that name the floor disagrees.

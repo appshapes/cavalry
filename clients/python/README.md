@@ -682,7 +682,11 @@ and prints the same line.
 
 `just package` does all of this with a driver of its own
 (`scripts/package.sh`, `scripts/package-python.py`), and CI runs it on Linux for every
-pull request and every commit on `master`, and on macOS each week and at a release.
+pull request and every commit on `master`, and on macOS each week at `master`'s head,
+and at no other time
+([ADR 0182](../../docs/decisions/0182-run-the-macos-gates-each-week-and-not-at-a-release.md)).
+Before a release, a Mac runs it in `just pre-release`
+([Check a commit before a release](../../docs/how-to/check-a-commit-before-a-release.md)).
 On Linux it runs in the floor's container, so it needs Docker: the library and the
 driver are linked against glibc 2.28, `scripts/glibc-floor.py` fails either that needs
 a newer one, and the install and the example below run on glibc 2.28 with the

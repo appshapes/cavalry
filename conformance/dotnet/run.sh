@@ -41,7 +41,11 @@ cargo build --release -p cavalry --bin cavalry
 cargo build --release -p cavalry-ffi --lib
 
 # The .NET client loads the library at the path in CAVALRY_FFI_LIBRARY when that is set,
-# before it looks in the checkout. A value from the caller's shell, as one left after a
+# before it looks in the checkout. Only the runtime's own directories for native
+# libraries come before the variable, where a project that adds the AppShapes.Cavalry
+# package has its library (clients/dotnet/README.md, "Where the library is found"); the
+# projects here reference the client's project, not the package, so those directories
+# hold none. A value from the caller's shell, as one left after a
 # packaged library was tried by hand, would have this runner test that library and say
 # ok of it. So the runner names the library it has just built (work item 504). The README's
 # example is the one program that runs without it, as the reader runs it, so that the
