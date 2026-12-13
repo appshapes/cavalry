@@ -93,7 +93,7 @@ otherwise, where `<tmp>` is the system's temporary directory (`/tmp` on macOS) a
 | `clients/` | "The records a client writes" | when the driver starts, empty, after `counters` and before `command-ring` |
 | `clients/<client id>.lock` | "The records a client writes" | by a client, through a handle on `clients/`, just before its first command; empty, and locked by that client for as long as it has anything that can store into a counter; the client does not remove it |
 | `clients/<client id>.gone` | "The records a client writes" | by the driver, which gives this name to the lock file of a client that closed or was timed out; the driver removes it when it has taken the lock |
-| `log-recordings-<member id>` | `spec/cluster.md`, "The log's recordings" | by a cluster member's consensus module, a client of the driver and not the driver, each time the member names a recording of its log, written as `log-recordings-<member id>.tmp` and renamed; the driver neither reads nor writes it, and removes it with the rest when it starts (ADR 0103) |
+| `log-recordings-<member id>` | `spec/cluster.md`, "The log's recordings" | by a cluster member's consensus module, a client of the driver and not the driver, each time the member names a recording of its log, written as `log-recordings-<member id>.tmp` and renamed, each step once the member has found its client's lock file again, and removed at its close only after the same look; the driver neither reads nor writes it, and removes it with the rest when it starts (ADR 0103). The one file of the directory that a client writes by name after its attach: a write, a rename or a removal that lands after its look is the exception "The log's recordings" names (ADR 0186) |
 
 A driver holds the directory by an exclusive advisory lock of the operating system on
 the directory itself, from before it reads or changes anything in it until it stops.
@@ -166,7 +166,10 @@ more to write. It takes its client id from the ring's correlation id counter, so
 no two clients of one driver share an id. It creates its lock file through the handle
 on `clients/`, and takes its lock ("The records a client writes"). Then it sends its
 first command. A command ring with no `clients/` beside it is read again, as a file
-that is still being created is (below). A `clients/` that is there and cannot be
+that is still being created is (below), once the client has opened the broadcast
+buffer and the counters file after it: a driver of a version before `clients/` has a
+counters file of an earlier version, which is refused with `version` at once, with no
+wait (`spec/counters-file.md`). A `clients/` that is there and cannot be
 opened, or that is a file or a link and no directory, is refused at once, with its
 path.
 
@@ -184,14 +187,48 @@ that cannot make or lock its file for another reason does not attach, and says w
 file: a client without its lock sends no command. A name that is already there is
 not a file of this driver's client, since ids are distinct within a ring: the client
 takes its next id, eight in all, and then does not attach. Every mapping a client
-makes later is a second handle on one of those it opened then, and never a file
-opened by its name.
+makes later is a second handle on one of those it opened then, or a file it opens by
+its name and keeps only once it has found its lock file again (below).
 
 A driver that removes `clients/` while a client of the driver before it is making
 its file there can find the directory not empty. Such a client makes one file, so
 the driver removes the directory once more. A start that still finds it not empty
 fails, with an error that says to start the driver again, and has created nothing
 but `pid`.
+
+After its attach a client opens three kinds of file by name, each named by the
+driver: a publication's log when it reads `publication ready`; an image's log when it
+reads `available image`, under `publications/` for a publication or a replay and under
+`images/` for an image over UDP; and a cluster member's `log-recordings-<member id>`,
+when a service opens the member's committed log. A name is the file of whichever
+driver holds the directory when it is opened, and registration ids begin again with
+each driver. So a client that is stopped between an event and its open, while its
+driver ends, another starts in the directory and gives the same id to another
+stream's log, would open that log, and write into it, or read it, as its own (ADR
+0186).
+
+So after each such open the client looks up `clients/<client id>.lock` through its
+handle on `clients/`, and compares the device and the inode of what it finds with the
+lock file it holds. A file of that name is not enough: the next driver's client of the
+same id has one. Only when the two are the same file does the client write into what
+it opened, read it, or hand it on; it may read a log's header to check it before the
+look. An open that failed is followed by the look too. The look rests on the starter's
+rule above. A driver that starts removes everything the driver before it left,
+`clients/` with it, before it creates a file of its own, and a name removed from a
+directory that has been removed never comes back. So while the lock file is found, no
+later driver has created anything, and the file opened before the look is a file of
+the driver the client attached to. When the lock file is not found, the driver timed
+the client out and gave the file its `.gone` name, or a later driver has removed
+`clients/`. The client cannot tell which, and in both no driver that runs counts it as
+its client: it gives up what it opened and closes with `client-timeout`. The look adds
+no file, no field and no version to the directory. A driver that a client attaches to
+has `clients/`, and one of an earlier version is refused with `version` (above).
+
+The look proves where a file opened before it was opened. It proves nothing of a step
+taken after it. A cluster member's consensus module, a client that writes a file in
+the directory by name, writes, renames and removes its file each after a look of its
+own, and each step can land after a later driver has started: "The log's
+recordings" in `spec/cluster.md` names this exception and what it takes to meet it.
 
 The driver learns of a client from the first command that names its client id. When
 a client closes or is timed out, the driver notes it as a client that has gone, and

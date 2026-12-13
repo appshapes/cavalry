@@ -2593,6 +2593,42 @@ write is its duty cycle's error, counted in
 the counter until a later cycle has written the file. All integers are
 little-endian.
 
+The module writes and removes the file by its name, and a name is the file of
+whichever driver holds the directory now. So before its write of
+`log-recordings-<member id>.tmp`, again before the rename, and before it removes the
+two names at its close, the module looks for its client's lock file, as a client does
+after an open by name (`spec/client-protocol.md`, "The driver directory"; ADR 0186).
+When the lock file is gone, the driver the member attached to has timed its client out
+or been replaced: the member stops with its client's `client-timeout` before the next
+step, and a close leaves both names alone, which may be the next driver's member's
+files by then. This is the one exception to that page's rule, and the looks narrow it
+without closing it. A look proves that no later driver had created anything when it
+was made. The write, the rename or the removal comes after it, and a driver that
+starts in between may read its directory to empty it before the new name is there, or
+may miss an entry added while it reads, since a read of a directory need not see one.
+So a module whose driver was replaced a moment before can still write its file under
+either name in the next driver's directory, or remove that directory's file of its
+member id.
+
+That needs a second member of the same member id on another log directory, beside the
+same driver directory, while the module of the driver before still runs, which is the
+10 s before its client is timed out. A second member on the same log directory is
+refused by its hold (ADR 0152). One member id on two logs at a time is against the
+operator's rule for this version, that each member id runs on one host at a time
+(`docs/how-to/run-a-cluster.md`, prerequisites; ADR 0187, condition 6). The service's
+read is held by its checks ("The service") in part. A stale file whose live
+recording id is not the one the service loaded from its member's counter is of
+another recording, and no replay starts. One whose id is the same, which two logs can
+have since each driver's catalog counts its recordings from 0, is read as the
+member's, and its recordings are taken from the other log's ids. A stale write of the
+`.tmp` name is renamed by the next member as its own when it lands between that
+member's write and its rename, with the same effect. A removal leaves no
+file: the service loads the counter again and, with the same id, replays the live
+recording alone, and the driver refuses a position that recording does not hold, a
+refusal the service reports to its caller. A file written into the next directory with the same live
+recording id is the case the checks do not hold, and the operator's rule is what
+holds it.
+
 The header, 40 bytes:
 
 | Offset | Size | Field | Type | Bound |

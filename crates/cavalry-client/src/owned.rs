@@ -41,8 +41,13 @@ use crate::conductor::Shared;
 /// taken the lock.
 #[derive(Debug)]
 pub(crate) struct ClientLock {
-    /// The open file the lock is on. Nothing reads it: it is held.
-    _file: File,
+    /// The open file the lock is on. Nothing reads it: it is held, and found again
+    /// through `clients` by [`ClientLock::attached`].
+    file: File,
+    /// A handle on the `clients/` the file was made in, kept for the client's life.
+    clients: ClientsDir,
+    /// The client's id: the file's name.
+    client_id: i64,
 }
 
 impl ClientLock {
@@ -67,7 +72,27 @@ impl ClientLock {
                 TryLockError::Error(error) => error,
             });
         }
-        Ok(Self { _file: file })
+        let clients = match clients.try_clone() {
+            Ok(kept) => kept,
+            Err(error) => {
+                let _ = clients.remove(client_id);
+                return Err(error);
+            }
+        };
+        Ok(Self {
+            file,
+            clients,
+            client_id,
+        })
+    }
+
+    /// Whether the client's lock file is still in the directory it was made in, under
+    /// its name: so whether every file of the driver directory the client opened by
+    /// its name before this look is of the driver it attached to
+    /// ([`ClientsDir::holds`]; ADR 0186). `false` when a later driver has removed the
+    /// directory, or the driver timed the client out and renamed the file.
+    pub(crate) fn attached(&self) -> io::Result<bool> {
+        self.clients.holds(self.client_id, &self.file)
     }
 
     /// Gives the lock up for a client that sent no command, so that the driver never
