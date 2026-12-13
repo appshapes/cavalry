@@ -25,7 +25,7 @@ use cavalry_shm::counters::generated::{
     CLUSTER_LEADER_MEMBER_ID, CLUSTER_LEADERSHIP_TERM_ID, CLUSTER_LOG_RECORDING_ID,
     CLUSTER_REPLIES_DROPPED, CLUSTER_SERVICE_SNAPSHOTS_FAILED, CLUSTER_SERVICE_SNAPSHOTS_TAKEN,
     CLUSTER_SERVICE_TIMER_CANCELS_DROPPED, CLUSTER_SERVICE_TIMER_EVENTS_PASSED_OVER,
-    CLUSTER_SERVICE_TIMERS,
+    CLUSTER_SERVICE_TIMERS, REPLAY_POSITION,
 };
 use cavalry_shm::counters::{CountersError, CountersReader};
 
@@ -1992,6 +1992,29 @@ fn poll_timers_seeing(
     )
 }
 
+/// Waits until the replay the service reads its member's log through has written the
+/// log up to `position`, as the driver's `replay.position` counter of that replay says.
+/// A service reads its member's log through a replay that follows the recording a
+/// moment behind (`spec/cluster.md`, "The service"; ADR 0066), so a poll hands over the
+/// committed entries the replay has brought and leaves the rest for a later poll. A
+/// test that asserts what one poll takes waits for this first, which reads the
+/// counters file and not the service, so it moves none of the service's pacing.
+fn wait_for_the_replay(counters: &CountersReader, position: i64) {
+    wait(
+        "the service's replay has written the committed entries",
+        || {
+            (0..counters.capacity()).any(|id| {
+                counters
+                    .record(id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|record| record.type_id() == REPLAY_POSITION.0)
+                    && counters.read(id).is_ok_and(|written| written >= position)
+            })
+        },
+    );
+}
+
 /// How many records of a type the driver's counters hold for the member.
 fn records_of(counters: &CountersReader, counter: i32) -> usize {
     (0..counters.capacity())
@@ -2167,13 +2190,16 @@ fn a_refused_add_is_the_polls_error_once_an_interval_and_is_made_good() {
     assert_eq!(read_told(&mut stream, &mut told), 0, "no publication");
     // The program's entries meanwhile: a timer scheduled, and another scheduled and
     // cancelled. They are committed, and the service is not polled until the
-    // interval has passed: one poll then asks once more, is refused once more, and
-    // returns that error with the three entries taken.
+    // interval has passed and its replay has brought them: one poll then asks once
+    // more, is refused once more, and returns that error with the three entries
+    // taken. Without the wait for the replay, a machine whose appends take most of
+    // the interval polls at once, and the replay may not have the last entry yet.
     member.message(0, -1, &schedule(7, TIME + 1_000_000));
     member.message(0, -1, &schedule(8, TIME + 2_000_000));
     member.message(0, -1, &cancel(8));
     member.commit();
     let entries = member.end;
+    wait_for_the_replay(&counters, entries);
     refusal.wait_out();
     let handed = seen.len();
     let asked_again_at = Instant::now();
@@ -2221,6 +2247,7 @@ fn a_refused_add_is_the_polls_error_once_an_interval_and_is_made_good() {
     }
     member.message(0, -1, b"after the driver has room");
     member.commit();
+    wait_for_the_replay(&counters, member.end);
     refusal.wait_out();
     let handed = seen.len();
     poll_timers_seeing(&mut service, &mut client, &counters, &mut seen)
