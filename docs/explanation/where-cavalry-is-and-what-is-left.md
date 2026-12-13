@@ -7,7 +7,11 @@ this page is the state at that commit, but for a state that a feature changed wh
 landed, which gives the date. The line itself is decided in
 [ADR 0138](../decisions/0138-draw-the-finish-line-at-a-beta-that-is-an-alternative-to-aeron-and-build-it-sixth.md);
 this page is the reading of the repository behind that decision, and the order of the
-work that reaches the line. The page was first written on 2026-11-09 for the line of
+work that reaches the line. On 2026-12-13 [ADR 0187](../decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md) redrew that line by the owner's
+rulings of that day: the cluster's high availability beyond the failover on `master`,
+what a user from Aeron reaches for first, and the soak of a release candidate follow the
+beta. Where this page names a feature or a condition, the state it gives for 0.1.0 is
+ADR 0187's. The page was first written on 2026-11-09 for the line of
 [ADR 0061](../decisions/0061-draw-the-finish-line-for-early-testers-at-the-first-release.md),
 which ADR 0138 supersedes.
 
@@ -28,21 +32,30 @@ users: version 0.1.0, published.
   clients in five languages, and Raft replication, which is gated on one host's
   loopback so far. The fifth slice has seven of its eight features. The eighth, a
   gate across three hosts, has not started.
-- **The finish line.** Version 0.1.0 as a beta, with nine conditions under three
-  milestones (ADR 0138): it is an alternative to Aeron, its cluster is highly
-  available and fails over by itself, and Brigade's server keeps working.
-- **What is left.** Twelve features, about 115 pull requests. Two protect what
-  exists, the latency gate's change and a gate for what Brigade's server runs. Three
-  close the cluster's faults. Two give a team that comes from Aeron what it reaches
-  for first. One clears debts. One proves the cluster under faults. Three are the
-  release itself.
-- **When.** An estimate, not a gate: three to five weeks from the day work starts.
-  From 2026-11-23 that is 0.1.0 between about 2026-12-14 and 2026-12-28. One of
-  those weeks is the soak, a run of seven days on the release candidate that shows
-  what a test of seconds cannot, and it cannot be made shorter.
-- **What waits on a person.** A runner on the third lab host, an account and a
-  credential on each package registry, a restart of one server, and the choice of
-  whom to invite. The table below has each.
+- **The finish line.** Version 0.1.0 as a beta. ADR 0138 drew it with nine
+  conditions under three milestones: it is an alternative to Aeron, its cluster is
+  highly available and fails over by itself, and Brigade's server keeps working.
+  Since 2026-12-13, ADR 0187 holds conditions 2, 7 and 8 after the line and others in
+  a smaller form: the beta's cluster fails over as it does on `master`, in about 11 s
+  when a leader's process or host is lost.
+- **What is left.** Since 2026-12-13, five of ADR 0138's twelve features, three of
+  them in part. Feature 3, the faults an operator's rule held, has its parts in Done
+  but one: work item 470's statement of the rule of one member id on one host, in
+  `spec/cluster.md` and in [Promote a standby to a
+  voter](../how-to/promote-a-standby.md#replace-a-lost-voter-with-a-standby), which
+  comes before the release ADR. Feature 8 is the debts a beta user would meet.
+  Features 10, 11 and 12 are the release itself. Features 1 and 2 are done. Features
+  4, 5, 7 and 9, and the rest of feature 6, follow the beta (ADR 0187, "Left for after
+  the beta").
+- **When.** No estimate for ADR 0187's line is on this page. The estimate of
+  2026-11-21, three to five weeks for twelve features and a week of soak, was for ADR
+  0138's line, and "The estimate" below keeps it as it was.
+- **What waits on a person.** An account and a credential on each package registry,
+  the setting that publishes the book and a contact address for `SECURITY.md`, a stop
+  of the soak that has run on `kip` since 2026-10-31 once work item 525 has read it,
+  and the choice of whom to invite. Since 2026-12-13 (ADR 0187) the three hosts'
+  addresses for the job across hosts and a restart of AppShapes' own Brigade server on
+  a candidate are not asked for. The table below has each.
 - **What the plan no longer does.** It measures no pull request on the bench hosts.
   The latency gate runs each night as a coarse check until the slice after the line,
   in which Cavalry is measured against Aeron.
@@ -71,7 +84,7 @@ was left for later.
 | 2. The durable log and replay | ADR 0023, 2026-10-13 | 2026-10-31 | The driver records a stream and replays it into a subscription; truncate, purge and delete; replay is deterministic | `just replay-check`; the ten-minute path records and replays |
 | 3. UDP between hosts | ADR 0039, 2026-10-31 | 2026-11-04, at 61fbfdd | `cavalry:udp` unicast on the same API, a sender thread and a receiver thread, loss recovered by the receiver, replay over UDP | The ten-minute path over UDP; the UDP rows of the bench |
 | 4. The C ABI and the clients | ADR 0046, 2026-11-05 | 2026-11-06, at f7e1014 | `cavalry-ffi` and its header; Python, Node, Go, JVM and .NET clients generated from the header | `just conformance` passes for all five on both runners |
-| 5. Raft on the durable log | ADR 0052, 2026-11-06 | Seven of eight features, at 20741de3 | One publication sent to several destinations; the cluster protocol; the replicated log; election in under a second after the timeout; sessions and services in six languages; catch-up, snapshots and a standby; an upgrade one member at a time | Changed by ADR 0138: the job across three hosts runs each night and for the release candidate, and is feature 9 of the sixth slice |
+| 5. Raft on the durable log | ADR 0052, 2026-11-06 | Seven of eight features, at 20741de3 | One publication sent to several destinations; the cluster protocol; the replicated log; election in under a second after the timeout; sessions and services in six languages; catch-up, snapshots and a standby; an upgrade one member at a time | Changed by ADR 0138: the job across three hosts runs each night and for the release candidate, and is feature 9 of the sixth slice. Since 2026-12-13 feature 9 follows the beta (ADR 0187) |
 
 Beside the slices, the project built the way it works: agents on branches with a
 review loop (ADR 0004, ADR 0005), the documentation gate (ADR 0006), a latency gate on
@@ -150,7 +163,10 @@ lint` for `async`, locks, the dependency allowlist and the padded slots.
 
 Read on 2026-11-21 against Aeron's open-source Transport, Archive and Cluster. "Feature
 n" is a feature of the roadmap below. "Out" is the list in ADR 0138 of what is after
-the line.
+the line. "After the beta" is what ADR 0187 moved after it on 2026-12-13. By 0.1.0
+the README's status paragraph is to name each such row as absent, with its
+workaround where there is one: work item 370 writes that paragraph, and at the
+commit of ADR 0187 it does not yet name them.
 
 | What the team reaches for | State at 20741de3 | Lands |
 | --- | --- | --- |
@@ -158,49 +174,52 @@ the line.
 | One publication to several destinations | Works in manual control mode, 64 destinations; the dynamic control mode is refused | Done; the rest is out |
 | Multicast | A multicast address is refused | Out |
 | Claim and commit; an offer that fragments | Works; an offer carries up to the lesser of a term ÷ 8 and 16 MiB | Done |
-| A whole message handed to the subscriber | Absent: the handler is handed fragments | Feature 7 |
-| Channel parameters | Ten keys are read; any other is refused with error code 1; `cavalry:ipc` takes none, and its publication holds three terms of 64 MiB | Feature 7 |
+| A whole message handed to the subscriber | Absent: the handler is handed fragments | After the beta |
+| Channel parameters | Ten keys are read; any other is refused with error code 1; `cavalry:ipc` takes none, and its publication holds three terms of 64 MiB | After the beta |
 | Flow control | `max` and `min`; `tagged` is refused | Out |
 | Loss recovered by the receiver | Works | Done |
-| A tool that prints every counter | Absent; `cavalry doctor` explains, and prints only what it finds | Feature 7 |
+| A tool that prints every counter | Absent; `cavalry doctor` explains, and prints only what it finds | After the beta |
 | An embedded driver | Works in Rust; `cavalry run` elsewhere | Done |
 | Record and replay | Works: from a position or an instant, bounded, following a live recording, onto shared memory or UDP | Done |
-| List and describe recordings | `cavalry doctor` lists the live ones; no call and no command lists the stopped ones, and the id of one is what `cavalry record` printed | Feature 7 |
+| List and describe recordings | `cavalry doctor` lists the live ones; no call and no command lists the stopped ones, and the id of one is what `cavalry record` printed | After the beta |
 | Truncate, purge and delete | Works on a stopped recording, by command | Done |
 | A checksum beside recorded frames | None, and none is planned. Since 2026-11-22 a recording that this version's recorder was making at a crash ends at the position it had synced, so a power loss leaves in it no frame whose body was lost (ADR 0144). A recording that a driver of an earlier version was making at the loss keeps what its files hold. Nothing checks a frame below the synced position, so a disk that keeps bytes wrongly goes unseen | Done, by the synced position |
 | A client that drives a remote driver's recordings; a replay that merges into a live stream | Absent | Out |
 | Election and a commit by quorum | Works; the membership is a string of up to 8 members | Done |
-| Sessions in six languages | Work: connect, redirect, follow the leader, keepalive, close. At most 10 sessions; a message of at most 1,344 bytes | Feature 6 |
-| A service in six languages | Works: session open and close, message, new term, the cluster's time, replies. Timers work in Rust, through the C ABI at version 7 and in the five clients (ADR 0151, ADR 0157): a program schedules and cancels them in its handler and is handed each once, at one position beside every member; the service of each of the five clients has them | Feature 6 |
-| A service's snapshot | Works in Rust, through the C ABI since version 6 (ADR 0146) and in the five clients (ADR 0149): a service gives its program's state at the leader's request, which `cavalry snapshot` asks for, and starts from it | Feature 6 |
+| Sessions in six languages | Work: connect, redirect, follow the leader, keepalive, close. At most 10 sessions; a message of at most 1,344 bytes | After the beta |
+| A service in six languages | Works: session open and close, message, new term, the cluster's time, replies. Timers work in Rust, through the C ABI at version 7 and in the five clients (ADR 0151, ADR 0157): a program schedules and cancels them in its handler and is handed each once, at one position beside every member; the service of each of the five clients has them | Done |
+| A service's snapshot | Works in Rust, through the C ABI since version 6 (ADR 0146) and in the five clients (ADR 0149): a service gives its program's state at the leader's request, which `cavalry snapshot` asks for, and starts from it | Done |
 | Catch-up, a restart on the log a member kept, a start from its own snapshot | Work | Done |
-| A start from a peer's snapshot | Absent | Feature 5 |
+| A start from a peer's snapshot | Absent | After the beta |
 | A standby | Works: marked in the members string, promoted by restarts | Done |
 | An upgrade one member at a time | Works within one major version, gated on the loopback | Done |
-| Commands that show a cluster or ask for a snapshot | `cavalry snapshot` asks the leader for a snapshot and waits until it lists its own (ADR 0147); no command shows a cluster | Feature 5 |
-| A log purged below a snapshot | By hand, with the member stopped | Feature 5 |
+| Commands that show a cluster or ask for a snapshot | `cavalry snapshot` asks the leader for a snapshot and waits until it lists its own (ADR 0147); no command shows a cluster | After the beta |
+| A log purged below a snapshot | By hand, with the member stopped | After the beta |
 | Dynamic membership, authentication, suspend and resume | Absent | Out |
 | Encryption, a metrics export, a console, discovery, Kubernetes, kernel bypass, Windows | Absent | Out |
 | Packages | None is released: every crate is `publish = false`, and a client is used from a checkout. The Python client's wheel is built, installed and run in CI by `just package` (ADR 0166, ADR 0178), and one development build of it, version 0.0.0, is on PyPI to hold the name `cavalry-client`: it is not to be installed | Feature 10 |
 
 ## What the cluster does when something fails
 
-| Fault | Today | The line asks | Feature |
+| Fault | Today | The line asks | Lands |
 | --- | --- | --- | --- |
-| The leader's process ends, or its host is lost | Replaced in about 11 s: a timeout of 10 s, then an election of under 1 s. Tests over three drivers on the loopback | The bound stated, and held with processes ended | 4, 9 |
-| The leader is stopped on purpose | The same 11 s | It hands the lead over at once | 4 |
-| The leader's consensus module is silent while its driver runs | Replaced after 10.3 s to 52.2 s in 17 runs (work item 280) | Within the bound | 4 |
-| The leader's service is gone, or its recorder cannot sync | Nothing detects a service that is gone (ADR 0118), and no test holds what a member does whose recorder cannot sync | It gives the lead up | 4 |
+| The leader's process ends, or its host is lost | Replaced in about 11 s: a timeout of 10 s, then an election of under 1 s. Tests over three drivers on the loopback | The bound stated, and held with processes ended | The beta ships this; the rest after it |
+| The leader is stopped on purpose | The same 11 s | It hands the lead over at once | After the beta |
+| The leader's consensus module is silent while its driver runs | Replaced after 10.3 s to 52.2 s in 17 runs (work item 280) | Within the bound | After the beta |
+| The leader's service is gone, or its recorder cannot sync | Nothing detects a service that is gone (ADR 0118), and no test holds what a member does whose recorder cannot sync | It gives the lead up | After the beta |
 | A follower is cut off or started again | It rejoins about 10 s after the cut is mended; tests over drivers | As today | Done |
-| A member takes the log slowly | It paces the whole cluster under `fc=min`; `doctor` has no finding | `doctor` names the member | 4 |
+| A member takes the log slowly | It paces the whole cluster under `fc=min`; `doctor` has no finding | `doctor` names the member | After the beta |
 | A host loses power | Since 2026-11-22, held by work item 287, three pull requests on `master`: the driver cuts each recording a crash left live to what it had synced, and the member starts on its directory again (ADR 0143, ADR 0144). A test over three drivers has all three hosts lose power together. A member that lost power under a driver of an earlier version, a build of `master` before commit dfbbe930 of 2026-11-22 that no release carries, is not started on its directory, which nothing refuses: it is started on a new one, as the next row says | A check at the start | Done |
-| A member's log directory is lost | Since 2026-11-22 the member is started on a new log directory, and it comes back with no vote on what it forgot (ADR 0145). It takes a leader only once it has heard every other member, so it follows no leader that a later term deposed. Then it withholds its vote and seeks no leadership for as long as it holds its vote floor, which it clears once it has joined its leader's live log in one run with its log at or past the floor and past its leader's answer to that run, and so holds every committed entry it could have acknowledged, a new leadership term the leader's sender held back by flow control included, and an entry a late report of its earlier run commits (since 2026-11-25, ADR 0161, ADR 0163, work items 411 and 463). `cluster.vote_floor`, `cluster.floor_answer`, `cluster.vote_floors_cleared`, `cluster.votes_withheld` and `cluster.leaders_withheld` say so, and `cavalry doctor` names a member that holds a vote floor, with where its log is and whether its leader has answered it, and one that has taken no leader yet. While another member is stopped it follows no leader, and while it withholds, a cluster of three elects a leader only while both other members run. Since 2026-11-26 a member that holds nothing, its log empty and no candidate term stored, stands and votes only once every other voter has reported in its election (ADR 0174, work item 476). So two members of three whose logs are empty, both lost or one lost and the other never caught up, wait for the third, which holds the log, while it is stopped; before, they elected as a new cluster and started an empty history. Once the third runs, they withhold and it leads. A new cluster elects only once each of its members has run. `cluster.voters_unheard` and `cavalry doctor`'s `cluster-no-leader` show the wait. Tests of three members in memory hold each of these cases | The member comes back with no vote on what it forgot | 3 |
-| Members are started with different members strings | Three rules that no member checks (ADR 0134) | Members tell each other, and `doctor` names the one | 5 |
-| A member is lost after the logs were purged | It cannot be replaced: no member starts from a peer's snapshot | Replaced on a new host while the cluster runs | 5 |
-| A client has messages in flight at a leader change | Its session follows the next leader. A message in an entry that was cut is lost, and the client is not told which | Specified, and held in six languages | 6 |
+| A member's log directory is lost | Since 2026-11-22 the member is started on a new log directory, and it comes back with no vote on what it forgot (ADR 0145). It takes a leader only once it has heard every other member, so it follows no leader that a later term deposed. Then it withholds its vote and seeks no leadership for as long as it holds its vote floor, which it clears once it has joined its leader's live log in one run with its log at or past the floor and past its leader's answer to that run, and so holds every committed entry it could have acknowledged, a new leadership term the leader's sender held back by flow control included, and an entry a late report of its earlier run commits (since 2026-11-25, ADR 0161, ADR 0163, work items 411 and 463). `cluster.vote_floor`, `cluster.floor_answer`, `cluster.vote_floors_cleared`, `cluster.votes_withheld` and `cluster.leaders_withheld` say so, and `cavalry doctor` names a member that holds a vote floor, with where its log is and whether its leader has answered it, and one that has taken no leader yet. While another member is stopped it follows no leader, and while it withholds, a cluster of three elects a leader only while both other members run. Since 2026-11-26 a member that holds nothing, its log empty and no candidate term stored, stands and votes only once every other voter has reported in its election (ADR 0174, work item 476). So two members of three whose logs are empty, both lost or one lost and the other never caught up, wait for the third, which holds the log, while it is stopped; before, they elected as a new cluster and started an empty history. Once the third runs, they withhold and it leads. A new cluster elects only once each of its members has run. `cluster.voters_unheard` and `cavalry doctor`'s `cluster-no-leader` show the wait. Tests of three members in memory hold each of these cases | The member comes back with no vote on what it forgot | Done, feature 3 |
+| Members are started with different members strings | Three rules that no member checks (ADR 0134) | Members tell each other, and `doctor` names the one | After the beta; `spec/cluster.md`, "Changing a standby's mark", states the rules, and [Promote a standby to a voter](../how-to/promote-a-standby.md) is the procedure that keeps them |
+| One member id is run on two hosts with different logs | Found on 2026-11-25 (work item 470): a second run on one host is refused, but two hosts that each hold the address of the member's endpoints can both run it, and no member checks that. A committed entry can then be lost | Refused, with a counter and a `doctor` finding | After the beta; the prerequisites of [Run a cluster of three members](../how-to/run-a-cluster.md) state the rule: one host at a time. Work item 470 states it in `spec/cluster.md` before the release ADR (feature 3) |
+| A member is lost after the logs were purged | It cannot be replaced: no member starts from a peer's snapshot | Replaced on a new host while the cluster runs | After the beta |
+| A client has messages in flight at a leader change | Its session follows the next leader. A message in an entry that was cut is lost, and the client is not told which | Specified, and held in six languages | After the beta |
 
 No cluster test crosses hosts and none runs for days. Feature 9 and the release
-candidate's soak are those two.
+candidate's soak were to be those two; both follow the beta (ADR 0187), and work item
+525's one read of the soak that has run on `kip` since 2026-10-31 stands in for the
+soak.
 
 ## What Brigade's server runs
 
@@ -216,7 +235,8 @@ the directory that 0.9.0 wrote.
   sync before each answer, a replay of the earlier recordings, and a purge of what
   its snapshots cover. It uses no cluster call.
 - It reads the catalog through `cavalry-log`, because the client lists no
-  recordings. Feature 7 gives it that call.
+  recordings. Feature 7 was to give it that call; since 2026-12-13 that follows the
+  beta (ADR 0187), and the server goes on reading the catalog.
 - The durable log's format has moved from version 2 to 6 since 620a2e29. Versions 3
   and 4 each added a file for cluster members and changed nothing a server's
   directory holds. Since 2026-11-22, version 5 keeps each recording's synced position
@@ -256,7 +276,22 @@ copy follows that release since work item 410.
 ## The finish line
 
 ADR 0138 gives the nine conditions in full, with the gate or the record that proves
-each. Their state today:
+each, and ADR 0187 says, for each, whether 0.1.0 holds it as written, in a smaller
+form, or not:
+
+| Condition | What 0.1.0 holds, by ADR 0187 |
+| --- | --- |
+| 1. Installed, not cloned | As written, but for where its proof runs: CI's Linux runner, `just pre-release` on a Mac and the release workflow's builds |
+| 2. What an Aeron user reaches for first is there, or is named as absent | Not held: timers and snapshots are there in six languages; the rest is to be named as absent in the README's status paragraph by 0.1.0 (work item 370) |
+| 3. Nothing known lies about delivery | Smaller: issues 17, 14 and 16 and work items 506, 509 and 496 (work item 368). Issues 252 and 274 and work items 279, 283, 285 and 334 follow the beta |
+| 4. The frozen surfaces are named and an upgrade across them has run | Smaller: the release ADR and a client's refusal of a driver; the upgrade gates at the release's commit, with no candidate |
+| 5. Honest and explainable to a stranger | Smaller: no generated latency page |
+| 6. No fault is left to an operator's rule where a check can hold it | Smaller: two faults stay an operator's rule. The members string's rules are in `spec/cluster.md`, "Changing a standby's mark", and [Promote a standby to a voter](../how-to/promote-a-standby.md). The rule of one member id on one host at a time is in the prerequisites of [Run a cluster of three members](../how-to/run-a-cluster.md). Before the release ADR, work item 470, feature 3's last part, states it in `spec/cluster.md`, "A member's start", and in [Promote a standby to a voter](../how-to/promote-a-standby.md#replace-a-lost-voter-with-a-standby), "Replace a lost voter with a standby" |
+| 7. A leader that stops, in any way, is replaced within a stated bound | Not held: a lost leader is replaced in about 11 s, and the other ways follow the beta |
+| 8. Redundancy is restored while the cluster runs, and the cluster runs for days | Not held: one read of the old soak (work item 525) |
+| 9. What Brigade's server runs is a gate here, and the release carries its data | Smaller: one trial build of the server from the published crates after the publish; no soak week for the server of AppShapes' own team; the notice at the release says which conditions hold, and the notice of work item 312, that the cluster is ready for the server's second node, waits on conditions 7 and 8 |
+
+Their state as it was read for ADR 0138:
 
 | Condition | State at 20741de3 |
 | --- | --- |
@@ -279,22 +314,25 @@ item 277 landed. Every other row is the state at
 
 Twelve features, in ADR 0138's order. Each is one work item on the Brigade Board,
 whose number the table gives, and several pull requests. The size is a count of pull requests, read from the fifth
-slice, whose seven features took 98 commits.
+slice, whose seven features took 98 commits. Since 2026-12-13, ADR 0187 keeps features
+3, 8 and 10 whole or as their scope comments of that day name them, keeps features 11
+and 12 in part, and moves features 4, 5, 7 and 9, and the rest of feature 6, after the
+beta. A feature after the beta is closed on the Board and is not work for 0.1.0.
 
 | # | Feature | Work item | Takes in | Size | Chain |
 | --- | --- | --- | --- | --- | --- |
 | 1 | Run the latency gate each night as a coarse check. **Done on 2026-11-21** | 361 | Parks work item 198 beside 358 | 2 | First |
 | 2 | Hold what Brigade's server runs. **Done on 2026-11-22** | 362 | | 3 | Release |
-| 3 | Hold invariant 1 through the faults that an operator's rule holds today | 363 | Work items 287, 286, 277, 288, 282, 281 | 13 | Cluster |
-| 4 | Replace a leader however it stops | 364 | Work items 280, 343, 355 | 11 | Cluster |
-| 5 | Restore a cluster's redundancy while it runs | 365 | | 13 | Cluster |
-| 6 | Finish the service and the session in every language | 366 | Work items 335, 322, 325 | 18 | Client |
-| 7 | Give an Aeron user what they reach for first | 367 | | 12 | Client |
-| 8 | Clear the debts a beta user would meet | 368 | Issues 14, 16, 17, 238, 245, 252, 274; work items 279, 283, 285, 334, 338 | 10 | Any |
-| 9 | Prove the cluster under faults, on one host and across three | 232 | The gate across three hosts of ADR 0052, changed | 6 | Cluster |
+| 3 | Hold invariant 1 through the faults that an operator's rule holds today. **Its parts are in Done but work item 470's statement of the rule of one member id on one host, which ADR 0187 places in it, before the release ADR** | 363 | Work items 287, 286, 277, 288, 282, 281 | 13 | Cluster |
+| 4 | Replace a leader however it stops. **After the beta (ADR 0187)** | 364 | Work items 280, 343, 355 | 11 | Cluster |
+| 5 | Restore a cluster's redundancy while it runs. **After the beta (ADR 0187)** | 365 | | 13 | Cluster |
+| 6 | Finish the service and the session in every language. **Ten of fifteen parts done, and work item 325's fault closed by work item 460; the rest, work item 322 among it, after the beta (ADR 0187)** | 366 | Work items 335, 322, 325 | 18 | Client |
+| 7 | Give an Aeron user what they reach for first. **After the beta (ADR 0187)** | 367 | Work item 478 | 12 | Client |
+| 8 | Clear the debts a beta user would meet. **For 0.1.0: issues 17, 14 and 16, work items 506, 509 and 496; issues 252 and 274 and work items 279, 283, 285 and 334 after the beta (ADR 0187)** | 368 | Issues 14, 16, 17, 238, 245, 252, 274; work items 279, 283, 285, 334, 338 | 10 | Any |
+| 9 | Prove the cluster under faults, on one host and across three. **After the beta (ADR 0187)** | 232 | The gate across three hosts of ADR 0052, changed | 6 | Cluster |
 | 10 | Freeze the surfaces and package the release | 369 | | 13 | Release |
-| 11 | Write for the stranger who comes from Aeron | 370 | | 8 | Release |
-| 12 | Cut the candidate, soak it, and release 0.1.0 | 371 | | 5 | Last |
+| 11 | Write for the stranger who comes from Aeron. **In part for 0.1.0 (ADR 0187)** | 370 | | 8 | Release |
+| 12 | Cut the candidate, soak it, and release 0.1.0. **In part for 0.1.0, with no candidate and no soak of it; work item 525 reads the old soak (ADR 0187)** | 371 | | 5 | Last |
 
 What has landed:
 
@@ -326,7 +364,13 @@ What has landed:
   follows that release since work item 410.
   [What Brigade's server runs](#what-brigades-server-runs) has the rest.
 
-How the order was chosen:
+How the order was chosen, for ADR 0138's twelve features. Since 2026-12-13 the order
+is ADR 0187's: feature 3 first, its last part, work item 470's statement of the rule
+of one member id on one host, before the release ADR; feature 8 anywhere but issues
+14 and 16 before the release ADR; feature 10 and then feature 11; and feature 12
+last, after work item 525. The release ADR, work item 490, names the version of every
+`spec/` page, so each change to `spec/` that 0.1.0 holds lands before it.
+
 
 - **Feature 1 is first** because every later change under `crates/` is paced by the
   bench hosts until it lands. After it, a pull request waits on `gates (linux)`
@@ -348,7 +392,10 @@ How the order was chosen:
 
 ADR 0138 recommends the first two items and decides none. The others keep the order
 this page gave under ADR 0061. Each item is a slice with its own ADR, written when
-the one before it ends.
+the one before it ends. The parts that [ADR 0187](../decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md) moved after the line, its section
+"Left for after the beta", are taken up by the slice after the line as well: the
+cluster's high availability beyond the failover on `master`, what a user from Aeron
+reaches for first, and the proof across hosts and over days.
 
 1. **Meet or beat Aeron's numbers.** The latency gate is armed again, with what work
    items 198 and 358 found about the two hosts settled first. Cavalry and Aeron are
@@ -373,8 +420,9 @@ Everything else on this page a session does on its own, and records.
 | A ruling on work item 340, whether the review loop's fixer may write `spec/` | Every feature that changes `spec/` | Ruled on 2026-11-21: it may, when the pull request's branch holds an Accepted ADR that names the page. Landed the same day ([ADR 0140](../decisions/0140-let-the-fixer-write-a-spec-page-that-an-accepted-adr-on-its-branch-names.md)) |
 | An account, a name and a publishing credential on crates.io, PyPI, npm, Maven Central and NuGet, stored as secrets of the repository | Feature 10 | At its start: the names are reserved first, and Maven Central asks for a verified namespace |
 | The setting that publishes the book, and a contact address for `SECURITY.md` | Feature 11 | At its start |
-| A runner on `kip` with its own label, and the three hosts' addresses on the lab's network | Feature 9 | Before feature 9, which follows feature 5. Asked for early: a runner's registration has a lead time |
-| A stop and a start of AppShapes' own Brigade server on the candidate's build | Feature 12 | When the candidate is cut |
+| A runner on `kip` with its own label, and the three hosts' addresses on the lab's network | Feature 9 | The runner on `kip` is there since 2026-11-26 and runs the heavy tests each night (ADR 0183). Feature 9 follows the beta (ADR 0187), so the three hosts' addresses are not asked for |
+| A stop and a start of AppShapes' own Brigade server on the candidate's build | Feature 12 | Not asked for: no candidate is published and no soak week is run (ADR 0187) |
+| A stop of the soak that has run on `kip` since 2026-10-31, once it has been read | Work item 525 | When work item 525 has read it (ADR 0187) |
 | Whom to invite as beta users, and how | The finish line | Any time before 0.1.0 |
 
 The repository is public today, so a person can find Cavalry before the line. The
@@ -403,13 +451,15 @@ condition of ADR 0138.
 - **The size of features 5 and 6.** A start from a peer's snapshot and a session
   message longer than one frame each change the cluster protocol. Timers add an
   entry to the log, and the first version that does so must say when a leader may
-  use it (ADR 0136, Revisit).
+  use it (ADR 0136, Revisit). Since 2026-12-13 neither feature moves the line: ADR
+  0187 moved feature 5 and the rest of feature 6 after it.
 - **The native library in five package formats.** Nothing in the repository has
   tried it.
 - **A package name that is taken.** Feature 10 finds out first.
 - **The review loop.** The reviewer and the fixer have stopped for a night before on
   a usage limit.
-- **A finding in the soak.** That is what the week is for.
+- **A finding in the soak.** That is what the week is for. Since 2026-12-13 there is
+  no week of soak on the candidate (ADR 0187); work item 525 reads the old soak once.
 - **A beta user who needs encryption before they can start.** ADR 0138 keeps ADR
   0061's answer: a new ADR supersedes it and moves the line.
 
@@ -420,13 +470,15 @@ page in the same change, with the date and what was found, and gives the date of
 other state on the page that it changes. The sections above "The finish line" stay
 the reading at the commit the first paragraph names, but for those dated states; they
 are read again, and the date and the commit moved, when the candidate is cut. When
-0.1.0 is published and the nine conditions hold, ADR 0138's Revisit fires, and this
-page becomes the survey for the slice after it.
+0.1.0 is published and the nine conditions hold as ADR 0187 states them, ADR 0138's
+Revisit fires, and this page becomes the survey for the slice after it.
 
 ## Decisions behind this page
 
 - [ADR 0138](../decisions/0138-draw-the-finish-line-at-a-beta-that-is-an-alternative-to-aeron-and-build-it-sixth.md),
   the finish line and the sixth slice.
+- [ADR 0187](../decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md), the finish line redrawn by the owner's rulings of 2026-12-13, and what
+  it leaves for after the beta.
 - [ADR 0061](../decisions/0061-draw-the-finish-line-for-early-testers-at-the-first-release.md),
   the first finish line, superseded.
 - [ADR 0052](../decisions/0052-build-raft-on-the-durable-log-fifth.md), the fifth
