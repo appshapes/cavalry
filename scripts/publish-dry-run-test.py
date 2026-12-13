@@ -132,6 +132,12 @@ class Output(unittest.TestCase):
                   "   Uploading cavalry-log v0.1.0 (/x)\n")
         self.assertEqual(P.upload_order(output), ["cavalry-proto", "cavalry-log"])
 
+    def test_the_dry_run_is_asked_for_no_colour(self):
+        """CI sets CARGO_TERM_COLOR=always, and a coloured status line begins with an
+        escape, which the order's pattern does not read."""
+        self.assertEqual(P.upload_order("\x1b[1m\x1b[92m   Uploading\x1b[0m cavalry-proto v0.1.0 (/x)\n"), [])
+        self.assertIn('"--color", "never"', (HERE / "publish-dry-run.py").read_text(encoding="utf-8"))
+
     def test_cargo_older_than_1_90_is_told_apart(self):
         self.assertEqual(P.cargo_version("cargo 1.89.0 (c24e10642 2025-06-23)"), (1, 89))
         self.assertLess(P.cargo_version("cargo 1.89.0 (c24e10642 2025-06-23)"), P.LEAST_CARGO)

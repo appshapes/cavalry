@@ -59,8 +59,9 @@ No `authors`: no person's name is in a manifest.
 does three things:
 1. It checks what crates.io refuses and cargo does not check.
 2. It runs `cargo publish --workspace --dry-run`.
-3. It builds each publishable crate's documentation as docs.rs does, with `--cfg
-   docsrs`, for each docs.rs target whose standard library is installed.
+3. It builds each publishable crate's documentation as docs.rs does, one crate at a
+   time with its own features, with `--cfg docsrs`, for each docs.rs target whose
+   standard library is installed.
 The dry run uses the toolchain of the runner or the laptop: CI's current stable, and
 whatever the laptop has, which must be cargo 1.90 or later. The script refuses an
 older cargo, saying so. The workspace's `rust-version` stays 1.89.

@@ -19,9 +19,9 @@ It does four things, in order, and reports every finding before it fails:
    is checked although its dependencies are not on crates.io at that version yet.
 3. It checks that each packaged crate is under crates.io's limit of 10 MiB, and
    prints the order the nine would be uploaded in.
-4. It builds each crate's documentation as docs.rs does, with `--cfg docsrs` and
-   warnings denied, for each of the docs.rs targets whose standard library is
-   installed, and says which it left out.
+4. It builds each crate's documentation as docs.rs does, alone, with its own
+   features, `--cfg docsrs` and warnings denied, for each of the docs.rs targets whose
+   standard library is installed, and says which it left out.
 
 Usage: python3 scripts/publish-dry-run.py
 
@@ -197,6 +197,7 @@ def main():
     metadata = json.loads(subprocess.run(["cargo", "metadata", "--format-version", "1", "--no-deps"],
                                          capture_output=True, text=True, check=True).stdout)
     version = next(p["version"] for p in metadata["packages"] if p["name"] == "cavalry")
+    target_directory = Path(metadata["target_directory"])
     findings = check_manifests(metadata["packages"], version)
     if findings:
         fail(findings)
@@ -204,8 +205,10 @@ def main():
           f"dependency between them at ={version}; nothing else is publishable")
 
     # 2. The dry run, in dependency order.
-    dry = subprocess.run(["cargo", "publish", "--workspace", "--dry-run", "--allow-dirty", "--locked"],
-                         capture_output=True, text=True)
+    # No colour, whatever CARGO_TERM_COLOR says (CI sets it to always): the order is read
+    # from the status lines.
+    dry = subprocess.run(["cargo", "publish", "--workspace", "--dry-run", "--allow-dirty", "--locked",
+                          "--color", "never"], capture_output=True, text=True)
     output = dry.stdout + dry.stderr
     if dry.returncode != 0:
         sys.stderr.write(output)
@@ -219,16 +222,17 @@ def main():
     # 3. The packaged sizes, and the order.
     sizes = []
     for name in order:
-        # `--workspace` leaves each packaged crate under target/package/tmp-crate/ (cargo
-        # 1.99); a single crate's is under target/package/.
-        tried = [ROOT / "target" / "package" / where / f"{name}-{version}.crate" for where in ("tmp-crate", ".")]
+        # `--workspace` leaves each packaged crate under <target>/package/tmp-crate/ (cargo
+        # 1.99); a single crate's is under <target>/package/. The target directory is
+        # cargo's, which CARGO_TARGET_DIR or a config may move.
+        tried = [target_directory / "package" / where / f"{name}-{version}.crate" for where in ("tmp-crate", ".")]
         crate = next((c for c in tried if c.is_file()), None)
         if crate is None:
             fail([f"the dry run left no {name}-{version}.crate in "
-                  f"{' or '.join(str(c.parent.relative_to(ROOT)) for c in tried)}, which the size check reads"])
+                  f"{' or '.join(str(c.parent) for c in tried)}, which the size check reads"])
         size = crate.stat().st_size
         if size > MOST_BYTES:
-            findings.append(f"{crate.relative_to(ROOT)} is {size} bytes, and crates.io refuses an upload over "
+            findings.append(f"{crate} is {size} bytes, and crates.io refuses an upload over "
                             f"{MOST_BYTES}; leave out what the crate does not need with `exclude` or `include`")
         sizes.append(size)
     if findings:
@@ -244,14 +248,17 @@ def main():
         if target not in installed:
             left.append(target)
             continue
-        packages = [a for name in FAMILY for a in ("-p", name)]
-        doc = subprocess.run(["cargo", "doc", "--no-deps", "--locked", "--target", target, *packages],
-                             capture_output=True, text=True,
-                             env={**os.environ, "RUSTDOCFLAGS": "--cfg docsrs -D warnings"})
-        if doc.returncode != 0:
-            sys.stderr.write(doc.stdout + doc.stderr)
-            fail([f"the documentation for {target}, built as docs.rs builds it, failed: its output above says "
-                  f"where"])
+        # One crate at a time, as docs.rs builds it: together, cargo would give each
+        # dependency the features any of the nine asks for, and a crate could build here
+        # on a feature only a sibling turns on.
+        for name in FAMILY:
+            doc = subprocess.run(["cargo", "doc", "--no-deps", "--locked", "--target", target, "-p", name],
+                                 capture_output=True, text=True,
+                                 env={**os.environ, "RUSTDOCFLAGS": "--cfg docsrs -D warnings"})
+            if doc.returncode != 0:
+                sys.stderr.write(doc.stdout + doc.stderr)
+                fail([f"the documentation of {name} for {target}, built alone as docs.rs builds it, failed: its "
+                      f"output above says where"])
         built.append(target)
     line = f"publish: the documentation of the nine builds as docs.rs builds it, for {', '.join(built) or 'no target'}"
     if left:

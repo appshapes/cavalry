@@ -52,8 +52,9 @@ be published in.
    - the exact version on each dependency between the nine.
 
    Then it runs the dry run, checks that each packaged crate is under crates.io's 10
-   MiB, and builds each crate's documentation as docs.rs does, with `--cfg docsrs`
-   and warnings denied, for the two platforms of 0.1.0.
+   MiB, and builds each crate's documentation as docs.rs does: one crate at a time,
+   with its own features alone, `--cfg docsrs` and warnings denied, for the two
+   platforms of 0.1.0.
 
    Changes not yet committed are in the packages. Commit first to check what a
    commit holds.
