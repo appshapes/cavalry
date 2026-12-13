@@ -22,8 +22,11 @@ request 408 on 2026-12-13. So no review started for any pull request, and none m
 `gh run view <id>` said only "This run likely failed because of a workflow file issue".
 The run's page on github.com said why: "GitHub restricts `pull_request_target` on
 public repositories by default. To allow the event trigger, configure an Actions
-policy." The workflow file had not changed since 2026-12-04, apart from its runner label
-(ADR 0180). The repository's and the organization's Actions settings read as before.
+policy." The workflow file's one change between the last run that started, on
+2026-11-28, and the first that failed, on 2026-12-05, was its runner label, on
+2026-12-04 (fb2c3e3, ADR 0180). Under that same label the runs start again once the
+policy is there (Evidence). The repository's and the organization's Actions settings
+read as before.
 
 An *Actions policy* is a rule of the repository's settings, outside the repository's
 files. It names the workflows it applies to by path and the events they may run on. A
