@@ -175,10 +175,13 @@ impl Driver {
     /// Starts a driver on `dir`, recording into `log_dir`, with the default idle strategy,
     /// [`IdleStrategy::Backoff`]. A directory whose driver is alive is
     /// [`DriverError::Active`]; one that is not empty and is not a driver's is
-    /// [`DriverError::NotDriverDirectory`], and nothing in it changes (ADR 0188); in one
-    /// whose driver is gone, the names a driver and its clients create are removed and
-    /// the driver's files are created anew, and every entry of another name stays, a log
-    /// directory kept there among them; a log directory another driver holds is
+    /// [`DriverError::NotDriverDirectory`], and nothing in it changes (ADR 0188); a log
+    /// directory that is `dir`, or lies under a name `dir`'s driver makes there, such as
+    /// `publications`, is [`DriverError::LogInDriverDirectory`], and neither directory
+    /// is made (ADR 0191); in one whose driver is gone, the names a driver and its
+    /// clients create are removed and the driver's files are created anew, and every
+    /// entry of another name stays, a log directory kept there under another name, such
+    /// as `log`, among them; a log directory another driver holds is
     /// [`DriverError::LogDir`]; the counters file,
     /// the command ring and the broadcast buffer are created with the sizes of [`spec`],
     /// the log directory is opened under its lock and recovered, with the recovery's

@@ -294,7 +294,7 @@ fn a_directory_that_is_not_a_drivers_is_refused_with_nothing_changed() {
     let said = refused.to_string();
     assert!(said.contains(&dir.path().display().to_string()), "{said}");
     assert!(said.contains("holds 2 entries"), "{said}");
-    assert!(said.contains("`report.txt`, `images`"), "{said}");
+    assert!(said.contains("`images`, `report.txt`"), "{said}");
     assert!(said.contains("give it a directory that is empty"), "{said}");
     assert!(
         said.contains("docs/reference/client-protocol.md#the-driver-directory"),
@@ -327,6 +327,41 @@ fn a_directory_that_is_not_a_drivers_is_refused_with_nothing_changed() {
         Driver::start(dir.path(), dir.path().join("log")).expect("the emptied directory is taken");
     assert!(dir.path().join("counters").is_file());
     driver.close().expect("closes");
+}
+
+/// A log directory that is the driver directory, or lies under a name the driver
+/// removes at each start, given to `Driver::start`, is refused with
+/// `log-in-driver-directory` before either directory is made, and the message names
+/// both, what to do next and the page that explains it (ADR 0191). Under `log`, it is
+/// taken, and its recordings stay across a restart.
+#[test]
+fn a_log_directory_the_start_would_remove_is_refused_before_anything_is_made() {
+    let dir = TestDir::new("log-in-driver-directory");
+    let refused = Driver::start(dir.path(), dir.path()).expect_err("the same directory");
+    assert_eq!(refused.reason(), "log-in-driver-directory");
+    let said = refused.to_string();
+    assert!(said.contains("is the driver directory"), "{said}");
+    assert!(
+        said.contains("give the log a directory of its own"),
+        "{said}"
+    );
+    assert!(
+        said.contains("docs/reference/client-protocol.md#the-driver-directory"),
+        "{said}"
+    );
+    assert!(!dir.path().exists(), "nothing is made");
+    let log_dir = dir.path().join("publications").join("log");
+    let refused = Driver::start(dir.path(), &log_dir).expect_err("under publications");
+    assert_eq!(refused.reason(), "log-in-driver-directory");
+    let said = refused.to_string();
+    assert!(said.contains(&log_dir.display().to_string()), "{said}");
+    assert!(said.contains("is under `publications`"), "{said}");
+    assert!(said.contains("such as `log`"), "{said}");
+    assert!(!dir.path().exists(), "nothing is made");
+
+    let driver = Driver::start(dir.path(), dir.path().join("log")).expect("under `log`");
+    driver.close().expect("closes");
+    assert!(dir.path().join("log").is_dir());
 }
 
 /// The three files of a driver directory, made as a driver makes them, with a heartbeat

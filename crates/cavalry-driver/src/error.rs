@@ -37,6 +37,18 @@ pub enum DriverError {
         /// in order.
         names: Vec<String>,
     },
+    /// The log directory is the driver directory, or lies under an entry of it that a
+    /// driver removes whole at each start, so the driver made nothing, in either
+    /// directory, and did not start (ADR 0191).
+    LogInDriverDirectory {
+        /// The driver directory.
+        dir: PathBuf,
+        /// The log directory.
+        log_dir: PathBuf,
+        /// The driver directory's entry that holds the log directory, or `None` when the
+        /// two are one directory.
+        entry: Option<String>,
+    },
     /// The operating system refused a step on the directory or a thread.
     Io {
         /// The step that failed.
@@ -89,13 +101,15 @@ pub enum DriverError {
 }
 
 impl DriverError {
-    /// The reason's name: `driver-active`, `not-driver-directory`, `io`, `counters`,
+    /// The reason's name: `driver-active`, `not-driver-directory`,
+    /// `log-in-driver-directory`, `io`, `counters`,
     /// `command-ring`, `broadcast`, `log`, `conductor`, `log-dir`, `recorder`,
     /// `replayer`, `sender` or `receiver`.
     pub const fn reason(&self) -> &'static str {
         match self {
             DriverError::Active { .. } => "driver-active",
             DriverError::NotDriverDirectory { .. } => "not-driver-directory",
+            DriverError::LogInDriverDirectory { .. } => "log-in-driver-directory",
             DriverError::Io { .. } => "io",
             DriverError::Counters(_) => "counters",
             DriverError::CommandRing(_) => "command-ring",
@@ -153,6 +167,35 @@ impl fmt::Display for DriverError {
                     dir.display()
                 )
             }
+            DriverError::LogInDriverDirectory {
+                dir,
+                log_dir,
+                entry: None,
+            } => write!(
+                f,
+                "driver refused (log-in-driver-directory): the log directory {} is the driver \
+                 directory {}, whose entries a driver removes at each start, and the log keeps \
+                 recordings that outlive a driver; the driver made nothing and did not start; \
+                 give the log a directory of its own with `--log-dir` or `CAVALRY_LOG_DIR`, or \
+                 the default, which needs neither; see {DOC}",
+                log_dir.display(),
+                dir.display()
+            ),
+            DriverError::LogInDriverDirectory {
+                dir,
+                log_dir,
+                entry: Some(entry),
+            } => write!(
+                f,
+                "driver refused (log-in-driver-directory): the log directory {} is under `{entry}` \
+                 in the driver directory {}, a name a driver removes whole at each start; the \
+                 driver made nothing and did not start; give the log a directory outside the \
+                 driver directory, or under a name there that is not a driver's, such as `log`, \
+                 with `--log-dir` or `CAVALRY_LOG_DIR`, or the default, which needs neither; \
+                 see {DOC}",
+                log_dir.display(),
+                dir.display()
+            ),
             DriverError::Io { what, path, source } => write!(
                 f,
                 "driver failed (io): could not {what} at {}: {source}; check the directory's \
@@ -217,6 +260,7 @@ impl std::error::Error for DriverError {
             DriverError::LogDir(error) => Some(error),
             DriverError::Active { .. }
             | DriverError::NotDriverDirectory { .. }
+            | DriverError::LogInDriverDirectory { .. }
             | DriverError::Conductor { .. }
             | DriverError::Recorder { .. }
             | DriverError::Replayer { .. }

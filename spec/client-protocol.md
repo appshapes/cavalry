@@ -95,6 +95,23 @@ otherwise, where `<tmp>` is the system's temporary directory (`/tmp` on macOS) a
 | `clients/<client id>.gone` | "The records a client writes" | by the driver, which gives this name to the lock file of a client that closed or was timed out; the driver removes it when it has taken the lock |
 | `log-recordings-<member id>` | `spec/cluster.md`, "The log's recordings" | by a cluster member's consensus module, a client of the driver and not the driver, each time the member names a recording of its log, written as `log-recordings-<member id>.tmp` and renamed, each step once the member has found its client's lock file again, and removed at its close only after the same look; the driver neither reads nor writes it, and removes it with the rest when it starts (ADR 0103). The one file of the directory that a client writes by name after its attach: a write, a rename or a removal that lands after its look is the exception "The log's recordings" names (ADR 0186) |
 
+A driver's log directory (`spec/durable-log.md`) is never one that a driver's start
+removes. Before it creates or locks anything, in either directory, a starter refuses
+with `log-in-driver-directory`, naming both directories, a log directory that is the
+driver directory itself, or that lies under an entry of the driver directory whose
+name is in the table above, `pid` among them, whatever the case of its ASCII letters
+(ADR 0191). Each start removes such an entry whole, the log's recordings with it, and
+a filesystem that ignores case, as macOS's does by default, makes `Publications` the
+driver's `publications`. A log directory that is the driver directory would leave its
+`catalog` and segment files beside `pid` after a crash in the log's recovery, and no
+later start could tell them from a person's files. The two paths are compared as the
+filesystem resolves them: the longest part of each that exists, with every link in it
+followed and every `.` and `..` taken, and then the rest of it by name. So a relative
+path, a path through a link, and `.` and `..` name one place one way, and neither
+directory is made to compare them. A log directory under any other name in the driver
+directory, such as `log`, is allowed, and the starter does not count its entry
+(below).
+
 A driver holds the directory by an exclusive advisory lock of the operating system on
 the directory itself, from before it reads or changes anything in it until it stops.
 The operating system drops the lock when the driver's process ends, however it ends,
@@ -107,7 +124,7 @@ exactly one takes the lock, and the other is refused, at any offset between them
 0079).
 
 With the lock taken, and before it writes anything, the starter checks that the
-directory is empty or a driver's (ADR 0188). A directory is a driver's by either of
+directory is empty or a driver's (ADR 0188, ADR 0191). A directory is a driver's by either of
 two marks. A `counters`, `command-ring` or `broadcast-buffer` in it is a regular file
 that holds its page's magic where its page's "Header" puts it: every driver of every
 version leaves one once it has started, and the directory is a driver's whatever else
@@ -115,7 +132,7 @@ is in it. The magic of `counters` is its first eight bytes (`spec/counters-file.
 The magic of `command-ring` and of `broadcast-buffer` is the first eight bytes of the
 trailer, the file's last 768 and 512 bytes (`spec/command-ring.md` and
 `spec/broadcast-buffer.md`, "File"); the first bytes of a ring are its first record.
-Or every entry in it has a name of the table above, and among them is a `pid` that is
+Or every entry in it is a driver's, and among them is a `pid` that is
 a regular file of at most 32 bytes, empty or holding a pid in decimal, or a
 `counters`, `command-ring` or `broadcast-buffer` that is a regular file whose magic is
 eight zero bytes, read where its page puts it, or that is too short to hold its magic
@@ -123,19 +140,38 @@ there, shorter than eight bytes for `counters` and than its trailer for a ring, 
 holds only zeros. Those are the states a start that was cut short leaves: `pid` alone,
 or beside the names of what it was removing, after a crash before `counters`; a file
 still being created, as a `command-ring` that is `not-ready` is; the files of a driver
-of an earlier version, with no `pid`. A name alone is not a mark: `images/`,
-`clients/` and `publications/` are names a person's own directory can have. The entry
-that holds the starter's own log directory (`spec/durable-log.md`), when the log
-directory is inside the driver directory as the two paths are given and the entry's
-name is not in the table, is not counted at all: a crash after `pid` and before
-`counters` has its magic, a span that holds the log's recovery, leaves it beside
-`pid`, and an operator may make it before the first start. A directory that is neither
-empty nor a driver's is refused with `not-driver-directory`, naming the directory, how
-many entries it holds and up to three of their names: first those of the entries that
-are not a driver's, a name that is not in the table, a `pid` that is not a regular
-file of at most 32 bytes holding a pid or nothing, and a `counters`, `command-ring` or
-`broadcast-buffer` whose magic is neither written nor zero or that is not a regular
-file; then the rest; each group in order. It says to start the driver on a directory
+of an earlier version, with no `pid`; and `publications/`, `images/` and `clients/`
+holding what a driver and its clients made there, whole or in part, as a crash in the
+removal leaves them.
+
+An entry other than `pid` and those three files is a driver's when it is what a driver
+or its clients make by its name. A `log-recordings-<member id>`, or its `.tmp`, is a
+regular file. A `publications/`, `images/` or `clients/` is a directory that holds
+only regular files of the names the table gives there: `<id>.logbuffer` in
+`publications/` and `images/`, and `<client id>.lock` or `<client id>.gone` in
+`clients/`, each id 0 or more, in decimal with no zero before it. The starter reads
+the names and types of these entries alone. It opens and follows nothing in them, and
+it stops reading at the first entry that is not a driver's. It does not count them.
+A client makes its lock file before its first command and does not remove it, so
+`clients/` holds a file for every client that attached since the driver started,
+those the client registry refused among them. A log buffer whose removal failed
+stays. So no registry bounds what these directories hold, and a bound would refuse a
+directory a driver left. A name alone is not a mark, and neither is a `pid`: a
+person's directory can hold `images/`, `clients/` or `publications/`, and a `pid` of
+another program's, and a table-named entry that holds anything a driver does not make
+there is a person's.
+
+The entry that holds the starter's own log directory, under a name that is not in the
+table (above), is not counted at all: a crash after `pid` and before `counters` has
+its magic, a span that holds the log's recovery, leaves it beside `pid`, and an
+operator may make it before the first start. A directory that is neither empty nor a
+driver's is refused with `not-driver-directory`, naming the directory, how many
+entries it holds and up to three of their names: first those of the entries that are
+not a driver's, which are a name that is not in the table, a `pid` that is not a
+regular file of at most 32 bytes holding a pid or nothing, a `counters`,
+`command-ring` or `broadcast-buffer` whose magic is neither written nor zero or that
+is not a regular file, and any other entry of a name in the table that is not a
+driver's, as above; then the rest; each group in order. It says to start the driver on a directory
 that is empty or not there yet. The starter lets go of the lock and has written,
 removed and created nothing.
 
