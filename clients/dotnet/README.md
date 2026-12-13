@@ -534,6 +534,125 @@ Console.WriteLine($"{count} messages over cavalry:ipc, position {publication.Pos
 
 You will see `1000 messages over cavalry:ipc, position 64000`.
 
+## The package
+
+A program adds the client as a NuGet package, the file format of a built .NET
+library, named `AppShapes.Cavalry`. It holds the client's assembly, `Cavalry.dll`, and
+beside it the shared library that assembly loads, under `runtimes/<rid>/native/`. A
+runtime identifier (RID), such as `linux-x64` or `osx-arm64`, names a platform: .NET
+copies a package's library for the platform a program runs on into the program's own
+output, and lists that directory among the places native libraries are looked for. So
+a program that uses the package needs no checkout and no Rust toolchain. The package
+does not hold the driver: `cavalry run` still comes from a checkout. No package is
+published yet: the release publishes one to nuget.org (work item 491), and until then
+a package is built from a checkout.
+
+### Where it runs
+
+| System | RID | The oldest it runs on |
+| --- | --- | --- |
+| Linux on x86-64 | `linux-x64` | glibc 2.28 |
+| macOS on Apple silicon | `osx-arm64` | macOS 11 |
+
+glibc is the C library of most Linux systems, and `ldd --version` prints a system's.
+2.28 is the floor of every native file of Cavalry
+([ADR 0178](../../docs/decisions/0178-build-every-native-artefact-for-glibc-2-28-in-an-image-of-it-and-run-it-there.md)):
+RHEL 8, Debian 10, Ubuntu 20.04 and every later release of the three have it or a
+newer one. A RID says nothing of glibc, so nothing in the package states the floor:
+this table does. The client needs .NET 10, whose own list of the systems it runs on is
+Microsoft's. A system without ICU, the library .NET reads cultures from, runs .NET with
+`DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`, and the client reads no culture.
+
+### How it is built
+
+Run both commands from the checkout's root. On macOS on Apple silicon:
+
+```sh
+cargo build --release -p cavalry-ffi --lib       # libcavalry_ffi, which the package will hold
+dotnet pack clients/dotnet/Cavalry.csproj -c Release -o target/package \
+    -p:CavalryNativeLibrary="$PWD/target/release/libcavalry_ffi.dylib" -p:CavalryRid=osx-arm64
+```
+
+On Linux on x86-64, the library is `libcavalry_ffi.so` and the RID `linux-x64`. The
+second command prints `Successfully created package` and the path of
+`target/package/AppShapes.Cavalry.0.1.0.nupkg`. `CavalryNativeLibrary` names the
+library to put in the package and `CavalryRid` the platform it is for, and the pack
+refuses the first without the second. Packed without either, the package holds no
+library, and a program that adds it fails with the error below. The package's version
+is the workspace's, the version every client is released at. Its licence is
+Apache-2.0, given as an SPDX expression, and it carries this page as its README.
+
+### Where the library is found
+
+`Abi.FindLibrary` looks in three places, in order, and loads the first library it
+finds:
+
+1. The directories the runtime lists for native libraries. A program that added the
+   package has the package's library there, under its own
+   `bin/<configuration>/net10.0/runtimes/<rid>/native/`. Only those directories are
+   looked in, never the system loader's path, so a library of the same name elsewhere
+   on the host is not loaded by mistake.
+2. `CAVALRY_FFI_LIBRARY`, when it is set: a path, or a bare name with no directory in
+   it, which the system loader finds. A path with no file at it is an error, not a
+   reason to look further.
+3. `target/release/libcavalry_ffi` of a checkout, found by walking up from the
+   directory `Cavalry.dll` was loaded from, which is how the Example finds the library
+   `cargo` built.
+
+The package comes first so that a program that added it loads the library it was
+built with, whatever its environment says: a `CAVALRY_FFI_LIBRARY` left in a shell by
+work in a checkout would otherwise give it another build of the library, and the ABI
+version check passes two builds of one version
+([ADR 0166](../../docs/decisions/0166-carry-the-native-library-inside-a-clients-package-and-look-for-it-there-first.md)).
+The cost: a program that added the package cannot load another library through the
+variable, and the .NET client has no other way to name one yet.
+When no place holds a library, the `CavalryException` from `FindLibrary` names every
+path it tried, in order, and what to do.
+
+### How it is installed, and how that is checked
+
+A NuGet source can be a folder. In a new console project outside the checkout, the
+first command writes the project a `nuget.config`, which names nuget.org, and adds the
+folder the package was written to as a second source; the second command adds the
+package, which only the folder holds. Replace the path with the checkout's:
+
+```sh
+dotnet new nugetconfig && dotnet nuget add source /path/to/cavalry/target/package --name cavalry
+dotnet add package AppShapes.Cavalry --version 0.1.0
+```
+
+The Example's `Program.cs` then runs in that project with `dotnet run`, against a
+driver started with `cavalry run`, and prints the same line. NuGet keeps a package it
+has restored in its cache, `~/.nuget/packages`, by name and version: after a new pack
+of the same version, run `dotnet nuget locals all --clear`, or the project restores
+the old one.
+
+`just package` does all of this with a driver of its own (`scripts/package.sh`,
+`scripts/package-dotnet.py`), after the Python client's package. CI runs it on Linux
+for every pull request and every commit on `master`, and on macOS each week at
+`master`'s head, and at no other time
+([ADR 0182](../../docs/decisions/0182-run-the-macos-gates-each-week-and-not-at-a-release.md)).
+Before a release, a Mac runs it in `just pre-release`
+([Check a commit before a release](../../docs/how-to/check-a-commit-before-a-release.md)).
+On Linux it runs in the floor's container, glibc 2.28, with the runner's own
+.NET SDK mounted there (`scripts/floor.sh`, its tool roots). The script packs a copy of
+`clients/dotnet`, without its build output and its example, with the library `cargo`
+built and the RID read from that library's own header, never from the machine that
+packs. It fails unless the package holds that library byte for byte under
+`runtimes/<rid>/native/`, with `lib/net10.0/Cavalry.dll`, this page, and a manifest
+that gives the name, the version and the licence. It restores the package into a new
+project in a directory outside the checkout from the folder alone, with a
+`nuget.config` that clears every other source and a package directory of its own, and
+runs the Example's program there without `CAVALRY_FFI_LIBRARY`. It fails unless the
+program prints the Example's line. A second program prints the library the client
+loads with `CAVALRY_FFI_LIBRARY` set to the checkout's, and it must be the one under
+the project's own `runtimes/<rid>/native/`. Then it runs a control: the project packed
+without the library, restored into a second new project, must fail with the error
+above. A control that passed would mean a library could be reached by another path,
+and the first run would have proven nothing. Last, the control's project runs again
+with `CAVALRY_FFI_LIBRARY` set to a path where there is no file, and must fail with
+the error that names that path, not load the checkout's library.
+
 ## The runtime's side of the boundary
 
 What P/Invoke does per message, and what `conformance/dotnet/Quickstart`'s report

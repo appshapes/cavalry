@@ -65,6 +65,37 @@ if [ "$(uname -s)" = Linux ]; then
     fi
     arguments+=(--user "$(id -u):$(id -g)" -v "$cargo_home:$cargo_home" -v "$rustup_home:$rustup_home"
                 -e "CARGO_HOME=$cargo_home" -e "RUSTUP_HOME=$rustup_home" -e "CAVALRY_FLOOR_INSTALL=")
+    # The tool roots: a client's tool that a package's gate runs at the floor, the host's
+    # own, mounted read-only at its own path with its directory of programs on the
+    # container's PATH. An entry is `<program>:<directory of programs, relative to the
+    # root>`: the root is where the host's program, its links followed, sits, less that
+    # directory, `.` for none. A tool root works at the floor only when its programs run on
+    # the container's glibc, 2.28: .NET's own builds do (work item 483, the .NET SDK 10
+    # on the floor's image), and a tool built on the host's newer glibc would not. A
+    # program the host does not have is left out, and the gate that needs it says so.
+    # Append an entry for a new tool and change nothing else here.
+    tool_roots=(
+        "dotnet:."
+    )
+    floor_path=""
+    for entry in "${tool_roots[@]}"; do
+        program="${entry%%:*}"
+        programs="${entry#*:}"
+        found="$(command -v "$program" 2>/dev/null)" || continue
+        bin="$(dirname "$(readlink -f "$found")")"
+        if [ "$programs" = . ]; then tool_root="$bin"; else tool_root="${bin%/"$programs"}"; fi
+        # A root that is a system directory would be mounted over the container's own,
+        # whose programs are the floor's: a snap's program resolves to /usr/bin/snap, for
+        # one. Such a tool is left out, and the gate that needs it says it is missing.
+        case "$tool_root" in
+            / | /bin | /sbin | /lib | /lib64 | /usr | /usr/bin | /usr/sbin | /usr/lib | /usr/lib64 | /usr/local | /usr/local/bin | /usr/local/lib | /opt | /snap | /snap/bin | /etc | /tmp | /home)
+                echo "floor: $program resolves to $(readlink -f "$found"), whose directory $tool_root is a system directory and is not mounted over the container's: install $program under a directory of its own, as Microsoft's dotnet-install script does for .NET, and run this again; $HELP" >&2
+                continue ;;
+        esac
+        arguments+=(-v "$tool_root:$tool_root:ro")
+        floor_path="$floor_path${floor_path:+:}$bin"
+    done
+    arguments+=(-e "CAVALRY_FLOOR_TOOL_PATH=$floor_path")
 else
     cargo_home=/floor-toolchain/cargo
     arguments+=(-v cavalry-floor-toolchain:/floor-toolchain
@@ -101,7 +132,7 @@ exec docker run --rm --init --shm-size=1g \
     "$IMAGE" bash -c '
         set -euo pipefail
         # Python 3.12, the one of the image that has pip and venv, ahead of the system one.
-        export PATH="$CAVALRY_FLOOR_CARGO_BIN:/opt/python/cp312-cp312/bin:$PATH"
+        export PATH="$CAVALRY_FLOOR_CARGO_BIN:/opt/python/cp312-cp312/bin:$PATH${CAVALRY_FLOOR_TOOL_PATH:+:$CAVALRY_FLOOR_TOOL_PATH}"
         if [ -n "$CAVALRY_FLOOR_INSTALL" ] && [ ! -x "$CAVALRY_FLOOR_CARGO_BIN/cargo" ]; then
             echo "floor: installing the stable Rust toolchain into the volume cavalry-floor-toolchain, once"
             curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs |

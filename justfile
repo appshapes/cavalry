@@ -123,6 +123,7 @@ test-scripts:
     python3 clients/generate-test.py
     python3 clients/lint-test.py
     python3 clients/package-test.py
+    python3 scripts/package-dotnet-test.py
 
 # Latency and throughput harness (CLAUDE.md, gate 2; ADR 0015): HdrHistogram p50, p99,
 # p99.99 and max of claim and commit, of publish to delivery, and of the slot-padding
