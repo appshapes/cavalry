@@ -164,11 +164,15 @@ branch locally; GitHub has already deleted it on origin.
   run whose `review` job itself reads `cancelled` held no finished session: the review
   of a newer head took its place, or after sixty minutes it hit the job's timeout,
   which runs nothing again (card 213). Add the `review` label to the pull request to run it again. Pull requests from forks are not reviewed by the agent, only by a person.
-- **No review starts, and `dispatch review` shows a startup failure.** `gh run list
-  --workflow "dispatch review" --limit 5` lists the pull request's runs as
-  `startup_failure`, with no job, and no `review pr` run follows. Adding the `review`
-  label ends the same way. GitHub restricts `pull_request_target`, the workflow's
-  trigger, on public repositories by default. The workflow runs only because an Actions
+- **No review starts, and `dispatch review` shows a startup failure.** Run
+  `gh run list --workflow "dispatch review" --limit 5 --json databaseId,headBranch,conclusion,createdAt`.
+  The runs whose `headBranch` is the pull request's branch read
+  `"conclusion":"startup_failure"`, and no `review pr` run follows. Find them by the
+  branch: a run that fails at startup has the workflow's name, "dispatch review", as its
+  title, not the pull request's. Without `--json`, `gh run list` in a terminal shows a
+  symbol in its STATUS column, not the word. Adding the `review` label ends the same
+  way. GitHub restricts `pull_request_target`, the workflow's trigger, on public
+  repositories by default. The workflow runs only because an Actions
   policy of the repository allows that event for `.github/workflows/dispatch-review.yml`
   ([ADR 0184](../decisions/0184-allow-pull-request-target-for-dispatch-review-by-an-actions-policy.md)).
   The run's page on github.com names the reason; `gh run view <run id>` says only "a
