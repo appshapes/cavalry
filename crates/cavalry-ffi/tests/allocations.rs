@@ -17,19 +17,29 @@
 //! three have a fourth as well, against a leader this thread plays (ADR 0122). Alone
 //! in its binary, so that no other test's threads are counted.
 //!
-//! No window's handles are closed until the last window has ended. A driver removes a
-//! closed publication's log once the publication linger, 5 s, has passed, and its
-//! conductor allocates as it does so, a path and a list: on the control plane, and in
-//! a thread of this process, so inside whichever window were open then.
+//! A window counts every thread of this process but the drivers' conductors (work item
+//! 554): the test's own, which runs the clients, the handlers and the members' duty
+//! cycles, and each driver's sender, receiver, recorder and replayer. No message passes
+//! through a conductor (`cavalry_driver::DriverThread`), and a conductor cleans up when
+//! it will, allocating a path and a list as it does: a closed publication's log once
+//! the publication linger, 5 s, has passed, and a retired image's log. Counted, that
+//! cleanup fell inside the cluster service's window on a slow machine, after the
+//! linger, and on a fast one, `kip`, after an image retired, so the verdict was the
+//! machine's speed. A conductor's duty cycle is still counted where no cluster runs
+//! beside it: by `cavalry-client`'s allocation tests and by the bench harness, which
+//! count every thread. No window's handles are closed until the last window has ended
+//! all the same.
 
-use std::alloc::System;
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::ffi::{CString, c_void};
 use std::path::Path;
 use std::ptr;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use cavalry_client::{Cavalry, Offer, Publication, Subscription};
-use cavalry_driver::Driver;
+use cavalry_driver::{Driver, DriverThread, IdleStrategy};
 use cavalry_ffi::*;
 use cavalry_proto::cluster::{
     EGRESS_STREAM_ID, EventCode, INGRESS_STREAM_ID, LOG_RECORDINGS_FILE_PREFIX, LogRecordings,
@@ -38,8 +48,91 @@ use cavalry_proto::cluster::{
 use cavalry_raft::{ConsensusModule, ElectionState, Role};
 use stats_alloc::{INSTRUMENTED_SYSTEM, Region, StatsAlloc};
 
-#[global_allocator]
+/// What a window counts: every allocation made through `stats_alloc`'s allocator.
 static GLOBAL: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
+
+thread_local! {
+    /// Set on a driver's conductor by the hook it runs first ([`start_driver`]).
+    static CONDUCTOR: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The process's allocator: [`GLOBAL`] for every thread but a driver's conductor, and
+/// the system's, uncounted, for a conductor (the module's doc says why).
+struct MessagePath;
+
+impl MessagePath {
+    /// Whether the calling thread's allocations are counted. A thread whose locals are
+    /// gone, at its very end, is counted, as every thread was before work item 554.
+    fn counts() -> bool {
+        !CONDUCTOR.try_with(Cell::get).unwrap_or(false)
+    }
+}
+
+// SAFETY: every call is passed on unchanged, to `GLOBAL` or to `System`, and `GLOBAL`
+// passes each on to `System`: one heap, so a block either of them allocated the other
+// may free or reallocate, as when a conductor frees what another thread allocated.
+unsafe impl GlobalAlloc for MessagePath {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: the caller's contract for `alloc`, passed on.
+        unsafe {
+            if Self::counts() {
+                GLOBAL.alloc(layout)
+            } else {
+                System.alloc(layout)
+            }
+        }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: the caller's contract for `alloc_zeroed`, passed on.
+        unsafe {
+            if Self::counts() {
+                GLOBAL.alloc_zeroed(layout)
+            } else {
+                System.alloc_zeroed(layout)
+            }
+        }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        // SAFETY: the caller's contract for `dealloc`, passed on; the block is the
+        // one heap's, whichever allocated it.
+        unsafe {
+            if Self::counts() {
+                GLOBAL.dealloc(ptr, layout)
+            } else {
+                System.dealloc(ptr, layout)
+            }
+        }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        // SAFETY: the caller's contract for `realloc`, passed on; the block is the
+        // one heap's, whichever allocated it.
+        unsafe {
+            if Self::counts() {
+                GLOBAL.realloc(ptr, layout, new_size)
+            } else {
+                System.realloc(ptr, layout, new_size)
+            }
+        }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: MessagePath = MessagePath;
+
+/// `Driver::start`, with the same idle strategy and the same watch, and a hook that
+/// marks the driver's conductor thread, so that its allocations are not counted.
+fn start_driver(dir: &Path, log_dir: &Path) -> Driver {
+    let hook = Arc::new(|thread: DriverThread| {
+        if thread == DriverThread::Conductor {
+            CONDUCTOR.with(|conductor| conductor.set(true));
+        }
+    });
+    Driver::start_with_threads(dir, log_dir, IdleStrategy::Backoff, hook)
+        .expect("the driver starts")
+}
 
 static mut SEEN: usize = 0;
 
@@ -243,7 +336,7 @@ fn cluster(dir: &Path) -> (Vec<(Driver, ConsensusModule)>, String) {
         .map(|id| {
             let driver_dir = dir.join(format!("member-{id}"));
             let log_dir = dir.join(format!("member-{id}-log"));
-            let driver = Driver::start(&driver_dir, &log_dir).expect("the member's driver");
+            let driver = start_driver(&driver_dir, &log_dir);
             let module = ConsensusModule::start(&driver_dir, &log_dir, &members_string, id)
                 .expect("the member");
             (driver, module)
@@ -318,7 +411,7 @@ fn the_message_path_allocates_nothing() {
     // The service reads beside a follower, `members[1]`, in that member's directory.
     let follower = format!("member-{}", members[1].1.member_id());
     let member_dir = CString::new(cluster_dir.join(follower).to_str().unwrap()).unwrap();
-    let driver = Driver::start(&dir, &log_dir).expect("the driver");
+    let driver = start_driver(&dir, &log_dir);
     let dir_c = CString::new(dir.to_str().unwrap()).unwrap();
     let channel = c"cavalry:ipc";
     // SAFETY: the ABI's conventions, held by this test.
