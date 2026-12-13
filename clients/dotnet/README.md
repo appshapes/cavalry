@@ -649,7 +649,9 @@ loads with `CAVALRY_FFI_LIBRARY` set to the checkout's, and it must be the one u
 the project's own `runtimes/<rid>/native/`. Then it runs a control: the project packed
 without the library, restored into a second new project, must fail with the error
 above. A control that passed would mean a library could be reached by another path,
-and the first run would have proven nothing.
+and the first run would have proven nothing. Last, the control's project runs again
+with `CAVALRY_FFI_LIBRARY` set to a path where there is no file, and must fail with
+the error that names that path, not load the checkout's library.
 
 ## The runtime's side of the boundary
 

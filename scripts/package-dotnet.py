@@ -27,6 +27,10 @@ It makes a directory outside the checkout and in it:
    project, and the same example. It must fail, with the client's error that lists the
    paths it tried. If it passed, a library would be reachable by some other path, and
    step 2 would have proven nothing.
+4. The control's project once more, with `CAVALRY_FFI_LIBRARY` naming a path under the
+   work directory where there is no file. The package holds no library, so the client
+   reaches the variable, and it must fail with its own error that names that path,
+   rather than look further.
 
 At the floor (ADR 0178; `scripts/floor.sh`), the .NET SDK is the runner's own, mounted
 into the container, and the container has no ICU: the SDK and the programs run with
@@ -299,8 +303,8 @@ def main():
 
         # 3. The control: no library in the package, so no library anywhere the client looks.
         feed, _ = pack(work, "control", None, rid)
-        result = run_project(project(work, os.path.join("control", "example"), feed, example),
-                             os.path.join(work, "control", "packages"))
+        control = project(work, os.path.join("control", "example"), feed, example)
+        result = run_project(control, os.path.join(work, "control", "packages"))
         if result.returncode == 0:
             fail(f"the README's example passed against a package with no library inside, so it found one by "
                  f"another path and this project is not a clean one; it printed {result.stdout!r}")
@@ -311,6 +315,22 @@ def main():
                      f"that lists what it tried: {part!r} is not in what it printed, {result.stderr!r}")
         print("package: dotnet: the same package without its library fails as it must, with the client's error "
               "that lists the paths it tried")
+
+        # 4. The same project with CAVALRY_FFI_LIBRARY naming a path with no file. The
+        #    package holds no library, so the client reaches the variable, and a path with no
+        #    file there is its own error, not a reason to look in the checkout (ADR 0166).
+        missing = os.path.join(work, "control", "no-library-here", f"libcavalry_ffi{SUFFIX}")
+        result = run_project(control, os.path.join(work, "control", "packages"), missing)
+        if result.returncode == 0:
+            fail(f"the README's example passed with CAVALRY_FFI_LIBRARY set to {missing}, where there is no file, "
+                 f"against a package with no library inside; it printed {result.stdout!r}")
+        for part in (f"CAVALRY_FFI_LIBRARY is set to {missing}, and no file is there",
+                     "clients/dotnet/README.md#the-package"):
+            if part not in result.stderr + result.stdout:
+                fail(f"with CAVALRY_FFI_LIBRARY set to a path with no file, the example failed without the client's "
+                     f"error for it: {part!r} is not in what it printed, {result.stderr!r}")
+        print("package: dotnet: with CAVALRY_FFI_LIBRARY naming a path with no file, the client fails as it must, "
+              "with its error that names the path")
     return 0
 
 
