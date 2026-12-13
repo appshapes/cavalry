@@ -26,6 +26,17 @@ pub enum DriverError {
         /// be read.
         pid: i64,
     },
+    /// The directory is not empty and is not known to be a driver's, so the driver
+    /// removed nothing in it and did not start (ADR 0188).
+    NotDriverDirectory {
+        /// The directory.
+        dir: PathBuf,
+        /// How many entries it holds.
+        entries: usize,
+        /// At most three of their names: those that are not a driver's first, each group
+        /// in order.
+        names: Vec<String>,
+    },
     /// The operating system refused a step on the directory or a thread.
     Io {
         /// The step that failed.
@@ -78,12 +89,13 @@ pub enum DriverError {
 }
 
 impl DriverError {
-    /// The reason's name: `driver-active`, `io`, `counters`, `command-ring`,
-    /// `broadcast`, `log`, `conductor`, `log-dir`, `recorder`, `replayer`, `sender` or
-    /// `receiver`.
+    /// The reason's name: `driver-active`, `not-driver-directory`, `io`, `counters`,
+    /// `command-ring`, `broadcast`, `log`, `conductor`, `log-dir`, `recorder`,
+    /// `replayer`, `sender` or `receiver`.
     pub const fn reason(&self) -> &'static str {
         match self {
             DriverError::Active { .. } => "driver-active",
+            DriverError::NotDriverDirectory { .. } => "not-driver-directory",
             DriverError::Io { .. } => "io",
             DriverError::Counters(_) => "counters",
             DriverError::CommandRing(_) => "command-ring",
@@ -116,6 +128,31 @@ impl fmt::Display for DriverError {
                  see {DOC}",
                 dir.display()
             ),
+            DriverError::NotDriverDirectory {
+                dir,
+                entries,
+                names,
+            } => {
+                let names = names
+                    .iter()
+                    .map(|name| format!("`{name}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let holds = match *entries {
+                    1 => format!("one entry, {names}"),
+                    n if n <= 3 => format!("{n} entries, {names}"),
+                    n => format!("{n} entries, among them {names}"),
+                };
+                write!(
+                    f,
+                    "driver refused (not-driver-directory): {} is not empty and is not a \
+                     driver's directory: it holds {holds}, and no `counters`, `command-ring` \
+                     or `broadcast-buffer` of a driver; the driver removed nothing there and \
+                     did not start; give it a directory that is empty or not there yet, with \
+                     `--dir` or `CAVALRY_DIR`, or the default, which needs neither; see {DOC}",
+                    dir.display()
+                )
+            }
             DriverError::Io { what, path, source } => write!(
                 f,
                 "driver failed (io): could not {what} at {}: {source}; check the directory's \
@@ -179,6 +216,7 @@ impl std::error::Error for DriverError {
             DriverError::Log(error) => Some(error),
             DriverError::LogDir(error) => Some(error),
             DriverError::Active { .. }
+            | DriverError::NotDriverDirectory { .. }
             | DriverError::Conductor { .. }
             | DriverError::Recorder { .. }
             | DriverError::Replayer { .. }

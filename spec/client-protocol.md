@@ -106,6 +106,39 @@ process id in `pid`; it changes nothing. So of two drivers started at the same m
 exactly one takes the lock, and the other is refused, at any offset between them (ADR
 0079).
 
+With the lock taken, and before it writes anything, the starter checks that the
+directory is empty or a driver's (ADR 0188). A directory is a driver's by either of
+two marks. A `counters`, `command-ring` or `broadcast-buffer` in it is a regular file
+that holds its page's magic where its page's "Header" puts it: every driver of every
+version leaves one once it has started, and the directory is a driver's whatever else
+is in it. The magic of `counters` is its first eight bytes (`spec/counters-file.md`).
+The magic of `command-ring` and of `broadcast-buffer` is the first eight bytes of the
+trailer, the file's last 768 and 512 bytes (`spec/command-ring.md` and
+`spec/broadcast-buffer.md`, "File"); the first bytes of a ring are its first record.
+Or every entry in it has a name of the table above, and among them is a `pid` that is
+a regular file of at most 32 bytes, empty or holding a pid in decimal, or a
+`counters`, `command-ring` or `broadcast-buffer` that is a regular file whose magic is
+eight zero bytes, read where its page puts it, or that is too short to hold its magic
+there, shorter than eight bytes for `counters` and than its trailer for a ring, and
+holds only zeros. Those are the states a start that was cut short leaves: `pid` alone,
+or beside the names of what it was removing, after a crash before `counters`; a file
+still being created, as a `command-ring` that is `not-ready` is; the files of a driver
+of an earlier version, with no `pid`. A name alone is not a mark: `images/`,
+`clients/` and `publications/` are names a person's own directory can have. The entry
+that holds the starter's own log directory (`spec/durable-log.md`), when the log
+directory is inside the driver directory as the two paths are given and the entry's
+name is not in the table, is not counted at all: a crash after `pid` and before
+`counters` has its magic, a span that holds the log's recovery, leaves it beside
+`pid`, and an operator may make it before the first start. A directory that is neither
+empty nor a driver's is refused with `not-driver-directory`, naming the directory, how
+many entries it holds and up to three of their names: first those of the entries that
+are not a driver's, a name that is not in the table, a `pid` that is not a regular
+file of at most 32 bytes holding a pid or nothing, and a `counters`, `command-ring` or
+`broadcast-buffer` whose magic is neither written nor zero or that is not a regular
+file; then the rest; each group in order. It says to start the driver on a directory
+that is empty or not there yet. The starter lets go of the lock and has written,
+removed and created nothing.
+
 `pid` holds the pid of the driver that took the directory, in decimal, and a line
 break. With the lock taken, it tells the starter whose the directory was. A pid there
 is a driver of this version, which held this lock and has gone, whatever its heartbeat
@@ -121,12 +154,15 @@ a dead driver's too. A `command-ring` that is `not-ready` is a driver of an earl
 version creating it now: the starter waits up to the driver timeout for the magic,
 then treats the file as a dead driver's.
 
-The starter then writes its pid in `pid`, removes everything else in the directory and
-creates its files, each with create-new semantics. A driver of this version never
-removes a file whose creator is alive: a creator that is alive holds the lock. The
-one file a client creates in the directory, a cluster member's
-`log-recordings-<member id>`, is removed with the rest: its member is a client of
-the driver that is gone, and writes the file again beside the next. A
+The starter then writes its pid in `pid`, removes every other entry whose name is in
+the table above, `log-recordings-<member id>.tmp` among them and `publications/`,
+`images/` and `clients/` whole, and creates its files, each with create-new semantics.
+So every name a driver or its clients create is gone before the starter creates
+anything but `pid`. An entry of any other name is not a driver's, and it stays where
+it is. A driver of this version never removes a file whose creator is alive: a creator
+that is alive holds the lock. The one file a client creates in the directory, a
+cluster member's `log-recordings-<member id>`, is removed with the rest: its member is
+a client of the driver that is gone, and writes the file again beside the next. A
 driver that stops stores −1 in the consumer heartbeat, lets go of the lock and leaves
 the directory in place, so that `doctor` can read the counters of a driver that has
 gone; the next driver removes them. A driver of an earlier version that starts in the
