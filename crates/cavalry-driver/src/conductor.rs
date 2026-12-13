@@ -8608,10 +8608,16 @@ mod tests {
         ));
         assert!(dir.path().join("images").join("photo").is_file());
         std::fs::write(dir.path().join("counters"), b"a spreadsheet").expect("writes");
-        assert!(matches!(
-            prepare_dir(dir.path(), &dir.path().join("log")),
-            Err(DriverError::NotDriverDirectory { entries: 5, .. })
-        ));
+        // The names, as the page gives their order: first the entries that are not a
+        // driver's, the person's `counters` and `notes.txt`; then the rest, the unfinished
+        // `broadcast-buffer` first of `broadcast-buffer`, `clients` and `images`.
+        match prepare_dir(dir.path(), &dir.path().join("log")) {
+            Err(DriverError::NotDriverDirectory { entries, names, .. }) => {
+                assert_eq!(entries, 5);
+                assert_eq!(names, ["counters", "notes.txt", "broadcast-buffer"]);
+            }
+            other => panic!("refused as not-driver-directory: {other:?}"),
+        }
         assert!(dir.path().join("broadcast-buffer").is_file());
         assert_eq!(
             std::fs::read(dir.path().join("counters")).expect("reads"),

@@ -131,9 +131,12 @@ all: a crash after `pid` and before `counters` has its magic, a span that holds 
 log's recovery, leaves it beside `pid`, and an operator may make it before the first
 start. A directory that is neither empty nor a driver's is refused with
 `not-driver-directory`, naming the directory, how many entries it holds and up to
-three of their names, those not in the table first, each group in order, and saying to
-start the driver on a directory that is empty or not there yet. The starter lets go of
-the lock and has written, removed and created nothing.
+three of their names: first those of the entries that are not a driver's, a name that
+is not in the table, a `pid` that is not a regular file of at most 32 bytes holding a
+pid or nothing, and a `counters`, `command-ring` or `broadcast-buffer` whose magic is
+neither written nor zero or that is not a regular file; then the rest; each group in
+order. It says to start the driver on a directory that is empty or not there yet. The
+starter lets go of the lock and has written, removed and created nothing.
 
 `pid` holds the pid of the driver that took the directory, in decimal, and a line
 break. With the lock taken, it tells the starter whose the directory was. A pid there

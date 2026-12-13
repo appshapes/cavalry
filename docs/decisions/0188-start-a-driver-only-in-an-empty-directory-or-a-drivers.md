@@ -67,14 +67,18 @@ all. Then the starter writes its pid and removes only the entries whose names ar
 the table, the `.tmp` of a member's `log-recordings-<member id>` among them and
 `publications/`, `images/` and `clients/` whole, and leaves every other entry where it
 is. The refusal names the directory, how many entries it holds and up to three of
-their names, those not in the table first, so that a refusal after a crash early in a
-start names a person's entries before the driver's names beside them. It says to give
-the driver a directory that is empty or not there yet, by `--dir` or `CAVALRY_DIR`, or
-the default, and it names `docs/reference/client-protocol.md#the-driver-directory`. No
-configuration key is added. The sentence that the attach and pull request 414 rest on
-stays true and is not changed: a driver and its clients make only the table's names,
-and a log directory kept there is no file a client opens, so what the driver before
-left is gone, `clients/` whole, before the starter creates anything but `pid`.
+their names: first those of the entries that are not a driver's, which are a name that
+is not in the table, a `pid` that is not a pid file as above, and a `counters`,
+`command-ring` or `broadcast-buffer` whose magic is neither written nor zero or that
+is not a regular file; then the rest; each group in order. So a refusal after a crash
+early in a start names a person's entries, a `counters` of their own among them,
+before the driver's names beside them. It says to give the driver a directory that is
+empty or not there yet, by `--dir` or `CAVALRY_DIR`, or the default, and it names
+`docs/reference/client-protocol.md#the-driver-directory`. No configuration key is
+added. The sentence that the attach and pull request 414 rest on stays true and is not
+changed: a driver and its clients make only the table's names, and a log directory
+kept there is no file a client opens, so what the driver before left is gone,
+`clients/` whole, before the starter creates anything but `pid`.
 
 ## Alternatives considered
 
