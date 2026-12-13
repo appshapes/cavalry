@@ -6,13 +6,15 @@
 # the other gates (ADRs 0170 and 0182). Before a release a Mac runs it in `just
 # pre-release` (docs/how-to/check-a-commit-before-a-release.md).
 #
-# Two packages today: the Python client's (clients/python/README.md, "The package") and
-# the .NET client's (clients/dotnet/README.md, "The package"). The script builds the driver and cavalry-ffi's shared library in release,
+# Three packages today: the Python client's (clients/python/README.md, "The package"),
+# the .NET client's (clients/dotnet/README.md, "The package") and the JVM client's
+# (clients/jvm/README.md, "The package"). The script builds the driver and cavalry-ffi's shared library in release,
 # starts a driver on a directory of its own, and runs scripts/package-python.py, which
 # builds the wheel, installs it into a new environment outside the checkout, runs the
 # client README's example there against this driver, and shows that the same wheel
 # without its library fails; then scripts/package-dotnet.py, which does the same for
-# the .NET client's NuGet package. A client's package joins here with a script of its own.
+# the .NET client's NuGet package; then scripts/package-jvm.py, which does the same for
+# the JVM client's jar. A client's package joins here with a script of its own.
 #
 # On Linux all of this runs at the floor, glibc 2.28, in the container that
 # scripts/floor.sh starts, which needs Docker (ADR 0178;
@@ -87,4 +89,21 @@ if [ -n "${CAVALRY_FLOOR_INSTALL:-}" ] && ! command -v dotnet >/dev/null 2>&1; t
 else
     echo "package: the .NET client's package"
     python3 scripts/package-dotnet.py
+fi
+
+# The JVM client's jar (work item 484; clients/jvm/README.md, "The package"):
+# com.appshapes:cavalry, built with the JDK's own javac and jar, with the library under
+# com/appshapes/cavalry/native/<rid>/, and the README's example run from a directory
+# outside the checkout with the jar alone; on Linux a java.io.tmpdir mounted noexec,
+# which must be refused with the client's error; then the same jar without its library,
+# which must fail. At the floor the JDK is the host's, which scripts/floor.sh mounts as a
+# tool root. From a Mac, as for .NET, the Mac's JDK cannot run in the floor's Linux
+# container, and there alone the jar is left out. The JDK's version is printed by
+# scripts/package-jvm.py, which runs `java -version` and says whether the JDK is not on
+# the path or does not run.
+if [ -n "${CAVALRY_FLOOR_INSTALL:-}" ] && ! command -v java >/dev/null 2>&1; then
+    echo "package: the JVM client's jar is left out: this is the floor's container started from a Mac, where the Mac's JDK cannot run; just package builds it on macOS itself and on Linux"
+else
+    echo "package: the JVM client's jar"
+    python3 scripts/package-jvm.py
 fi

@@ -212,8 +212,24 @@ def main():
         return 0
     if len(sys.argv) != 1:
         fail("usage: python3 scripts/package-jvm.py [build <directory>]")
-    if shutil.which("java") is None:
+    found = shutil.which("java")
+    if found is None:
         fail(f"java is not on the path: install a JDK of release 25 or later and run this again; {HELP}")
+    # The JDK on the path must run: at the floor it is the host's, and only a build linked
+    # for an older glibc than 2.28, as Eclipse Temurin's is, runs there. Its version is
+    # printed from here, not by scripts/package.sh, so that a failure says it does not run.
+    try:
+        tried = subprocess.run(["java", "-version"], capture_output=True, text=True, timeout=STEP_SECONDS)
+    except subprocess.TimeoutExpired:
+        tried = None
+    if tried is None or tried.returncode != 0:
+        printed = (f": `java -version` exited {tried.returncode} and printed {(tried.stdout + tried.stderr).strip()!r}"
+                   if tried else f": `java -version` did not finish in {STEP_SECONDS} s")
+        at_floor = (", at the floor, glibc 2.28: a JDK built for the host's newer glibc does not run there; install "
+                    "Eclipse Temurin's build, which does" if os.environ.get("CAVALRY_AT_FLOOR") else "")
+        fail(f"the JDK, {found}, is on the path but does not run{at_floor}{printed}; {HELP}")
+    first = (tried.stderr or tried.stdout).strip().splitlines()[0] if (tried.stderr or tried.stdout).strip() else "?"
+    print(f"package: jvm: {first}, {found}")
     if not os.environ.get("CAVALRY_DIR"):
         fail(f"CAVALRY_DIR is not set: the example runs against the driver that scripts/package.sh starts, and "
              f"this script is run by it; {HELP}")

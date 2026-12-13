@@ -31,6 +31,13 @@ Linux for everything it builds.
   on glibc 2.28. A distribution's own SDK, such as Ubuntu's package `dotnet-sdk-10.0`,
   is built for the host's newer glibc and does not run there, and a snap's resolves to
   a system directory, which `scripts/floor.sh` does not mount.
+- On Linux, for `just package`, a JDK of release 25 on the `PATH`, as `just
+  conformance` needs it, in a build that runs on glibc 2.28: Eclipse Temurin's, from
+  `adoptium.net` or from `actions/setup-java` in CI. `scripts/floor.sh` mounts its
+  directory into the container read-only, at its own path. A JDK in a system directory,
+  such as `/usr/lib/jvm` reached through `/usr/bin/java`, is mounted when its own
+  directory is not a system one; a distribution's build may need a newer glibc, and the
+  gate says so.
 - A connection to `quay.io` for the first run, which pulls the image. On x86-64 it
   is 556 MB to download, by the sizes the registry lists for its layers, and 1.6 GB
   on disk, as `docker image inspect` reports it.
@@ -101,12 +108,15 @@ Linux for everything it builds.
    On Linux, `just package` starts the container by itself and does everything in
    it: steps 2 and 3, a driver, the Python client's wheel, its install into a new
    environment, and the client README's example against the driver; then the .NET
-   client's package, its restore into a new project, and the same example. The .NET
-   SDK there is the host's own, which `scripts/floor.sh` mounts into the container as
-   a tool root: .NET's own builds run on glibc 2.28. On a Mac, `just package` builds
-   the macOS packages; `scripts/floor.sh bash scripts/package.sh` runs the Linux
-   ones from a Mac, all but the .NET package, since the Mac's .NET SDK cannot run in a
-   Linux container, and a line says it is left out.
+   client's package, its restore into a new project, and the same example; then the
+   JVM client's jar, the same example run with the jar alone, the refusal of a
+   temporary directory mounted noexec, and the jar without its library. The .NET SDK
+   and the JDK there are the host's own, which `scripts/floor.sh` mounts into the
+   container as tool roots: .NET's own builds and Temurin's run on glibc 2.28. On a
+   Mac, `just package` builds the macOS packages; `scripts/floor.sh bash
+   scripts/package.sh` runs the Linux ones from a Mac, all but the .NET package and
+   the jar, since the Mac's .NET SDK and JDK cannot run in a Linux container, and a
+   line says each is left out.
 
 ## How to verify it worked
 
@@ -119,6 +129,10 @@ Linux for everything it builds.
   package: dotnet: .NET SDK ..., /usr/share/dotnet/dotnet, with invariant globalization at the floor
   package: dotnet: packed AppShapes.Cavalry.0.1.0.nupkg, ... with runtimes/linux-x64/native/libcavalry_ffi.so inside, ...
   package: dotnet: restored into a new project outside the checkout from a folder; the README's example printed `1000 messages over cavalry:ipc, position 64000`; ...
+  package: jvm: openjdk version "25...", /opt/hostedtoolcache/.../bin/java
+  package: jvm: built cavalry-0.1.0.jar, ... bytes, with com/appshapes/cavalry/native/linux-x64/libcavalry_ffi.so inside, ...
+  package: jvm: ran from a directory outside the checkout with the jar alone; the README's example printed `1000 messages over cavalry:ipc, position 64000`; ...
+  package: jvm: with java.io.tmpdir on /dev/shm, mounted noexec, the client refuses with the error that says to give a directory that allows execution, and leaves nothing there
   ```
 
 - On Linux, a file from `target/floor/` starts on your own system, whose glibc is
@@ -164,6 +178,14 @@ Linux for everything it builds.
   quotes what `dotnet --version` printed. Install Microsoft's build, as the
   prerequisites say, put it ahead of the distribution's on the `PATH`, and run the
   command again.
+- **`package: jvm: java is not on the path`.** The host has no JDK on its `PATH`, or
+  `scripts/floor.sh` left it out: a line of its own above, beginning `floor: java
+  resolves to`, says so when the JDK sits in a system directory. Install Temurin's
+  build, as the prerequisites say, and run the command again.
+- **`package: jvm: the JDK, ..., is on the path but does not run, at the floor`.** The
+  JDK was mounted, and it cannot run on glibc 2.28. The message quotes what `java
+  -version` printed. Install Temurin's build, put it ahead of the other on the `PATH`,
+  and run the command again.
 - **`floor: the image has glibc ..., not 2.28`.** `scripts/floor.sh` names an image
   that is not the floor's. `python3 scripts/glibc-floor-test.py` says which of the
   three files that name the floor disagrees.

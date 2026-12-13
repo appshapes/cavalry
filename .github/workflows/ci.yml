@@ -231,6 +231,11 @@ jobs:
       # outside the checkout, and the README's example run there, then the same package
       # without its library, which must fail. At the floor the SDK is the one setup-dotnet
       # installed above, mounted into the container by scripts/floor.sh as a tool root.
+      # Then the JVM client's jar, com.appshapes:cavalry (work item 484), built with the
+      # JDK's javac and jar with the library inside, and the README's example run from
+      # outside the checkout with the jar alone; a noexec java.io.tmpdir, which must be
+      # refused; then the same jar without its library, which must fail. At the floor the
+      # JDK is the one setup-java installed above, mounted the same way.
       - run: just package
       # The replay gate of invariant 1 (CLAUDE.md, gate 1): a recorded log replayed
       # twice, and three cluster members' recordings of one log. It starts a cluster, as
