@@ -263,3 +263,4 @@ under `docs/` is listed here; `just lint-docs` fails on one that is not.
 - [0195. Freeze 0.1.0's surfaces, state what 0.1.x promises, and carry the linked crates' notices](decisions/0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md)
 - [0193. Hold the Go module's static libraries in its release tag's commit alone](decisions/0193-hold-the-go-modules-static-libraries-in-its-release-tags-commit.md)
 - [0196. Ship the driver as one release file for each platform](decisions/0196-ship-the-driver-as-one-release-file-for-each-platform.md)
+- [0198. Release from a tag through one approval, and read every registry before each publish](decisions/0198-release-from-a-tag-through-one-approval-and-read-every-registry-before-each-publish.md)

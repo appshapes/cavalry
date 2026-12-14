@@ -83,9 +83,11 @@ HELP = "see clients/go/README.md#the-module"
 # The platforms a release's tag holds a library for, as Go names them, and the uname
 # names of the machine that builds each (clients/generate_go.py's PLATFORMS).
 PLATFORMS = {"linux_amd64": ("Linux", "x86_64"), "darwin_arm64": ("Darwin", "arm64")}
-# The most bytes a library may have. Stripped of its debug information, and on Linux of
-# its LLVM bitcode, the library was 3,378,208 bytes for darwin/arm64 and 5,923,858 for
-# linux/amd64 (work item 486). As cargo builds it, it is 19,884,744 and 25,480,418, and
+# The most bytes a library may have. Stripped of its debug information and its LLVM
+# bitcode, the library was 3,361,224 bytes for darwin/arm64 on an author's Mac with
+# Command Line Tools 27, 3,610,144 on GitHub's macos-15 runner with Xcode 16.4 (run
+# 49314625009), and 5,923,858 for linux/amd64 (the same run; work item 486, pull request
+# 439). As cargo builds it, it is about 20 MB and 25,480,418, and
 # such a file is refused: what the tag holds stays in the repository's history for good
 # (ADR 0193).
 MOST_BYTES = 8 * 1024 * 1024

@@ -962,6 +962,16 @@ and the addon put at
 what it holds. The package's version is the workspace's, the version every client is
 released at. Its licence is Apache-2.0.
 
+A release's package holds the addon of both platforms the table above names, each
+built on its own platform. `python3 scripts/package-node.py gather <natives>
+<directory>` packs it from a directory holding each platform's addon under `<rid>/`,
+the runtime identifier `linux-x64` or `osx-arm64`, and puts each under the name Node
+gives that platform: `prebuilds/linux-x64/` and `prebuilds/darwin-arm64/`. `python3
+scripts/package-node.py check <tarball>`, with a driver running, installs the tarball
+as above and runs the Example on the platform it runs on, and then the same tarball
+without its addons, which must fail. The release runs `check` on each platform before
+it publishes the package ([ADR 0198](../../docs/decisions/0198-release-from-a-tag-through-one-approval-and-read-every-registry-before-each-publish.md)).
+
 ### Where the addon is found
 
 `index.js` loads the first addon it finds, in this order:
@@ -1007,13 +1017,17 @@ nothing is downloaded, and reads its platform from its own header. It packs the
 package with `npm pack`, checks that the tarball holds exactly the files above and
 that its manifest has no install script, installs it into a new project with
 `npm install --offline` and a cache of its own, runs the Example's program there, and
-checks that the addon Node loaded is the package's own. Then it packs the same package
-without its prebuilds and checks that the program fails with the error above. That
-control shows the first run proved something: if it passed, an addon would be
-reachable some other way.
+checks that the addon Node loaded is the package's own. Then it makes a copy of the
+same tarball with every file under `prebuilds/` taken out, installs that copy into a
+second new project, and checks that the program fails with the error above. The
+control is made from the tarball the first project installed, not packed again, so
+the tarball that passed is the tarball that was checked. That control shows the first
+run proved something: if it passed, an addon would be reachable some other way.
 
-The script packs the platform it runs on. The release builds the addon on each
-platform and puts both into one tarball (work item 491).
+The gate packs the platform it runs on. The release builds the addon on each platform
+and puts both into one tarball with `gather`, above. `python3 scripts/package-node.py
+check <tarball>` is the steps from the install on, on a tarball packed anywhere. The
+gate runs them through `check` itself, so a change that breaks `check` fails the gate.
 
 ## What to read next
 

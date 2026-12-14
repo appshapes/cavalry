@@ -4,8 +4,11 @@ manifest and README and on made-up faults (work item 485). `just test-scripts` r
 the whole gate is `just package`. Python 3.9 standard library only (ADR 0003)."""
 
 import importlib.util
+import io
 import json
 import os
+import tarfile
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -89,12 +92,30 @@ class Minos(unittest.TestCase):
 
 class Members(unittest.TestCase):
     def test_the_tarball_holds_the_addon_and_the_committed_files(self):
-        self.assertEqual(package.members_wanted("linux-x64"), {
+        self.assertEqual(package.members_wanted(["linux-x64"]), {
             "package/package.json", "package/index.js", "package/index.d.ts", "package/README.md",
             "package/LICENSE", "package/THIRD-PARTY-NOTICES.txt", "package/prebuilds/linux-x64/cavalry_addon.node"})
 
-    def test_the_control_holds_no_addon(self):
-        self.assertFalse(any("prebuilds" in name for name in package.members_wanted("linux-x64", prebuilt=False)))
+    def test_the_release_tarball_holds_each_platforms_addon(self):
+        wanted = package.members_wanted(["linux-x64", "darwin-arm64"])
+        self.assertIn("package/prebuilds/linux-x64/cavalry_addon.node", wanted)
+        self.assertIn("package/prebuilds/darwin-arm64/cavalry_addon.node", wanted)
+
+    def test_the_control_is_the_tarball_without_its_addons(self):
+        with tempfile.TemporaryDirectory() as work:
+            tarball = os.path.join(work, "appshapes-cavalry-0.1.0.tgz")
+            with tarfile.open(tarball, "w:gz") as archive:
+                for name in sorted(package.members_wanted(["linux-x64", "darwin-arm64"])):
+                    data = name.encode()
+                    entry = tarfile.TarInfo(name)
+                    entry.size = len(data)
+                    archive.addfile(entry, io.BytesIO(data))
+            control = package.without_prebuilds(tarball, os.path.join(work, "control"))
+            self.assertEqual(os.path.basename(control), os.path.basename(tarball))
+            with tarfile.open(control) as archive:
+                names = set(archive.getnames())
+                self.assertEqual(names, package.members_wanted([]))
+                self.assertEqual(archive.extractfile("package/index.js").read(), b"package/index.js")
 
     def test_node_names_each_platform_a_header_gives(self):
         self.assertEqual(package.NODE_PLATFORM["linux-x64"], "linux-x64")

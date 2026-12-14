@@ -6,7 +6,9 @@ made-up headers (work item 483). `just test-scripts` runs them; the whole gate i
 import importlib.util
 import os
 import struct
+import tempfile
 import unittest
+import zipfile
 
 spec = importlib.util.spec_from_file_location(
     "package_dotnet", os.path.join(os.path.dirname(os.path.abspath(__file__)), "package-dotnet.py"))
@@ -45,6 +47,22 @@ class RidOf(unittest.TestCase):
             return
         with open(package.LIBRARY, "rb") as f:
             self.assertIn(package.rid_of(f.read(64)), set(package.ELF_MACHINES.values()) | set(package.MACHO_CPUS.values()))
+
+
+class Control(unittest.TestCase):
+    def test_the_control_is_the_package_without_its_libraries(self):
+        with tempfile.TemporaryDirectory() as work:
+            nupkg = os.path.join(work, "AppShapes.Cavalry.0.1.0.nupkg")
+            with zipfile.ZipFile(nupkg, "w") as archive:
+                for name in ("runtimes/linux-x64/native/libcavalry_ffi.so", "runtimes/osx-arm64/native/libcavalry_ffi.dylib",
+                             "lib/net10.0/Cavalry.dll", "AppShapes.Cavalry.nuspec", "README.md"):
+                    archive.writestr(name, name)
+            control = package.without_runtimes(nupkg, os.path.join(work, "control"))
+            self.assertEqual(os.path.basename(control), os.path.basename(nupkg))
+            with zipfile.ZipFile(control) as archive:
+                self.assertEqual(sorted(archive.namelist()),
+                                 ["AppShapes.Cavalry.nuspec", "README.md", "lib/net10.0/Cavalry.dll"])
+                self.assertEqual(archive.read("README.md"), b"README.md")
 
 
 if __name__ == "__main__":

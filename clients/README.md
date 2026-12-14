@@ -122,8 +122,9 @@ message does. The .NET client is the second: its generated project file,
 library under `runtimes/<rid>/native/`, where the runtime finds it, and
 `dotnet/README.md`, "The package", says how it is packed and where the library is
 found. `just package` packs it, restores it from a folder into a new project outside
-the checkout and runs the client README's example there, then does the same with the
-package packed without its library, which must fail (`scripts/package-dotnet.py`). The
+the checkout and runs the client README's example there, then does the same with a
+copy of that package with its libraries taken out, which must fail
+(`scripts/package-dotnet.py`). The
 JVM client is the third: `jvm/pom.xml`, generated, describes the jar
 `com.appshapes:cavalry`, which the JDK's own `javac` and `jar` build with the library
 under `com/appshapes/cavalry/native/<rid>/`. The client copies the library out of the
@@ -131,15 +132,18 @@ jar to a directory of its own, loads it, and removes the copy at once, and
 `jvm/README.md`, "The package", says how it is built and where the library is found.
 `just package` builds it, runs the client README's example from a directory outside the
 checkout with the jar alone, shows on Linux that a temporary directory mounted noexec
-is refused with the client's error, and runs the same jar without its library, which
-must fail (`scripts/package-jvm.py`). The Node client is the fourth: `node/package.json`,
+is refused with the client's error, and runs a copy of that jar with its libraries
+taken out, which must fail (`scripts/package-jvm.py`). The Node client is the fourth: `node/package.json`,
 generated, describes the npm package `@appshapes/cavalry`, which holds the addon built
 for each platform under `prebuilds/<platform>-<arch>/`, so nothing runs at install, and
 `node/README.md`, "The package", says how it is built and where the addon is found.
 `just package` packs it with `npm pack`, installs the tarball into a new project
 outside the checkout with no registry and runs the client README's example there, then
-does the same with the package packed without its prebuilds, which must fail
-(`scripts/package-node.py`). The Go client is the fifth: Go fetches a module's tree at
+does the same with a copy of that tarball with its prebuilds taken out, which must fail
+(`scripts/package-node.py`). Each of the three controls is made from the package that
+passed, not packed again, so that each script's `check` runs on a package packed
+anywhere, the one a release publishes among them
+([ADR 0198](../docs/decisions/0198-release-from-a-tag-through-one-approval-and-read-every-registry-before-each-publish.md)). The Go client is the fifth: Go fetches a module's tree at
 its tag and runs no build step, so a release's tag of the module, `clients/go/v<version>`,
 points at a commit that adds the static library of each platform under
 `go/lib/<goos>_<goarch>/`, made on the release's commit by `scripts/go-module.py`, and
