@@ -582,16 +582,22 @@ Run both commands from the checkout's root. On macOS on Apple silicon:
 ```sh
 cargo build --release -p cavalry-ffi --lib       # libcavalry_ffi, which the package will hold
 dotnet pack clients/dotnet/Cavalry.csproj -c Release -o target/package \
-    -p:CavalryNativeLibrary="$PWD/target/release/libcavalry_ffi.dylib" -p:CavalryRid=osx-arm64
+    -p:CavalryNativeLibrary="$PWD/target/release/libcavalry_ffi.dylib" -p:CavalryRid=osx-arm64 \
+    -p:CavalryNotices="$PWD/THIRD-PARTY-NOTICES.txt"
 ```
 
 On Linux on x86-64, the library is `libcavalry_ffi.so` and the RID `linux-x64`. The
 second command prints `Successfully created package` and the path of
 `target/package/AppShapes.Cavalry.0.1.0.nupkg`. `CavalryNativeLibrary` names the
 library to put in the package and `CavalryRid` the platform it is for, and the pack
-refuses the first without the second. Packed without either, the package holds no
-library, and a program that adds it fails with the error below. The package's version
-is the workspace's, the version every client is released at. Its licence is
+refuses the first without the second. `CavalryNotices` names the repository's
+`THIRD-PARTY-NOTICES.txt`, the notices of the crates the library is built from, which
+the package carries at its root
+([ADR 0195](../../docs/decisions/0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md)),
+and the pack refuses to run without it. Packed without `CavalryNativeLibrary` and
+`CavalryRid`, the package holds no library, and a program that adds it fails with the
+error below. The package's version is the workspace's, the version every client is
+released at. Its licence is
 Apache-2.0, given as an SPDX expression, and it carries this page as its README.
 
 ### Where the library is found
@@ -651,7 +657,8 @@ On Linux it runs in the floor's container, glibc 2.28, with the runner's own
 `clients/dotnet`, without its build output and its example, with the library `cargo`
 built and the RID read from that library's own header, never from the machine that
 packs. It fails unless the package holds that library byte for byte under
-`runtimes/<rid>/native/`, with `lib/net10.0/Cavalry.dll`, this page, and a manifest
+`runtimes/<rid>/native/`, with `lib/net10.0/Cavalry.dll`, this page,
+`THIRD-PARTY-NOTICES.txt` byte for byte, and a manifest
 that gives the name, the version and the licence. It restores the package into a new
 project in a directory outside the checkout from the folder alone, with a
 `nuget.config` that clears every other source and a package directory of its own, and

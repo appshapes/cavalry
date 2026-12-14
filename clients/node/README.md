@@ -951,7 +951,10 @@ cargo build --release -p cavalry-ffi --lib       # libcavalry_ffi.a, which the a
 ```
 
 Then a package is a copy of `package.json`, `index.js`, `index.d.ts` and this README,
-with the repository's `LICENSE`, and the addon put at
+with the repository's `LICENSE` and `THIRD-PARTY-NOTICES.txt`, the notices of the
+crates the addon links and of Node's N-API headers
+([ADR 0195](../../docs/decisions/0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md)),
+and the addon put at
 `prebuilds/$(node -p "process.platform + '-' + process.arch")/cavalry_addon.node`;
 `npm pack` in that copy writes `appshapes-cavalry-0.1.0.tgz`. Its `files` field names
 what it holds. The package's version is the workspace's, the version every client is

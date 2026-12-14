@@ -256,12 +256,13 @@ def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
         with open(os.path.join(HERE, source), "rb") as f:
             entries.append((source, f.read(), 0o644))
     entries.append((f"cavalry/{library_name}", library, 0o755))
-    try:
-        with open(os.path.join(HERE, "LICENSE"), "rb") as f:
-            entries.append((f"{info}/LICENSE", f.read(), 0o644))
-    except FileNotFoundError:
-        raise PackageError(f"{os.path.join(HERE, 'LICENSE')} does not exist, and the wheel carries the licence; "
-                           f"`python3 clients/generate.py python` in a checkout writes it; {HELP}") from None
+    for carried, what in (("LICENSE", "the licence"), ("THIRD-PARTY-NOTICES.txt", "the linked crates' notices")):
+        try:
+            with open(os.path.join(HERE, carried), "rb") as f:
+                entries.append((f"{info}/{carried}", f.read(), 0o644))
+        except FileNotFoundError:
+            raise PackageError(f"{os.path.join(HERE, carried)} does not exist, and the wheel carries {what}; "
+                               f"`python3 clients/generate.py python` in a checkout writes it; {HELP}") from None
     entries.append((f"{info}/METADATA", _metadata().encode(), 0o644))
     entries.append((f"{info}/WHEEL", (f"Wheel-Version: 1.0\nGenerator: cavalry_package {VERSION}\n"
                                       f"Root-Is-Purelib: false\nTag: {tag}\n").encode(), 0o644))

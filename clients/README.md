@@ -105,15 +105,18 @@ A user installs a client from its language's package, with the native library in
 and a client finds that library in its own package before it looks anywhere else
 ([ADR 0166](../docs/decisions/0166-carry-the-native-library-inside-a-clients-package-and-look-for-it-there-first.md)).
 The Python client is the first with such a package: the generator writes its manifest,
-`python/pyproject.toml`, its build backend, `python/cavalry_package.py`, and
-`python/LICENSE`, a copy of the repository's that the wheel carries
+`python/pyproject.toml`, its build backend, `python/cavalry_package.py`,
+`python/LICENSE`, a copy of the repository's that the wheel carries, and
+`python/THIRD-PARTY-NOTICES.txt`, a copy of the notices of the code the library is
+built from, which it carries too
+([ADR 0195](../docs/decisions/0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md))
 (`generate_python_package.py` beside `generate.py`), and `python/README.md`, "The
 package", says how the wheel is built and where the library is found. `just package`
 builds the wheel, installs it into a new environment outside the checkout and runs
 the client README's example there, on both CI runners; then it installs the same
 wheel without its library, which must fail. `clients/package-test.py`, which `just
 test` runs, holds the backend and the search to made-up libraries and trees.
-`clients/lint.py` reads none of the three generated files: nothing in them runs when a
+`clients/lint.py` reads none of the four generated files: nothing in them runs when a
 message does. The .NET client is the second: its generated project file,
 `dotnet/Cavalry.csproj`, packs as the NuGet package `AppShapes.Cavalry` with the
 library under `runtimes/<rid>/native/`, where the runtime finds it, and

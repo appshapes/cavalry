@@ -109,9 +109,10 @@ def elf(machine=62, needs=(("libc.so.6", ("GLIBC_2.2.5", "GLIBC_2.34", "GLIBC_2.
 class Manifest(unittest.TestCase):
     def test_the_committed_files_are_what_the_generator_gives(self):
         files = gen_package.write_python_package()
-        self.assertEqual(sorted(files), ["LICENSE", "cavalry_package.py", "pyproject.toml"])
-        with open(os.path.join(HERE, "..", "LICENSE"), encoding="utf-8") as f:
-            self.assertEqual(files["LICENSE"], f.read())
+        self.assertEqual(sorted(files), ["LICENSE", "THIRD-PARTY-NOTICES.txt", "cavalry_package.py", "pyproject.toml"])
+        for carried in ("LICENSE", "THIRD-PARTY-NOTICES.txt"):
+            with open(os.path.join(HERE, "..", carried), encoding="utf-8") as f:
+                self.assertEqual(files[carried], f.read())
         for name, content in files.items():
             with open(os.path.join(HERE, "python", name), encoding="utf-8") as f:
                 self.assertEqual(f.read(), content, f"run `python3 clients/generate.py python` and commit {name}")
@@ -295,7 +296,8 @@ class Wheel(unittest.TestCase):
             info = f"cavalry_client-{backend.VERSION}.dist-info"
             with zipfile.ZipFile(os.path.join(directory, "out", name)) as wheel:
                 self.assertEqual(wheel.namelist(), ["cavalry/__init__.py", "cavalry/_abi.py", "cavalry/libcavalry_ffi.so",
-                                                    f"{info}/LICENSE", f"{info}/METADATA", f"{info}/WHEEL", f"{info}/RECORD"])
+                                                    f"{info}/LICENSE", f"{info}/THIRD-PARTY-NOTICES.txt",
+                                                    f"{info}/METADATA", f"{info}/WHEEL", f"{info}/RECORD"])
                 self.assertEqual(wheel.read("cavalry/libcavalry_ffi.so"), library)
                 self.assertEqual(wheel.getinfo("cavalry/libcavalry_ffi.so").external_attr >> 16, 0o100755)
                 # No member carries the time of its build: two builds are the same bytes on any day.
@@ -303,8 +305,9 @@ class Wheel(unittest.TestCase):
                 for source in ("__init__.py", "_abi.py"):
                     with open(os.path.join(HERE, "python", "cavalry", source), "rb") as f:
                         self.assertEqual(wheel.read(f"cavalry/{source}"), f.read())
-                with open(os.path.join(HERE, "..", "LICENSE"), "rb") as f:
-                    self.assertEqual(wheel.read(f"{info}/LICENSE"), f.read())
+                for carried in ("LICENSE", "THIRD-PARTY-NOTICES.txt"):
+                    with open(os.path.join(HERE, "..", carried), "rb") as f:
+                        self.assertEqual(wheel.read(f"{info}/{carried}"), f.read())
                 self.assertEqual(wheel.read(f"{info}/WHEEL").decode().splitlines(),
                                  ["Wheel-Version: 1.0", f"Generator: cavalry_package {backend.VERSION}",
                                   "Root-Is-Purelib: false", "Tag: py3-none-manylinux_2_34_x86_64"])
@@ -386,6 +389,14 @@ class Wheel(unittest.TestCase):
                                                                  "licence; `python3 clients/generate.py python`"):
                     copied.build_wheel(os.path.join(directory, "without"))
             self.assertFalse(os.path.exists(os.path.join(directory, "without")))
+            # Nor without the notices of the crates its library is built from (ADR 0195).
+            shutil.copyfile(os.path.join(HERE, "..", "LICENSE"), os.path.join(copy, "LICENSE"))
+            os.remove(os.path.join(copy, "THIRD-PARTY-NOTICES.txt"))
+            with mock.patch.dict(os.environ, {"CAVALRY_FFI_LIBRARY": library}):
+                with self.assertRaisesRegex(copied.PackageError, "THIRD-PARTY-NOTICES.txt does not exist, and the "
+                                                                 "wheel carries the linked crates' notices"):
+                    copied.build_wheel(os.path.join(directory, "without-notices"))
+            self.assertFalse(os.path.exists(os.path.join(directory, "without-notices")))
 
     def test_the_build_needs_nothing_installed_and_there_is_no_source_distribution(self):
         self.assertEqual(backend.get_requires_for_build_wheel(), [])

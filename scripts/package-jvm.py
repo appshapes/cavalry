@@ -10,7 +10,8 @@ user runs it, against a running driver (work item 484; ADR 0166; clients/jvm/REA
 warning an error. It puts the library `cargo` built at
 `com/appshapes/cavalry/native/<rid>/` beside the classes, with the runtime identifier read
 from the library's own ELF or Mach-O header (`scripts/package-dotnet.py`), never from the
-machine. It puts the repository's licence at `META-INF/LICENSE` and the generated
+machine. It puts the repository's licence at `META-INF/LICENSE`, the notices of the code
+the library is built from at `META-INF/THIRD-PARTY-NOTICES.txt` (ADR 0195), and the generated
 `clients/jvm/pom.xml` at `META-INF/maven/com.appshapes/cavalry/`. Then the JDK's `jar`
 writes `cavalry-<version>.jar`. No build tool, nothing from a repository of packages.
 
@@ -165,7 +166,11 @@ def build(directory, library=True):
         meta = os.path.join(classes, "META-INF")
         maven = os.path.join(meta, "maven", "com.appshapes", "cavalry")
         os.makedirs(maven)
-        shutil.copyfile(os.path.join(ROOT, "LICENSE"), os.path.join(meta, "LICENSE"))
+        for carried in ("LICENSE", "THIRD-PARTY-NOTICES.txt"):
+            if not os.path.isfile(os.path.join(ROOT, carried)):
+                fail(f"{carried} is not at the repository's root, and the jar carries it; "
+                     f"{'`python3 scripts/notices.py` writes it (ADR 0195)' if carried != 'LICENSE' else 'restore it from git'}")
+            shutil.copyfile(os.path.join(ROOT, carried), os.path.join(meta, carried))
         shutil.copyfile(os.path.join(CLIENT, "pom.xml"), os.path.join(maven, "pom.xml"))
         with open(os.path.join(maven, "pom.properties"), "w", encoding="utf-8") as f:
             f.write(f"groupId=com.appshapes\nartifactId=cavalry\nversion={version()}\n")
@@ -282,16 +287,21 @@ def main():
             if member not in names or archive.read(member) != library.read():
                 fail(f"{os.path.basename(jar)} does not hold {member} with the bytes of {LIBRARY}; it holds {names}")
             for needed in (f"{PACKAGE}/Abi.class", f"{PACKAGE}/Client.class", "META-INF/LICENSE",
-                           "META-INF/maven/com.appshapes/cavalry/pom.xml"):
+                           "META-INF/THIRD-PARTY-NOTICES.txt", "META-INF/maven/com.appshapes/cavalry/pom.xml"):
                 if needed not in names:
                     fail(f"{os.path.basename(jar)} does not hold {needed}; it holds {names}")
+            with open(os.path.join(ROOT, "THIRD-PARTY-NOTICES.txt"), "rb") as notices:
+                if archive.read("META-INF/THIRD-PARTY-NOTICES.txt") != notices.read():
+                    fail(f"{os.path.basename(jar)}'s META-INF/THIRD-PARTY-NOTICES.txt is not the repository's "
+                         f"(ADR 0195); run `python3 scripts/notices.py` and build it again")
             pom = archive.read("META-INF/maven/com.appshapes/cavalry/pom.xml").decode("utf-8")
         for part in ("<groupId>com.appshapes</groupId>", "<artifactId>cavalry</artifactId>",
                      f"<version>{version()}</version>", "<name>Apache-2.0</name>"):
             if part not in pom:
                 fail(f"the jar's pom does not say {part}")
         print(f"package: jvm: built {os.path.basename(jar)}, {os.path.getsize(jar)} bytes, with {member} inside, "
-              f"the library cargo built, for the runtime identifier its header names; the JDK's javac and jar alone")
+              f"the library cargo built, for the runtime identifier its header names, and the repository's "
+              f"THIRD-PARTY-NOTICES.txt under META-INF; the JDK's javac and jar alone")
 
         # 2. The README's example, with the jar alone on the class path.
         example = os.path.join(work, "Example.java")

@@ -21,7 +21,8 @@ Steps, each a check that fails the gate:
    need no glibc newer than 2.28 (`scripts/glibc-floor.py`); on macOS, it must load on
    macOS 11 (`otool -l`).
 2. The package is packed by `npm pack` from a copy of clients/node's committed files,
-   the repository's LICENSE and `prebuilds/<platform>-<arch>/cavalry_addon.node`. The
+   the repository's LICENSE and THIRD-PARTY-NOTICES.txt (ADR 0195), and
+   `prebuilds/<platform>-<arch>/cavalry_addon.node`. The
    tarball holds exactly those, and its manifest is the committed one: the ruled name,
    the workspace's version, not private, and no install script.
 3. It is installed into a new project outside the checkout, from the tarball alone
@@ -63,6 +64,9 @@ MACOS_FLOOR = (11, 0)
 # The files of clients/node that the package holds, as package.json's `files` names them,
 # and the two npm adds of itself.
 COMMITTED = ("package.json", "index.js", "index.d.ts", "README.md")
+# The repository's files the package carries: its licence, and the notices of the crates
+# its addon is linked from and of Node's N-API headers (ADR 0195).
+CARRIED = ("LICENSE", "THIRD-PARTY-NOTICES.txt")
 # The runtime identifier a library's header gives (scripts/package-dotnet.py), as Node
 # names the platform: `${process.platform}-${process.arch}`.
 NODE_PLATFORM = {"linux-x64": "linux-x64", "linux-arm64": "linux-arm64", "osx-arm64": "darwin-arm64",
@@ -114,7 +118,7 @@ def example(text):
 
 def members_wanted(platform, prebuilt=True):
     """What the tarball must hold, under npm's `package/`."""
-    wanted = {f"package/{name}" for name in COMMITTED} | {"package/LICENSE"}
+    wanted = {f"package/{name}" for name in COMMITTED} | {f"package/{name}" for name in CARRIED}
     if prebuilt:
         wanted.add(f"package/prebuilds/{platform}/{ADDON}")
     return wanted
@@ -201,7 +205,11 @@ def pack(work, stage, platform, prebuilt, version, env):
     os.makedirs(stage)
     for name in COMMITTED:
         shutil.copy2(os.path.join(CLIENT, name), stage)
-    shutil.copy2(os.path.join(ROOT, "LICENSE"), stage)
+    for name in CARRIED:
+        if not os.path.isfile(os.path.join(ROOT, name)):
+            fail(f"{name} is not at the repository's root, and the package carries it; "
+                 f"{'`python3 scripts/notices.py` writes it (ADR 0195)' if name != 'LICENSE' else 'restore it from git'}")
+        shutil.copy2(os.path.join(ROOT, name), stage)
     if prebuilt:
         os.makedirs(os.path.join(stage, "prebuilds", platform))
         shutil.copy2(BUILT, os.path.join(stage, "prebuilds", platform, ADDON))
@@ -281,8 +289,8 @@ def main():
         # 2. The package.
         tarball = pack(work, os.path.join(work, "stage"), platform, True, version, env)
         print(f"package: node: packed {os.path.basename(tarball)}, {os.path.getsize(tarball)} bytes, with "
-              f"prebuilds/{platform}/{ADDON} inside; its manifest is the committed one, {NAME} {version}, with no "
-              f"install script")
+              f"prebuilds/{platform}/{ADDON} inside, and the repository's LICENSE and THIRD-PARTY-NOTICES.txt; its "
+              f"manifest is the committed one, {NAME} {version}, with no install script")
 
         # 3. Installed as a user installs it, and the README's example run.
         project = os.path.join(work, "project")
