@@ -490,8 +490,10 @@ pub struct CommittedLog {
 }
 
 /// How a log ends: whether its image is gone, its own fault, and the refusal it holds
-/// until its image joins or the log ends (ADR 0190). Every change to these three is
-/// one of the methods below, so that the rule is in one place.
+/// until its image joins or the log ends (ADR 0190). Every change a poll makes to
+/// these three before the image joins is one of the methods below, so that the rule
+/// is in one place. After the join no refusal is held, and a poll's read sets `gone`
+/// when the image goes and keeps the first own fault, as it did before ADR 0190.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Ending {
     /// The image is gone: the driver withdrew it, or it failed a check, or the log

@@ -4,9 +4,9 @@
 //! answers no command. The subscription's next poll reports it, `image-refused`, and the
 //! subscription, its other images and the client go on (`spec/client-protocol.md`, "An
 //! image the driver could not make"; ADR 0190; issue 16). And a committed log whose
-//! replay's image is refused ends on the refusal only when the driver ends the replay,
-//! which has no subscriber, 5 s after its start: not at once, so that a caller that
-//! opens the log again does so at the driver's pace.
+//! replay's image is refused ends on the refusal only when its image has still not
+//! joined at the replay's end or 5 s after the open, whichever comes first: not at
+//! once, so that a caller that opens the log again does so every 5 s.
 //!
 //! The registry fills as the driver's own test of it does
 //! (`crates/cavalry-driver/tests/driver.rs`, `the_image_registry_is_bounded_and_says_so`):
@@ -424,7 +424,9 @@ impl Member {
 ///   `replay.not_connected`, so its refusals and its replay's end both arrive before
 ///   its first poll. That poll takes the refusals and returns 0, and the log is not
 ///   ended: the replay's end alone does not end a log whose image never joined. The
-///   next poll returns the refusal.
+///   next poll returns the refusal. B was opened over 5 s before it, so the hold's
+///   limit ends it there as well as the replay's end; the unit tests of `Ending` hold
+///   the replay's end alone.
 /// - A publication added on the stream after both have ended is refused for both
 ///   subscriptions. Neither log reports it, over 100 ms of polls, and each keeps its
 ///   fault as it was.
