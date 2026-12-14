@@ -35,6 +35,21 @@ Subcommands:
   --no-verify --locked` and requires each `.crate` to have the SHA-256 the manifest
   holds. `--no-verify` writes the file from the sources without a build, so it runs no
   dependency's code in the job that holds the tokens.
+- `prove pypi` and `prove npm`: step 0's proof of the two sign-ins this script makes. It
+  asks GitHub for the job's OIDC token with the registry's audience and exchanges it at
+  the registry for a short-lived token, which it never prints and then drops. The other
+  three sign-ins are proved by their own actions (crates.io's and NuGet's) and by the
+  upload of Maven Central's bundle.
+- `maven-bundle <manifest.json> <bundle.zip>`: Maven Central's bundle of the four files,
+  each with the `.asc` signature the workflow made beside it and the `.md5` and `.sha1`
+  this writes, under `com/appshapes/cavalry/<version>/`.
+- `maven-upload <bundle.zip>`, `maven-wait <id> <state> <seconds>`, `maven-publish
+  <id>`, `maven-drop <id>`: the Portal's publisher API, signed in by the environment's
+  `MAVEN_CENTRAL_TOKEN_USERNAME` and `MAVEN_CENTRAL_TOKEN_PASSWORD`. The upload is
+  `USER_MANAGED`, so the Portal validates the bundle and publishes nothing until
+  `maven-publish`. `maven-upload` prints the deployment's id, which the workflow keeps as
+  an artefact of the run. `maven-wait` polls every 10 seconds until the state is
+  reached, and fails at the bound or at `FAILED`, with the Portal's errors.
 
 How each place is read, with no sign-in (the reads need none):
 
@@ -70,6 +85,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 
@@ -480,6 +496,142 @@ def crates(made, run=subprocess.run):
     return findings
 
 
+# Step 0's sign-ins, and Maven Central's Portal.
+
+def send(method, url, headers=None, body=None):
+    """(status, body) of one request, within the bound; any status is an answer. A
+    CannotSay when no answer came."""
+    request = urllib.request.Request(url, data=body, method=method, headers=dict({"User-Agent": AGENT},
+                                                                                 **(headers or {})))
+    try:
+        with urllib.request.urlopen(request, timeout=SECONDS) as answer:
+            return answer.status, answer.read()
+    except urllib.error.HTTPError as error:
+        return error.code, error.read()
+    except (urllib.error.URLError, OSError) as error:
+        raise CannotSay(f"{method} {url} gave no answer in {SECONDS} seconds: {error}") from None
+
+
+AUDIENCES = {"pypi": ("pypi", "https://pypi.org/_/oidc/mint-token"),
+             "npm": ("npm:registry.npmjs.org",
+                     "https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/" + NPM.replace("/", "%2f"))}
+
+
+def prove(registry, environ=os.environ, request=send):
+    """Exchanges the job's OIDC token at `registry` and returns what the registry said
+    the token is good until, or "a token"; the token itself is never returned."""
+    audience, url = AUDIENCES[registry]
+    asked, bearer = environ.get("ACTIONS_ID_TOKEN_REQUEST_URL"), environ.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
+    if not asked or not bearer:
+        raise ReleaseError("this job has no OIDC token to ask for: it needs `permissions: id-token: write`, which "
+                           "the publish job alone holds")
+    status, body = request("GET", f"{asked}&audience={urllib.parse.quote(audience)}",
+                           {"Authorization": f"bearer {bearer}"})
+    if status != 200:
+        raise ReleaseError(f"GitHub gave no OIDC token for the audience {audience}: HTTP {status}")
+    oidc = json.loads(body)["value"]
+    if registry == "pypi":
+        status, body = request("POST", url, {"Content-Type": "application/json"},
+                               json.dumps({"token": oidc}).encode())
+    else:
+        status, body = request("POST", url, {"Authorization": f"Bearer {oidc}"})
+    if status not in (200, 201) or not json.loads(body).get("token"):
+        said = body.decode("utf-8", "replace")[:300]
+        raise ReleaseError(f"{registry} refused this job's sign-in, HTTP {status}: {said}. Its trusted publisher must "
+                           f"name this repository, the workflow release.yml and the environment release (work item "
+                           f"482)")
+    return json.loads(body).get("expires") or "a token"
+
+
+PORTAL = "https://central.sonatype.com/api/v1/publisher"
+STATES = ("PENDING", "VALIDATING", "VALIDATED", "PUBLISHING", "PUBLISHED", "FAILED")
+
+
+def portal_headers(environ=os.environ):
+    user, token = environ.get("MAVEN_CENTRAL_TOKEN_USERNAME"), environ.get("MAVEN_CENTRAL_TOKEN_PASSWORD")
+    if not user or not token:
+        raise ReleaseError("MAVEN_CENTRAL_TOKEN_USERNAME and MAVEN_CENTRAL_TOKEN_PASSWORD are not both set: they are "
+                           "secrets of the environment release, which the publish job alone reads")
+    return {"Authorization": "Bearer " + base64.b64encode(f"{user}:{token}".encode()).decode("ascii")}
+
+
+def maven_bundle(made, bundle):
+    """Writes Maven Central's bundle; its entries."""
+    group, artifact = MAVEN
+    under = f"{group.replace('.', '/')}/{artifact}/{made['version']}/"
+    written = []
+    with zipfile.ZipFile(bundle, "w", zipfile.ZIP_DEFLATED) as archive:
+        for path in sorted(made["names"][MAVEN_KEY]):
+            full = os.path.join(made["directory"], path)
+            with open(full, "rb") as f:
+                data = f.read()
+            if digest(data) != made["names"][MAVEN_KEY][path]:
+                raise ReleaseError(f"{full} is not the file the manifest names")
+            if not os.path.isfile(full + ".asc"):
+                raise ReleaseError(f"{full}.asc does not exist: every file of the bundle is signed beside it first, "
+                                   f"with the environment's MAVEN_GPG_PRIVATE_KEY")
+            name = under + os.path.basename(path)
+            with open(full + ".asc", "rb") as f:
+                archive.writestr(name + ".asc", f.read())
+            archive.writestr(name, data)
+            archive.writestr(name + ".md5", digest(data, "md5"))
+            archive.writestr(name + ".sha1", digest(data, "sha1"))
+            written += [name, name + ".asc", name + ".md5", name + ".sha1"]
+    return written
+
+
+def maven_upload(bundle, name, request=send, environ=os.environ):
+    """Uploads the bundle as USER_MANAGED; the deployment's id."""
+    boundary = "cavalry-" + hashlib.sha256(name.encode()).hexdigest()[:24]
+    with open(bundle, "rb") as f:
+        data = f.read()
+    body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"bundle\"; filename=\"{os.path.basename(bundle)}\"\r\n"
+            f"Content-Type: application/octet-stream\r\n\r\n").encode() + data + f"\r\n--{boundary}--\r\n".encode()
+    status, answer = request("POST", f"{PORTAL}/upload?publishingType=USER_MANAGED&name={urllib.parse.quote(name)}",
+                             dict(portal_headers(environ), **{"Content-Type": f"multipart/form-data; boundary={boundary}"}),
+                             body)
+    if status != 201:
+        raise ReleaseError(f"the Portal refused the bundle, HTTP {status}: {answer.decode('utf-8', 'replace')[:300]}")
+    return answer.decode("utf-8").strip()
+
+
+def maven_state(deployment, request=send, environ=os.environ):
+    """(state, errors) of a deployment."""
+    status, answer = request("POST", f"{PORTAL}/status?id={urllib.parse.quote(deployment)}", portal_headers(environ))
+    if status != 200:
+        raise CannotSay(f"the Portal gave no state for {deployment}: HTTP {status}")
+    said = json.loads(answer)
+    if said.get("deploymentState") not in STATES:
+        raise CannotSay(f"the Portal gave the state {said.get('deploymentState')!r}, which is none of {STATES}")
+    return said["deploymentState"], said.get("errors")
+
+
+def maven_wait(deployment, wanted, seconds, request=send, environ=os.environ, sleep=time.sleep, clock=time.monotonic):
+    """Polls until the deployment reaches `wanted` or a later state, within `seconds`."""
+    end = clock() + seconds
+    while True:
+        try:
+            state, errors = maven_state(deployment, request, environ)
+        except CannotSay as error:
+            state, errors = None, str(error)
+        if state == "FAILED":
+            raise ReleaseError(f"the Portal failed deployment {deployment}: {json.dumps(errors)}")
+        if state is not None and state != "FAILED" and STATES.index(state) >= STATES.index(wanted):
+            return state
+        if clock() >= end:
+            raise ReleaseError(f"deployment {deployment} is {state or 'unknown'} after {seconds} seconds, not "
+                               f"{wanted}: the Portal page for it says why, and the run can be re-run once it is")
+        sleep(10)
+
+
+def maven_act(deployment, method, request=send, environ=os.environ):
+    """Publishes (POST) or drops (DELETE) a deployment."""
+    status, answer = request(method, f"{PORTAL}/deployment/{urllib.parse.quote(deployment)}", portal_headers(environ))
+    if status != 204:
+        raise ReleaseError(f"the Portal refused to {'publish' if method == 'POST' else 'drop'} {deployment}, "
+                           f"HTTP {status}: {answer.decode('utf-8', 'replace')[:300]}")
+
+
 def main(argv):
     try:
         if len(argv) == 2 and argv[0] == "tag":
@@ -519,6 +671,28 @@ def main(argv):
                 return 1
             print(f"release: the nine crates packed here have the build job's SHA-256s")
             return 0
+        if len(argv) == 2 and argv[0] == "prove" and argv[1] in AUDIENCES:
+            print(f"release: {argv[1]} took this job's sign-in, and gave {prove(argv[1])}")
+            return 0
+        if len(argv) == 3 and argv[0] == "maven-bundle":
+            with open(argv[1], encoding="utf-8") as f:
+                made = json.load(f)
+            for name in maven_bundle(made, argv[2]):
+                print(f"release: {argv[2]}: {name}")
+            return 0
+        if len(argv) == 2 and argv[0] == "maven-upload":
+            print(maven_upload(argv[1], f"cavalry {os.path.basename(argv[1])}"))
+            return 0
+        if len(argv) == 4 and argv[0] == "maven-wait" and argv[2] in STATES:
+            print(f"release: deployment {argv[1]} is {maven_wait(argv[1], argv[2], int(argv[3]))}")
+            return 0
+        if len(argv) == 2 and argv[0] in ("maven-publish", "maven-drop"):
+            maven_act(argv[1], "POST" if argv[0] == "maven-publish" else "DELETE")
+            print(f"release: deployment {argv[1]} {'published' if argv[0] == 'maven-publish' else 'dropped'}")
+            return 0
+    except CannotSay as error:
+        print(f"release: cannot say: {error}; {HELP}", file=sys.stderr)
+        return 1
     except ReleaseError as error:
         print(f"release: {error}; {HELP}", file=sys.stderr)
         return 1
@@ -527,7 +701,9 @@ def main(argv):
               f"jobs' files; {HELP}", file=sys.stderr)
         return 1
     print("usage: python3 scripts/release.py tag <tag> | manifest <directory> <version> <manifest.json> | "
-          "read <manifest.json> [<name>] | crates <manifest.json>", file=sys.stderr)
+          "read <manifest.json> [<name>] | crates <manifest.json> | prove pypi|npm | "
+          "maven-bundle <manifest.json> <bundle.zip> | maven-upload <bundle.zip> | maven-wait <id> <state> <seconds> | "
+          "maven-publish <id> | maven-drop <id>", file=sys.stderr)
     return 2
 
 

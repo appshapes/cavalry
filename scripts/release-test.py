@@ -331,5 +331,108 @@ class CratesStep(Release):
         self.assertIn("cavalry-shm", findings[0])
 
 
+class Requests:
+    """A fake request from a list of (status, body) answers, in order; the requests are
+    kept."""
+
+    def __init__(self, *answers):
+        self.answers, self.sent = list(answers), []
+
+    def __call__(self, method, url, headers=None, body=None):
+        self.sent.append((method, url, headers or {}, body))
+        status, answer = self.answers.pop(0)
+        return status, answer if isinstance(answer, bytes) else json.dumps(answer).encode()
+
+
+OIDC = {"ACTIONS_ID_TOKEN_REQUEST_URL": "https://token.invalid/?x=1", "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "bearer"}
+PORTAL_ENV = {"MAVEN_CENTRAL_TOKEN_USERNAME": "user", "MAVEN_CENTRAL_TOKEN_PASSWORD": "pass"}
+
+
+class Prove(unittest.TestCase):
+    def test_each_exchange_asks_its_audience_and_returns_no_token(self):
+        for registry, audience, granted in (("pypi", "pypi", (200, {"token": "pypi-secret"})),
+                                            ("npm", "npm%3Aregistry.npmjs.org",
+                                             (201, {"token": "npm-secret", "expires": "2026-12-14T19:00:00Z"}))):
+            with self.subTest(registry=registry):
+                requests = Requests((200, {"value": "oidc"}), granted)
+                said = release.prove(registry, environ=OIDC, request=requests)
+                self.assertNotIn("secret", said)
+                self.assertTrue(requests.sent[0][1].endswith(f"&audience={audience}"))
+                self.assertEqual(requests.sent[1][0], "POST")
+
+    def test_a_refusal_and_a_job_with_no_token_are_refused(self):
+        with self.assertRaises(release.ReleaseError) as refused:
+            release.prove("npm", environ=OIDC, request=Requests((200, {"value": "oidc"}), (404, b"not found")))
+        self.assertIn("trusted publisher", str(refused.exception))
+        with self.assertRaises(release.ReleaseError) as refused:
+            release.prove("pypi", environ={}, request=Requests())
+        self.assertIn("id-token: write", str(refused.exception))
+
+
+class Portal(Release):
+    def sign(self):
+        for path in self.made["names"][release.MAVEN_KEY]:
+            replace(os.path.join(self.temp.name, path + ".asc"), b"signature")
+
+    def test_the_bundle_holds_each_file_signed_and_summed(self):
+        self.sign()
+        bundle = os.path.join(self.temp.name, "bundle.zip")
+        written = release.maven_bundle(self.made, bundle)
+        with zipfile.ZipFile(bundle) as archive:
+            names = archive.namelist()
+            jar = f"com/appshapes/cavalry/{V}/cavalry-{V}.jar"
+            self.assertEqual(archive.read(jar + ".sha1").decode(), hashlib.sha1(b".jar").hexdigest())
+            self.assertEqual(archive.read(jar + ".md5").decode(), hashlib.md5(b".jar").hexdigest())
+        self.assertEqual(sorted(names), sorted(written))
+        self.assertEqual(len(names), 16)
+
+    def test_an_unsigned_or_changed_file_is_refused(self):
+        bundle = os.path.join(self.temp.name, "bundle.zip")
+        with self.assertRaises(release.ReleaseError) as refused:
+            release.maven_bundle(self.made, bundle)
+        self.assertIn(".asc does not exist", str(refused.exception))
+        self.sign()
+        replace(os.path.join(self.temp.name, "maven", f"cavalry-{V}.pom"), b"other")
+        with self.assertRaises(release.ReleaseError) as refused:
+            release.maven_bundle(self.made, bundle)
+        self.assertIn("not the file the manifest names", str(refused.exception))
+
+    def test_the_upload_is_user_managed_and_signed_in(self):
+        bundle = os.path.join(self.temp.name, "bundle.zip")
+        replace(bundle, b"zip")
+        requests = Requests((201, b"28570f16-da32-4c14-bd2e-c1acc0782365\n"))
+        self.assertEqual(release.maven_upload(bundle, "cavalry", request=requests, environ=PORTAL_ENV),
+                         "28570f16-da32-4c14-bd2e-c1acc0782365")
+        method, url, headers, body = requests.sent[0]
+        self.assertIn("publishingType=USER_MANAGED", url)
+        self.assertEqual(headers["Authorization"], "Bearer " + base64.b64encode(b"user:pass").decode())
+        self.assertIn(b'name="bundle"', body)
+        with self.assertRaises(release.ReleaseError):
+            release.maven_upload(bundle, "cavalry", request=Requests(), environ={})
+
+    def test_the_wait_ends_at_its_state_at_failed_and_at_its_bound(self):
+        state = lambda name, **more: (200, dict({"deploymentId": "d", "deploymentState": name}, **more))
+        clock = iter(range(0, 1000, 10))
+        wait = lambda *answers, seconds=100: release.maven_wait("d", "VALIDATED", seconds, request=Requests(*answers),
+                                                                environ=PORTAL_ENV, sleep=lambda s: None,
+                                                                clock=lambda: next(clock))
+        self.assertEqual(wait(state("PENDING"), (503, b""), state("VALIDATING"), state("VALIDATED")), "VALIDATED")
+        self.assertEqual(wait(state("PUBLISHED")), "PUBLISHED")
+        with self.assertRaises(release.ReleaseError) as refused:
+            wait(state("VALIDATING"), state("FAILED", errors={"pom": ["missing license"]}))
+        self.assertIn("missing license", str(refused.exception))
+        with self.assertRaises(release.ReleaseError) as refused:
+            wait(*[state("VALIDATING")] * 5, seconds=30)
+        self.assertIn("after 30 seconds", str(refused.exception))
+
+    def test_publish_and_drop(self):
+        requests = Requests((204, b""), (204, b""), (400, b"not validated"))
+        release.maven_act("d", "POST", request=requests, environ=PORTAL_ENV)
+        release.maven_act("d", "DELETE", request=requests, environ=PORTAL_ENV)
+        self.assertEqual([sent[0] for sent in requests.sent], ["POST", "DELETE"])
+        with self.assertRaises(release.ReleaseError):
+            release.maven_act("d", "POST", request=requests, environ=PORTAL_ENV)
+
+
 if __name__ == "__main__":
     unittest.main()
