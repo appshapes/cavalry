@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Tests of scripts/pages.py, the site of every release's book (ADR 0197).
-`just test-scripts` runs it. No test reads the network: `check`'s reads are replaced."""
+`just test-scripts` runs it. No test reads the network: `check`'s reads, or `urlopen`
+under them, are replaced."""
 
 from __future__ import annotations
 
+import http.client
 import importlib.util
 import io
 import re
@@ -11,6 +13,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
@@ -163,6 +166,34 @@ class Check(unittest.TestCase):
         with mock.patch.object(pages, "answer", side_effect=lambda url: next(roots)) as answer:
             self.assertEqual(pages.check(None, "42", tries=3, wait=0), pages.BOOK)
         self.assertEqual(answer.call_count, 3)
+
+
+def response(read) -> mock.MagicMock:
+    """What `urlopen` returns, whose `read` returns or raises `read`."""
+    opened = mock.MagicMock()
+    opened.__enter__.return_value.read.side_effect = read if isinstance(read, Exception) else [read]
+    return opened
+
+
+class Answer(unittest.TestCase):
+    """`answer` with `urlopen` replaced: a failure of the connection or the response is
+    a site that does not answer yet, which `check` reads again, never a traceback."""
+
+    def test_a_reset_connection_and_a_short_read_are_read_again(self):
+        opens = [http.client.RemoteDisconnected("Remote end closed connection without response"),
+                 response(http.client.IncompleteRead(b"<h2")),
+                 ConnectionResetError(104, "Connection reset by peer"),
+                 response(b'<h2 id="the-driver-directory">')]
+        with mock.patch.object(pages.urllib.request, "urlopen", side_effect=opens) as urlopen:
+            self.assertEqual(pages.check("0.2.0", tries=4, wait=0), SECTION)
+        self.assertEqual(urlopen.call_count, 4)
+
+    def test_a_site_that_answers_with_an_error_or_not_at_all_is_none(self):
+        for failure in (urllib.error.HTTPError(pages.BOOK, 404, "Not Found", None, None),
+                        urllib.error.URLError("Name or service not known"), TimeoutError("timed out"),
+                        http.client.BadStatusLine("")):
+            with mock.patch.object(pages.urllib.request, "urlopen", side_effect=failure):
+                self.assertIsNone(pages.answer(pages.BOOK), failure)
 
 
 

@@ -33,6 +33,7 @@ Standard library only, like scripts/lint-docs.py (ADR 0003).
 from __future__ import annotations
 
 import html
+import http.client
 import json
 import os
 import re
@@ -41,7 +42,6 @@ import subprocess
 import sys
 import tarfile
 import time
-import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -222,10 +222,16 @@ def published(run_id: str) -> bool:
 
 
 def answer(url: str) -> str | None:
+    """The page at `url`, or None when it did not answer, which `check` reads again.
+
+    `urlopen` wraps a failure to send the request in URLError, but not one in reading
+    the response: a connection reset before it, `http.client.RemoteDisconnected`, and
+    one cut short in it, `http.client.IncompleteRead`. URLError, a timeout and a reset
+    are OSErrors, and a malformed response is an HTTPException."""
     try:
         with urllib.request.urlopen(url, timeout=30) as response:
             return response.read().decode("utf-8", "replace")
-    except (urllib.error.URLError, TimeoutError):
+    except (OSError, http.client.HTTPException):
         return None
 
 
