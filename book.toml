@@ -23,6 +23,14 @@ edit-url-template = "https://github.com/appshapes/cavalry/edit/master/{path}"
 [preprocessor.decisions-index]
 command = "python3 scripts/decisions-index.py"
 
+# A page's link to a file outside docs/, which works in a checkout and on GitHub, points
+# at the file on GitHub in the built book, at the ref the book is of: the release's tag
+# for a release's book (ADR 0197). After `links`, so that an included page is read with
+# the page that includes it.
+[preprocessor.book-links]
+command = "python3 scripts/book-links.py"
+after = ["links"]
+
 # One search document for each page, not for each heading of a page (ADR 0120).
 [output.html.search]
 heading-split-level = 1

@@ -53,7 +53,7 @@ use crate::idle::{IdleStrategy, Idler};
 use crate::spec;
 use crate::watch::WakeDue;
 
-const DOC: &str = "docs/reference/client-protocol.md#error-codes";
+const DOC: &str = cavalry_proto::doc_url!("reference/client-protocol", "error-codes");
 
 /// How many replies the replayer holds back when the reply queue is full: one per live
 /// replay, which may end on its own, and one per request handled in a cycle. At this

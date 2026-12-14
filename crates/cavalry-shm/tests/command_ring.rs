@@ -218,7 +218,7 @@ fn create_then_open_round_trips_and_the_bytes_are_the_specs() {
     assert!(
         again
             .to_string()
-            .contains("docs/reference/command-ring.md#file")
+            .contains(cavalry_proto::doc_url!("reference/command-ring", "file"))
     );
 }
 
@@ -448,9 +448,10 @@ fn a_ring_has_one_consumer_and_only_its_creator_hands_it_out() {
         "{refused}"
     );
     assert!(
-        refused
-            .to_string()
-            .contains("docs/reference/command-ring.md#"),
+        refused.to_string().contains(concat!(
+            cavalry_proto::doc_url!("reference/command-ring"),
+            "#"
+        )),
         "{refused}"
     );
     assert!(opened.producer(TIMEOUT).is_ok(), "an opened ring produces");
@@ -790,7 +791,13 @@ fn every_error_names_the_page_that_explains_it() {
     ];
     for error in errors {
         let text = error.to_string();
-        assert!(text.contains("docs/reference/command-ring.md#"), "{text}");
+        assert!(
+            text.contains(concat!(
+                cavalry_proto::doc_url!("reference/command-ring"),
+                "#"
+            )),
+            "{text}"
+        );
         assert!(text.contains(&format!("({})", error.reason())), "{text}");
     }
 }

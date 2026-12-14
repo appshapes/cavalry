@@ -125,7 +125,10 @@ fn assert_held(refused: Result<ConsensusModule, RaftError>, log_dir: &Path) {
         "{text}"
     );
     assert!(
-        text.ends_with("see docs/reference/durable-log.md#the-driver"),
+        text.ends_with(concat!(
+            "see ",
+            cavalry_proto::doc_url!("reference/durable-log", "the-driver")
+        )),
         "{text}"
     );
 }

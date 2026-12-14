@@ -229,7 +229,10 @@ fn a_live_directory_is_refused_and_a_dead_one_is_remade() {
     assert_eq!(refused.reason(), "driver-active");
     let said = refused.to_string();
     assert!(said.contains(&format!("pid {pid};")), "{said}");
-    assert!(said.contains("docs/reference/client-protocol.md#the-driver-directory"));
+    assert!(said.contains(cavalry_proto::doc_url!(
+        "reference/client-protocol",
+        "the-driver-directory"
+    )));
     let first_start = CommandRing::open(dir.path(), false)
         .expect("opens")
         .header()
@@ -297,7 +300,10 @@ fn a_directory_that_is_not_a_drivers_is_refused_with_nothing_changed() {
     assert!(said.contains("`images`, `report.txt`"), "{said}");
     assert!(said.contains("give it a directory that is empty"), "{said}");
     assert!(
-        said.contains("docs/reference/client-protocol.md#the-driver-directory"),
+        said.contains(cavalry_proto::doc_url!(
+            "reference/client-protocol",
+            "the-driver-directory"
+        )),
         "{said}"
     );
     let mut left: Vec<String> = std::fs::read_dir(dir.path())
@@ -347,7 +353,10 @@ fn a_log_directory_the_start_would_remove_is_refused_before_anything_is_made() {
         "{said}"
     );
     assert!(
-        said.contains("docs/reference/client-protocol.md#the-driver-directory"),
+        said.contains(cavalry_proto::doc_url!(
+            "reference/client-protocol",
+            "the-driver-directory"
+        )),
         "{said}"
     );
     assert!(!dir.path().exists(), "nothing is made");
@@ -725,7 +734,10 @@ fn a_publication_gets_a_log_and_a_subscription_gets_an_image_at_the_producer_pos
     let (code, message) = client.wait_error(unknown);
     assert_eq!(code, 3, "removed twice: unknown publication; {message}");
     assert!(
-        message.ends_with("docs/reference/client-protocol.md#error-codes"),
+        message.ends_with(cavalry_proto::doc_url!(
+            "reference/client-protocol",
+            "error-codes"
+        )),
         "{message}"
     );
 
@@ -773,7 +785,10 @@ fn refused_commands_get_the_spec_error_codes_and_count() {
     let (code, text) = client.wait_error(not_a_clients);
     assert_eq!(code, 11, "{text}");
     assert!(text.contains("is not one a client adds"), "{text}");
-    assert!(text.contains("docs/reference/counters.md"), "{text}");
+    assert!(
+        text.contains(cavalry_proto::doc_url!("reference/counters")),
+        "{text}"
+    );
     // A remove counter of a registration the driver does not hold is code 5, counted
     // in errors alone, as the other unknown registrations are.
     let unknown_counter = client.correlation_id();
@@ -2101,7 +2116,10 @@ fn replay_commands_get_the_spec_error_codes() {
     assert!(message.contains(&format!("from 0 to {after}")), "{message}");
     assert_eq!(wait_counter(dir.path(), REPLAY_START_FAILED, 2), 2);
     assert!(
-        message.ends_with("docs/reference/client-protocol.md#error-codes"),
+        message.ends_with(cavalry_proto::doc_url!(
+            "reference/client-protocol",
+            "error-codes"
+        )),
         "{message}"
     );
 
@@ -2178,7 +2196,10 @@ fn retention_commands_on_an_unknown_recording_are_code_21() {
             "{message}"
         );
         assert!(
-            message.ends_with("docs/reference/client-protocol.md#error-codes"),
+            message.ends_with(cavalry_proto::doc_url!(
+                "reference/client-protocol",
+                "error-codes"
+            )),
             "{message}"
         );
         // The error event is counted before it is transmitted, so the counter has moved

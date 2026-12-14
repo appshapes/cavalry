@@ -597,7 +597,7 @@ fn start_replay_errors_carry_the_drivers_codes() {
     );
     // The driver's message ends with the page and section that explains it, and so
     // does the error's own text, which names it that once.
-    const SECTION: &str = "docs/reference/client-protocol.md#error-codes";
+    const SECTION: &str = cavalry_proto::doc_url!("reference/client-protocol", "error-codes");
     let error = client
         .start_replay(0, 100, NULL_LENGTH, 2075, "cavalry:ipc")
         .expect_err("a start inside a frame");

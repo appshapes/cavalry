@@ -1357,7 +1357,7 @@ class ClusterService:
                     "cavalry_cluster_service_action", _abi.CAVALRY_ERR_CLUSTER_ACTION,
                     f"the entry handler returned {shown}, which is no action: return nothing or cavalry.CONTINUE "
                     f"to take the entry and go on, cavalry.BREAK to take it and end the poll, or cavalry.ABORT to "
-                    f"leave it for the next poll; see docs/reference/c-abi.md#constants")
+                    f"leave it for the next poll; see https://appshapes.github.io/cavalry/0.1.0/reference/c-abi.html#constants")
             raise HandlerError(entries, 1, pending, cluster="service")
         return entries
 

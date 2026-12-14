@@ -127,9 +127,10 @@ fn the_full_case_before_anything_else() {
     );
     assert_eq!(refused.reason(), "full");
     assert!(
-        refused
-            .to_string()
-            .contains("docs/reference/counters-file.md#when-the-file-is-full"),
+        refused.to_string().contains(cavalry_proto::doc_url!(
+            "reference/counters-file",
+            "when-the-file-is-full"
+        )),
         "{refused}"
     );
     assert_eq!(
@@ -337,7 +338,7 @@ fn version_when_the_file_is_from_another_cavalry() {
             "the driver of this directory is of an older build of Cavalry than this program",
             "Stop that driver and every client of it, and start them from this program's build, \
              the driver first",
-            "docs/reference/counters-file.md#what-a-reader-rejects",
+            cavalry_proto::doc_url!("reference/counters-file", "what-a-reader-rejects"),
         ] {
             assert!(said.contains(part), "{part}: {said}");
         }
@@ -639,7 +640,7 @@ fn create_refuses_a_file_that_exists_and_an_impossible_capacity() {
     assert!(
         error
             .to_string()
-            .contains("docs/reference/counters-file.md#file"),
+            .contains(cavalry_proto::doc_url!("reference/counters-file", "file")),
         "{error}"
     );
     drop(file);
@@ -737,7 +738,10 @@ fn every_error_names_the_page_that_explains_it() {
             "{message}"
         );
         assert!(
-            message.contains("docs/reference/counters-file.md#"),
+            message.contains(concat!(
+                cavalry_proto::doc_url!("reference/counters-file"),
+                "#"
+            )),
             "{message}"
         );
     }

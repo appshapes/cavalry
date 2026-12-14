@@ -448,7 +448,7 @@ Running it prints one line, such as `received "hello" from session -1716223105`.
 directory with no driver is refused with what to do:
 
 ```text
-client refused (not-found): no driver at /tmp/nowhere; start one with `cavalry run`, or set CAVALRY_DIR to the directory of the driver to use; see docs/reference/client-protocol.md#the-driver-directory
+client refused (not-found): no driver at /tmp/nowhere; start one with `cavalry run`, or set CAVALRY_DIR to the directory of the driver to use; see https://appshapes.github.io/cavalry/0.1.0/reference/client-protocol.html#the-driver-directory
 ```
 
 ## What to read next

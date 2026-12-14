@@ -185,7 +185,7 @@ impl SnapshotsError {
     }
 }
 
-const DOC: &str = "docs/reference/durable-log.md#snapshots";
+const DOC: &str = cavalry_proto::doc_url!("reference/durable-log", "snapshots");
 
 impl std::fmt::Display for SnapshotsError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

@@ -177,12 +177,14 @@ pub enum CommandRingError {
     Io(std::io::Error),
 }
 
-const DOC_REJECTS: &str = "docs/reference/command-ring.md#what-a-reader-rejects";
-const DOC_RECORD: &str = "docs/reference/command-ring.md#record";
-const DOC_CLAIM: &str = "docs/reference/command-ring.md#claim-commit-and-abort";
-const DOC_FULL: &str = "docs/reference/command-ring.md#when-the-ring-is-full";
-const DOC_HEARTBEAT: &str = "docs/reference/command-ring.md#heartbeat-and-correlation-ids";
-const DOC_FILE: &str = "docs/reference/command-ring.md#file";
+const DOC_REJECTS: &str =
+    cavalry_proto::doc_url!("reference/command-ring", "what-a-reader-rejects");
+const DOC_RECORD: &str = cavalry_proto::doc_url!("reference/command-ring", "record");
+const DOC_CLAIM: &str = cavalry_proto::doc_url!("reference/command-ring", "claim-commit-and-abort");
+const DOC_FULL: &str = cavalry_proto::doc_url!("reference/command-ring", "when-the-ring-is-full");
+const DOC_HEARTBEAT: &str =
+    cavalry_proto::doc_url!("reference/command-ring", "heartbeat-and-correlation-ids");
+const DOC_FILE: &str = cavalry_proto::doc_url!("reference/command-ring", "file");
 
 impl CommandRingError {
     /// The reason's name in `spec/command-ring.md`: `too-short`, `not-ready`, `magic`,

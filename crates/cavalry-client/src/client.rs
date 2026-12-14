@@ -1767,7 +1767,7 @@ impl Cavalry {
     ///                      or the recording's files are damaged; run `cavalry doctor`, \
     ///                      which names a damaged recording, and open the log again from \
     ///                      position {next} if this handle read entries, or from 0; see \
-    ///                      docs/how-to/read-the-committed-log.md#when-it-does-not-work"
+    ///                      https://appshapes.github.io/cavalry/0.1.0/how-to/read-the-committed-log.html#when-it-does-not-work"
     ///                 )
     ///                 .into());
     ///             }
@@ -1777,7 +1777,7 @@ impl Cavalry {
     ///                 return Err(format!(
     ///                     "entries from position {unread} were withdrawn unread, 5 s after \
     ///                      the replay ended; open the log again from position {next}; see \
-    ///                      docs/how-to/read-the-committed-log.md#when-it-does-not-work"
+    ///                      https://appshapes.github.io/cavalry/0.1.0/how-to/read-the-committed-log.html#when-it-does-not-work"
     ///                 )
     ///                 .into());
     ///             }

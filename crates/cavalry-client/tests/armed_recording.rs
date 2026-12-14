@@ -190,7 +190,10 @@ fn an_armed_recording_is_named_to_start_recording_and_its_drop_reaches_the_handl
             let text = error.to_string();
             assert!(text.contains("Cavalry::arm_recording"), "{text}");
             assert!(
-                text.contains("docs/reference/client-protocol.md#commands"),
+                text.contains(cavalry_proto::doc_url!(
+                    "reference/client-protocol",
+                    "commands"
+                )),
                 "{text}"
             );
         }

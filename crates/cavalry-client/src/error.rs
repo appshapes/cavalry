@@ -10,13 +10,16 @@ use cavalry_shm::command_ring::CommandRingError;
 use cavalry_shm::counters::CountersError;
 use cavalry_shm::log::LogError;
 
-const DOC_DIRECTORY: &str = "docs/reference/client-protocol.md#the-driver-directory";
-const DOC_LIVENESS: &str = "docs/reference/client-protocol.md#liveness-and-timeouts";
-const DOC_ERRORS: &str = "docs/reference/client-protocol.md#error-codes";
-const DOC_SIZES: &str = "docs/reference/client-protocol.md#sizes";
-const DOC_COMMANDS: &str = "docs/reference/client-protocol.md#commands";
-const DOC_BROADCAST: &str = "docs/reference/broadcast-buffer.md#receiving";
-const DOC_REPLAY: &str = "docs/how-to/replay-a-recording.md#when-it-does-not-work";
+const DOC_DIRECTORY: &str =
+    cavalry_proto::doc_url!("reference/client-protocol", "the-driver-directory");
+const DOC_LIVENESS: &str =
+    cavalry_proto::doc_url!("reference/client-protocol", "liveness-and-timeouts");
+const DOC_ERRORS: &str = cavalry_proto::doc_url!("reference/client-protocol", "error-codes");
+const DOC_SIZES: &str = cavalry_proto::doc_url!("reference/client-protocol", "sizes");
+const DOC_COMMANDS: &str = cavalry_proto::doc_url!("reference/client-protocol", "commands");
+const DOC_BROADCAST: &str = cavalry_proto::doc_url!("reference/broadcast-buffer", "receiving");
+const DOC_REPLAY: &str =
+    cavalry_proto::doc_url!("how-to/replay-a-recording", "when-it-does-not-work");
 
 /// Why the client is closed: by the user, or by what the conductor found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -356,10 +359,13 @@ impl std::error::Error for ClientError {
 
 /// Whether a driver's error message ends with the page and section that explains it,
 /// as the spec has every one of them end (`spec/client-protocol.md`, "Events", error
-/// message): its last words are `see` and a path under `docs/`, with nothing after.
+/// message): its last words are `see` and the section's URL in the book, with nothing
+/// after. A driver of another version names the book of its own version, and one older
+/// than ADR 0197 names the page by its path under `docs/`: either is its section.
 fn ends_with_its_section(message: &str) -> bool {
     message.rsplit_once("see ").is_some_and(|(_, section)| {
-        section.starts_with("docs/") && !section.contains(char::is_whitespace)
+        (section.starts_with(cavalry_proto::BOOK) || section.starts_with("docs/"))
+            && !section.contains(char::is_whitespace)
     })
 }
 
@@ -423,9 +429,29 @@ mod tests {
             format!("{refused}; see {DOC_ERRORS}")
         );
         // It ends with another page: that page explains it, and nothing is added.
+        let counters = cavalry_proto::doc_url!("reference/counters");
         assert_eq!(
-            text("stream 7 is refused; see docs/reference/counters.md"),
-            format!("{refused}; see docs/reference/counters.md")
+            text(&format!("stream 7 is refused; see {counters}")),
+            format!("{refused}; see {counters}")
+        );
+        // A driver of another version names its own version's book: its section too.
+        let other = format!("{}9.8.7/reference/counters.html#a", cavalry_proto::BOOK);
+        assert_eq!(
+            text(&format!("stream 7 is refused; see {other}")),
+            format!("{refused}; see {other}")
+        );
+        // A driver older than the book's URLs names a path under docs/: its section too.
+        // `concat!` splits the path so that `lint-docs`, which refuses a path in a
+        // message here, does not read this one, which only an older driver writes.
+        let older = concat!("docs/", "reference/counters.md");
+        assert_eq!(
+            text(&format!("stream 7 is refused; see {older}")),
+            format!("{refused}; see {older}")
+        );
+        // An address outside the book is no section of it.
+        assert_eq!(
+            text("stream 7 is refused; see https://example.com/a.html"),
+            format!("{refused}; see https://example.com/a.html; see {DOC_ERRORS}")
         );
         // It names no section: this client's is added.
         assert_eq!(

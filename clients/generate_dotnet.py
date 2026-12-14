@@ -30,6 +30,8 @@ from __future__ import annotations
 import os
 import re
 
+from book import with_book
+
 TARGET_FRAMEWORK = "net10.0"
 LIBRARY = "cavalry_ffi"
 CS_SCALAR = {"int": "int", "int8_t": "sbyte", "uint8_t": "byte", "uint16_t": "ushort", "int32_t": "int",
@@ -175,6 +177,7 @@ def write_dotnet(header) -> dict[str, str]:
                           for n, v in defines)
     abi = (ABI.replace("@CONSTANTS@", constants).replace("@STRUCTS@", structs(header)).replace("@IMPORTS@", imports(header))
            .replace("@LIBRARY@", LIBRARY))
+    abi = with_book(abi)
     return {
         "Cavalry.csproj": (CSPROJ.replace("@TFM@", TARGET_FRAMEWORK).replace("@VERSION@", package_version())
                            .replace("@PACKAGE_ID@", PACKAGE_ID).replace("@AUTHORS@", AUTHORS)
@@ -438,7 +441,7 @@ public static unsafe partial class Abi
                 + " is ABI version " + found + " and this package was generated from a header of ABI version "
                 + expected + "; build the library from the same checkout (cargo build --release -p cavalry-ffi"
                 + " --lib) or regenerate the package from the library's header with python3 clients/generate.py dotnet;"
-                + " see docs/reference/c-abi.md#versions-and-what-a-reader-rejects");
+                + " see @BOOK@reference/c-abi.html#versions-and-what-a-reader-rejects");
         }
     }
 

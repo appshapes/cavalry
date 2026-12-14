@@ -250,7 +250,7 @@ pub const INVALID_RESPONSE_CHANNEL: &[u8] = b"invalid response channel";
 pub const MAX_PENDING_ANSWERS: usize = 10;
 
 /// The docs anchor every error message names.
-const DOC: &str = "docs/reference/cluster.md#what-a-reader-rejects";
+const DOC: &str = crate::doc_url!("reference/cluster", "what-a-reader-rejects");
 
 /// The streams of `spec/cluster.md`, "Members and streams", and a snapshot, each
 /// carrying its own templates.
@@ -4247,7 +4247,7 @@ impl ServiceTimers {
 // ---- the file of a member's log's recordings -------------------------------------------
 
 /// Where the file of a member's log's recordings is explained.
-const LOG_RECORDINGS_DOC: &str = "docs/reference/cluster.md#the-logs-recordings";
+const LOG_RECORDINGS_DOC: &str = crate::doc_url!("reference/cluster", "the-logs-recordings");
 
 /// What the name of a member's file of its log's recordings begins with, in its
 /// driver's directory; the member's id in decimal follows (`spec/cluster.md`, "The

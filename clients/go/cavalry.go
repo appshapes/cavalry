@@ -306,7 +306,7 @@ func CheckABIVersion(expected int32) error {
 		"the library this package links is ABI version %d and this package was generated from a header of ABI "+
 			"version %d; rebuild the library from the same checkout (cargo build --release -p cavalry-ffi --lib) or "+
 			"regenerate the package from the library's header with python3 clients/generate.py go; see "+
-			"docs/reference/c-abi.md#versions-and-what-a-reader-rejects", found, expected)}
+			"https://appshapes.github.io/cavalry/0.1.0/reference/c-abi.html#versions-and-what-a-reader-rejects", found, expected)}
 }
 
 // The table the trampolines read subscriptions, committed logs, cluster sessions and

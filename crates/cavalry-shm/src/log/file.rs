@@ -313,7 +313,7 @@ impl From<ClaimRefused> for ClaimError {
 
 impl fmt::Display for ClaimError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        const DOC: &str = "docs/reference/log-buffer.md#claim-commit-and-abort";
+        const DOC: &str = cavalry_proto::doc_url!("reference/log-buffer", "claim-commit-and-abort");
         let reason = self.reason();
         match self {
             ClaimError::NotConnected => write!(

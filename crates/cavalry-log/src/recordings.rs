@@ -186,7 +186,7 @@ impl RecordingsError {
     }
 }
 
-const DOC: &str = "docs/reference/durable-log.md#log-recordings";
+const DOC: &str = cavalry_proto::doc_url!("reference/durable-log", "log-recordings");
 
 impl std::fmt::Display for RecordingsError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1094,7 +1094,10 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("docs/reference/durable-log.md#log-recordings"),
+            text.contains(cavalry_proto::doc_url!(
+                "reference/durable-log",
+                "log-recordings"
+            )),
             "{text}"
         );
         // A creation a crash tore, cut short or whole with no magic: refused, and

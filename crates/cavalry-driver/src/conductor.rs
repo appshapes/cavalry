@@ -88,10 +88,10 @@ use crate::spec;
 use crate::watch::{WakeDue, Watched};
 
 /// The docs anchor an error event's message names.
-const ERRORS_DOC: &str = "docs/reference/client-protocol.md#error-codes";
+const ERRORS_DOC: &str = cavalry_proto::doc_url!("reference/client-protocol", "error-codes");
 /// The docs anchor an `add counter` of a type that is not a client's names: the page
 /// that lists every counter with its scope.
-const COUNTERS_DOC: &str = "docs/reference/counters.md";
+const COUNTERS_DOC: &str = cavalry_proto::doc_url!("reference/counters");
 
 /// How many commands one duty cycle reads before it turns to the publications.
 const COMMANDS_PER_CYCLE: usize = 16;

@@ -1,7 +1,10 @@
 # Summary
 
 The four kinds of page, in the order `.claude/rules/docs.md` defines them. Every page
-under `docs/` is listed here; `just lint-docs` fails on one that is not.
+under `docs/` is listed here; `just lint-docs` fails on one that is not. The first
+page, before the four, is the book's root, `index.html`, which says what each kind is.
+
+[Cavalry](README.md)
 
 # Tutorials
 
@@ -46,6 +49,7 @@ under `docs/` is listed here; `just lint-docs` fails on one that is not.
 - [Check the driver's release files](how-to/check-the-drivers-binaries.md)
 - [Install Cavalry](how-to/install-cavalry.md)
 - [Report a problem](how-to/report-a-problem.md)
+- [Publish the book](how-to/publish-the-book.md)
 - [Cut a release](how-to/cut-a-release.md)
 
 # Reference
@@ -264,4 +268,5 @@ under `docs/` is listed here; `just lint-docs` fails on one that is not.
 - [0195. Freeze 0.1.0's surfaces, state what 0.1.x promises, and carry the linked crates' notices](decisions/0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md)
 - [0193. Hold the Go module's static libraries in its release tag's commit alone](decisions/0193-hold-the-go-modules-static-libraries-in-its-release-tags-commit.md)
 - [0196. Ship the driver as one release file for each platform](decisions/0196-ship-the-driver-as-one-release-file-for-each-platform.md)
+- [0197. Publish each version's book at a URL, and name its pages by it in every message](decisions/0197-publish-each-versions-book-at-a-url-and-name-its-pages-by-it-in-every-message.md)
 - [0198. Release from a tag through one approval, and read every registry before each publish](decisions/0198-release-from-a-tag-through-one-approval-and-read-every-registry-before-each-publish.md)

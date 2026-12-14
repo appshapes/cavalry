@@ -29,6 +29,12 @@ not ready to write the page.
 A page that answers two of these questions is split into two pages that link to each
 other.
 
+Three pages are none of the kinds: `docs/SUMMARY.md`, the book's table of contents;
+`docs/glossary.md` (below); and `docs/README.md`, the book's first page, which mdBook
+also writes as the book's root, `index.html`. For each kind it names the page to start
+at, and for the decisions their list; it holds no step, no command and no code (ADR
+0197).
+
 ## Style
 
 - Short sentences. One idea per sentence. Active voice.

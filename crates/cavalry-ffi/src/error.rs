@@ -263,7 +263,7 @@ pub(crate) fn offer_code(offer: &Offer) -> i64 {
 }
 
 /// The docs anchor the ABI's own messages end with.
-pub(crate) const DOC: &str = "docs/reference/c-abi.md";
+pub(crate) const DOC: &str = cavalry_proto::doc_url!("reference/c-abi");
 
 /// A null handle or a null required pointer, in `function`.
 pub(crate) fn null(function: &str, what: &str) {
@@ -313,14 +313,19 @@ mod tests {
         let what = "é".repeat(3000);
         set(
             112,
-            format_args!("client refused (driver): the driver answered with {what}; see {DOC}#x"),
+            format_args!(
+                "client refused (driver): the driver answered with {what}; see {DOC}#result-codes"
+            ),
         );
         let bytes = message();
         assert!(bytes.len() < BUFFER);
         let text = std::str::from_utf8(&bytes).expect("valid UTF-8");
         assert!(text.starts_with("client refused (driver): the driver answered with é"));
         assert!(text.contains("..."), "{text}");
-        assert!(text.ends_with(&format!("; see {DOC}#x")), "{text}");
+        assert!(
+            text.ends_with(&format!("; see {DOC}#result-codes")),
+            "{text}"
+        );
     }
 
     /// The bytes `cavalry_errmsg` points at up to its NUL, which must be inside the
@@ -360,17 +365,26 @@ mod tests {
 
         set_client(&driver);
         assert_eq!(cavalry_errcode(), CAVALRY_ERR_DRIVER);
-        let anchor = "; see docs/reference/client-protocol.md#error-codes";
+        let anchor = concat!(
+            "; see ",
+            cavalry_proto::doc_url!("reference/client-protocol", "error-codes")
+        );
         check(&driver.to_string(), anchor);
 
         set_client(&io);
         assert_eq!(cavalry_errcode(), CAVALRY_ERR_IO);
-        let anchor = "; see docs/reference/client-protocol.md#the-driver-directory";
+        let anchor = concat!(
+            "; see ",
+            cavalry_proto::doc_url!("reference/client-protocol", "the-driver-directory")
+        );
         check(&io.to_string(), anchor);
 
         assert_eq!(offer_code(&too_long), CAVALRY_PUBLICATION_ERROR);
         assert_eq!(cavalry_errcode(), CAVALRY_ERR_TOO_LONG);
-        let anchor = "; see docs/reference/log-buffer.md#claim-commit-and-abort";
+        let anchor = concat!(
+            "; see ",
+            cavalry_proto::doc_url!("reference/log-buffer", "claim-commit-and-abort")
+        );
         check(&too_long.to_string(), anchor);
 
         /// The message in the buffer is valid UTF-8, ends with the error's own anchor,
@@ -424,7 +438,10 @@ mod tests {
             let text = String::from_utf8(message()).expect("UTF-8");
             assert_eq!(text, error.to_string(), "the error's own words");
             assert!(
-                text.ends_with("; see docs/reference/cluster.md#sessions"),
+                text.ends_with(concat!(
+                    "; see ",
+                    cavalry_proto::doc_url!("reference/cluster", "sessions")
+                )),
                 "{text}"
             );
         }
@@ -453,7 +470,10 @@ mod tests {
         assert_eq!(text, entry.to_string(), "the error's own words");
         assert!(text.contains("position 4096"), "{text}");
         assert!(
-            text.ends_with("; see docs/reference/cluster.md#the-service"),
+            text.ends_with(concat!(
+                "; see ",
+                cavalry_proto::doc_url!("reference/cluster", "the-service")
+            )),
             "{text}"
         );
         let fault = Fault::ImagesFull { session_id: 7 };
@@ -472,9 +492,13 @@ mod tests {
         let text = String::from_utf8(message()).expect("UTF-8");
         assert_eq!(text, fault.to_string());
         assert!(
-            text.ends_with(
-                "see docs/reference/client-protocol.md#an-image-the-driver-could-not-make"
-            ),
+            text.ends_with(concat!(
+                "see ",
+                cavalry_proto::doc_url!(
+                    "reference/client-protocol",
+                    "an-image-the-driver-could-not-make"
+                )
+            )),
             "{text}"
         );
     }
@@ -488,7 +512,10 @@ mod tests {
     fn a_services_snapshot_errors_have_codes_of_their_own() {
         use cavalry_client::SnapshotCause;
 
-        let anchor = "; see docs/reference/c-abi.md#a-services-snapshot-and-its-start";
+        let anchor = concat!(
+            "; see ",
+            cavalry_proto::doc_url!("reference/c-abi", "a-services-snapshot-and-its-start")
+        );
         for (error, code, starts) in [
             (
                 ClusterError::NoSnapshotDue,

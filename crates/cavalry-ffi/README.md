@@ -254,7 +254,7 @@ Running it prints one line, such as `received "hello" from session -1716223105`.
 program built against another version of the header is refused at its first call:
 
 ```text
-cavalry_context_init refused (abi-version): the program was built against ABI version 7 and this library is version 8; rebuild the program against this library's header; see docs/reference/c-abi.md#versions-and-what-a-reader-rejects
+cavalry_context_init refused (abi-version): the program was built against ABI version 7 and this library is version 8; rebuild the program against this library's header; see https://appshapes.github.io/cavalry/0.1.0/reference/c-abi.html#versions-and-what-a-reader-rejects
 ```
 
 A session with a cluster is the same calls in C, in this order. The block is

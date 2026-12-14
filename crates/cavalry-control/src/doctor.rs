@@ -16,7 +16,7 @@
 //! assert_eq!(report.findings[0].check, "driver-directory");
 //! assert_eq!(report.findings[0].level, Level::Fail);
 //! assert!(report.findings[0].message.contains("cavalry run"));
-//! assert!(report.findings[0].doc.starts_with("docs/reference/"));
+//! assert!(report.findings[0].doc.starts_with("https://appshapes.github.io/cavalry/"));
 //! println!("{report}");
 //! ```
 
@@ -91,27 +91,36 @@ const RING_FILL_WARNING: f64 = 0.5;
 /// The share of the counters file allocated that is worth a finding.
 const COUNTERS_FILL_WARNING: f64 = 0.9;
 
-const DOC_DIRECTORY: &str = "docs/reference/client-protocol.md#the-driver-directory";
-const DOC_RING_FULL: &str = "docs/reference/command-ring.md#when-the-ring-is-full";
-const DOC_RING_REJECTS: &str = "docs/reference/command-ring.md#what-a-reader-rejects";
-const DOC_COUNTERS_FULL: &str = "docs/reference/counters-file.md#when-the-file-is-full";
+const DOC_DIRECTORY: &str =
+    cavalry_proto::doc_url!("reference/client-protocol", "the-driver-directory");
+const DOC_STANDBY: &str = cavalry_proto::doc_url!("how-to/promote-a-standby");
+const DOC_RING_FULL: &str =
+    cavalry_proto::doc_url!("reference/command-ring", "when-the-ring-is-full");
+const DOC_RING_REJECTS: &str =
+    cavalry_proto::doc_url!("reference/command-ring", "what-a-reader-rejects");
+const DOC_COUNTERS_FULL: &str =
+    cavalry_proto::doc_url!("reference/counters-file", "when-the-file-is-full");
 /// Where a driver directory with no room for a log, and a memory limit below one, are
 /// explained, with what to do (ADR 0185).
-const DOC_DIRECTORY_ROOM: &str = "docs/how-to/run-the-driver.md#when-it-does-not-work";
+const DOC_DIRECTORY_ROOM: &str =
+    cavalry_proto::doc_url!("how-to/run-the-driver", "when-it-does-not-work");
 /// Where a registry refused as full and the adds held in it are explained, with what
 /// to do (work item 452).
-const DOC_HELD_ADDS: &str = "docs/how-to/publish-between-two-hosts.md#when-it-does-not-work";
-const DOC_COUNTERS: &str = "docs/reference/counters.md";
-const DOC_RECORDS: &str = "docs/reference/client-protocol.md#the-records-a-client-writes";
+const DOC_HELD_ADDS: &str =
+    cavalry_proto::doc_url!("how-to/publish-between-two-hosts", "when-it-does-not-work");
+const DOC_COUNTERS: &str = cavalry_proto::doc_url!("reference/counters");
+const DOC_RECORDS: &str =
+    cavalry_proto::doc_url!("reference/client-protocol", "the-records-a-client-writes");
 /// How long a client that has gone may hold its lock before doctor names it: every
 /// client that closes holds it for a moment, until its objects are dropped.
 const GONE_CLIENT_SECONDS: i64 = 2;
 /// Where a consensus module's hold on its log directory is stated (ADR 0152).
-const DOC_LOG_DIRECTORY_HELD: &str = "docs/reference/durable-log.md#the-driver";
-const DOC_COUNTERS_REJECTS: &str = "docs/reference/counters-file.md#what-a-reader-rejects";
+const DOC_LOG_DIRECTORY_HELD: &str = cavalry_proto::doc_url!("reference/durable-log", "the-driver");
+const DOC_COUNTERS_REJECTS: &str =
+    cavalry_proto::doc_url!("reference/counters-file", "what-a-reader-rejects");
 /// The host findings point at the bench host's page until a page on tuning a host for
 /// Cavalry exists: it is the one page that says how each setting is changed.
-const DOC_HOST: &str = "docs/how-to/set-up-a-bench-host.md";
+const DOC_HOST: &str = cavalry_proto::doc_url!("how-to/set-up-a-bench-host");
 
 /// The Linux filesystem types that live in memory: a log buffer on one of these never
 /// waits on write-back. `/dev/shm` is a tmpfs on every common distribution.
@@ -144,11 +153,12 @@ const LOG_FREE_SHARE: u64 = 10;
 /// 0031); a finding that names a larger purge says to send it as several.
 const SEGMENTS_PER_PURGE: i64 = 10_000;
 
-const DOC_DURABLE_LOG_DRIVER: &str = "docs/reference/durable-log.md#the-driver";
-const DOC_RECORDING_COMMANDS: &str = "docs/reference/client-protocol.md#commands";
-const DOC_UDP_SENDER: &str = "docs/reference/udp.md#the-sender";
-const DOC_UDP_RECEIVER: &str = "docs/reference/udp.md#the-receiver";
-const DOC_UDP_VALUES: &str = "docs/reference/udp.md#values";
+const DOC_DURABLE_LOG_DRIVER: &str = cavalry_proto::doc_url!("reference/durable-log", "the-driver");
+const DOC_RECORDING_COMMANDS: &str =
+    cavalry_proto::doc_url!("reference/client-protocol", "commands");
+const DOC_UDP_SENDER: &str = cavalry_proto::doc_url!("reference/udp", "the-sender");
+const DOC_UDP_RECEIVER: &str = cavalry_proto::doc_url!("reference/udp", "the-receiver");
+const DOC_UDP_VALUES: &str = cavalry_proto::doc_url!("reference/udp", "values");
 
 /// The least MTU an interface needs to carry a datagram of the stream's MTU whole: the
 /// datagram and its IPv4 and UDP headers, 20 and 8 bytes (`spec/udp.md`, "Values"; ADR
@@ -1272,9 +1282,10 @@ fn counters_checks(
     checks
 }
 
-const DOC_CLUSTER: &str = "docs/how-to/run-a-cluster.md#when-it-does-not-work";
+const DOC_CLUSTER: &str = cavalry_proto::doc_url!("how-to/run-a-cluster", "when-it-does-not-work");
 /// Where `cavalry snapshot` and a request that waits are explained.
-const DOC_SNAPSHOT: &str = "docs/how-to/ask-for-a-snapshot.md#when-it-does-not-work";
+const DOC_SNAPSHOT: &str =
+    cavalry_proto::doc_url!("how-to/ask-for-a-snapshot", "when-it-does-not-work");
 
 /// A member's counts that no other check of a member reads, each with a `counters.toml`
 /// doctor sentence that says what to do when it is above 0: each is reported by its
@@ -1350,7 +1361,7 @@ const SERVICE_COUNTERS: [CounterId; 8] = [
 ];
 
 /// Where a cluster session's findings are explained.
-const DOC_SESSIONS: &str = "docs/reference/cluster.md#sessions";
+const DOC_SESSIONS: &str = cavalry_proto::doc_url!("reference/cluster", "sessions");
 
 /// The cluster's counters whose key is a cluster session id, an `i64`, and not a
 /// member id (`spec/cluster.md`, "Counters"; ADR 0121). A client adds one for a session
@@ -2153,7 +2164,7 @@ fn voters_message(id: i32, runs: i64, cluster: &Cluster) -> String {
          cluster-member note names the same voters, every member that runs follows \
          one leader, and the voters among them are a quorum of the new string's \
          voters; a standby that runs is not one of them. Make no second change before \
-         that: docs/how-to/promote-a-standby.md",
+         that: {DOC_STANDBY}",
         cluster.voters_text(runs),
         cluster.voters_text(cluster.voters_mask())
     )
@@ -4620,7 +4631,7 @@ mod tests {
                 .iter()
                 .filter(|f| f.check == "udp-socket-buffers")
                 .inspect(|f| assert_eq!(f.level, Level::Warn))
-                .inspect(|f| assert_eq!(f.doc, "docs/reference/udp.md#values"))
+                .inspect(|f| assert_eq!(f.doc, cavalry_proto::doc_url!("reference/udp", "values")))
                 .map(|f| f.message.clone())
                 .collect()
         };
@@ -4632,7 +4643,10 @@ mod tests {
         assert_eq!(found.level, Level::Warn);
         assert!(found.message.contains("stream 1001"), "{}", found.message);
         assert!(found.message.contains(channel), "{}", found.message);
-        assert_eq!(found.doc, "docs/reference/udp.md#the-sender");
+        assert_eq!(
+            found.doc,
+            cavalry_proto::doc_url!("reference/udp", "the-sender")
+        );
         let buffers = buffer_findings(&report);
         assert_eq!(buffers.len(), 1, "{report}");
         let message = &buffers[0];
@@ -4967,7 +4981,10 @@ mod tests {
             found.message
         );
         assert!(found.message.contains("1 answer"), "{}", found.message);
-        assert_eq!(found.doc, "docs/reference/udp.md#the-sender");
+        assert_eq!(
+            found.doc,
+            cavalry_proto::doc_url!("reference/udp", "the-sender")
+        );
         let note = finding(&report, "udp-endpoint");
         assert!(
             note.message.contains("2 destination(s)"),
@@ -5232,7 +5249,10 @@ mod tests {
         assert_eq!(found.level, Level::Warn);
         assert!(found.message.contains(channel), "{}", found.message);
         assert!(found.message.contains("setup frame"), "{}", found.message);
-        assert_eq!(found.doc, "docs/reference/udp.md#the-receiver");
+        assert_eq!(
+            found.doc,
+            cavalry_proto::doc_url!("reference/udp", "the-receiver")
+        );
         let buffers: Vec<&Finding> = report
             .findings
             .iter()
@@ -5350,7 +5370,10 @@ mod tests {
             "{}",
             found.message
         );
-        assert_eq!(found.doc, "docs/reference/udp.md#the-receiver");
+        assert_eq!(
+            found.doc,
+            cavalry_proto::doc_url!("reference/udp", "the-receiver")
+        );
         assert!(report.ok(), "warnings do not fail: {report}");
 
         // The gap mended: nothing but the note.
@@ -6225,7 +6248,7 @@ mod tests {
         for words in [
             "a stall of up to 300 ms past its timeout",
             "nothing to do",
-            "docs/how-to/find-a-wait-that-does-not-return.md",
+            cavalry_proto::doc_url!("how-to/find-a-wait-that-does-not-return"),
             "could not run the driver's threads",
         ] {
             assert!(found.message.contains(words), "{words}: {}", found.message);
@@ -6336,7 +6359,7 @@ mod tests {
         }
         assert_eq!(
             found[0].doc,
-            "docs/reference/client-protocol.md#the-records-a-client-writes"
+            cavalry_proto::doc_url!("reference/client-protocol", "the-records-a-client-writes")
         );
         assert!(report.ok(), "a warning does not fail: {report}");
 
@@ -6399,7 +6422,7 @@ mod tests {
         for words in [
             "a stall of up to 300 ms past its timeout",
             "nothing to do",
-            "docs/how-to/find-a-wait-that-does-not-return.md",
+            cavalry_proto::doc_url!("how-to/find-a-wait-that-does-not-return"),
             "could not run the client's threads",
         ] {
             assert!(
@@ -6627,7 +6650,9 @@ mod tests {
             found.message
         );
         assert!(
-            found.message.contains("docs/how-to/run-a-cluster.md")
+            found
+                .message
+                .contains(cavalry_proto::doc_url!("how-to/run-a-cluster"))
                 && found.message.contains("start `cavalry run` again"),
             "where to read why and what to do: {}",
             found.message
@@ -6873,7 +6898,10 @@ mod tests {
         let dir = TestDir::new("backing");
         let report = examine(&dir.0);
         let found = finding(&report, "driver-directory-backing");
-        assert_eq!(found.doc, "docs/reference/config.md#dir");
+        assert_eq!(
+            found.doc,
+            cavalry_proto::doc_url!("reference/config", "dir")
+        );
         let canonical = dir.0.canonicalize().expect("exists");
         match backing(&canonical) {
             Backing::Memory => panic!("a directory in memory has no finding: {report}"),
@@ -6961,7 +6989,10 @@ mod tests {
                     "{}",
                     found.message
                 );
-                assert_eq!(found.doc, "docs/reference/config.md#conductoridlestrategy");
+                assert_eq!(
+                    found.doc,
+                    cavalry_proto::doc_url!("reference/config", "conductoridlestrategy")
+                );
                 assert!(report.ok(), "a warning does not fail: {report}");
             }
             (Some(_), None) => {}
@@ -7788,12 +7819,18 @@ mod tests {
                 .message
                 .contains("set CAVALRY_CLUSTER_MEMBER_ID")
         );
-        assert_eq!(findings[0].doc, "docs/reference/config.md#clustermemberid");
+        assert_eq!(
+            findings[0].doc,
+            cavalry_proto::doc_url!("reference/config", "clustermemberid")
+        );
         let (_, findings) = checked(None, Some(1));
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].check, "cluster-members");
         assert!(findings[0].message.contains("set CAVALRY_CLUSTER_MEMBERS"));
-        assert_eq!(findings[0].doc, "docs/reference/config.md#clustermembers");
+        assert_eq!(
+            findings[0].doc,
+            cavalry_proto::doc_url!("reference/config", "clustermembers")
+        );
 
         // A string the cluster protocol refuses, with its reason.
         let (_, findings) = checked(Some("0,127.0.0.1:9000"), Some(0));
@@ -9932,7 +9969,9 @@ mod tests {
             asked.message
         );
         assert!(
-            asked.message.contains("docs/how-to/promote-a-standby.md"),
+            asked
+                .message
+                .contains(cavalry_proto::doc_url!("how-to/promote-a-standby")),
             "{}",
             asked.message
         );
@@ -9982,7 +10021,8 @@ mod tests {
         assert_eq!(differ.doc, DOC_CLUSTER);
         assert_eq!(
             differ.message,
-            "member 0 runs with a members string that gives a vote to members 0, 1 and 3, \
+            format!(
+                "member 0 runs with a members string that gives a vote to members 0, 1 and 3, \
              and CAVALRY_CLUSTER_MEMBERS on this host gives one to members 0, 1 and 2. A \
              member takes its members string when it starts, and no member may be started \
              with an older string than the cluster's newest: if CAVALRY_CLUSTER_MEMBERS \
@@ -9993,7 +10033,8 @@ mod tests {
              when no member has this finding, every member's cluster-member note names the \
              same voters, every member that runs follows one leader, and the voters among \
              them are a quorum of the new string's voters; a standby that runs is not one \
-             of them. Make no second change before that: docs/how-to/promote-a-standby.md"
+             of them. Make no second change before that: {DOC_STANDBY}"
+            )
         );
         // One voter, and a value of another string's.
         assert_eq!(cluster.voters_text(0b0001), "member 0");
@@ -10193,7 +10234,7 @@ mod tests {
         );
         assert_eq!(
             findings[0].doc,
-            "docs/how-to/run-a-cluster.md#when-it-does-not-work"
+            cavalry_proto::doc_url!("how-to/run-a-cluster", "when-it-does-not-work")
         );
 
         // A member in canvass with no failure behind it: no leader yet.
@@ -10327,7 +10368,10 @@ mod tests {
             "{}",
             findings[0].message
         );
-        assert_eq!(findings[0].doc, "docs/reference/cluster.md#sessions");
+        assert_eq!(
+            findings[0].doc,
+            cavalry_proto::doc_url!("reference/cluster", "sessions")
+        );
 
         // The session's id is read whole, all eight bytes of the key.
         let session = (3_i64 << 32) + 5;
@@ -10454,7 +10498,7 @@ mod tests {
         );
         assert_eq!(
             found[0].doc,
-            "docs/how-to/ask-for-a-snapshot.md#when-it-does-not-work"
+            cavalry_proto::doc_url!("how-to/ask-for-a-snapshot", "when-it-does-not-work")
         );
 
         // In an election: no leader to name.

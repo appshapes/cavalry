@@ -28,6 +28,7 @@ from __future__ import annotations
 import re
 
 from generate_node import SCALARS, layout
+from book import with_book
 
 PACKAGE = "com.appshapes.cavalry"
 JAVA_RELEASE = 25
@@ -167,6 +168,7 @@ def write_jvm(header) -> dict[str, str]:
     bindings = bindings.replace("@VERSION_CHECK@", VERSION_CHECK)
     abi = (ABI.replace("@CONSTANTS@", constants).replace("@LAYOUTS@", layouts).replace("@OFFSETS@", offsets)
            .replace("@HANDLE_FIELDS@", fields).replace("@BINDINGS@", bindings).replace("@RELEASE@", str(JAVA_RELEASE)))
+    abi = with_book(abi)
     base = f"src/{PACKAGE.replace('.', '/')}/"
     return {
         "pom.xml": POM.replace("@VERSION@", package_version()).replace("@RELEASE@", str(JAVA_RELEASE)),
@@ -262,7 +264,7 @@ VERSION_CHECK = """        int found;
                 + " is ABI version " + found + " and this package was generated from a header of ABI version "
                 + ABI_VERSION + "; build the library from the same checkout (cargo build --release -p cavalry-ffi"
                 + " --lib) or regenerate the package from the library's header with python3 clients/generate.py jvm;"
-                + " see docs/reference/c-abi.md#versions-and-what-a-reader-rejects");
+                + " see @BOOK@reference/c-abi.html#versions-and-what-a-reader-rejects");
         }"""
 
 ABI = HEADING + r'''
@@ -527,7 +529,7 @@ public final class Abi {
                 + " is ABI version " + found + " and this package was generated from a header of ABI version "
                 + expected + "; build the library from the same checkout (cargo build --release -p cavalry-ffi"
                 + " --lib) or regenerate the package from the library's header with python3 clients/generate.py jvm;"
-                + " see docs/reference/c-abi.md#versions-and-what-a-reader-rejects");
+                + " see @BOOK@reference/c-abi.html#versions-and-what-a-reader-rejects");
         }
     }
 

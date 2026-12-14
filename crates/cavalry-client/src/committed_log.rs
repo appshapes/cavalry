@@ -225,8 +225,8 @@ fn recording_at(
             source.kind(),
             format!(
                 "{source}. Give the service's user the right to read the files of the \
-                 driver directory, which the member's user wrote, as \
-                 docs/how-to/read-the-committed-log.md#when-it-does-not-work says"
+                 driver directory, which the member's user wrote, as {} says",
+                cavalry_proto::doc_url!("how-to/read-the-committed-log", "when-it-does-not-work")
             ),
         )
     }

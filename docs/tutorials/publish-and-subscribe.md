@@ -88,7 +88,8 @@ adds first and whose socket the driver's receiver binds, with `quickstart: comma
 refused (refused, error code 4, ChannelEndpointError): the channel's endpoint
 127.0.0.1:40123: the socket could not be opened or bound: Address already in use (os
 error 98); check that the address is this host's and its port is free`, os error 48 on
-macOS, and the line ends by naming `docs/reference/client-protocol.md#error-codes`.
+macOS, and the line ends by naming its section of this book,
+`https://appshapes.github.io/cavalry/0.1.0/reference/client-protocol.html#error-codes`.
 Another port in the channel is the whole fix. A stream that does not connect within
 ten seconds stops the program with how many messages went and came back, and
 `cavalry doctor` says why.

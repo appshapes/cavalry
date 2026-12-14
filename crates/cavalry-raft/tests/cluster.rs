@@ -592,7 +592,10 @@ fn three_members_replicate_a_hundred_thousand_entries_and_their_recordings_are_e
     );
     assert!(
         text.contains("start the member on a new log directory: it replicates the log")
-            && text.contains("docs/reference/cluster.md#roles-and-the-election"),
+            && text.contains(cavalry_proto::doc_url!(
+                "reference/cluster",
+                "roles-and-the-election"
+            )),
         "{text}"
     );
     assert!(!terms_file.exists(), "the refusal made no terms file");
@@ -837,7 +840,10 @@ fn a_stop_timeout_says_what_to_do_next() {
     assert!(text.contains("Call do_work again"), "{text}");
     assert!(text.contains("cavalry doctor"), "{text}");
     assert!(
-        text.contains("docs/reference/cluster.md#roles-and-the-election"),
+        text.contains(cavalry_proto::doc_url!(
+            "reference/cluster",
+            "roles-and-the-election"
+        )),
         "{text}"
     );
 }
@@ -2237,7 +2243,10 @@ fn a_member_names_no_recording_until_it_has_written_the_file_of_its_logs_recordi
     assert!(text.contains("log-recordings-2.tmp"), "{text}");
     assert!(
         text.contains("Make the driver directory writable")
-            && text.contains("docs/reference/cluster.md#the-logs-recordings"),
+            && text.contains(cavalry_proto::doc_url!(
+                "reference/cluster",
+                "the-logs-recordings"
+            )),
         "{text}"
     );
 

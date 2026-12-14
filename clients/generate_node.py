@@ -39,6 +39,8 @@ from __future__ import annotations
 
 import json
 
+from book import with_book
+
 # C layout on the two 64-bit targets CI runs: size and alignment per scalar type.
 SCALARS = {
     "int": (4, 4), "int8_t": (1, 1), "uint8_t": (1, 1), "uint16_t": (2, 2), "int32_t": (4, 4),
@@ -1420,7 +1422,8 @@ def write_node(header) -> dict[str, str]:
     exported = "\n".join(f"  {n}: {('bigint' if js_value(v).endswith('n') else 'string' if v.startswith(chr(34)) else 'number')};"
                          for n, v in defines)
     layout_js = json.dumps({name: {"size": l["size"], "fields": {f: {"offset": d["offset"], "kind": d["kind"] if isinstance(d["kind"], str) else d["kind"][1]} for f, d in l["fields"].items()}} for name, l in lay.items()}, indent=2)
-    index = NODE_CLIENT.replace("@ABI_VERSION@", version).replace("@CONSTANTS@", constants).replace("@LAYOUT@", layout_js)
+    index = with_book(NODE_CLIENT.replace("@ABI_VERSION@", version).replace("@CONSTANTS@", constants)
+                      .replace("@LAYOUT@", layout_js))
     types = NODE_TYPES.replace("@ABI_VERSION@", version).replace("@CONSTANTS@", exported)
     return {
         "src/addon.c": write_addon(header),
@@ -1687,7 +1690,7 @@ function describe(value) {
       `the library the addon links is ABI version ${found} and this package was generated from a header of ABI ` +
       `version ${ABI_VERSION}; rebuild the addon against the library built from the same checkout (cargo build ` +
       `--release -p cavalry-ffi --lib, then npm run build in clients/node) or regenerate the package from ` +
-      `the library's header with python3 clients/generate.py node; see docs/reference/c-abi.md#versions-and-what-a-reader-rejects`);
+      `the library's header with python3 clients/generate.py node; see @BOOK@reference/c-abi.html#versions-and-what-a-reader-rejects`);
   }
 }
 
@@ -1707,7 +1710,7 @@ function noAction(value) {
   return new CavalryError("cavalry_cluster_service_action", constants.CAVALRY_ERR_CLUSTER_ACTION,
     `the entry handler returned ${describe(value)}, which is no action: return nothing or cavalry.CONTINUE to take ` +
     `the entry and go on, cavalry.BREAK to take it and end the poll, or cavalry.ABORT to leave it for the next ` +
-    `poll; see docs/reference/c-abi.md#constants`);
+    `poll; see @BOOK@reference/c-abi.html#constants`);
 }
 
 /** Close `owner.handle` with the ABI's close `fn`, then forget the handle. Every close frees

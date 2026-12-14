@@ -586,7 +586,7 @@ function describe(value) {
       `the library the addon links is ABI version ${found} and this package was generated from a header of ABI ` +
       `version ${ABI_VERSION}; rebuild the addon against the library built from the same checkout (cargo build ` +
       `--release -p cavalry-ffi --lib, then npm run build in clients/node) or regenerate the package from ` +
-      `the library's header with python3 clients/generate.py node; see docs/reference/c-abi.md#versions-and-what-a-reader-rejects`);
+      `the library's header with python3 clients/generate.py node; see https://appshapes.github.io/cavalry/0.1.0/reference/c-abi.html#versions-and-what-a-reader-rejects`);
   }
 }
 
@@ -606,7 +606,7 @@ function noAction(value) {
   return new CavalryError("cavalry_cluster_service_action", constants.CAVALRY_ERR_CLUSTER_ACTION,
     `the entry handler returned ${describe(value)}, which is no action: return nothing or cavalry.CONTINUE to take ` +
     `the entry and go on, cavalry.BREAK to take it and end the poll, or cavalry.ABORT to leave it for the next ` +
-    `poll; see docs/reference/c-abi.md#constants`);
+    `poll; see https://appshapes.github.io/cavalry/0.1.0/reference/c-abi.html#constants`);
 }
 
 /** Close `owner.handle` with the ABI's close `fn`, then forget the handle. Every close frees

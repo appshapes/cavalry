@@ -17,7 +17,7 @@ pub const DIR: KeyDef = KeyDef {
     doc: "The driver directory: where the driver creates its counters file, command ring, broadcast buffer and log buffers, and where clients and doctor find it (spec/client-protocol.md, The driver directory). A relative path is relative to the working directory of the process that reads it.",
     why_not_default: "One directory per host and user is right on a laptop and on a cloud VM, and wrong for two drivers on one host, for a container whose /dev/shm is 64 MiB or absent, and for a host whose memory-backed filesystem is mounted elsewhere; the default cannot know which host it is on.",
     doctor: "driver-directory-backing",
-    anchor: "docs/reference/config.md#dir",
+    anchor: cavalry_proto::doc_url!("reference/config", "dir"),
 };
 
 /// `conductor.idle.strategy`, one of backoff, yield, busy-spin: What the conductor's thread does on a duty cycle that found no work: backoff spins, then yields, then sleeps for longer and longer up to 1 ms; yield gives the CPU up on every idle cycle; busy-spin never leaves the CPU. The running driver records its choice in the conductor.idle_strategy counter.
@@ -32,7 +32,7 @@ pub const CONDUCTOR_IDLE_STRATEGY: KeyDef = KeyDef {
     doc: "What the conductor's thread does on a duty cycle that found no work: backoff spins, then yields, then sleeps for longer and longer up to 1 ms; yield gives the CPU up on every idle cycle; busy-spin never leaves the CPU. The running driver records its choice in the conductor.idle_strategy counter.",
     why_not_default: "Backoff is right on a laptop and on a cloud VM, where a spinning conductor would take a core from the clients; busy-spin is right on an isolated core, where backoff's sleep of up to 1 ms delays the limit a publisher waits on; the driver cannot tell from inside which core it was given.",
     doctor: "conductor-idle-strategy",
-    anchor: "docs/reference/config.md#conductoridlestrategy",
+    anchor: cavalry_proto::doc_url!("reference/config", "conductoridlestrategy"),
 };
 
 /// `log.dir`, path: The log directory: where the driver's recorder writes the durable log, the catalog, the segment files and the time indexes, on disk; the default is never under the driver directory, and a log directory kept inside it, under a name the driver directory's table does not have, is left in place by a driver that starts (ADR 0188), while one that is the driver directory, or whose path goes through a name of the table, a link of that name among them, is refused before anything is made (ADR 0191); held under an advisory lock by one driver at a time (spec/durable-log.md); run, doctor and record read it. Its path is at most 337 bytes, so that a segment roll opens its file on the standard library's stack buffer instead of allocating on the recorder thread; doctor warns on a longer one.
@@ -47,7 +47,7 @@ pub const LOG_DIR: KeyDef = KeyDef {
     doc: "The log directory: where the driver's recorder writes the durable log, the catalog, the segment files and the time indexes, on disk; the default is never under the driver directory, and a log directory kept inside it, under a name the driver directory's table does not have, is left in place by a driver that starts (ADR 0188), while one that is the driver directory, or whose path goes through a name of the table, a link of that name among them, is refused before anything is made (ADR 0191); held under an advisory lock by one driver at a time (spec/durable-log.md); run, doctor and record read it. Its path is at most 337 bytes, so that a segment roll opens its file on the standard library's stack buffer instead of allocating on the recorder thread; doctor warns on a longer one.",
     why_not_default: "The home filesystem can be small, a network mount where a sync and a lock mean little, or absent for a service user; a container's is ephemeral; the operator usually wants the log on a disk chosen for room and durability, which the driver cannot pick.",
     doctor: "log-directory-backing",
-    anchor: "docs/reference/config.md#logdir",
+    anchor: cavalry_proto::doc_url!("reference/config", "logdir"),
 };
 
 /// `cluster.members`, string: The members string of the cluster this driver is a member of: `id,ingress,consensus,log,catchup,archive` for each member, an id and five `host:port` endpoints, members separated by `|` (spec/cluster.md, Members and streams). Every member of a cluster is given the same string. Set together with cluster.member.id, it makes `cavalry run` start the member's consensus module beside the driver.
@@ -62,7 +62,7 @@ pub const CLUSTER_MEMBERS: KeyDef = KeyDef {
     doc: "The members string of the cluster this driver is a member of: `id,ingress,consensus,log,catchup,archive` for each member, an id and five `host:port` endpoints, members separated by `|` (spec/cluster.md, Members and streams). Every member of a cluster is given the same string. Set together with cluster.member.id, it makes `cavalry run` start the member's consensus module beside the driver.",
     why_not_default: "A cluster is the hosts an operator chose, and each member's five endpoints are addresses on those hosts; a driver cannot find them from inside, and one that guessed would join a cluster it was not meant for.",
     doctor: "cluster-members",
-    anchor: "docs/reference/config.md#clustermembers",
+    anchor: cavalry_proto::doc_url!("reference/config", "clustermembers"),
 };
 
 /// `cluster.member.id`, integer: This driver's member id in cluster.members: which of the string's members `cavalry run` starts on this host, a whole number from 0 to 2147483647. -1, the default, is no member, the same as the key unset, so that a unit file may write the default out; any other value is refused before anything starts.
@@ -77,7 +77,7 @@ pub const CLUSTER_MEMBER_ID: KeyDef = KeyDef {
     doc: "This driver's member id in cluster.members: which of the string's members `cavalry run` starts on this host, a whole number from 0 to 2147483647. -1, the default, is no member, the same as the key unset, so that a unit file may write the default out; any other value is refused before anything starts.",
     why_not_default: "Every member of a cluster holds the same members string, so the id alone says which member a host is; no default is right on more than one of them.",
     doctor: "cluster-member-id",
-    anchor: "docs/reference/config.md#clustermemberid",
+    anchor: cavalry_proto::doc_url!("reference/config", "clustermemberid"),
 };
 
 /// Every key of `config.toml`, in the file's order.

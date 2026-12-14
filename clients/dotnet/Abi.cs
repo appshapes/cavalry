@@ -696,7 +696,7 @@ public static unsafe partial class Abi
                 + " is ABI version " + found + " and this package was generated from a header of ABI version "
                 + expected + "; build the library from the same checkout (cargo build --release -p cavalry-ffi"
                 + " --lib) or regenerate the package from the library's header with python3 clients/generate.py dotnet;"
-                + " see docs/reference/c-abi.md#versions-and-what-a-reader-rejects");
+                + " see https://appshapes.github.io/cavalry/0.1.0/reference/c-abi.html#versions-and-what-a-reader-rejects");
         }
     }
 
