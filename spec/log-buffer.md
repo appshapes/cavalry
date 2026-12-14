@@ -332,9 +332,14 @@ limit and the cleaning in the same way (`spec/udp.md`, "The sender"; ADR 0041, A
   wait: it is sent when every subscriber has reached the end of stream or the linger
   has passed (`spec/client-protocol.md`, "Events"; ADR 0078).
 - **Checks.** Before it uses a value a client wrote, a subscriber position or a tail, it
-  checks the bound the tables name; a value outside it adds one to
-  `log_buffer.rejected_position` or `log_buffer.rejected_tail`, and the client is
-  evicted (ADR 0010). A frame a subscriber reported adds one to
+  checks the bound the tables name (ADR 0010). A subscriber position outside it adds
+  one to `log_buffer.rejected_position`, and the driver evicts the client that wrote
+  it: it removes the client's publications, subscriptions and counters as `client
+  close` would, and sends `client timeout` with the client's id, the one event that
+  tells a client its registrations are gone (`spec/client-protocol.md`, "Events";
+  ADR 0190). A tail outside it adds one to `log_buffer.rejected_tail`, and the driver
+  closes the publication at its consumer position, as at the end of a stream
+  ("Closing"), and evicts no client. A frame a subscriber reported adds one to
   `log_buffer.rejected_frame`.
 
 The unblock timeout and the linger are the driver's to specify; Aeron's are 15 s and

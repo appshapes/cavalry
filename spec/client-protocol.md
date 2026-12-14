@@ -1016,7 +1016,7 @@ a client writes", "Crossing to this version").
 
 | Event | Offset | Size | Field | Type | Bound |
 | --- | --- | --- | --- | --- | --- |
-| error | 0 | 8 | offending correlation id | i64 | 0 or more: the correlation id of the command it answers |
+| error | 0 | 8 | offending correlation id | i64 | 0 or more: the correlation id of the command it answers, or, for an image the driver could not make, the registration id of the image's subscription, which answers no command ("An image the driver could not make") |
 | error | 8 | 4 | error code | i32 | one of "Error codes" |
 | error | 12 | 4 + n + pad | error message | string | what the operator does next, ending with the page and section that explains it |
 | available image | 0 | 8 | correlation id | i64 | 0 or more: the publication's registration id, the one that created its log, which names the image; for an image over UDP, the image's own registration id |
@@ -1084,7 +1084,14 @@ counter` for a counter a client added before it frees the counter's record, when
 counter's owner removes it, closes or is timed out, so that a client reading the
 counter stops before the record can be allocated again. It sends `client timeout`
 after it has removed a timed-out client's publications, subscriptions and counters, so that the
-client, if it is only slow, learns that it must attach again. It sends `recording stopped`
+client, if it is only slow, learns that it must attach again. It sends it too when it
+evicts a client, one that wrote a subscriber position outside its bound
+(`spec/log-buffer.md`, "The driver"; ADR 0010): it adds one to
+`log_buffer.rejected_position`, removes the client's publications, subscriptions and
+counters as `client close` would, and sends `client timeout` with the client's id.
+Eviction has no event of its own in this version. `client timeout` is the one event
+that tells a client its registrations are gone, and the counter tells an eviction
+from a timeout, which adds to `client.timed_out` instead (ADR 0190). It sends `recording stopped`
 after the catalog's stop fields are synced, so the position a client reads from the event
 is what the catalog holds; for a stop whose own writes or syncs failed, and for a
 recording given up after a sync of its own failed, it sends it after the
@@ -1095,6 +1102,42 @@ after the replayer has written its
 last frame and the end of stream position is stored, so the position a client reads from
 the event is where the replay's images end. Every event goes to every client; a client acts on the ones
 whose correlation id, registration id or client id is its own and ignores the rest.
+
+### An image the driver could not make
+
+No command asks for an image. The driver makes one for every pair of a subscription
+and a publication, or of a subscription and an image over UDP, that match, after it
+has answered the command that added either: an `add subscription`'s images follow its
+`subscription ready`, a publication's follow its `publication ready` or its `replay
+ready`, and a subscription's join of an image over UDP that the receiver already
+holds follows its `subscription ready`. When the images registry holds its capacity
+("Sizes"), or the counters file has no free record for the pair's
+`subscription.position`, the driver makes no image for the pair. It adds one to
+`driver.registry_full` and sends `error`, code 10, whose offending correlation id is
+the subscription's registration id and whose message names what was full. This
+`error` answers no command. The subscription and the publication both stand, the
+subscription's other images go on, and the publisher sees one subscriber fewer. The
+driver does not try the pair again unless one of the two is added again. A full images
+registry at a UDP setup frame sends no `error`: the receiver refuses the image, and
+the sender's next setup frame asks again (`spec/udp.md`). ADR 0190 lists the driver's
+five places that send such an `error`. Every other `error` answers a command, under
+that command's correlation id.
+
+A client tells such an `error` from the answer to its `add subscription` by the order
+the driver keeps, in which the answer comes first. An `error` whose offending
+correlation id is the registration id of a subscription of the client's own, read
+after that subscription's `subscription ready`, is a refusal of one of its images,
+whatever its code. The client checks for it before it checks for the answer to the
+command its user waits on, since that may still be the subscription's own `add
+subscription`. The subscription's next poll reports it as a fault, `image-refused`,
+that says how many images were refused since the poll before it, and the latest code.
+The refusal names no session, so neither the client nor the subscriber can say which
+publisher's messages the subscription will not read. The subscription and the client
+go on. Refusals that arrive before that poll merge into the one fault, so a client
+holds one for each subscription, whatever their number: a bound of one, never full
+(ADR 0190). An `error` with that id read before the `subscription ready` is the answer
+to the `add subscription`. The refusals of a subscription whose handle is gone, which
+nothing polls, are dropped.
 
 ## Error codes
 
@@ -1108,7 +1151,7 @@ whose correlation id, registration id or client id is its own and ignores the re
 | 6 | unknown command type | the record's type is not a command of this version |
 | 7 | malformed command | the message failed a decoding check of "What the driver rejects" after its first 16 bytes were read, or start replay's length is below −1 |
 | 9 | unknown host | a `cavalry:udp` channel's host does not resolve; the message names it |
-| 10 | resource temporarily unavailable | a registry of "Sizes" is at capacity or the counters file has no free record; for an armed recording whose start found one so, a second answer under the arming command's correlation id |
+| 10 | resource temporarily unavailable | a registry of "Sizes" is at capacity or the counters file has no free record; for an armed recording whose start found one so, a second answer under the arming command's correlation id; for an image the driver could not make, an `error` under the subscription's registration id that answers no command ("An image the driver could not make") |
 | 11 | generic error | anything else; the message says what |
 | 12 | storage space | the log file, or a recording's time index or segment file, could not be created or sized, a replay's or a truncate's segment file could not be opened or read, a retention command's file could not be removed, cut or extended, or a `sync recording`'s sync failed or found the recording's sync already failed; for an armed recording whose start found one so, a second answer under the arming command's correlation id |
 | 20 | no publication to record | start recording names a stream id and channel no live publication has, nor, over UDP, any image or subscription; or an armed recording was dropped, its stream's last subscription gone, answered under the arming command's correlation id |
@@ -1382,7 +1425,9 @@ The driver creates its files with these sizes in this version:
 | log buffer of an image | the sender's term length and MTU length from its setup frame, a receiver window of the lesser of 131072 bytes and term length ÷ 2 |
 
 Its registries have these capacities, and a command that would exceed one is answered
-with error code 10 and registers nothing:
+with error code 10 and registers nothing. An image is made by no command, and one that
+would exceed the images registry is refused under its subscription's registration id
+("An image the driver could not make"):
 
 | Registry | Capacity | Counts |
 | --- | --- | --- |
