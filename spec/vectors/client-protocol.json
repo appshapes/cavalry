@@ -607,6 +607,61 @@
    }
   },
   {
+   "name": "string-padding-not-zero",
+   "region": "command",
+   "type": 1,
+   "bytes": "00000000000000000100000000000000e90300000b000000636176616c72793a697063ff",
+   "fields": {
+    "client_id": 0,
+    "correlation_id": 1,
+    "stream_id": 1001,
+    "channel": "cavalry:ipc",
+    "name": "add_publication"
+   },
+   "encoded": "00000000000000000100000000000000e90300000b000000636176616c72793a69706300"
+  },
+  {
+   "name": "bytes-padding-not-zero",
+   "region": "command",
+   "type": 9,
+   "bytes": "030000000000000014000000000000006d00000003000000020000ff19000000636c75737465722e636f6d6d69745f706f736974696f6e2032000000",
+   "fields": {
+    "client_id": 3,
+    "correlation_id": 20,
+    "counter_type_id": 109,
+    "key": "020000",
+    "label": "cluster.commit_position 2",
+    "name": "add_counter"
+   },
+   "encoded": "030000000000000014000000000000006d000000030000000200000019000000636c75737465722e636f6d6d69745f706f736974696f6e2032000000"
+  },
+  {
+   "name": "event-string-padding-not-zero",
+   "region": "event",
+   "type": 3841,
+   "bytes": "04000000000000000100000003000000626164ff",
+   "fields": {
+    "offending_correlation_id": 4,
+    "error_code": 1,
+    "error_message": "bad",
+    "name": "error"
+   },
+   "encoded": "0400000000000000010000000300000062616400"
+  },
+  {
+   "name": "event-string-padding-not-zero-in-every-byte",
+   "region": "event",
+   "type": 3841,
+   "bytes": "0400000000000000010000000100000062ffffff",
+   "fields": {
+    "offending_correlation_id": 4,
+    "error_code": 1,
+    "error_message": "b",
+    "name": "error"
+   },
+   "encoded": "0400000000000000010000000100000062000000"
+  },
+  {
    "name": "available-image",
    "region": "event",
    "type": 3842,

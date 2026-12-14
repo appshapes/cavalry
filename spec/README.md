@@ -23,7 +23,9 @@ Protocol).
   Python script beside it. The script is the page's reference encoder, independent of
   the Rust code, so the two must agree. Each vector is a name, the bytes as hex, and
   either the fields a conforming reader decodes or the error a conforming reader
-  reports. A vector may carry `inputs` instead of bytes: an arithmetic vector, whose
+  reports. A valid vector whose bytes a conforming writer would not write also carries
+  `encoded`, the bytes its fields encode to, where a page lets a reader pass over bytes
+  it does not read (ADR 0189). A vector may carry `inputs` instead of bytes: an arithmetic vector, whose
   fields a conforming implementation computes from the inputs, for the position and
   claim arithmetic a layout defines. An ABI page's vectors are a third kind: the
   names, signatures, fields and values a conforming header declares, which a reader
@@ -41,7 +43,7 @@ Protocol).
 | `log-buffer.md`, the log buffer | 1 | ADR 0013, ADR 0040, ADR 0048, ADR 0066, ADR 0097, ADR 0172, ADR 0175 |
 | `command-ring.md`, the command ring | 1 | ADR 0014, ADR 0018 |
 | `broadcast-buffer.md`, the broadcast buffer | 0 | ADR 0014 |
-| `client-protocol.md`, the client protocol | 11 | ADR 0019, ADR 0025, ADR 0030, ADR 0031, ADR 0040, ADR 0049, ADR 0053, ADR 0059, ADR 0062, ADR 0064, ADR 0065, ADR 0068, ADR 0069, ADR 0072, ADR 0097, ADR 0098, ADR 0099, ADR 0103, ADR 0153, ADR 0154, ADR 0179 |
+| `client-protocol.md`, the client protocol | 11 | ADR 0019, ADR 0025, ADR 0030, ADR 0031, ADR 0040, ADR 0049, ADR 0053, ADR 0059, ADR 0062, ADR 0064, ADR 0065, ADR 0068, ADR 0069, ADR 0072, ADR 0097, ADR 0098, ADR 0099, ADR 0103, ADR 0153, ADR 0154, ADR 0179, ADR 0186, ADR 0188, ADR 0189, ADR 0191 |
 | `durable-log.md`, the durable log | 6 | ADR 0024, ADR 0031, ADR 0060, ADR 0064, ADR 0065, ADR 0108, ADR 0128, ADR 0130, ADR 0131, ADR 0133, ADR 0144, ADR 0145, ADR 0152, ADR 0161 |
 | `udp.md`, the UDP transport | 4 | ADR 0040, ADR 0045, ADR 0053, ADR 0059, ADR 0068, ADR 0097, ADR 0098, ADR 0099, ADR 0112, ADR 0145, ADR 0153, ADR 0154 |
 | `c-abi.md`, the C ABI | 7 | ADR 0051, ADR 0057, ADR 0070, ADR 0072, ADR 0078, ADR 0080, ADR 0103, ADR 0122, ADR 0123, ADR 0131, ADR 0135, ADR 0146, ADR 0150, ADR 0155, ADR 0159, ADR 0157, ADR 0168 |
