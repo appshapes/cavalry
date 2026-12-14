@@ -132,6 +132,21 @@ const ON_A_NEW_LOG_DIRECTORY: &str = "start the member on a new log directory: i
      others runs, and is brought back to its full count by starting it again as a new \
      cluster, every member on a new log directory";
 
+/// A poll's answer with an image the driver refused passed over as a poll that read
+/// nothing (ADR 0190). The member does not stop for it: a refused image of the
+/// consensus stream or the log is a peer this member does not hear, and one of the
+/// ingress stream a cluster client whose session never opens, each of which looks
+/// like a partition, and the protocol's own timeouts report it, election and connect.
+/// The driver counted the refusal, `driver.registry_full`. A member stopped by a
+/// cluster client that connected while its driver was full would be the leader taken
+/// down by that client.
+fn passed_over<T: Default>(polled: Result<T, Fault>) -> Result<T, Fault> {
+    match polled {
+        Err(Fault::ImageRefused { .. }) => Ok(T::default()),
+        other => other,
+    }
+}
+
 /// Why a consensus module did not start, or stopped.
 #[derive(Debug)]
 pub enum RaftError {
@@ -253,7 +268,8 @@ pub enum RaftError {
     /// The driver refused a command, or the client is closed.
     Client(ClientError),
     /// A poll of the consensus stream or of the log stopped: an image that failed a
-    /// check, or a client that is closed.
+    /// check, or a client that is closed. An image the driver refused is not one
+    /// ([`passed_over`]).
     Poll(Fault),
     /// A step this version does not take.
     Unsupported {
@@ -1572,16 +1588,15 @@ impl ClientIo {
         let Some(subscription) = self.catchup_subscription.as_mut() else {
             return Ok(());
         };
-        subscription.poll(|_, _| {}, 0).map_err(RaftError::Poll)?;
+        passed_over(subscription.poll(|_, _| {}, 0)).map_err(RaftError::Poll)?;
         if let Some(held) = self.catchup_held.as_ref() {
-            subscription
-                .bounded_poll(
-                    held.recording.session_id(),
-                    |_, _| {},
-                    i64::MAX,
-                    LOG_POLL_LIMIT,
-                )
-                .map_err(RaftError::Poll)?;
+            passed_over(subscription.bounded_poll(
+                held.recording.session_id(),
+                |_, _| {},
+                i64::MAX,
+                LOG_POLL_LIMIT,
+            ))
+            .map_err(RaftError::Poll)?;
         }
         let floor = self.stopped_at;
         if let Some(held) = take_started(
@@ -1750,7 +1765,7 @@ impl ClientIo {
         let Some(subscription) = self.log_subscription.as_mut() else {
             return Ok(());
         };
-        subscription.poll(|_, _| {}, 0).map_err(RaftError::Poll)?;
+        passed_over(subscription.poll(|_, _| {}, 0)).map_err(RaftError::Poll)?;
         self.image = match self.image {
             LogImage::Awaited => subscription
                 .images()
@@ -1772,8 +1787,7 @@ impl ClientIo {
         let LogImage::Joined { session_id, .. } = self.image else {
             return Ok(());
         };
-        subscription
-            .bounded_poll(session_id, |_, _| {}, i64::MAX, LOG_POLL_LIMIT)
+        passed_over(subscription.bounded_poll(session_id, |_, _| {}, i64::MAX, LOG_POLL_LIMIT))
             .map_err(RaftError::Poll)?;
         if let Some(held) = take_started(
             &mut self.armed,
@@ -2666,7 +2680,7 @@ fn work_sessions(
         if ended && let Some(reader) = log.take() {
             reader.close(&mut io.client)?;
         }
-        work += polled.map_err(RaftError::Poll)?;
+        work += passed_over(polled).map_err(RaftError::Poll)?;
     }
     // The member serves sessions once it leads, its election has closed, and it has
     // read its log to its term's base: every session the terms before opened, and
@@ -2688,12 +2702,11 @@ fn work_sessions(
         stopped: false,
         fault: None,
     };
-    let taken = ingress
-        .controlled_poll(
-            |body, header| read.fragment(header.session_id(), header.flags(), body),
-            INGRESS_POLL_LIMIT,
-        )
-        .map_err(RaftError::Poll)?;
+    let taken = passed_over(ingress.controlled_poll(
+        |body, header| read.fragment(header.session_id(), header.flags(), body),
+        INGRESS_POLL_LIMIT,
+    ))
+    .map_err(RaftError::Poll)?;
     if fault.is_none() {
         fault = read.fault;
     }
@@ -3580,6 +3593,7 @@ impl ConsensusModule {
                 CONSENSUS_POLL_LIMIT,
             )
         };
+        let polled = passed_over(polled);
         // The core's fault before the read's own. A read can fail after it handed a
         // message over, on a later frame of the same image or on another image, and
         // that message's fault happened first: returning the read's error alone would
@@ -3703,10 +3717,8 @@ impl ConsensusModule {
     fn work_service_acks(&mut self) -> Result<usize, RaftError> {
         let mut acks = [None; SERVICE_ACK_LIMIT];
         let timers = &mut self.timers;
-        let (read, told, rejected) = self
-            .snapshot
-            .read_acks(&mut acks, |word| timers.take(word))
-            .map_err(RaftError::Poll)?;
+        let read_acks = self.snapshot.read_acks(&mut acks, |word| timers.take(word));
+        let (read, told, rejected) = passed_over(read_acks).map_err(RaftError::Poll)?;
         self.messages_rejected = self.messages_rejected.saturating_add(rejected);
         let commit_position = self.core.commit_position();
         for ack in acks.iter().flatten() {

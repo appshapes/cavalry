@@ -5514,3 +5514,30 @@ fn a_leader_takes_a_control_toggle_only_between_its_own_snapshots() {
     toggle.close();
     command.close().expect("the command's client closes");
 }
+
+/// An image the driver refused is passed over as a poll that read nothing, and every
+/// other fault still stops the member (ADR 0190).
+#[test]
+fn a_refused_image_is_passed_over_and_every_other_fault_is_not() {
+    let refused = Fault::ImageRefused {
+        error_code: 10,
+        count: 3,
+    };
+    assert!(matches!(passed_over::<usize>(Err(refused)), Ok(0)));
+    assert!(matches!(
+        passed_over::<(usize, usize, u64)>(Err(refused)),
+        Ok((0, 0, 0))
+    ));
+    assert!(matches!(passed_over(Ok(7usize)), Ok(7)));
+    for fault in [
+        Fault::Image {
+            session_id: 4,
+            position: 0,
+            reason: Fault::GONE,
+        },
+        Fault::ImagesFull { session_id: 4 },
+        Fault::Closed,
+    ] {
+        assert_eq!(passed_over::<usize>(Err(fault)), Err(fault));
+    }
+}
