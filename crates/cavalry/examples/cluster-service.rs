@@ -228,10 +228,11 @@ fn run(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
                     Fault::ImageRefused { error_code, count } => format!(
                         "image-refused: the driver could not make {count} of the log's \
                          subscription's images, the latest refused with code {error_code}, \
-                         and the replay then ended with its image never joined: code 10 is \
-                         the driver's 2,048 images or its counters file at capacity, which \
-                         `cavalry doctor` shows as driver.registry_full above 0; remove the \
-                         subscriptions and publications nobody reads on the member's driver"
+                         and the log then ended with its replay's image never joined: \
+                         code 10 is the driver's 2,048 images or its counters file at \
+                         capacity, which `cavalry doctor` shows as driver.registry_full above \
+                         0; remove the subscriptions and publications nobody reads on the \
+                         member's driver"
                     ),
                     _ => "the replay's image could not join: the subscription already \
                           held 256 images"
