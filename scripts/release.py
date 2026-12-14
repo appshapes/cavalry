@@ -53,7 +53,8 @@ Subcommands:
   `USER_MANAGED`, so the Portal validates the bundle and publishes nothing until
   `maven-publish`. `maven-upload` prints the deployment's id, which the workflow keeps as
   an artefact of the run. `maven-wait` polls every 10 seconds until the state is
-  reached, and fails at the bound or at `FAILED`, with the Portal's errors.
+  reached, and fails at `FAILED`, with the Portal's errors, or at the bound, with the
+  state, or, when the last request gave none, its HTTP status or that no answer came.
 
 How each place is read. No read needs a sign-in; GitHub's alone sends a token when the
 environment holds one, since without one it cannot see a draft:
@@ -720,10 +721,12 @@ def maven_upload(bundle, name, request=send, environ=os.environ):
 
 
 def maven_state(deployment, request=send, environ=os.environ):
-    """(state, errors) of a deployment."""
+    """(state, errors) of a deployment; a CannotSay with the HTTP status and what the
+    Portal said, when it gave no state."""
     status, answer = request("POST", f"{PORTAL}/status?id={urllib.parse.quote(deployment)}", portal_headers(environ))
     if status != 200:
-        raise CannotSay(f"the Portal gave no state for {deployment}: HTTP {status}")
+        said = answer.decode("utf-8", "replace")[:300].strip()
+        raise CannotSay(f"the Portal gave no state for {deployment}: HTTP {status}" + (f": {said}" if said else ""))
     said = json.loads(answer)
     if said.get("deploymentState") not in STATES:
         raise CannotSay(f"the Portal gave the state {said.get('deploymentState')!r}, which is none of {STATES}")
@@ -731,20 +734,33 @@ def maven_state(deployment, request=send, environ=os.environ):
 
 
 def maven_wait(deployment, wanted, seconds, request=send, environ=os.environ, sleep=time.sleep, clock=time.monotonic):
-    """Polls until the deployment reaches `wanted` or a later state, within `seconds`."""
+    """Polls until the deployment reaches `wanted` or a later state, within `seconds`.
+    At the bound it names the state, or, when the last answer gave none, why: the HTTP
+    status that answer had, or that none came."""
     end = clock() + seconds
+    seen = None
     while True:
         try:
             state, errors = maven_state(deployment, request, environ)
+            unread = None
         except CannotSay as error:
-            state, errors = None, str(error)
+            state, errors, unread = None, None, error
+        seen = state or seen
         if state == "FAILED":
             raise ReleaseError(f"the Portal failed deployment {deployment}: {json.dumps(errors)}")
-        if state is not None and state != "FAILED" and STATES.index(state) >= STATES.index(wanted):
+        if state is not None and STATES.index(state) >= STATES.index(wanted):
             return state
         if clock() >= end:
-            raise ReleaseError(f"deployment {deployment} is {state or 'unknown'} after {seconds} seconds, not "
-                               f"{wanted}: the Portal page for it says why, and the run can be re-run once it is")
+            if unread is not None:
+                raise ReleaseError(
+                    f"deployment {deployment}'s state is unknown after {seconds} seconds, not {wanted}"
+                    + (f" (the last the Portal gave was {seen})" if seen else "")
+                    + f", since the last request for it gave none: {unread}. A 401 or 403 says the environment's "
+                      f"MAVEN_CENTRAL_TOKEN_USERNAME and MAVEN_CENTRAL_TOKEN_PASSWORD are not a Portal user token's "
+                      f"(work item 482); a 5xx or no answer says the Portal is down, and the run can be re-run once "
+                      f"it answers")
+            raise ReleaseError(f"deployment {deployment} is {state} after {seconds} seconds, not {wanted}: the Portal "
+                               f"page for it says why, and the run can be re-run once it is")
         sleep(10)
 
 

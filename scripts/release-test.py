@@ -622,6 +622,8 @@ class Requests:
 
     def __call__(self, method, url, headers=None, body=None):
         self.sent.append((method, url, headers or {}, body))
+        if isinstance(self.answers[0], Exception):
+            raise self.answers.pop(0)
         status, answer = self.answers.pop(0)
         return status, answer if isinstance(answer, bytes) else json.dumps(answer).encode()
 
@@ -705,7 +707,20 @@ class Portal(Release):
         self.assertIn("missing license", str(refused.exception))
         with self.assertRaises(release.ReleaseError) as refused:
             wait(*[state("VALIDATING")] * 5, seconds=30)
-        self.assertIn("after 30 seconds", str(refused.exception))
+        self.assertIn("is VALIDATING after 30 seconds", str(refused.exception))
+        # A bound reached on answers that give no state names why the last one gave none.
+        with self.assertRaises(release.ReleaseError) as refused:
+            wait(*[(503, b"")] * 5, seconds=30)
+        self.assertIn("state is unknown after 30 seconds", str(refused.exception))
+        self.assertIn("HTTP 503", str(refused.exception))
+        with self.assertRaises(release.ReleaseError) as refused:
+            wait(state("VALIDATING"), *[(401, b"Unauthorized")] * 4, seconds=30)
+        self.assertIn("HTTP 401: Unauthorized", str(refused.exception))
+        self.assertIn("the last the Portal gave was VALIDATING", str(refused.exception))
+        self.assertIn("MAVEN_CENTRAL_TOKEN_USERNAME", str(refused.exception))
+        with self.assertRaises(release.ReleaseError) as refused:
+            wait(*[release.CannotSay("POST status gave no answer in 30 seconds: timed out")] * 5, seconds=30)
+        self.assertIn("gave no answer in 30 seconds: timed out", str(refused.exception))
 
     def test_publish_and_drop(self):
         requests = Requests((204, b""), (204, b""), (400, b"not validated"))
