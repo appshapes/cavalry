@@ -139,9 +139,9 @@ const ON_A_NEW_LOG_DIRECTORY: &str = "start the member on a new log directory: i
 /// like a partition, and the protocol's own timeouts report it, election and connect.
 /// The driver counted the refusal, `driver.registry_full`. A member stopped by a
 /// cluster client that connected while its driver was full would be the leader taken
-/// down by that client. A snapshot's load passes it over too: a replay whose own
-/// image the driver refused has no subscriber, the driver ends it after 5 s, and the
-/// load ends as for any replay that ended unread.
+/// down by that client. A snapshot's load passes it over too. When the refused image
+/// was the load's own replay's, the load ends at its deadline, 5 s from its start, and
+/// stops the replay, as for any replay that plays nothing to it.
 pub(crate) fn passed_over<T: Default>(polled: Result<T, Fault>) -> Result<T, Fault> {
     match polled {
         Err(Fault::ImageRefused { .. }) => Ok(T::default()),
