@@ -132,6 +132,8 @@ test-scripts:
     python3 conformance/committed-log-round-test.py
     python3 scripts/publish-dry-run-test.py
     python3 scripts/package-node-test.py
+    python3 scripts/package-jvm-test.py
+    python3 scripts/natives-test.py
     python3 scripts/go-module-test.py
     python3 scripts/notices-test.py
     python3 scripts/binaries-test.py

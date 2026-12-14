@@ -268,3 +268,4 @@ page, before the four, is the book's root, `index.html`, which says what each ki
 - [0193. Hold the Go module's static libraries in its release tag's commit alone](decisions/0193-hold-the-go-modules-static-libraries-in-its-release-tags-commit.md)
 - [0196. Ship the driver as one release file for each platform](decisions/0196-ship-the-driver-as-one-release-file-for-each-platform.md)
 - [0197. Publish each version's book at a URL, and name its pages by it in every message](decisions/0197-publish-each-versions-book-at-a-url-and-name-its-pages-by-it-in-every-message.md)
+- [0198. Release from a tag through one approval, and read every registry before each publish](decisions/0198-release-from-a-tag-through-one-approval-and-read-every-registry-before-each-publish.md)

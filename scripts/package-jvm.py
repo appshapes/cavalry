@@ -3,14 +3,18 @@
 user runs it, against a running driver (work item 484; ADR 0166; clients/jvm/README.md,
 "The package").
 
-    python3 scripts/package-jvm.py build <directory>   # writes the jar there, prints its path
-    python3 scripts/package-jvm.py                     # the gate; scripts/package.sh runs it
+    python3 scripts/package-jvm.py build <directory>             # writes the jar there, prints its path
+    python3 scripts/package-jvm.py gather <natives> <directory>  # the release's jar, of both platforms
+    python3 scripts/package-jvm.py check <jar>                   # steps 2 to 4 on a jar, on this platform
+    python3 scripts/package-jvm.py                               # the gate; scripts/package.sh runs it
 
 `build` compiles `clients/jvm/src` with `javac --release 25`, every lint a warning and every
-warning an error. It puts the library `cargo` built at
-`com/appshapes/cavalry/native/<rid>/` beside the classes, with the runtime identifier read
-from the library's own ELF or Mach-O header (`scripts/package-dotnet.py`), never from the
-machine. It puts the repository's licence at `META-INF/LICENSE`, the notices of the code
+warning an error. It packs from a natives directory (`scripts/natives.py`), which holds
+the library of each platform under `<rid>/`, the runtime identifier read from the
+library's own ELF or Mach-O header (`scripts/package-dotnet.py`), never from the machine,
+and puts each at `com/appshapes/cavalry/native/<rid>/` beside the classes. `build` and the
+gate give it a natives directory of the library `cargo` built alone; `gather`, which the
+release runs (ADR 0198), gives it the release's, and requires both of its platforms. It puts the repository's licence at `META-INF/LICENSE`, the notices of the code
 the library is built from at `META-INF/THIRD-PARTY-NOTICES.txt` (ADR 0195), and the generated
 `clients/jvm/pom.xml` at `META-INF/maven/com.appshapes/cavalry/`. Then the JDK's `jar`
 writes `cavalry-<version>.jar`. No build tool, nothing from a repository of packages.
@@ -22,21 +26,22 @@ The gate makes a directory outside the checkout and in it:
 2. The client README's example, `clients/jvm/example/Example.java`, run by `java` with
    the jar alone on the class path, from that directory and without
    `CAVALRY_FFI_LIBRARY`. It must print the line the README promises.
-3. A second program, run with `CAVALRY_FFI_LIBRARY` naming the checkout's library, prints
+3. A second program, run with `CAVALRY_FFI_LIBRARY` naming a copy of the jar's library, prints
    the library the client loaded, then what a second call of `Abi.findLibrary` returns.
    The first must be the copy of the jar's, in a directory `cavalry-ffi-<pid>-*` under
    the `java.io.tmpdir` it was given, and the second the same path: a process makes one
    copy. That directory must be gone when the program has ended, and no other made: the
    copy is removed once it is loaded, and the second call copies nothing.
-4. On Linux, where `/dev/shm` is mounted `noexec`, as Docker mounts a container's: the
+4. The control: the same jar with its libraries taken out, and the same example. It must
+   fail, with the client's error that lists what it tried. If it passed, a library would
+   be reachable by some other path, and step 2 would have proven nothing. Run again with
+   `CAVALRY_FFI_LIBRARY` naming a path that holds no file, it must fail with the
+   client's error that says so. `check` is steps 2 to 4, and the release runs it on each
+   platform on the jar `gather` packed.
+5. On Linux, where `/dev/shm` is mounted `noexec`, as Docker mounts a container's: the
    example with `java.io.tmpdir` there must fail with the client's error, which says
    to give a directory that allows execution, and leave nothing there.
-5. The control: the same jar without the library, and the same example. It must fail,
-   with the client's error that lists what it tried. If it passed, a library would be
-   reachable by some other path, and step 2 would have proven nothing. Run again with
-   `CAVALRY_FFI_LIBRARY` naming a path that holds no file, it must fail with the
-   client's error that says so.
-6. The same jar without the library, with `CAVALRY_FFI_LIBRARY` the bare name
+6. The control's jar, with `CAVALRY_FFI_LIBRARY` the bare name
    `libcavalry_ffi.so` (`.dylib` on macOS), with no directory in it, twice:
    (a) Run from a directory of its own that holds a copy of the library, the example
        must print the README's line: a name that is a file in the working directory
@@ -86,6 +91,9 @@ def module(name, *path):
     return loaded
 
 
+NATIVES = module("natives", "scripts", "natives.py")
+
+
 def shown(output):
     """What a command had printed when its time ran out: text, bytes or nothing."""
     if output is None:
@@ -122,47 +130,63 @@ def rid():
         fail(f"{LIBRARY} is {error}; {HELP}")
 
 
-def at_the_floor():
-    """On Linux, the library must need no glibc newer than the floor, 2.28, which the
+def at_the_floor(library):
+    """On Linux, a Linux library must need no glibc newer than the floor, 2.28, which the
     README's table promises for the jar (ADR 0178): read as scripts/package-python.py reads
-    it, with objdump and scripts/glibc-floor.py."""
+    it, with objdump and scripts/glibc-floor.py. On macOS it is not read: the macOS runner
+    reads its own library's, and the release gathers on Linux."""
     if not sys.platform.startswith("linux"):
         return
     if shutil.which("objdump") is None:
         fail(f"objdump is not installed, and it reads the glibc version the library needs; install binutils, or "
              f"build at the floor with scripts/floor.sh, whose image has it; {HELP}")
     floor = module("glibc_floor", "scripts", "glibc-floor.py")
-    _, versions = floor.read(run(["objdump", "-p", LIBRARY], "objdump's reading of the library's version references"))
+    _, versions = floor.read(run(["objdump", "-p", library], "objdump's reading of the library's version references"))
     try:
         newest = floor.newest(versions)
     except floor.FloorError as error:
-        fail(f"{LIBRARY}: {error}")
+        fail(f"{library}: {error}")
     if newest is not None and newest > floor.FLOOR:
-        fail(f"{LIBRARY} needs glibc {newest[0]}.{newest[1]}, and the jar promises {floor.FLOOR[0]}.{floor.FLOOR[1]}: "
+        fail(f"{library} needs glibc {newest[0]}.{newest[1]}, and the jar promises {floor.FLOOR[0]}.{floor.FLOOR[1]}: "
              f"build the library and the jar at the floor, `scripts/floor.sh cargo build --release -p cavalry-ffi "
              f"--lib` and then `scripts/floor.sh python3 scripts/package-jvm.py build target/package`, which write "
              f"under target/floor/; see docs/how-to/build-a-native-artefact-at-the-floor.md")
 
 
-def build(directory, library=True):
-    """The jar, written into `directory`; its path. `library=False` leaves the library out,
-    which is the gate's control."""
+def natives_of(work):
+    """A natives directory (scripts/natives.py) that holds the library cargo built, alone:
+    what `just package` and `build` pack from."""
+    if not os.path.isfile(LIBRARY):
+        fail(f"{LIBRARY} does not exist; build it with `cargo build --release -p cavalry-ffi --lib`; {HELP}")
+    natives = os.path.join(work, "natives")
+    os.makedirs(os.path.join(natives, rid()))
+    shutil.copyfile(LIBRARY, os.path.join(natives, rid(), os.path.basename(LIBRARY)))
+    return natives
+
+
+def build(directory, natives, release=False):
+    """The jar, written into `directory`, with each library of the natives directory
+    `natives` under its platform's runtime identifier; its path. With `release`, the
+    directory must hold every platform of a release (scripts/natives.py)."""
     for tool in ("javac", "jar"):
         if shutil.which(tool) is None:
             fail(f"{tool} is not on the path: install a JDK of release 25 or later, which `just conformance` needs "
                  f"too, and run this again; at the floor, scripts/floor.sh mounts the host's own; {HELP}")
-    if library and not os.path.isfile(LIBRARY):
-        fail(f"{LIBRARY} does not exist; build it with `cargo build --release -p cavalry-ffi --lib`; {HELP}")
+    try:
+        libraries = NATIVES.read(natives, "library", release)
+    except NATIVES.NativesError as error:
+        fail(f"{error}; {HELP}")
     with tempfile.TemporaryDirectory(prefix="cavalry-jar-") as work:
         classes = os.path.join(work, "classes")
         sources = sorted(os.path.join(CLIENT, "src", PACKAGE, name)
                          for name in os.listdir(os.path.join(CLIENT, "src", PACKAGE)) if name.endswith(".java"))
         run(["javac", "--release", "25", "-Xlint:all", "-Werror", "-d", classes] + sources, "the client's compile")
-        if library:
-            at_the_floor()
-            native = os.path.join(classes, PACKAGE, "native", rid())
+        for platform, library in libraries.items():
+            if platform.startswith("linux-"):
+                at_the_floor(library)
+            native = os.path.join(classes, PACKAGE, "native", platform)
             os.makedirs(native)
-            shutil.copyfile(LIBRARY, os.path.join(native, os.path.basename(LIBRARY)))
+            shutil.copyfile(library, os.path.join(native, NATIVES.library(platform)))
         meta = os.path.join(classes, "META-INF")
         maven = os.path.join(meta, "maven", "com.appshapes", "cavalry")
         os.makedirs(maven)
@@ -183,7 +207,50 @@ def build(directory, library=True):
         if os.path.exists(jar):
             os.remove(jar)
         run(["jar", "--create", "--file", jar, "--manifest", manifest, "-C", classes, "."], "the jar's build")
+    contents(jar, libraries)
     return jar
+
+
+def contents(jar, libraries):
+    """The jar must hold each library of `libraries`, {rid: path}, byte for byte under its
+    platform and no other platform's, every class, the licence, the notices and the pom."""
+    name = os.path.basename(jar)
+    with zipfile.ZipFile(jar) as archive:
+        names = archive.namelist()
+        held = sorted({member.split("/")[4] for member in names
+                       if member.startswith(f"{PACKAGE}/native/") and member.count("/") >= 5 and member[-1] != "/"})
+        if held != sorted(libraries):
+            fail(f"{name} holds libraries for {held}, and was packed from {sorted(libraries)}")
+        for platform, library in libraries.items():
+            member = f"{PACKAGE}/native/{platform}/{NATIVES.library(platform)}"
+            with open(library, "rb") as f:
+                if member not in names or archive.read(member) != f.read():
+                    fail(f"{name} does not hold {member} with the bytes of {library}; it holds {names}")
+        for needed in (f"{PACKAGE}/Abi.class", f"{PACKAGE}/Client.class", "META-INF/LICENSE",
+                       "META-INF/THIRD-PARTY-NOTICES.txt", "META-INF/maven/com.appshapes/cavalry/pom.xml"):
+            if needed not in names:
+                fail(f"{name} does not hold {needed}; it holds {names}")
+        with open(os.path.join(ROOT, "THIRD-PARTY-NOTICES.txt"), "rb") as notices:
+            if archive.read("META-INF/THIRD-PARTY-NOTICES.txt") != notices.read():
+                fail(f"{name}'s META-INF/THIRD-PARTY-NOTICES.txt is not the repository's (ADR 0195); run "
+                     f"`python3 scripts/notices.py` and build it again")
+        pom = archive.read("META-INF/maven/com.appshapes/cavalry/pom.xml").decode("utf-8")
+    for part in ("<groupId>com.appshapes</groupId>", "<artifactId>cavalry</artifactId>",
+                 f"<version>{version()}</version>", "<name>Apache-2.0</name>"):
+        if part not in pom:
+            fail(f"the jar's pom does not say {part}")
+
+
+def without_natives(jar, directory):
+    """A copy of the jar under the same name with every library taken out: the control's
+    package, made from the package itself."""
+    os.makedirs(directory)
+    copy = os.path.join(directory, os.path.basename(jar))
+    with zipfile.ZipFile(jar) as source, zipfile.ZipFile(copy, "w", zipfile.ZIP_DEFLATED) as target:
+        for entry in source.infolist():
+            if not entry.filename.startswith(f"{PACKAGE}/native/"):
+                target.writestr(entry, source.read(entry))
+    return copy
 
 
 def java(arguments, directory, temp, library=None, env=None):
@@ -242,12 +309,8 @@ def expected_line():
     return found.group(1)
 
 
-def main():
-    if len(sys.argv) == 3 and sys.argv[1] == "build":
-        print(build(sys.argv[2]))
-        return 0
-    if len(sys.argv) != 1:
-        fail("usage: python3 scripts/package-jvm.py [build <directory>]")
+def jdk():
+    """The JDK on the path, which must run; its version is printed."""
     found = shutil.which("java")
     if found is None:
         fail(f"java is not on the path: install a JDK of release 25 or later and run this again; {HELP}")
@@ -266,81 +329,152 @@ def main():
         fail(f"the JDK, {found}, is on the path but does not run{at_floor}{printed}; {HELP}")
     first = (tried.stderr or tried.stdout).strip().splitlines()[0] if (tried.stderr or tried.stdout).strip() else "?"
     print(f"package: jvm: {first}, {found}")
-    if not os.environ.get("CAVALRY_DIR"):
-        fail(f"CAVALRY_DIR is not set: the example runs against the driver that scripts/package.sh starts, and "
-             f"this script is run by it; {HELP}")
-    expected = expected_line()
-    platform = rid()
-    with tempfile.TemporaryDirectory(prefix="cavalry-package-jvm-") as work:
-        work = os.path.realpath(work)
-        if os.path.commonpath([work, os.path.realpath(ROOT)]) == os.path.realpath(ROOT):
-            fail(f"the temporary directory, {work}, is inside the checkout, where the client's search for a "
-                 f"checkout's library would find one; set TMPDIR to a directory outside it and run this again")
-        temp = os.path.join(work, "tmp")
-        os.makedirs(temp)
 
-        # 1. The jar.
-        jar = build(os.path.join(work, "installed"))
+
+def check(jar, work, temp, expected):
+    """Steps 2 to 4 of the gate, on a jar packed here or by the release's `gather`, on the
+    platform this runs on: the README's example with the jar alone, the library loaded
+    the jar's own, and the control, the same jar without its libraries. The example
+    runs against the driver CAVALRY_DIR names. The control's path."""
+    try:
+        platform = NATIVES.host()
+    except NATIVES.NativesError as error:
+        fail(f"{error}; {HELP}")
+    member = f"{PACKAGE}/native/{platform}/{NATIVES.library(platform)}"
+    dotnet = module("package_dotnet", "scripts", "package-dotnet.py")
+    with zipfile.ZipFile(jar) as archive:
+        if member not in archive.namelist():
+            fail(f"{os.path.basename(jar)} holds no {member}, the library of the platform this runs on; it holds "
+                 f"{archive.namelist()}")
+        decoy = os.path.join(work, "decoy", NATIVES.library(platform))
+        os.makedirs(os.path.dirname(decoy))
+        with open(decoy, "wb") as f:
+            f.write(archive.read(member))
+    with open(decoy, "rb") as f:
+        try:
+            said = dotnet.rid_of(f.read(64))
+        except dotnet.NotALibrary as error:
+            fail(f"{os.path.basename(jar)}'s {member} is {error}")
+    if said != platform:
+        fail(f"{os.path.basename(jar)}'s {member} has a header for {said}, not {platform}")
+    example = os.path.join(work, "Example.java")
+    shutil.copyfile(os.path.join(CLIENT, "example", "Example.java"), example)
+
+    # 2. The README's example, with the jar alone on the class path.
+    result = java(["-cp", jar, example], work, temp)
+    if result.returncode != 0:
+        fail(f"the README's example exited {result.returncode} with the jar; it printed {result.stdout!r} and "
+             f"{result.stderr!r}")
+    if expected not in result.stdout.splitlines():
+        fail(f"the README's example printed {result.stdout!r} with the jar, not the line the README says the "
+             f"reader will see, {expected!r}")
+
+    # 3. The library loaded is the jar's copy, even with the variable set; a second call
+    # of findLibrary returns the same path and copies nothing; and the copy is gone after.
+    where = os.path.join(work, "Where.java")
+    with open(where, "w", encoding="utf-8") as f:
+        f.write("public class Where {\n    public static void main(String[] arguments) {\n"
+                "        System.out.println(com.appshapes.cavalry.Abi.library());\n"
+                "        System.out.println(com.appshapes.cavalry.Abi.findLibrary());\n    }\n}\n")
+    result = java(["-cp", jar, where], work, temp, decoy)
+    lines = result.stdout.strip().splitlines() if result.returncode == 0 else []
+    loaded, again = (lines[-2], lines[-1]) if len(lines) >= 2 else ("", "")
+    directory = os.path.dirname(loaded)
+    if os.path.dirname(directory) != temp or not os.path.basename(directory).startswith("cavalry-ffi-"):
+        fail(f"the client with the jar on its class path loaded {loaded!r}, which is not a copy in a directory "
+             f"cavalry-ffi-<pid>-* under {temp}: the jar's own library must come first, even with "
+             f"CAVALRY_FFI_LIBRARY set; it printed {result.stdout!r} and {result.stderr!r}; {HELP}")
+    if again != loaded:
+        fail(f"a second call of Abi.findLibrary returned {again!r}, and the library was loaded from {loaded!r}: "
+             f"a process makes one copy of the jar's library, and a later call returns its path; {HELP}")
+    left = copies(temp)
+    if left:
+        fail(f"after the programs ended, {temp} still holds {left}: a copy must be removed once it is loaded, "
+             f"and a second call of findLibrary must make none")
+    print(f"package: jvm: ran from a directory outside the checkout with the jar alone; the README's example "
+          f"printed `{expected}`; the library is the jar's, copied out once, the same path at a second call "
+          f"of findLibrary, and removed once it was loaded")
+
+    # 4. The control: the jar with its libraries taken out, so no library anywhere the client looks.
+    control = without_natives(jar, os.path.join(work, "control"))
+    result = java(["-cp", control, example], work, temp)
+    if result.returncode == 0:
+        fail(f"the README's example passed with a jar that holds no library, so it found one by another path "
+             f"and this directory is not a clean one; it printed {result.stdout!r}")
+    for part in (f"{NATIVES.library(platform)} was not found", f"{PACKAGE}/native/{platform}/{NATIVES.library(platform)}",
+                 "CAVALRY_FFI_LIBRARY, which is not set", "clients/jvm/README.md#the-package"):
+        if part not in result.stderr:
+            fail(f"with a jar that holds no library the example failed without the client's error that lists "
+                 f"what it tried: {part!r} is not in {result.stderr!r}")
+    # With the variable naming a path that holds no file: the client's own error, not the loader's.
+    missing = os.path.join(work, "missing", NATIVES.library(platform))
+    result = java(["-cp", control, example], work, temp, missing)
+    for part in (f"CAVALRY_FFI_LIBRARY is set to {missing}, and no file is there",
+                 "clients/jvm/README.md#the-package"):
+        if result.returncode == 0 or part not in result.stderr:
+            fail(f"with a jar that holds no library and CAVALRY_FFI_LIBRARY naming a path with no file, the "
+                 f"example did not fail with the client's error: {part!r} is not in {result.stderr!r}")
+    print("package: jvm: the same jar without its library fails as it must, with the client's error that lists "
+          "the places it tried, and with CAVALRY_FFI_LIBRARY naming no file, with the error that says so")
+
+    return control
+
+
+def environment_checked():
+    """The JDK, the driver's directory and the README's line, before any step."""
+    jdk()
+    if not os.environ.get("CAVALRY_DIR"):
+        fail(f"CAVALRY_DIR is not set: the example runs against a running driver, which scripts/package.sh "
+             f"starts for the gate, and the release's check job for `check`; {HELP}")
+    return expected_line()
+
+
+def workspace(work):
+    work = os.path.realpath(work)
+    if os.path.commonpath([work, os.path.realpath(ROOT)]) == os.path.realpath(ROOT):
+        fail(f"the temporary directory, {work}, is inside the checkout, where the client's search for a "
+             f"checkout's library would find one; set TMPDIR to a directory outside it and run this again")
+    temp = os.path.join(work, "tmp")
+    os.makedirs(temp)
+    return work, temp
+
+
+def main():
+    arguments = sys.argv[1:]
+    if len(arguments) == 2 and arguments[0] == "build":
+        with tempfile.TemporaryDirectory(prefix="cavalry-jar-natives-") as work:
+            print(build(arguments[1], natives_of(work)))
+        return 0
+    if len(arguments) == 3 and arguments[0] == "gather":
+        jar = build(arguments[2], arguments[1], release=True)
+        print(f"package: jvm: gathered {jar}, {os.path.getsize(jar)} bytes, with the library of "
+              f"{', '.join(NATIVES.RELEASE)}; SHA-256 {NATIVES.digest(jar)}")
+        return 0
+    if len(arguments) == 2 and arguments[0] == "check":
+        expected = environment_checked()
+        with tempfile.TemporaryDirectory(prefix="cavalry-package-jvm-") as work:
+            work, temp = workspace(work)
+            check(os.path.abspath(arguments[1]), work, temp, expected)
+        return 0
+    if arguments:
+        fail("usage: python3 scripts/package-jvm.py [build <directory> | gather <natives> <directory> | check <jar>]")
+    expected = environment_checked()
+    with tempfile.TemporaryDirectory(prefix="cavalry-package-jvm-") as work:
+        work, temp = workspace(work)
+
+        # 1. The jar, packed from a natives directory of the library cargo built, alone.
+        jar = build(os.path.join(work, "installed"), natives_of(work))
+        platform = rid()
         member = f"{PACKAGE}/native/{platform}/libcavalry_ffi{SUFFIX}"
-        with zipfile.ZipFile(jar) as archive, open(LIBRARY, "rb") as library:
-            names = archive.namelist()
-            if member not in names or archive.read(member) != library.read():
-                fail(f"{os.path.basename(jar)} does not hold {member} with the bytes of {LIBRARY}; it holds {names}")
-            for needed in (f"{PACKAGE}/Abi.class", f"{PACKAGE}/Client.class", "META-INF/LICENSE",
-                           "META-INF/THIRD-PARTY-NOTICES.txt", "META-INF/maven/com.appshapes/cavalry/pom.xml"):
-                if needed not in names:
-                    fail(f"{os.path.basename(jar)} does not hold {needed}; it holds {names}")
-            with open(os.path.join(ROOT, "THIRD-PARTY-NOTICES.txt"), "rb") as notices:
-                if archive.read("META-INF/THIRD-PARTY-NOTICES.txt") != notices.read():
-                    fail(f"{os.path.basename(jar)}'s META-INF/THIRD-PARTY-NOTICES.txt is not the repository's "
-                         f"(ADR 0195); run `python3 scripts/notices.py` and build it again")
-            pom = archive.read("META-INF/maven/com.appshapes/cavalry/pom.xml").decode("utf-8")
-        for part in ("<groupId>com.appshapes</groupId>", "<artifactId>cavalry</artifactId>",
-                     f"<version>{version()}</version>", "<name>Apache-2.0</name>"):
-            if part not in pom:
-                fail(f"the jar's pom does not say {part}")
         print(f"package: jvm: built {os.path.basename(jar)}, {os.path.getsize(jar)} bytes, with {member} inside, "
               f"the library cargo built, for the runtime identifier its header names, and the repository's "
               f"THIRD-PARTY-NOTICES.txt under META-INF; the JDK's javac and jar alone")
 
-        # 2. The README's example, with the jar alone on the class path.
+        # 2 to 4. What `check` runs.
+        control = check(jar, work, temp, expected)
         example = os.path.join(work, "Example.java")
-        shutil.copyfile(os.path.join(CLIENT, "example", "Example.java"), example)
-        result = java(["-cp", jar, example], work, temp)
-        if result.returncode != 0:
-            fail(f"the README's example exited {result.returncode} with the jar; it printed {result.stdout!r} and "
-                 f"{result.stderr!r}")
-        if expected not in result.stdout.splitlines():
-            fail(f"the README's example printed {result.stdout!r} with the jar, not the line the README says the "
-                 f"reader will see, {expected!r}")
 
-        # 3. The library loaded is the jar's copy, even with the variable set; a second call
-        # of findLibrary returns the same path and copies nothing; and the copy is gone after.
-        where = os.path.join(work, "Where.java")
-        with open(where, "w", encoding="utf-8") as f:
-            f.write("public class Where {\n    public static void main(String[] arguments) {\n"
-                    "        System.out.println(com.appshapes.cavalry.Abi.library());\n"
-                    "        System.out.println(com.appshapes.cavalry.Abi.findLibrary());\n    }\n}\n")
-        result = java(["-cp", jar, where], work, temp, LIBRARY)
-        lines = result.stdout.strip().splitlines() if result.returncode == 0 else []
-        loaded, again = (lines[-2], lines[-1]) if len(lines) >= 2 else ("", "")
-        directory = os.path.dirname(loaded)
-        if os.path.dirname(directory) != temp or not os.path.basename(directory).startswith("cavalry-ffi-"):
-            fail(f"the client with the jar on its class path loaded {loaded!r}, which is not a copy in a directory "
-                 f"cavalry-ffi-<pid>-* under {temp}: the jar's own library must come first, even with "
-                 f"CAVALRY_FFI_LIBRARY set; it printed {result.stdout!r} and {result.stderr!r}; {HELP}")
-        if again != loaded:
-            fail(f"a second call of Abi.findLibrary returned {again!r}, and the library was loaded from {loaded!r}: "
-                 f"a process makes one copy of the jar's library, and a later call returns its path; {HELP}")
-        left = copies(temp)
-        if left:
-            fail(f"after the programs ended, {temp} still holds {left}: a copy must be removed once it is loaded, "
-                 f"and a second call of findLibrary must make none")
-        print(f"package: jvm: ran from a directory outside the checkout with the jar alone; the README's example "
-              f"printed `{expected}`; the library is the jar's, copied out once, the same path at a second call "
-              f"of findLibrary, and removed once it was loaded")
-
-        # 4. A temporary directory that forbids execution.
+        # 5. A temporary directory that forbids execution.
         noexec = noexec_directory()
         if noexec is None:
             print("package: jvm: no filesystem mounted noexec here, so the refusal of one is not tried; it is on "
@@ -362,28 +496,6 @@ def main():
                 shutil.rmtree(refused, ignore_errors=True)
             print(f"package: jvm: with java.io.tmpdir on {noexec}, mounted noexec, the client refuses with the error "
                   f"that says to give a directory that allows execution, and leaves nothing there")
-
-        # 5. The control: no library in the jar, so no library anywhere the client looks.
-        control = build(os.path.join(work, "control"), library=False)
-        result = java(["-cp", control, example], work, temp)
-        if result.returncode == 0:
-            fail(f"the README's example passed with a jar that holds no library, so it found one by another path "
-                 f"and this directory is not a clean one; it printed {result.stdout!r}")
-        for part in (f"libcavalry_ffi{SUFFIX} was not found", f"{PACKAGE}/native/{platform}/libcavalry_ffi{SUFFIX}",
-                     "CAVALRY_FFI_LIBRARY, which is not set", "clients/jvm/README.md#the-package"):
-            if part not in result.stderr:
-                fail(f"with a jar that holds no library the example failed without the client's error that lists "
-                     f"what it tried: {part!r} is not in {result.stderr!r}")
-        # With the variable naming a path that holds no file: the client's own error, not the loader's.
-        missing = os.path.join(work, "missing", "libcavalry_ffi" + SUFFIX)
-        result = java(["-cp", control, example], work, temp, missing)
-        for part in (f"CAVALRY_FFI_LIBRARY is set to {missing}, and no file is there",
-                     "clients/jvm/README.md#the-package"):
-            if result.returncode == 0 or part not in result.stderr:
-                fail(f"with a jar that holds no library and CAVALRY_FFI_LIBRARY naming a path with no file, the "
-                     f"example did not fail with the client's error: {part!r} is not in {result.stderr!r}")
-        print("package: jvm: the same jar without its library fails as it must, with the client's error that lists "
-              "the places it tried, and with CAVALRY_FFI_LIBRARY naming no file, with the error that says so")
 
         # 6. The variable a bare name, with the jar that holds no library, so the variable is reached.
         # (a) A bare name that is a file in the working directory: that file is opened. On
@@ -419,7 +531,6 @@ def main():
                   f"and {LOADER_PATH} naming one that does, the README's example printed `{expected}`: the system "
                   f"loader finds the name")
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

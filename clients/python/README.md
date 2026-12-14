@@ -731,6 +731,16 @@ in a second new environment, must fail with the error above. A control that pass
 would mean a library could be reached by another path, and the first run would have
 proven nothing.
 
+The script does the two halves on their own too. `python3 scripts/package-python.py
+wheel <directory>` builds the wheel and checks it as above, with no driver, keeps it in
+`<directory>` and prints its SHA-256. `python3 scripts/package-python.py check
+<wheel>`, with a driver running, installs a wheel built anywhere, runs the Example's
+program and runs the control. The gate runs those steps through `check` itself, so a
+change that breaks `check` fails the gate. A wheel is one platform's, so a release
+builds one on each platform with `wheel` and runs `check` on each there, on the wheel
+it publishes
+([ADR 0198](../../docs/decisions/0198-release-from-a-tag-through-one-approval-and-read-every-registry-before-each-publish.md)).
+
 ## The runtime's side of the boundary
 
 What `ctypes` does per message, and what `conformance/python/quickstart.py`'s report

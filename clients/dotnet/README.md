@@ -596,10 +596,21 @@ refuses the first without the second. `CavalryNotices` names the repository's
 the package carries at its root
 ([ADR 0195](../../docs/decisions/0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md)),
 and the pack refuses to run without it. Packed without `CavalryNativeLibrary` and
-`CavalryRid`, the package holds no library, and a program that adds it fails with the
-error below. The package's version is the workspace's, the version every client is
+`CavalryRid`, or `CavalryNatives` below, the package holds no library, and a program
+that adds it fails with the error below. The package's version is the workspace's, the version every client is
 released at. Its licence is
 Apache-2.0, given as an SPDX expression, and it carries this page as its README.
+
+A release's package holds the library of both platforms the table above names, each
+built on its own platform. `CavalryNatives` names a directory holding each platform's
+library under `<rid>/`, such as `linux-x64/libcavalry_ffi.so` and
+`osx-arm64/libcavalry_ffi.dylib`, and puts each at `runtimes/<rid>/native/`. `python3
+scripts/package-dotnet.py gather <natives> <directory>` packs that way, and refuses a
+directory without both. `python3 scripts/package-dotnet.py check <nupkg>`, with a
+driver running, restores the package into a new project and runs the example on the
+platform it runs on, and then the same package without its libraries, which must
+fail. The release runs `check` on each platform before it publishes the package
+([ADR 0198](../../docs/decisions/0198-release-from-a-tag-through-one-approval-and-read-every-registry-before-each-publish.md)).
 
 ### Where the library is found
 
@@ -660,18 +671,30 @@ built and the RID read from that library's own header, never from the machine th
 packs. It fails unless the package holds that library byte for byte under
 `runtimes/<rid>/native/`, with `lib/net10.0/Cavalry.dll`, this page,
 `THIRD-PARTY-NOTICES.txt` byte for byte, and a manifest
-that gives the name, the version and the licence. It restores the package into a new
-project in a directory outside the checkout from the folder alone, with a
-`nuget.config` that clears every other source and a package directory of its own, and
-runs the Example's program there without `CAVALRY_FFI_LIBRARY`. It fails unless the
-program prints the Example's line. A second program prints the library the client
-loads with `CAVALRY_FFI_LIBRARY` set to the checkout's, and it must be the one under
-the project's own `runtimes/<rid>/native/`. Then it runs a control: the project packed
-without the library, restored into a second new project, must fail with the error
-above. A control that passed would mean a library could be reached by another path,
-and the first run would have proven nothing. Last, the control's project runs again
-with `CAVALRY_FFI_LIBRARY` set to a path where there is no file, and must fail with
-the error that names that path, not load the checkout's library.
+that gives the name, the version and the licence. It packs twice more. With
+`CavalryNatives` naming a directory that holds the same library under `<rid>/`, as the
+release packs, the package must hold the same library at the same place. With none of
+`CavalryNativeLibrary`, `CavalryRid` and `CavalryNatives`, the package must hold
+nothing under `runtimes/`. Then it runs `check` on the first package. It restores the
+package into a new project in a directory outside the checkout from the folder alone,
+with a `nuget.config` that clears every other source and a package directory of its
+own, and runs the Example's program there without `CAVALRY_FFI_LIBRARY`. It fails
+unless the program prints the Example's line. A second program prints the library the
+client loads with `CAVALRY_FFI_LIBRARY` set to a copy of the package's own library,
+taken out of the package into a directory of its own, and it must be the one under
+the project's own `runtimes/<rid>/native/`. Then it runs a control: a copy of the same
+package with every file under `runtimes/` taken out, restored into a second new
+project, must fail with the error above. The control is made from the package the
+first project ran, not packed again, so the package that passed is the package that
+was checked. A control that passed would mean a library could be reached by another
+path, and the first run would have proven nothing. Last, the control's project runs
+again with `CAVALRY_FFI_LIBRARY` set to a path where there is no file, and must fail
+with the error that names that path, not look for a library anywhere else.
+
+`python3 scripts/package-dotnet.py check <nupkg>` is the steps from the restore on,
+on a package packed anywhere. The gate runs them through `check` itself, so a change
+that breaks `check` fails the gate. The release runs `check` on each platform, on the
+package `gather` packed.
 
 ## The runtime's side of the boundary
 
