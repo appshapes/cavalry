@@ -74,7 +74,7 @@ impl From<ClaimError> for Offer {
 
 impl fmt::Display for Offer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        const DOC: &str = "docs/reference/log-buffer.md#claim-commit-and-abort";
+        const DOC: &str = cavalry_proto::doc_url!("reference/log-buffer", "claim-commit-and-abort");
         let reason = self.reason();
         match self {
             Offer::Closed => write!(

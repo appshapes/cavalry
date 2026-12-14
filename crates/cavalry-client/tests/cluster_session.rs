@@ -613,7 +613,7 @@ fn a_refusal_another_version_and_a_bad_members_string_are_reported() {
     let text = error.to_string();
     assert!(
         text.contains("`concurrent session limit`")
-            && text.contains("docs/reference/cluster.md#sessions"),
+            && text.contains(cavalry_proto::doc_url!("reference/cluster", "sessions")),
         "{text}"
     );
     let error = world

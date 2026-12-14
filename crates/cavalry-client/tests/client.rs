@@ -190,7 +190,10 @@ fn a_file_left_unfinished_is_refused_at_the_driver_timeout() {
         assert!(message.contains("driver-timeout"), "{what}: {message}");
         assert!(message.contains("cavalry run"), "{what}: {message}");
         assert!(
-            message.contains("docs/reference/client-protocol.md#the-driver-directory"),
+            message.contains(cavalry_proto::doc_url!(
+                "reference/client-protocol",
+                "the-driver-directory"
+            )),
             "{what}: {message}"
         );
         assert!(
@@ -203,7 +206,10 @@ fn a_file_left_unfinished_is_refused_at_the_driver_timeout() {
     let message = error.to_string();
     assert!(message.contains("not-ready"), "{message}");
     assert!(
-        message.contains("docs/reference/broadcast-buffer.md#"),
+        message.contains(concat!(
+            cavalry_proto::doc_url!("reference/broadcast-buffer"),
+            "#"
+        )),
         "{message}"
     );
     assert!(
