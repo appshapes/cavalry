@@ -36,12 +36,43 @@ what ADR 0187 keeps of ADR 0138's twelve features
 [ADR 0138](docs/decisions/0138-draw-the-finish-line-at-a-beta-that-is-an-alternative-to-aeron-and-build-it-sixth.md),
 [ADR 0187](docs/decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md)).
 
+**What 0.1.0 does not have.** The paragraph under the title says what Cavalry is for,
+and 0.1.0 does not keep all of it:
+
+- **The transport is neither encrypted nor authenticated.** A process that reaches a
+  host's UDP port can send to a subscriber there, and one on the path can read what a
+  publication sends. On the host, the driver makes its directory and files with the
+  modes the user's umask leaves: under the common umask 022, every user of a Linux
+  host can read every stream in `/dev/shm/cavalry-<user>`. On macOS the default
+  directory is in the user's own `$TMPDIR`, which only that user can read. Run 0.1.0
+  on a network and hosts you trust.
+- **A cluster is not highly available in every way.** A leader whose process ends or
+  whose host is lost is replaced in about 11 s. A leader stopped any other way, on
+  purpose among them, has no stated bound. A lost voter is replaced only by a standby
+  that already runs, when the members are started again with a new members string, and
+  not by a new member on a new host
+  ([ADR 0187](docs/decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md),
+  conditions 7 and 8, and its "Left for after the beta").
+- **No claim against Aeron's numbers.** 0.1.0 publishes no comparison with Aeron's
+  latency. The nightly gate measures Cavalry against its own baseline
+  ([ADR 0139](docs/decisions/0139-run-the-latency-gate-each-night-as-a-coarse-check.md)).
+- **What an Aeron user reaches for first, and 0.1.0 lacks**
+  ([ADR 0187](docs/decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md), condition 2):
+  a whole message handed to a subscriber when it was sent in fragments; a list and a
+  description of recordings; `cavalry counters`; more than 10 sessions of a cluster; a
+  session message longer than one frame; a term length on `cavalry:ipc`; and a page
+  for the reader who comes from Aeron, with a reference of the channel parameters.
+- **What 0.1.0 does not hold of its own promise** is in
+  [ADR 0195, "What 0.1.0 does not hold"](docs/decisions/0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md#what-010-does-not-hold).
+
 ## Start here
 
 | If you want to | Read |
 | --- | --- |
 | Understand why Cavalry exists and what it must beat | [`docs/explanation/why-cavalry.md`](docs/explanation/why-cavalry.md) |
 | Know what works today, and what is left before the beta | [`docs/explanation/where-cavalry-is-and-what-is-left.md`](docs/explanation/where-cavalry-is-and-what-is-left.md) |
+| Install the driver and a client, without a checkout | [`docs/how-to/install-cavalry.md`](docs/how-to/install-cavalry.md) |
+| Report a problem, with what its reader needs | [`docs/how-to/report-a-problem.md`](docs/how-to/report-a-problem.md) |
 | Work on the code, human or agent | [`CLAUDE.md`](CLAUDE.md), the invariants and gates |
 | Know what a word means | [`docs/glossary.md`](docs/glossary.md) |
 | Know what each crate does and must never do | [`crates/*/README.md`](crates/) |
