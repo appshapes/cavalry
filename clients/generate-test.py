@@ -3201,7 +3201,9 @@ int main(void) {
 class GoPackage(unittest.TestCase):
     """The Go module, `clients/go` (clients/go/README.md; ADR 0046, card 207)."""
 
-    FILES = ["cavalry.go", "cavalry_test.go", "go.mod", "shim.c", "shim.h", "trampoline.go"]
+    FILES = ["cavalry.go", "cavalry.h", "cavalry_test.go", "go.mod", "library_darwin_arm64.h",
+             "library_linux_amd64.h", "link_checkout.go", "link_darwin_arm64.go", "link_linux_amd64.go",
+             "link_other.go", "shim.c", "shim.h", "trampoline.go"]
 
     @classmethod
     def setUpClass(cls):
@@ -3212,6 +3214,36 @@ class GoPackage(unittest.TestCase):
     def committed(self, name):
         with open(os.path.join(gen.ROOT, "clients", "go", name), encoding="utf-8") as f:
             return f.read()
+
+    def test_the_module_names_no_path_outside_itself(self):
+        # Go fetches the module's directory alone (ADR 0193): the header is its own copy,
+        # and only the checkout's link file names target/release.
+        files = gen_go.write_go(self.header)
+        self.assertEqual(files["cavalry.h"], self.text)
+        for name, text in files.items():
+            if name != "link_checkout.go":
+                self.assertNotIn("../..", text, name)
+        self.assertIn("${SRCDIR}/../../target/release/libcavalry_ffi.a", files["link_checkout.go"])
+        self.assertTrue(files["link_checkout.go"].startswith("//go:build cavalry_checkout\n"))
+
+    def test_each_platform_links_its_library_through_its_guard(self):
+        files = gen_go.write_go(self.header)
+        for platform, constraint in (("linux_amd64", "linux && !android && amd64"),
+                                     ("darwin_arm64", "darwin && !ios && arm64")):
+            link = files[f"link_{platform}.go"]
+            self.assertTrue(link.startswith(f"//go:build !cavalry_checkout && {constraint}\n"), link[:80])
+            self.assertIn(f"${{SRCDIR}}/lib/{platform}/libcavalry_ffi.a", link)
+            self.assertIn(f'#include "library_{platform}.h"', link)
+            guard = files[f"library_{platform}.h"]
+            self.assertIn("#error", guard)
+            self.assertIn(f"holds no Cavalry library for {platform.replace('_', '/')}", guard)
+            self.assertIn("-tags cavalry_checkout", guard)
+            self.assertIn("clients/go/README.md#the-module", guard)
+        other = files["link_other.go"]
+        self.assertTrue(other.startswith("//go:build !cavalry_checkout && !(linux && !android && amd64) && "
+                                         "!(darwin && !ios && arm64)\n"), other[:120])
+        self.assertIn("#error", other)
+        self.assertIn("clients/go/README.md#the-module", other)
 
     def test_the_committed_module_is_what_the_header_gives(self):
         files = gen_go.write_go(self.header)
