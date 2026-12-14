@@ -16,6 +16,14 @@ Protocol).
   not know. Changing a field is a new version, a new ADR and new vectors, in that
   order, before any code. `just lint-docs` refuses a change under `spec/` without an
   Accepted ADR in the same commit.
+- Release 0.1.0 ships each page at the version that ADR 0195 lists. The table in
+  "Pages" below follows `master`, which may move past it. A 0.1.x release moves the
+  version of no `spec/` page, so of no wire format, shared-memory layout or on-disk
+  format, nor the C ABI's. It breaks no public API of the `cavalry` crate or of a
+  client. The nine crates and the five clients of a 0.1.x release are released
+  together, at one version. A change that moves one of those versions, or breaks one
+  of those APIs, is released as 0.2.0, with its upgrade rule in its own ADR
+  (ADR 0195).
 - Names are Aeron's where the concept matches. `docs/glossary.md` maps each term.
 - A page says what a reader rejects, in the order the checks run, so that every
   implementation reports the same reason for the same bytes.
@@ -46,5 +54,5 @@ Protocol).
 | `client-protocol.md`, the client protocol | 11 | ADR 0019, ADR 0025, ADR 0030, ADR 0031, ADR 0040, ADR 0049, ADR 0053, ADR 0059, ADR 0062, ADR 0064, ADR 0065, ADR 0068, ADR 0069, ADR 0072, ADR 0097, ADR 0098, ADR 0099, ADR 0103, ADR 0153, ADR 0154, ADR 0179, ADR 0186, ADR 0188, ADR 0189, ADR 0190, ADR 0191, ADR 0194 |
 | `durable-log.md`, the durable log | 6 | ADR 0024, ADR 0031, ADR 0060, ADR 0064, ADR 0065, ADR 0108, ADR 0128, ADR 0130, ADR 0131, ADR 0133, ADR 0144, ADR 0145, ADR 0152, ADR 0161 |
 | `udp.md`, the UDP transport | 4 | ADR 0040, ADR 0045, ADR 0053, ADR 0059, ADR 0068, ADR 0097, ADR 0098, ADR 0099, ADR 0112, ADR 0145, ADR 0153, ADR 0154 |
-| `c-abi.md`, the C ABI | 8 | ADR 0051, ADR 0057, ADR 0070, ADR 0072, ADR 0078, ADR 0080, ADR 0103, ADR 0122, ADR 0123, ADR 0131, ADR 0135, ADR 0146, ADR 0150, ADR 0155, ADR 0159, ADR 0157, ADR 0168, ADR 0190, ADR 0194 |
+| `c-abi.md`, the C ABI | 8 | ADR 0051, ADR 0057, ADR 0070, ADR 0072, ADR 0078, ADR 0080, ADR 0103, ADR 0122, ADR 0123, ADR 0131, ADR 0135, ADR 0146, ADR 0150, ADR 0155, ADR 0159, ADR 0157, ADR 0168, ADR 0190, ADR 0194, ADR 0195 |
 | `cluster.md`, the cluster protocol | 3 | ADR 0058, ADR 0063, ADR 0066, ADR 0067, ADR 0069, ADR 0077, ADR 0081, ADR 0082, ADR 0083, ADR 0085, ADR 0086, ADR 0087, ADR 0088, ADR 0089, ADR 0092, ADR 0093, ADR 0096, ADR 0102, ADR 0103, ADR 0105, ADR 0106, ADR 0108, ADR 0129, ADR 0130, ADR 0131, ADR 0132, ADR 0134, ADR 0135, ADR 0136, ADR 0137, ADR 0143, ADR 0144, ADR 0145, ADR 0147, ADR 0151, ADR 0158, ADR 0159, ADR 0161, ADR 0163, ADR 0169, ADR 0168, ADR 0174, ADR 0186, ADR 0173 |

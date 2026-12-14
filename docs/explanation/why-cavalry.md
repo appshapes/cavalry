@@ -274,9 +274,15 @@ heroics and clears the bar Aeron set.
 - **No locks on the hot path.** SPSC and MPSC lock-free queues, 64-byte alignment on
   shared state and a 128-byte slot for every field one party writes and another reads
   in its hot loop (ADR 0011), no `Arc<Mutex>` anywhere a message passes through.
-- **Stable ABI only at the C boundary.** Rust-to-Rust integration goes through crates
-  with semver. Everything else goes through the C ABI, which is the one surface
-  frozen between releases.
+- **Stable ABI only at the C boundary.** Rust-to-Rust integration goes through the
+  `cavalry` crate, with semver. Everything else goes through the C ABI. Release
+  0.1.0's promise holds both ([ADR 0195](../decisions/0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md)).
+  A 0.1.x release moves the version of no `spec/` page, so of no wire format,
+  shared-memory layout or on-disk format, nor the C ABI's. It breaks no public API of
+  the `cavalry` crate or of a client. The nine crates and the five clients of a 0.1.x
+  release are released together, at one version. A change that moves one of those
+  versions, or breaks one of those APIs, is released as 0.2.0, with its upgrade rule in
+  its own ADR.
 - **Use the primitives Aeron predates.** io_uring for batched, zero-copy sends;
   AF_XDP as open-source kernel bypass, which undercuts Premium DPDK; QUIC for WAN and
   NAT traversal; eBPF for observability; cgroup v2 awareness so a throttled pod
