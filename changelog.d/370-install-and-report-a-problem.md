@@ -7,3 +7,5 @@
   authenticated, a cluster's leader is replaced within a stated bound only when its
   process or host is lost, 0.1.0 makes no claim against Aeron's numbers, and what an
   Aeron user reaches for first and 0.1.0 lacks.
+- [SECURITY.md](SECURITY.md) says how to report a vulnerability: privately, through
+  the repository's "Report a vulnerability", never in an issue.

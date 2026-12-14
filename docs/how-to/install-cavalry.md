@@ -43,8 +43,21 @@ each week. The crates' publish is a dry run
      ```
 
    - Without Rust: download the release file for your platform, check it against its
-     `.sha256` and unpack it, as [the README's section](../../README.md#without-rust)
-     says.
+     `.sha256` and unpack it, as the first lines of
+     [the README's block](../../README.md#without-rust) do, through its `tar -xzf`.
+     They need `curl`, `tar`, and `sha256sum` or `shasum`. The file unpacks to
+     `cavalry-0.1.0-<target>/`, where `<target>` is `x86_64-unknown-linux-gnu` on
+     Linux and `aarch64-apple-darwin` on macOS. From the directory you unpacked it
+     in, put that directory on your `PATH`, so that the steps below find `cavalry`:
+
+     ```sh
+     t=x86_64-unknown-linux-gnu    # aarch64-apple-darwin on macOS
+     export PATH="$PWD/cavalry-0.1.0-$t:$PATH"
+     ```
+
+     The `export` holds for this shell alone. Run both lines again in each terminal
+     the steps below use, from the same directory, or add the directory's full path
+     to `PATH` in your shell's profile file.
 
    You will see `cavalry 0.1.0` from `cavalry --version`.
 

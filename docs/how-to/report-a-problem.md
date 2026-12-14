@@ -9,7 +9,9 @@ after the fact, so a problem can be reported after the driver has stopped.
 ## Prerequisites
 
 - A GitHub account. A problem is reported as an issue at
-  <https://github.com/appshapes/cavalry/issues>, which anyone can read.
+  <https://github.com/appshapes/cavalry/issues>, which anyone can read. A
+  vulnerability is not: report it privately, as [SECURITY.md](../../SECURITY.md)
+  says.
 - The driver directory of the driver that had the problem, as it was left. The
   directory is `/dev/shm/cavalry-$USER` on Linux and `${TMPDIR}cavalry-$USER` on macOS,
   unless `--dir` or `CAVALRY_DIR` named another. A driver that stops, or whose process
