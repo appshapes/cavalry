@@ -267,6 +267,16 @@ class GithubRelease(Release):
             with self.subTest(verdict=verdict, answer=answer[1] if isinstance(answer[1], dict) else None):
                 self.assertEqual(self.verdict(release.RELEASE_KEY, {GITHUB: answer})[0], verdict)
 
+    def test_a_draft_is_ready_with_every_asset_and_not_before(self):
+        def held(draft, assets):
+            return (200, {"draft": draft, "assets": [{"name": name, "digest": f"sha256:{digest}"}
+                                                     for name, digest in assets.items()]})
+        for answer, ready in ((held(True, {ASSET: sha(b"driver")}), True), (held(False, {ASSET: sha(b"driver")}), True),
+                              (held(True, {}), False), (held(True, {ASSET: "d" * 64}), False), ((404, b""), False)):
+            with self.subTest(answer=answer):
+                lacking = release.release_ready(self.made, get=Answers({GITHUB: answer}))
+                self.assertEqual(lacking is None, ready, lacking)
+
     def test_an_asset_with_no_digest_is_read_by_its_bytes(self):
         url = f"https://example.invalid/{ASSET}"
         answer = (200, {"draft": False, "assets": [{"name": ASSET, "browser_download_url": url}]})

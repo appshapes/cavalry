@@ -31,6 +31,10 @@ Subcommands:
 - `read <manifest.json> [<name>]`: reads each name, or the one named, and prints one
   line for each: `publish`, `skip` or `stop`, with what was found. Exits 0 when no name
   stops, and 1 when one does.
+- `release-ready <manifest.json>`: exits 0 when the Release at the tag, read with the
+  github job's token (`GH_TOKEN`), which a draft needs, holds every asset of the
+  manifest with its bytes and nothing else. The github job asks it between the
+  draft's upload and its publish.
 - `crates <manifest.json>`: packs the nine crates at this checkout with `cargo package
   --no-verify --locked` and requires each `.crate` to have the SHA-256 the manifest
   holds. `--no-verify` writes the file from the sources without a build, so it runs no
@@ -251,6 +255,10 @@ def fetch(url, accept=None):
     headers = {"User-Agent": AGENT}
     if accept:
         headers["Accept"] = accept
+    token = os.environ.get("GH_TOKEN")
+    if token and url.startswith("https://api.github.com/"):
+        # A draft Release is seen only with a token of the repository: the github job's.
+        headers["Authorization"] = f"Bearer {token}"
     last = None
     for attempt in range(TRIES):
         if attempt:
@@ -418,6 +426,21 @@ def read_go(get, version, commit, remote_tag):
                         + ", ".join(f"{where} says {hash_}" for where, hash_ in other.items())
                         + f", and this release made {commit}")
     return "skip", f"clients/go/v{version} names this release's commit {commit}"
+
+
+def release_ready(made, get=fetch):
+    """None when the Release at the tag is a draft, or published, holding every asset of
+    the manifest with its bytes and nothing else; otherwise what it lacks."""
+    verdict, said = read_github_release(get, made["version"], Files(made["names"][RELEASE_KEY], made["directory"]))
+    if verdict == "skip":
+        return None
+    if verdict == "publish" and "is a draft" in said:
+        status, body = get(f"https://api.github.com/repos/{REPOSITORY}/releases/tags/v{made['version']}",
+                           "application/vnd.github+json")
+        held = {asset["name"] for asset in json.loads(body).get("assets", [])}
+        missing = sorted({os.path.basename(path) for path in made["names"][RELEASE_KEY]} - held)
+        return f"the draft lacks {missing}" if missing else None
+    return said
 
 
 def remote_go_tag(version):
@@ -659,6 +682,15 @@ def main(argv):
                 print(f"release: {stops} name(s) stop the release; nothing is published while one does; {HELP}",
                       file=sys.stderr)
             return 1 if stops else 0
+        if len(argv) == 2 and argv[0] == "release-ready":
+            with open(argv[1], encoding="utf-8") as f:
+                made = json.load(f)
+            lacking = release_ready(made)
+            if lacking:
+                print(f"release: the Release v{made['version']} is not ready to publish: {lacking}", file=sys.stderr)
+                return 1
+            print(f"release: the Release v{made['version']} holds every asset with this release's bytes")
+            return 0
         if len(argv) == 2 and argv[0] == "crates":
             with open(argv[1], encoding="utf-8") as f:
                 made = json.load(f)
@@ -701,7 +733,7 @@ def main(argv):
               f"jobs' files; {HELP}", file=sys.stderr)
         return 1
     print("usage: python3 scripts/release.py tag <tag> | manifest <directory> <version> <manifest.json> | "
-          "read <manifest.json> [<name>] | crates <manifest.json> | prove pypi|npm | "
+          "read <manifest.json> [<name>] | release-ready <manifest.json> | crates <manifest.json> | prove pypi|npm | "
           "maven-bundle <manifest.json> <bundle.zip> | maven-upload <bundle.zip> | maven-wait <id> <state> <seconds> | "
           "maven-publish <id> | maven-drop <id>", file=sys.stderr)
     return 2
