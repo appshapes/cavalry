@@ -100,7 +100,10 @@ fn poll_through_gone(
 /// is made and nothing is left: a refused request is the cheapest answer a client has.
 fn conductor_reads_up_to_here(client: &mut Cavalry, when: std::fmt::Arguments<'_>) {
     match client.stop_recording(i64::MAX) {
-        Err(ClientError::Refused { code, .. }) if code == Some(ErrorCode::UnknownRecording) => {}
+        Err(ClientError::Refused {
+            code: Some(ErrorCode::UnknownRecording),
+            ..
+        }) => {}
         other => panic!("{when}: the subscriber's conductor did not read up to here: {other:?}"),
     }
 }
