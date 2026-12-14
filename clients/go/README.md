@@ -638,6 +638,22 @@ the link flags file by file in name order. Debian's and Ubuntu's `gcc` link with
 line needs it. Before glibc 2.34 the library's `dlsym` is in libdl and not in libc, so
 with `-ldl` before the library a build on Ubuntu 20.04 fails with an undefined `dlsym`.
 
+### A vendored copy does not link
+
+`go mod vendor` copies a module's package directories alone, and `lib/<platform>/`
+holds the library and no Go file. So a program's `vendor/` has no library, and a build
+from it, `go build -mod=vendor` or any build of a module with a `vendor/` directory,
+fails at the link. On macOS the message is:
+
+```text
+clang: error: no such file or directory: '<your module>/vendor/github.com/appshapes/cavalry/clients/go/lib/darwin_arm64/libcavalry_ffi.a'
+```
+
+On Linux `gcc` names the same path, with `lib/linux_amd64/`, and says `No such file or
+directory`. In 0.1.0, build from the module cache instead: remove `vendor/`, or build
+with `-mod=mod`. Go then links the library from the module's own copy, which `go get`
+put in the module cache, `go env GOMODCACHE`.
+
 ### Why the library is in the tag's tree
 
 Go has no place for a native file of a module other than the module's own tree, and no
