@@ -284,7 +284,7 @@ form, or not:
 | 1. Installed, not cloned | As written, but for where its proof runs: CI's Linux runner, `just pre-release` on a Mac and the release workflow's builds |
 | 2. What an Aeron user reaches for first is there, or is named as absent | Not held: timers and snapshots are there in six languages; the rest is to be named as absent in the README's status paragraph by 0.1.0 (work item 370) |
 | 3. Nothing known lies about delivery | Smaller: issues 17, 14 and 16 and work items 506, 509 and 496 (work item 368). Issues 252 and 274 and work items 279, 283, 285 and 334 follow the beta |
-| 4. The frozen surfaces are named and an upgrade across them has run | Smaller: the release ADR and a client's refusal of a driver; the upgrade gates at the release's commit, with no candidate |
+| 4. The frozen surfaces are named and an upgrade across them has run | Smaller: the release ADR names every page's version and what 0.1.x promises ([ADR 0195](../decisions/0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md)), and a client refuses a driver whose files are of a version it does not read ([ADR 0194](../decisions/0194-state-which-driver-a-client-works-with-and-show-its-refusal-in-every-client.md)); the upgrade gates at the release's commit, with no candidate |
 | 5. Honest and explainable to a stranger | Smaller: no generated latency page |
 | 6. No fault is left to an operator's rule where a check can hold it | Smaller: two faults stay an operator's rule. The members string's rules are in `spec/cluster.md`, "Changing a standby's mark", and [Promote a standby to a voter](../how-to/promote-a-standby.md). The rule of one member id on one host and one log directory at a time is in `spec/cluster.md`, "A member's start", since work item 470, feature 3's last part ([ADR 0173](../decisions/0173-state-that-a-member-id-runs-on-one-host-and-one-log-directory-at-a-time.md)), with the steps in the prerequisites of [Run a cluster of three members](../how-to/run-a-cluster.md) and in [Promote a standby to a voter](../how-to/promote-a-standby.md#replace-a-lost-voter-with-a-standby), "Replace a lost voter with a standby" |
 | 7. A leader that stops, in any way, is replaced within a stated bound | Not held: a lost leader is replaced in about 11 s, and the other ways follow the beta |
@@ -382,7 +382,8 @@ is ADR 0187's: feature 3 first, its last part, work item 470's statement of the 
 of one member id on one host, before the release ADR; feature 8 anywhere but issues
 14 and 16 before the release ADR; feature 10 and then feature 11; and feature 12
 last, after work item 525. The release ADR, work item 490, names the version of every
-`spec/` page, so each change to `spec/` that 0.1.0 holds lands before it.
+`spec/` page ([ADR 0195](../decisions/0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md)), so each change to `spec/` that
+0.1.0 holds lands before it.
 
 
 - **Feature 1 is first** because every later change under `crates/` is paced by the

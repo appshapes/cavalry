@@ -14,8 +14,9 @@ offer and a poll cross it per message, a cluster session's offer and poll and a
 cluster service's poll and reply among them. In Aeron, this is the C client, `aeronc.h`,
 which re-implements the Java one; here the names and the codes are Aeron's where the
 concept matches, and the differences are on this page (ADR 0051; `docs/glossary.md`).
-The ABI is the one surface frozen between releases: a change to anything on this page
-is a new version, a new ADR and new vectors, before any code.
+A change to a declaration on this page, a function, a type, a constant, a code or the
+macro, is a new version, a new ADR and new vectors, before any code. Release 0.1.0
+ships version 8, and a 0.1.x release moves it no further (ADR 0195).
 
 ## Handles
 
