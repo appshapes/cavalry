@@ -19,8 +19,10 @@ In Aeron, this is the media driver ([glossary](../glossary.md)).
   directory of your own is one that is empty or not there yet: a directory that holds
   anything but a driver's files is refused with `not-driver-directory`, and nothing in
   it changes. A log directory (`--log-dir`) inside the driver directory goes under a
-  name the driver does not use, such as `log`: the driver directory itself, or a path
-  under `publications`, `images` or `clients`, is refused with
+  name the driver does not use, such as `log`. The driver directory itself, or a path
+  through any name in the table of [`spec/client-protocol.md`, "The driver
+  directory"](../reference/client-protocol.md#the-driver-directory), such as
+  `publications`, `images`, `clients` or `pid`, is refused with
   `log-in-driver-directory`.
 
 ## Steps
@@ -106,15 +108,20 @@ reports it running with a new pid.
   the message names before the driver's names, every entry whose name is not in the
   table, and every file in those three directories that the table does not name, and
   start again.
-- **`driver refused (log-in-driver-directory)`.** The log directory is the driver
-  directory, or is under a name the driver removes at each start, such as
-  `publications` or `images`, so each start would remove its recordings. The driver
-  made nothing, in either directory, and did not start. The message names both
-  directories, and the name in the driver directory that holds the log. Give the log
-  a directory of its own with `--log-dir` or `CAVALRY_LOG_DIR`, or the default, which
-  needs neither; or keep it inside the driver directory under a name the driver does
-  not use, such as `log`. Two paths to one place count as one: `./d` and `d/images`,
-  or a link to the driver directory, are refused the same way.
+- **`driver refused (log-in-driver-directory)`.** The driver made nothing, in either
+  directory, and did not start. There are two cases, and the message says which:
+  - The log directory is the driver directory. A crash while the driver recovers its
+    log would leave the log's files beside the driver's, and no later start could tell
+    them from files of yours.
+  - The path to the log directory goes through a name the driver makes in its
+    directory, such as `publications` or `images`. Each start removes that name, and
+    the log's recordings with it.
+
+  Give the log a directory of its own with `--log-dir` or `CAVALRY_LOG_DIR`, or the
+  default, which needs neither; or keep it inside the driver directory under a name
+  the driver does not use, such as `log`. A link there that leads to a log on another
+  disk works under such a name too. Two paths to one place count as one: `./d` and
+  `d/images`, or a link to the driver directory, are refused the same way.
 - **`FAIL driver-heartbeat ... stopped without closing`.** A driver's heartbeat is
   older than ten seconds and is not −1. Either its process was killed with SIGKILL or
   crashed: its counters are still readable, and the next `cavalry run` takes the

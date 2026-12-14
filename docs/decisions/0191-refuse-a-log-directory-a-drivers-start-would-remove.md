@@ -56,14 +56,23 @@ outranks the bound.
 
 **The log directory.** Before it creates or locks anything, in either directory, a
 starter refuses with `log-in-driver-directory`, and makes nothing, when the log
-directory is the driver directory, or lies under an entry of the driver directory
-whose name is in the page's table, `pid` among them. The name is compared in any case
-of its ASCII letters: on a filesystem that ignores case, as macOS's does by default,
-`Publications` is `publications`. The two paths are compared as the filesystem
-resolves them: the longest part of each that exists, with every link followed and
-every `.` and `..` taken, and then the rest by name. Neither directory is made to
-compare them. A log directory under any other name in the driver directory, such as
-`log`, is allowed, and its entry is not counted, as under ADR 0188.
+directory is the driver directory, or when its path goes through an entry of the
+driver directory whose name is in the page's table, `pid` among them. The name is
+compared in any case of its ASCII letters: on a filesystem that ignores case, as
+macOS's does by default, `Publications` is `publications`. The starter follows each
+path as the filesystem walks it, and makes nothing to do so:
+- An entry that exists is taken by the name the filesystem keeps.
+- A link is followed by its target, at most 40 links, as Linux allows. A relative
+  target is read from the link's directory, and a target that is not there yet is
+  followed by its name.
+- A `..` goes to the directory above where the walk stands.
+- An entry that is not there is taken by its name.
+
+The entries judged are those of the driver directory that the walk to the log
+directory steps into and does not leave again by `..`. That is the entry the log lies
+under, and a link there that leads to the log elsewhere. A log directory whose walk
+passes through only other names, such as `log`, is allowed, and those entries are not
+counted, as under ADR 0188. That includes a `log` link to a log on another disk.
 
 **The second mark.** Every entry is a driver's, and among them is a `pid` that is a
 pid file, or a `counters`, `command-ring` or `broadcast-buffer` whose magic is not
@@ -76,15 +85,18 @@ driver's when it is what a driver or its clients make by that name:
 - `clients/`: a directory that holds only regular files named `<client id>.lock` or
   `<client id>.gone`.
 
-Each id is 0 or more, in decimal with no zero before it, as the driver and its clients
-write it. The starter reads names and types alone, with `symlink_metadata` and the type
-a directory read gives. It opens and follows nothing in these entries, and it stops at
-the first entry that is not a driver's. None of the three directories is held to a
-count. For `clients/`, a client the registry refused leaves its lock file. For
+Each id is an integer of 64 bits in decimal, as the driver and its clients write one:
+no `+`, no zero before its first other digit, and a `-` only before a number other
+than 0. A conforming client's ids are 0 or more. But the driver names a log buffer by
+the correlation id a command carries, so a client that breaks the page can make it
+name one below 0, and a start must still take the directory that leaves. The starter
+reads names and types alone, with `symlink_metadata` and the type a directory read
+gives. It opens and follows nothing in these entries, and its read of each of the
+three directories stops at the first entry that is not a driver's. None of the three
+directories is held to a count. For `clients/`, a client the registry refused leaves its lock file. For
 `publications/` and `images/`, a log buffer whose removal failed stays. The removal
-that follows the check walks the same entries, so the read adds no work of a new kind,
-and a stranger's directory is refused at its first entry that is not a driver's. The
-first mark is read by path before the walk, so a directory a driver started in is
+that follows the check walks the same entries, so the read adds no work of a new kind.
+The first mark is read by path before the walk, so a directory a driver started in is
 taken without reading what its three directories hold.
 
 **The pid file's read** stops at 33 bytes, one past the 32 that a pid file may hold, so
@@ -129,8 +141,9 @@ And three of 0188's Consequences:
    after a crash in its creation; a `command-ring` that is `not-ready`.
 5. A driver's files with their magic: a driver that ran and stopped or crashed, and a
    driver of an earlier version, with no `pid`. Whatever is beside them stays.
-6. The log directory under a name not in the table, beside any of these, after a
-   crash in the log's recovery, or made by an operator before the first start.
+6. The log directory under a name not in the table, or a link of such a name to a log
+   elsewhere, beside any of these. A crash in the log's recovery leaves it, and an
+   operator may make it before the first start.
 
 A log directory that is the driver directory, or under a table name, is not among
 them. This version refuses the start before it makes either directory, so it leaves
@@ -153,6 +166,13 @@ no such state.
 - **Compare the paths as given (ADR 0188).** `./d` and `d/publications/log`, or a path
   through a link, would escape the rule, and the log under them would be removed at
   each start.
+- **Compare only where the two paths end, each resolved.** That was the first version
+  of this change, and the `reviewer` agent's read before the push found two faults.
+  A `log` link to a log on another disk ends outside the driver directory, so its
+  entry was counted as a stranger's. The first start was refused, and after a crash
+  every start was. An `images` link to a log elsewhere was not refused, so the start
+  removed the link, and the log began again, empty, in a directory of that name.
+  Judging every entry the walk passes through answers both.
 - **Create both directories, then resolve them.** The leader's conditions say a
   refusal leaves the tree as it was found. Creating a directory to compare its path
   breaks that.
@@ -173,22 +193,28 @@ On the laptop (macOS, Apple silicon), at the branch's head:
     to it, by `log/../.` and by a link, is refused. So is one under `publications`,
     `images`, `clients`, `pid`, `log-recordings-3` and `Publications`, and one under
     `x/../images`. Neither directory is made. In a directory that exists, a refusal
-    leaves it as it was. Relative paths are read from the current directory without
-    making anything. The driver directory inside the log directory is outside it.
+    leaves it as it was. An `images` link to a log elsewhere, beside a driver's
+    `counters`, is refused, and the link and the log stay. A `log` link to a log
+    elsewhere is taken, alone and beside a `pid`, and the link stays. A link to a
+    driver directory not made yet is that directory. Relative paths are read from the
+    current directory without making anything, `./d` against `d/log` among them. The
+    driver directory inside the log directory is outside it.
   - `a_directory_that_is_not_a_drivers_is_refused_and_nothing_in_it_changes`: a
     person's `images/`, `clients/` or `publications/` holding `photo.jpg`, beside a
     `pid` that is empty or holds 77, is refused, and the photo and the `pid` stay.
     Each table-named entry is held to what a driver makes there: a file of no
     driver's name, a driver's name in the wrong directory, `041.lock`,
-    `01.logbuffer`, `-9.logbuffer`, a link named `3.logbuffer`, a directory named
-    `9.gone`, and a `log-recordings-2` that is a directory are each refused.
+    `01.logbuffer`, `+9.logbuffer`, `-0.logbuffer`, a link named `3.logbuffer`, a
+    directory named `9.gone`, and a `log-recordings-2` that is a directory are each
+    refused.
   - `every_state_a_driver_leaves_is_a_drivers_directory_and_other_entries_stay`: the
     states listed under "Decision", among them a `clients/` holding 261 files, more
-    than `MAX_CLIENTS`, 256.
+    than `MAX_CLIENTS`, 256, and a `publications/` holding `-9.logbuffer`.
 - `crates/cavalry-driver/tests/driver.rs`,
   `a_log_directory_the_start_would_remove_is_refused_before_anything_is_made`:
   `Driver::start` refuses `D` as its own log directory and `D/publications/log`, and
-  makes neither directory. The messages are checked. Under `D/log` it starts.
+  makes neither directory. The messages are checked. Under `D/log` it starts, and a
+  file in the log directory stays across a restart.
 - Each fix taken out in turn fails its test. With table-named entries judged by name
   alone, the person's `images/` beside a `pid` is taken. With no log refusal, the log
   test fails. With the paths compared as given, it fails at the unresolved path.
@@ -196,7 +222,14 @@ On the laptop (macOS, Apple silicon), at the branch's head:
 ## Consequences
 
 Easier:
-- No start removes a log directory, whatever path names it.
+- No start removes a log directory, whatever path names it, through links, `.` and
+  `..`. Two limits remain:
+  - Two directories that a mount makes one, which no path shows, are not seen as one.
+    A bind mount of a driver's `publications/` holding the log would lose the log at
+    the next start.
+  - On a filesystem that ignores case, two paths that differ only in case and are not
+    there yet are not seen as one. The next start reads the names the filesystem
+    keeps, and refuses before it removes anything.
 - A person's directory with a table-named entry of their own is refused, not emptied.
 - The page and the code give one rule.
 

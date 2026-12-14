@@ -333,7 +333,7 @@ fn a_directory_that_is_not_a_drivers_is_refused_with_nothing_changed() {
 /// removes at each start, given to `Driver::start`, is refused with
 /// `log-in-driver-directory` before either directory is made, and the message names
 /// both, what to do next and the page that explains it (ADR 0191). Under `log`, it is
-/// taken, and its recordings stay across a restart.
+/// taken, and what the log directory holds stays across a restart.
 #[test]
 fn a_log_directory_the_start_would_remove_is_refused_before_anything_is_made() {
     let dir = TestDir::new("log-in-driver-directory");
@@ -341,6 +341,7 @@ fn a_log_directory_the_start_would_remove_is_refused_before_anything_is_made() {
     assert_eq!(refused.reason(), "log-in-driver-directory");
     let said = refused.to_string();
     assert!(said.contains("is the driver directory"), "{said}");
+    assert!(said.contains("a crash in the log's recovery"), "{said}");
     assert!(
         said.contains("give the log a directory of its own"),
         "{said}"
@@ -355,13 +356,19 @@ fn a_log_directory_the_start_would_remove_is_refused_before_anything_is_made() {
     assert_eq!(refused.reason(), "log-in-driver-directory");
     let said = refused.to_string();
     assert!(said.contains(&log_dir.display().to_string()), "{said}");
-    assert!(said.contains("is under `publications`"), "{said}");
+    assert!(said.contains("goes through `publications`"), "{said}");
     assert!(said.contains("such as `log`"), "{said}");
     assert!(!dir.path().exists(), "nothing is made");
 
     let driver = Driver::start(dir.path(), dir.path().join("log")).expect("under `log`");
     driver.close().expect("closes");
-    assert!(dir.path().join("log").is_dir());
+    std::fs::write(dir.path().join("log").join("kept"), b"a file").expect("writes");
+    let driver = Driver::start(dir.path(), dir.path().join("log")).expect("again");
+    driver.close().expect("closes");
+    assert_eq!(
+        std::fs::read(dir.path().join("log").join("kept")).expect("it stays"),
+        b"a file"
+    );
 }
 
 /// The three files of a driver directory, made as a driver makes them, with a heartbeat

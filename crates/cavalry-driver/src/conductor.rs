@@ -169,9 +169,10 @@ pub(crate) struct DirLock {
 /// known to be a driver's is refused, `not-driver-directory`, with nothing written
 /// ([`foreign_entries`]; ADR 0188, ADR 0191). Before anything is made, a log
 /// directory that is `dir` itself, or lies under an entry of `dir` whose name is in the
-/// table, is refused, `log-in-driver-directory`: each start would remove its
-/// recordings, or a start cut short would leave a directory no start takes again
-/// ([`log_place`]). The entry that holds `log_dir` under any other name is not counted:
+/// table, or is reached through such an entry, a link there, is refused,
+/// `log-in-driver-directory`: each start would remove its recordings, or a start cut
+/// short would leave a directory no start takes again ([`log_place`]). The entries the
+/// path to `log_dir` passes through under any other name are not counted:
 /// a crash before `counters` has its magic leaves it beside `pid`, and it may have been
 /// made before the first start. Then the starter writes its own pid and removes every
 /// name a driver or its clients create, for the files it is about to create with
@@ -186,8 +187,8 @@ pub(crate) fn prepare_dir(dir: &Path, log_dir: &Path) -> Result<DirLock, DriverE
     // Before the first write anywhere, the driver directory's creation among them: the
     // two paths are compared as the filesystem resolves them, so that `./d` and `d/log`,
     // or a path through a link, are judged as one, and neither is made to compare them.
-    let log_entry = match log_place(dir, log_dir) {
-        LogPlace::Outside => None,
+    let log_entries = match log_place(dir, log_dir) {
+        LogPlace::Outside => Vec::new(),
         LogPlace::Same => {
             return Err(DriverError::LogInDriverDirectory {
                 dir: dir.to_path_buf(),
@@ -195,14 +196,16 @@ pub(crate) fn prepare_dir(dir: &Path, log_dir: &Path) -> Result<DirLock, DriverE
                 entry: None,
             });
         }
-        LogPlace::Under(name) if is_table_name_in_any_case(&name) => {
-            return Err(DriverError::LogInDriverDirectory {
-                dir: dir.to_path_buf(),
-                log_dir: log_dir.to_path_buf(),
-                entry: Some(name.to_string_lossy().into_owned()),
-            });
+        LogPlace::Under(entries) => {
+            if let Some(name) = entries.iter().find(|name| is_table_name_in_any_case(name)) {
+                return Err(DriverError::LogInDriverDirectory {
+                    dir: dir.to_path_buf(),
+                    log_dir: log_dir.to_path_buf(),
+                    entry: Some(name.to_string_lossy().into_owned()),
+                });
+            }
+            entries
         }
-        LogPlace::Under(name) => Some(name),
     };
     std::fs::create_dir_all(dir).map_err(|source| io("create the directory", source))?;
     let lock = File::open(dir).map_err(|source| io("open the directory to lock it", source))?;
@@ -222,7 +225,7 @@ pub(crate) fn prepare_dir(dir: &Path, log_dir: &Path) -> Result<DirLock, DriverE
     }
     // Before the first write in it: a directory that is not empty and is not known to
     // be a driver's is refused with nothing changed (ADR 0188, ADR 0191).
-    if let Some(foreign) = foreign_entries(dir, log_entry.as_deref())
+    if let Some(foreign) = foreign_entries(dir, &log_entries)
         .map_err(|source| io("read the driver's directory", source))?
     {
         return Err(DriverError::NotDriverDirectory {
@@ -313,70 +316,130 @@ pub(crate) fn prepare_dir(dir: &Path, log_dir: &Path) -> Result<DirLock, DriverE
 /// ([`log_place`]).
 #[derive(Debug, PartialEq, Eq)]
 enum LogPlace {
-    /// Neither is inside the other, or the driver directory is inside the log
-    /// directory.
+    /// The walk to the log directory passes through no entry of the driver directory:
+    /// the two are apart, or the driver directory is inside the log directory.
     Outside,
     /// The log directory is the driver directory.
     Same,
-    /// The log directory is under the driver directory's entry of this name.
-    Under(std::ffi::OsString),
+    /// The entries of the driver directory that the walk to the log directory passes
+    /// through, in the order it reaches them: the entry it lies under, and an entry that
+    /// is a link the walk follows elsewhere.
+    Under(Vec<std::ffi::OsString>),
 }
 
-/// Where `log_dir` lies against `dir`, each as the filesystem resolves it
-/// ([`resolved`]), so that two paths to one place are one (ADR 0191).
+/// Where `log_dir` lies against `dir`, by the walk the filesystem takes along each
+/// ([`walk`]), so that two paths to one place are one, and an entry of `dir` that the
+/// path to the log passes through is known whether the log lies under it or a link
+/// there leads elsewhere (ADR 0191).
 fn log_place(dir: &Path, log_dir: &Path) -> LogPlace {
-    let (dir, log_dir) = (resolved(dir), resolved(log_dir));
-    match log_dir.strip_prefix(&dir) {
-        Ok(inside) => match inside.components().next() {
-            None => LogPlace::Same,
-            Some(std::path::Component::Normal(name)) => LogPlace::Under(name.to_os_string()),
-            Some(_) => LogPlace::Outside,
-        },
-        Err(_) => LogPlace::Outside,
+    let dir = resolved(dir);
+    let (log_dir, mut entries) = walk(log_dir, Some(&dir));
+    if log_dir == dir {
+        return LogPlace::Same;
+    }
+    // The entry the log lies under, which the walk passed through too unless it came
+    // there by a link whose target names the driver directory's path.
+    if let Ok(inside) = log_dir.strip_prefix(&dir)
+        && let Some(std::path::Component::Normal(name)) = inside.components().next()
+        && !entries.iter().any(|entry| entry == name)
+    {
+        entries.push(name.to_os_string());
+    }
+    if entries.is_empty() {
+        LogPlace::Outside
+    } else {
+        LogPlace::Under(entries)
     }
 }
 
-/// `path` as the filesystem resolves it, without making anything: the longest part of
-/// it that exists, with every link in it followed and every `.` and `..` taken, and then
-/// the rest of it by name, a `.` dropped and a `..` taking the name before it away. A
-/// relative path is read from the current directory. A path that cannot be resolved at
-/// all, as when the current directory cannot be read, is taken as it is given.
+/// `path` as the filesystem resolves it, without making anything ([`walk`]).
 fn resolved(path: &Path) -> PathBuf {
+    walk(path, None).0
+}
+
+/// The most links a walk follows, as Linux's own path resolution does.
+const MAX_LINKS: usize = 40;
+
+/// One step of a path in a walk ([`walk`]).
+enum Step {
+    /// To the root.
+    Root,
+    /// `..`: to the directory above.
+    Up,
+    /// Into the entry of this name.
+    Name(std::ffi::OsString),
+}
+
+/// The steps of `path`, a `.` dropped.
+fn steps_of(path: &Path) -> Vec<Step> {
+    use std::path::Component;
+    path.components()
+        .filter_map(|component| match component {
+            Component::RootDir | Component::Prefix(_) => Some(Step::Root),
+            Component::CurDir => None,
+            Component::ParentDir => Some(Step::Up),
+            Component::Normal(name) => Some(Step::Name(name.to_os_string())),
+        })
+        .collect()
+}
+
+/// The walk the filesystem takes along `path`, without making anything: where it ends,
+/// and the entries of `dir`, a path this walk gave, that it steps into and does not
+/// leave again by `..`. A relative path is read from the current directory. Each step
+/// into an entry that exists takes the entry's name as the filesystem keeps it; a link
+/// is followed by reading its target, a relative one from the link's directory, at
+/// most [`MAX_LINKS`] of them, so a link whose target is not there yet is followed too;
+/// a `..` takes the walk to the directory above where it stands, the target of a link
+/// it followed among them; and an entry that is not there is taken by its name. A path
+/// whose walk cannot start, as when the current directory cannot be read, is taken as
+/// it is given.
+fn walk(path: &Path, dir: Option<&Path>) -> (PathBuf, Vec<std::ffi::OsString>) {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
     } else {
         match std::env::current_dir() {
             Ok(current) => current.join(path),
-            Err(_) => return path.to_path_buf(),
+            Err(_) => return (path.to_path_buf(), Vec::new()),
         }
     };
-    // The longest prefix that exists, from the whole path down to the root.
-    let mut rest: Vec<std::path::Component<'_>> = Vec::new();
-    let mut prefix = absolute.as_path();
-    let mut base = loop {
-        if let Ok(found) = std::fs::canonicalize(prefix) {
-            break found;
-        }
-        let mut components = prefix.components();
-        match components.next_back() {
-            Some(last) => rest.push(last),
-            None => return absolute,
-        }
-        prefix = components.as_path();
-        if prefix.as_os_str().is_empty() {
-            return absolute;
-        }
-    };
-    for component in rest.into_iter().rev() {
-        match component {
-            std::path::Component::Normal(name) => base.push(name),
-            std::path::Component::ParentDir => {
-                base.pop();
+    let mut pending = steps_of(&absolute);
+    pending.reverse();
+    let mut current = PathBuf::from("/");
+    let mut entries: Vec<std::ffi::OsString> = Vec::new();
+    let mut links = 0;
+    while let Some(step) = pending.pop() {
+        match step {
+            Step::Root => current = PathBuf::from("/"),
+            Step::Up => {
+                current.pop();
+                if Some(current.as_path()) == dir {
+                    entries.clear();
+                }
             }
-            _ => {}
+            Step::Name(name) => {
+                if Some(current.as_path()) == dir && !entries.contains(&name) {
+                    entries.push(name.clone());
+                }
+                let next = current.join(&name);
+                let link = std::fs::symlink_metadata(&next)
+                    .is_ok_and(|metadata| metadata.file_type().is_symlink());
+                if link && links < MAX_LINKS {
+                    links += 1;
+                    if let Ok(target) = std::fs::read_link(&next) {
+                        let mut target = steps_of(&target);
+                        target.reverse();
+                        pending.extend(target);
+                        continue;
+                    }
+                }
+                current = match std::fs::canonicalize(&next) {
+                    Ok(found) if !link => found,
+                    _ => next,
+                };
+            }
         }
     }
-    base
+    (current, entries)
 }
 
 /// Whether `name` is one of the table's, `pid` among them, in any case of its ASCII
@@ -466,10 +529,12 @@ fn is_drivers_entry(path: &Path, name: &std::ffi::OsStr) -> bool {
 /// Whether `name` is one a driver or its clients give a file in the table's directory
 /// `directory` (`spec/client-protocol.md`, "The driver directory"): `<id>.logbuffer` in
 /// `publications/` and `images/`, the id a registration id, a publication's, an
-/// image's or a replay session's, all taken from the correlation id counter; and
-/// `<client id>.lock` and `<client id>.gone` in `clients/`. Each id is 0 or more, in
-/// decimal with no zero before it, as the driver and its clients write it and as
-/// [`cavalry_shm::client_lock::client_id`] reads it, so that one id has one name.
+/// image's or a replay session's; and `<client id>.lock` and `<client id>.gone` in
+/// `clients/`. Each id is an i64 in decimal as the driver and its clients write one:
+/// no `+`, no zero before its first other digit, and a `-` only before a number other
+/// than 0. A conforming client's ids are 0 or more, but the driver names a log buffer
+/// by the correlation id a command carries, so a client that breaks the page can make
+/// it name one below 0, and a start must still take the directory that leaves.
 fn is_drivers_file_in(directory: &str, name: &std::ffi::OsStr) -> bool {
     let Some(name) = name.to_str() else {
         return false;
@@ -479,9 +544,12 @@ fn is_drivers_file_in(directory: &str, name: &std::ffi::OsStr) -> bool {
         "clients" => &[CLIENT_LOCK_SUFFIX, CLIENT_GONE_SUFFIX],
         _ => &[],
     };
-    suffixes
-        .iter()
-        .any(|suffix| cavalry_shm::client_lock::client_id(name, suffix).is_some())
+    suffixes.iter().any(|suffix| {
+        name.strip_suffix(suffix).is_some_and(|id| {
+            id.parse::<i64>()
+                .is_ok_and(|parsed| parsed.to_string() == id)
+        })
+    })
 }
 
 /// What the head of a file of a driver's name says of it ([`file_head`]).
@@ -594,12 +662,14 @@ fn is_pid_file(path: &Path) -> bool {
 /// driver's, a `publications/`, `images/` or `clients/` that holds anything else among
 /// them ([`is_drivers_entry`]), and so the directory is not one either: a person's
 /// `images/` of photos beside a `pid` of another program's is refused (ADR 0191). A
-/// name alone is not a mark. `log_entry`, the entry that holds the starter's own log
-/// directory, under a name that is not the table's, is not counted at all: a log
-/// directory under a name of the table is refused before this ([`log_place`]).
+/// name alone is not a mark. `log_entries`, the entries the walk to the starter's own
+/// log directory passes through, under names that are not the table's, are not counted
+/// at all: the one the log lies under, and a link there that leads to it elsewhere. A
+/// log directory reached through a name of the table is refused before this
+/// ([`log_place`]).
 fn foreign_entries(
     dir: &Path,
-    log_entry: Option<&std::ffi::OsStr>,
+    log_entries: &[std::ffi::OsString],
 ) -> std::io::Result<Option<Foreign>> {
     use cavalry_shm::{broadcast, command_ring, counters};
     // The first mark, read by path before the walk, so that a driver's directory is
@@ -633,9 +703,10 @@ fn foreign_entries(
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name();
-        // The entry that holds the starter's log directory is passed over: its name is
-        // not one of the table's, or the start was refused before this ([`log_place`]).
-        if log_entry == Some(name.as_os_str()) {
+        // The entries the walk to the starter's log directory passes through are passed
+        // over: their names are not the table's, or the start was refused before this
+        // ([`log_place`]).
+        if log_entries.contains(&name) {
             continue;
         }
         entries += 1;
@@ -8884,7 +8955,8 @@ mod tests {
             ("clients", "7.logbuffer", Made::File),
             ("clients", "041.lock", Made::File),
             ("images", "01.logbuffer", Made::File),
-            ("publications", "-9.logbuffer", Made::File),
+            ("publications", "+9.logbuffer", Made::File),
+            ("images", "-0.logbuffer", Made::File),
             ("images", "3.logbuffer", Made::Link),
             ("clients", "9.gone", Made::Directory),
             ("log-recordings-2", "", Made::Directory),
@@ -8994,6 +9066,53 @@ mod tests {
                 .collect();
             assert_eq!(names, ["log"], "{}: nothing is made", log_dir.display());
         }
+        // A link in the driver directory that leads out of it: under a name of the table
+        // the start would remove the link and make a directory of its name for the log,
+        // so it is refused, the link and what it leads to kept; under another name, the
+        // log kept on another disk, it is passed over, alone or beside a `pid` after a
+        // crash, and the link stays.
+        let away = real.join("away");
+        std::fs::create_dir_all(away.join("log")).expect("the log elsewhere");
+        std::fs::write(away.join("log").join("catalog"), b"recordings").expect("writes");
+        let marked = real.join("marked");
+        std::fs::create_dir_all(&marked).expect("the directory");
+        let mut head = cavalry_shm::counters::layout::MAGIC.to_vec();
+        head.resize(64, 0);
+        std::fs::write(marked.join("counters"), &head).expect("a driver's counters");
+        std::os::unix::fs::symlink(away.join("log"), marked.join("images")).expect("a link");
+        refused(&marked, &marked.join("images"), Some("images"));
+        assert!(
+            std::fs::symlink_metadata(marked.join("images"))
+                .expect("stays")
+                .file_type()
+                .is_symlink()
+        );
+        assert!(away.join("log").join("catalog").is_file());
+        for (name, pid) in [("alone", false), ("beside-a-pid", true)] {
+            let linked = real.join(format!("linked-{name}"));
+            std::fs::create_dir_all(&linked).expect("the directory");
+            std::os::unix::fs::symlink(away.join("log"), linked.join("log")).expect("a link");
+            if pid {
+                std::fs::write(linked.join(PID_FILE_NAME), b"4242\n").expect("writes");
+            }
+            let lock = prepare_dir(&linked, &linked.join("log"))
+                .unwrap_or_else(|error| panic!("{name}: taken: {error}"));
+            drop(lock);
+            assert!(
+                std::fs::symlink_metadata(linked.join("log"))
+                    .expect("stays")
+                    .file_type()
+                    .is_symlink(),
+                "{name}"
+            );
+            assert!(away.join("log").join("catalog").is_file(), "{name}");
+        }
+        // A link whose target is not there yet is followed by its target's name: a link
+        // to a driver directory not yet made is that directory.
+        let later = real.join("later");
+        std::os::unix::fs::symlink(&later, real.join("to-later")).expect("a link");
+        refused(&later, &real.join("to-later"), None);
+        assert!(!later.exists(), "nothing is made");
         // A relative path is read from the current directory, without making anything.
         let current =
             std::fs::canonicalize(std::env::current_dir().expect("readable")).expect("resolves");
@@ -9006,7 +9125,7 @@ mod tests {
                 Path::new("./cavalry-no-such-d"),
                 Path::new("cavalry-no-such-d/images")
             ),
-            LogPlace::Under("images".into())
+            LogPlace::Under(vec!["images".into()])
         );
         assert_eq!(
             log_place(
@@ -9020,7 +9139,15 @@ mod tests {
                 Path::new("cavalry-no-such-d"),
                 Path::new("cavalry-no-such-d/log")
             ),
-            LogPlace::Under("log".into())
+            LogPlace::Under(vec!["log".into()])
+        );
+        assert_eq!(
+            log_place(
+                Path::new("./cavalry-no-such-d"),
+                Path::new("cavalry-no-such-d/log")
+            ),
+            LogPlace::Under(vec!["log".into()]),
+            "`./d` against `d/log`"
         );
         // The driver directory inside the log directory, or beside it, is outside.
         assert_eq!(log_place(&d.join("driver"), &d), LogPlace::Outside);
@@ -9143,7 +9270,7 @@ mod tests {
             for (table, files) in [
                 (
                     "publications",
-                    &["1.logbuffer", "0.logbuffer", "12.logbuffer"][..],
+                    &["1.logbuffer", "0.logbuffer", "-9.logbuffer"][..],
                 ),
                 ("images", &["0.logbuffer", "40.logbuffer"]),
                 ("clients", &["3.lock", "4.gone", "0.lock"]),

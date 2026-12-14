@@ -37,16 +37,16 @@ pub enum DriverError {
         /// in order.
         names: Vec<String>,
     },
-    /// The log directory is the driver directory, or lies under an entry of it that a
-    /// driver removes whole at each start, so the driver made nothing, in either
-    /// directory, and did not start (ADR 0191).
+    /// The log directory is the driver directory, or the path to it goes through an
+    /// entry of it of a name the driver makes there, so the driver made nothing, in
+    /// either directory, and did not start (ADR 0191).
     LogInDriverDirectory {
         /// The driver directory.
         dir: PathBuf,
         /// The log directory.
         log_dir: PathBuf,
-        /// The driver directory's entry that holds the log directory, or `None` when the
-        /// two are one directory.
+        /// The driver directory's entry the path to the log directory goes through, or
+        /// `None` when the two are one directory.
         entry: Option<String>,
     },
     /// The operating system refused a step on the directory or a thread.
@@ -174,10 +174,12 @@ impl fmt::Display for DriverError {
             } => write!(
                 f,
                 "driver refused (log-in-driver-directory): the log directory {} is the driver \
-                 directory {}, whose entries a driver removes at each start, and the log keeps \
-                 recordings that outlive a driver; the driver made nothing and did not start; \
-                 give the log a directory of its own with `--log-dir` or `CAVALRY_LOG_DIR`, or \
-                 the default, which needs neither; see {DOC}",
+                 directory {}; a crash in the log's recovery would leave its catalog and \
+                 segment files beside the driver's `pid`, and no later start could tell them \
+                 from a person's files, so no driver would start there again; the driver made \
+                 nothing and did not start; give the log a directory of its own with \
+                 `--log-dir` or `CAVALRY_LOG_DIR`, or the default, which needs neither; see \
+                 {DOC}",
                 log_dir.display(),
                 dir.display()
             ),
@@ -187,12 +189,12 @@ impl fmt::Display for DriverError {
                 entry: Some(entry),
             } => write!(
                 f,
-                "driver refused (log-in-driver-directory): the log directory {} is under `{entry}` \
-                 in the driver directory {}, a name a driver removes whole at each start; the \
-                 driver made nothing and did not start; give the log a directory outside the \
-                 driver directory, or under a name there that is not a driver's, such as `log`, \
-                 with `--log-dir` or `CAVALRY_LOG_DIR`, or the default, which needs neither; \
-                 see {DOC}",
+                "driver refused (log-in-driver-directory): the path to the log directory {} goes \
+                 through `{entry}` in the driver directory {}, a name the driver makes there, \
+                 which each start removes or writes over; the driver made nothing and did not \
+                 start; give the log a directory outside the driver directory, or under a name \
+                 there that is not a driver's, such as `log`, with `--log-dir` or \
+                 `CAVALRY_LOG_DIR`, or the default, which needs neither; see {DOC}",
                 log_dir.display(),
                 dir.display()
             ),
