@@ -136,8 +136,18 @@ for each platform under `prebuilds/<platform>-<arch>/`, so nothing runs at insta
 `just package` packs it with `npm pack`, installs the tarball into a new project
 outside the checkout with no registry and runs the client README's example there, then
 does the same with the package packed without its prebuilds, which must fail
-(`scripts/package-node.py`). The Go client takes its library from a checkout until its
-own part of work item 369.
+(`scripts/package-node.py`). The Go client is the fifth: Go fetches a module's tree at
+its tag and runs no build step, so a release's tag of the module, `go/v<version>`,
+points at a commit that adds the static library of each platform under
+`go/lib/<goos>_<goarch>/`, made on the release's commit by `scripts/go-module.py`, and
+`master` holds none ([ADR 0193](../docs/decisions/0193-hold-the-go-modules-static-libraries-in-its-release-tags-commit.md)).
+The generator writes the module's copy of the header, `go/cavalry.h`, a link file for
+each platform, and each platform's guard, which stops a build on `master` with a message
+that names `go/README.md`, "The module"; a checkout builds with `-tags
+cavalry_checkout`. `just package` makes such a commit on `HEAD` for its platform and
+builds the client README's example from that commit's module alone, served by a proxy
+of files, then the module without its library, which must fail to link, and `HEAD`'s
+own module, which must stop at its guard.
 
 ## Released together
 

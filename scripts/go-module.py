@@ -25,9 +25,10 @@ Subcommands:
   before its tag is pushed; a wrong tag cannot be replaced, since the proxy and the
   checksum database keep the first version they see. It checks that the commit has one
   parent and changes `clients/go/` alone, then copies its `clients/go`, alone, to a
-  directory outside the checkout. A new program there requires the module (by a
-  `replace` to the copy, with no proxy) and is the README's example. It is built with no
-  build tag. On Linux it must need no glibc newer than 2.28. With CAVALRY_DIR set it is
+  directory outside the checkout. A proxy of files there serves that copy as the
+  module's zip, in the form of Go's module proxy protocol, and a new program that
+  requires the module from it, in a module cache of its own, is the README's example. It
+  is built with no build tag. On Linux it must need no glibc newer than 2.28. With CAVALRY_DIR set it is
   run against that driver and must print the README's line. Then the two controls:
   the copy without its library must fail to link, and the release's own `clients/go`,
   master's, must stop at its guard with the message that names the README.
@@ -66,9 +67,10 @@ HELP = "see clients/go/README.md#the-module"
 # The platforms a release's tag holds a library for, as Go names them, and the uname
 # names of the machine that builds each (clients/generate_go.py's PLATFORMS).
 PLATFORMS = {"linux_amd64": ("Linux", "x86_64"), "darwin_arm64": ("Darwin", "arm64")}
-# The most bytes a library may have. Stripped of its debug information the library was
-# 3.8 MB on macOS (work item 486). As cargo builds it, it is 20 MB, and that file is
-# refused: what the tag holds stays in the repository's history for good (ADR 0193).
+# The most bytes a library may have. Stripped of its debug information, and on Linux of
+# its LLVM bitcode, the library was 3.4 MB on macOS and 6.3 MB on Linux on Arm (work
+# item 486). As cargo builds it, it is 20 MB to 27 MB, and that file is refused: what the
+# tag holds stays in the repository's history for good (ADR 0193).
 MOST_BYTES = 8 * 1024 * 1024
 MACOS_TARGET = "11.0"
 STEP_SECONDS = 600
@@ -134,6 +136,9 @@ def is_library(data):
     findings = []
     if not data.startswith(b"!<arch>\n"):
         findings.append("it is not an ar archive, which a static library is")
+    if b".llvmbc" in data:
+        findings.append("it holds LLVM bitcode, a .llvmbc section, which no link of the module reads: "
+                        "scripts/go-module.py library removes it")
     if len(data) > MOST_BYTES:
         findings.append(f"it is {len(data)} bytes, over the bound of {MOST_BYTES}: a library with its debug "
                         f"information, which scripts/go-module.py library drops, is refused, since what the tag "
@@ -187,7 +192,10 @@ def library(directory):
             fail(f"this Linux has {libc or 'no glibc'}, and the library is built at the floor, glibc 2.28, so that "
                  f"a program that links it runs on every system the README names: run `scripts/floor.sh python3 "
                  f"scripts/go-module.py library {directory}`; see docs/how-to/build-a-native-artefact-at-the-floor.md")
-        strip = ["strip", "--strip-debug"]
+        # Its debug information, and the LLVM bitcode rustc embeds in each object for a
+        # later link-time optimization, which cgo's link never reads: 10 MB of a 16 MB
+        # library (work item 486). Apple's objects hold no such section.
+        strip = ["strip", "--strip-debug", "--remove-section=.llvmbc", "--remove-section=.llvmcmd"]
     else:
         env["MACOSX_DEPLOYMENT_TARGET"] = MACOS_TARGET
         strip = ["strip", "-S"]

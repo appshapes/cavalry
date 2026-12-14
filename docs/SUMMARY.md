@@ -255,3 +255,4 @@ under `docs/` is listed here; `just lint-docs` fails on one that is not.
 - [0190. Make an image the driver refuses a fault on its subscription's poll, and name the event that evicts a client](decisions/0190-make-an-image-the-driver-refuses-a-fault-on-its-subscriptions-poll.md)
 - [0191. Refuse a log directory a driver's start would remove, and know a driver's directories by what they hold](decisions/0191-refuse-a-log-directory-a-drivers-start-would-remove.md)
 - [0192. Make the nine crates publishable, pin the family to one exact version, and dry-run their publish in CI](decisions/0192-make-the-nine-crates-publishable-and-dry-run-their-publish-in-ci.md)
+- [0193. Hold the Go module's static libraries in its release tag's commit alone](decisions/0193-hold-the-go-modules-static-libraries-in-its-release-tags-commit.md)

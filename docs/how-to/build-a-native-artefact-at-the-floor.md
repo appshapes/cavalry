@@ -113,12 +113,16 @@ Linux for everything it builds.
    temporary directory mounted noexec, and the jar without its library; then the Node
    client's addon, built there by npm's own `node-gyp`, its package, its install from
    the tarball into a new project, the same example, and the package without its
-   prebuilds. The .NET SDK, the JDK and Node there are the host's own, which
+   prebuilds; then the Go module's static library, stripped, a release's tagged commit
+   of the module made on `HEAD` with it, the same example built from that commit's
+   module alone, the module without its library, and `HEAD`'s own module, which stops
+   at its guard. The .NET SDK, the JDK, Node and Go there are the host's own, which
    `scripts/floor.sh` mounts into the container as tool roots: .NET's own builds,
-   Temurin's and Node's own run on glibc 2.28. On a Mac, `just package` builds the
-   macOS packages; `scripts/floor.sh bash scripts/package.sh` runs the Linux ones from
-   a Mac, all but the .NET package, the jar and the Node package, since the Mac's .NET
-   SDK, JDK and Node cannot run in a Linux container, and a line says each is left
+   Temurin's and Node's own run on glibc 2.28, and Go's own programs are linked
+   statically. On a Mac, `just package` builds the macOS packages;
+   `scripts/floor.sh bash scripts/package.sh` runs the Linux ones from a Mac, all but
+   the .NET package, the jar, the Node package and the Go module, since the Mac's .NET
+   SDK, JDK, Node and Go cannot run in a Linux container, and a line says each is left
    out.
 
 ## How to verify it worked
@@ -139,6 +143,9 @@ Linux for everything it builds.
   package: node: built cavalry_addon.node for linux-x64, ... bytes, with npm's own node-gyp against the headers Node ships with
   package: node: packed appshapes-cavalry-0.1.0.tgz, ... bytes, with prebuilds/linux-x64/cavalry_addon.node inside; ...
   package: node: installed into a new project outside the checkout from the tarball alone, with no install script; the README's example printed `1000 messages over cavalry:ipc, position 64000`; ...
+  go-module: built libcavalry_ffi.a for linux/amd64, ... bytes as cargo built it, ... without its debug information, SHA-256 ..., at the glibc floor, 2.28
+  go-module: the README's example built from ...'s clients/go alone, served as the module's zip from a proxy, outside the checkout, with no build tag, linking lib/linux_amd64/libcavalry_ffi.a; it printed `1000 messages over cavalry:ipc, position 64000`
+  go-module: the trial's commit, pushed to a bare repository in a temporary directory, checks as it holds it; nothing reached origin
   ```
 
 - On Linux, a file from `target/floor/` starts on your own system, whose glibc is

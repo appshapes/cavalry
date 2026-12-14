@@ -58,6 +58,11 @@ class Library(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertIn(f"over the bound of {go.MOST_BYTES}", found[0])
 
+    def test_a_library_that_holds_llvm_bitcode_is_refused(self):
+        found = go.is_library(LIBRARY + b"\0.llvmbc\0")
+        self.assertEqual(len(found), 1)
+        self.assertIn("LLVM bitcode", found[0])
+
     def test_a_library_as_cargo_builds_it_is_over_the_bound(self):
         # 19,879,432 bytes for darwin/arm64 with its debug information (work item 486).
         self.assertLess(go.MOST_BYTES, 19_879_432)
