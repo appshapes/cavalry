@@ -5,6 +5,7 @@ network. `just test-scripts` runs them. Python 3.9 standard library only (ADR 00
 
 import base64
 import contextlib
+import email.message
 import hashlib
 import importlib.util
 import io
@@ -13,6 +14,9 @@ import os
 import subprocess
 import tempfile
 import unittest
+import urllib.parse
+import urllib.request
+import urllib.response
 import zipfile
 from unittest import mock
 
@@ -428,6 +432,94 @@ class Token(unittest.TestCase):
                 self.assertIsNone(request.get_header("Authorization"))
 
 
+class Redirected(unittest.TestCase):
+    """What `send` carries is a credential for one host, so it follows no redirect: a
+    3xx comes back as the answer, and the step that sent it fails on it."""
+
+    def setUp(self):
+        # Every opener's HTTPS handler, `send`'s among them, answers here: each host in
+        # `moving` redirects to elsewhere.invalid with `self.code`, and any other host
+        # answers 200 with GitHub's token service's answer.
+        self.asked, self.moving, self.code = [], set(), 302
+
+        def answering(handler, request):
+            # The URL's host, not `request.host`, which a proxy in the environment replaces.
+            host = urllib.parse.urlsplit(request.full_url).hostname
+            self.asked.append((host, request.get_header("Authorization")))
+            headers, status, body = email.message.Message(), 200, json.dumps({"value": "oidc"}).encode()
+            if host in self.moving:
+                headers["Location"] = "https://elsewhere.invalid/took"
+                status, body = self.code, b"moved"
+            answer = urllib.response.addinfourl(io.BytesIO(body), headers, request.full_url, status)
+            answer.msg = "answer"
+            return answer
+
+        patched = mock.patch.object(urllib.request.HTTPSHandler, "https_open", answering)
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def refused(self, step):
+        with self.assertRaises(release.ReleaseError) as refused:
+            step()
+        self.assertIn(f"HTTP {self.code}", str(refused.exception))
+
+    def test_urllib_alone_carries_the_header_to_the_host_a_redirect_names(self):
+        # Why `send` has an opener of its own: urllib's own follows the redirect, with
+        # the header.
+        self.moving = {"central.sonatype.com"}
+        request = urllib.request.Request(f"{release.PORTAL}/status?id=d", headers={"Authorization": "Bearer x"})
+        urllib.request.build_opener().open(request, timeout=1).close()
+        self.assertEqual(self.asked, [("central.sonatype.com", "Bearer x"), ("elsewhere.invalid", "Bearer x")])
+
+    def test_no_sign_in_and_no_portal_call_follows_a_redirect(self):
+        self.moving = {"central.sonatype.com", "pypi.org", "registry.npmjs.org"}
+        bundle = tempfile.NamedTemporaryFile(suffix=".zip")
+        self.addCleanup(bundle.close)
+        for code in (301, 302, 303, 307, 308):
+            self.code = code
+            with self.subTest(code=code):
+                for method in ("GET", "POST", "DELETE"):
+                    self.assertEqual(release.send(method, f"{release.PORTAL}/status?id=d",
+                                                  release.portal_headers(PORTAL_ENV)), (code, b"moved"))
+                self.refused(lambda: release.maven_upload(bundle.name, "cavalry", environ=PORTAL_ENV))
+                self.refused(lambda: release.maven_act("d", "POST", environ=PORTAL_ENV))
+                self.refused(lambda: release.maven_act("d", "DELETE", environ=PORTAL_ENV))
+                # The exchange at the registry, after GitHub's token service answered.
+                self.refused(lambda: release.prove("pypi", environ=OIDC))
+                self.refused(lambda: release.prove("npm", environ=OIDC))
+        # The ask at GitHub's token service.
+        self.moving = {"token.invalid"}
+        self.refused(lambda: release.prove("npm", environ=OIDC))
+        hosts = {host for host, _ in self.asked}
+        self.assertNotIn("elsewhere.invalid", hosts)
+        self.assertEqual(hosts, {"central.sonatype.com", "pypi.org", "registry.npmjs.org", "token.invalid"})
+
+
+class Unanswered(unittest.TestCase):
+    def test_an_answer_cut_short_and_a_git_that_hangs_cannot_say(self):
+        import http.client
+        tried = []
+
+        def cut_short(request, timeout):
+            tried.append(request)
+            raise http.client.IncompleteRead(b"", 10)
+
+        with mock.patch.object(release.urllib.request, "urlopen", cut_short), \
+                mock.patch.object(release.SENDER, "open", cut_short), \
+                mock.patch.object(release.time, "sleep", lambda seconds: None):
+            with self.assertRaises(release.CannotSay):
+                release.fetch("https://index.crates.io/ca/va/cavalry-proto")
+            with self.assertRaises(release.CannotSay):
+                release.send("POST", "https://pypi.org/_/oidc/mint-token")
+        self.assertEqual(len(tried), release.TRIES + 1)
+
+        def hangs(*arguments, **options):
+            raise subprocess.TimeoutExpired(arguments[0], options.get("timeout"))
+
+        with mock.patch.object(release.subprocess, "run", hangs), self.assertRaises(release.CannotSay):
+            release.remote_go_tag(V)
+
+
 GO = f"https://proxy.golang.org/github.com/appshapes/cavalry/clients/go/@v/v{V}.info"
 
 
@@ -519,6 +611,152 @@ class CratesStep(Release):
             lambda crate: b"other" if crate == "cavalry-shm" else crate.encode()))
         self.assertEqual(len(findings), 1)
         self.assertIn("cavalry-shm", findings[0])
+
+
+class Requests:
+    """A fake request from a list of (status, body) answers, in order; the requests are
+    kept."""
+
+    def __init__(self, *answers):
+        self.answers, self.sent = list(answers), []
+
+    def __call__(self, method, url, headers=None, body=None):
+        self.sent.append((method, url, headers or {}, body))
+        if isinstance(self.answers[0], Exception):
+            raise self.answers.pop(0)
+        status, answer = self.answers.pop(0)
+        return status, answer if isinstance(answer, bytes) else json.dumps(answer).encode()
+
+
+OIDC = {"ACTIONS_ID_TOKEN_REQUEST_URL": "https://token.invalid/?x=1", "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "bearer"}
+PORTAL_ENV = {"MAVEN_CENTRAL_TOKEN_USERNAME": "user", "MAVEN_CENTRAL_TOKEN_PASSWORD": "pass"}
+
+
+class Prove(unittest.TestCase):
+    def test_each_exchange_asks_its_audience_and_returns_no_token(self):
+        for registry, audience, granted in (("pypi", "pypi", (200, {"token": "pypi-secret"})),
+                                            ("npm", "npm%3Aregistry.npmjs.org",
+                                             (201, {"token": "npm-secret", "expires": "2026-12-14T19:00:00Z"}))):
+            with self.subTest(registry=registry):
+                requests = Requests((200, {"value": "oidc"}), granted)
+                said = release.prove(registry, environ=OIDC, request=requests)
+                self.assertNotIn("secret", said)
+                self.assertTrue(requests.sent[0][1].endswith(f"&audience={audience}"))
+                self.assertEqual(requests.sent[1][0], "POST")
+
+    def test_a_refusal_and_a_job_with_no_token_are_refused(self):
+        with self.assertRaises(release.ReleaseError) as refused:
+            release.prove("npm", environ=OIDC, request=Requests((200, {"value": "oidc"}), (404, b"not found")))
+        self.assertIn("trusted publisher", str(refused.exception))
+        with self.assertRaises(release.ReleaseError) as refused:
+            release.prove("pypi", environ={}, request=Requests())
+        self.assertIn("id-token: write", str(refused.exception))
+
+    def test_a_200_of_another_shape_cannot_say_and_is_never_printed(self):
+        # GitHub's token service: a CannotSay, not a traceback, and not its answer.
+        for answer in (b"not json", b"[]", {}, {"value": None}, {"value": ""}, {"token": "secret"}):
+            with self.subTest(github=answer):
+                with self.assertRaises(release.CannotSay) as unread:
+                    release.prove("npm", environ=OIDC, request=Requests((200, answer)))
+                self.assertIn("no OIDC token in `value`", str(unread.exception))
+                self.assertNotIn("secret", str(unread.exception))
+        # The registry's exchange: a refusal, without a 2xx's answer, which may hold a token.
+        for answer in (b"not json", b"[]", {"token": ""}, {"access_token": "secret"}):
+            with self.subTest(registry=answer):
+                with self.assertRaises(release.ReleaseError) as refused:
+                    release.prove("pypi", environ=OIDC, request=Requests((200, {"value": "oidc"}), (200, answer)))
+                self.assertIn("HTTP 200: an answer with no token", str(refused.exception))
+                self.assertNotIn("secret", str(refused.exception))
+
+
+class Portal(Release):
+    def sign(self):
+        for path in self.made["names"][release.MAVEN_KEY]:
+            replace(os.path.join(self.temp.name, path + ".asc"), b"signature")
+
+    def test_the_bundle_holds_each_file_signed_and_summed(self):
+        self.sign()
+        bundle = os.path.join(self.temp.name, "bundle.zip")
+        written = release.maven_bundle(self.made, bundle)
+        with zipfile.ZipFile(bundle) as archive:
+            names = archive.namelist()
+            jar = f"com/appshapes/cavalry/{V}/cavalry-{V}.jar"
+            self.assertEqual(archive.read(jar + ".sha1").decode(), hashlib.sha1(b".jar").hexdigest())
+            self.assertEqual(archive.read(jar + ".md5").decode(), hashlib.md5(b".jar").hexdigest())
+        self.assertEqual(sorted(names), sorted(written))
+        self.assertEqual(len(names), 16)
+
+    def test_an_unsigned_or_changed_file_is_refused(self):
+        bundle = os.path.join(self.temp.name, "bundle.zip")
+        with self.assertRaises(release.ReleaseError) as refused:
+            release.maven_bundle(self.made, bundle)
+        self.assertIn(".asc does not exist", str(refused.exception))
+        self.sign()
+        replace(os.path.join(self.temp.name, "maven", f"cavalry-{V}.pom"), b"other")
+        with self.assertRaises(release.ReleaseError) as refused:
+            release.maven_bundle(self.made, bundle)
+        self.assertIn("not the file the manifest names", str(refused.exception))
+
+    def test_the_upload_is_user_managed_and_signed_in(self):
+        bundle = os.path.join(self.temp.name, "bundle.zip")
+        replace(bundle, b"zip")
+        requests = Requests((201, b"28570f16-da32-4c14-bd2e-c1acc0782365\n"))
+        self.assertEqual(release.maven_upload(bundle, "cavalry", request=requests, environ=PORTAL_ENV),
+                         "28570f16-da32-4c14-bd2e-c1acc0782365")
+        method, url, headers, body = requests.sent[0]
+        self.assertIn("publishingType=USER_MANAGED", url)
+        self.assertEqual(headers["Authorization"], "Bearer " + base64.b64encode(b"user:pass").decode())
+        self.assertIn(b'name="bundle"', body)
+        with self.assertRaises(release.ReleaseError):
+            release.maven_upload(bundle, "cavalry", request=Requests(), environ={})
+
+    def test_the_wait_ends_at_its_state_at_failed_and_at_its_bound(self):
+        state = lambda name, **more: (200, dict({"deploymentId": "d", "deploymentState": name}, **more))
+        clock = iter(range(0, 1000, 10))
+        wait = lambda *answers, seconds=100: release.maven_wait("d", "VALIDATED", seconds, request=Requests(*answers),
+                                                                environ=PORTAL_ENV, sleep=lambda s: None,
+                                                                clock=lambda: next(clock))
+        self.assertEqual(wait(state("PENDING"), (503, b""), state("VALIDATING"), state("VALIDATED")), "VALIDATED")
+        self.assertEqual(wait(state("PUBLISHED")), "PUBLISHED")
+        with self.assertRaises(release.ReleaseError) as refused:
+            wait(state("VALIDATING"), state("FAILED", errors={"pom": ["missing license"]}))
+        self.assertIn("missing license", str(refused.exception))
+        with self.assertRaises(release.ReleaseError) as refused:
+            wait(*[state("VALIDATING")] * 5, seconds=30)
+        self.assertIn("is VALIDATING after 30 seconds", str(refused.exception))
+        # A bound reached on answers that give no state names why the last one gave none.
+        with self.assertRaises(release.ReleaseError) as refused:
+            wait(*[(503, b"")] * 5, seconds=30)
+        self.assertIn("state is unknown after 30 seconds", str(refused.exception))
+        self.assertIn("HTTP 503", str(refused.exception))
+        with self.assertRaises(release.ReleaseError) as refused:
+            wait(state("VALIDATING"), *[(401, b"Unauthorized")] * 4, seconds=30)
+        self.assertIn("HTTP 401: Unauthorized", str(refused.exception))
+        self.assertIn("the last the Portal gave was VALIDATING", str(refused.exception))
+        self.assertIn("MAVEN_CENTRAL_TOKEN_USERNAME", str(refused.exception))
+        with self.assertRaises(release.ReleaseError) as refused:
+            wait(*[release.CannotSay("POST status gave no answer in 30 seconds: timed out")] * 5, seconds=30)
+        self.assertIn("gave no answer in 30 seconds: timed out", str(refused.exception))
+
+    def test_a_status_of_another_shape_cannot_say(self):
+        for answer in (b"not json", b"[]", b"\xff", {"deploymentState": "LOST"}, {}):
+            with self.subTest(answer=answer):
+                with self.assertRaises(release.CannotSay):
+                    release.maven_state("d", request=Requests((200, answer)), environ=PORTAL_ENV)
+        # And the wait goes on through it, and names it at the bound.
+        ticks = iter(range(0, 100, 10))
+        with self.assertRaises(release.ReleaseError) as refused:
+            release.maven_wait("d", "VALIDATED", 20, request=Requests(*[(200, b"<html>")] * 3), environ=PORTAL_ENV,
+                               sleep=lambda s: None, clock=lambda: next(ticks))
+        self.assertIn("no JSON object: b'<html>'", str(refused.exception))
+
+    def test_publish_and_drop(self):
+        requests = Requests((204, b""), (204, b""), (400, b"not validated"))
+        release.maven_act("d", "POST", request=requests, environ=PORTAL_ENV)
+        release.maven_act("d", "DELETE", request=requests, environ=PORTAL_ENV)
+        self.assertEqual([sent[0] for sent in requests.sent], ["POST", "DELETE"])
+        with self.assertRaises(release.ReleaseError):
+            release.maven_act("d", "POST", request=requests, environ=PORTAL_ENV)
 
 
 if __name__ == "__main__":
