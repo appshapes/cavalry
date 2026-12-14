@@ -8,7 +8,10 @@
 //! with [`Relay::hold_log`] and loses nothing else: a follower that joins late then
 //! catches up past what its recording of the live log has synced, and it and the
 //! service beside it run on with no log at that position yet (work item 352; ADR
-//! 0135).
+//! 0135). A fourth makes a start of two terms, the first leader cut off before the
+//! first offer, and offers from the base the tests read from the log in place of a
+//! count of elections; a service beside each of the two that remain reads the same
+//! entries, and the member cut off is not read (work item 563).
 //!
 //! # How long a member takes to join again
 //!
@@ -28,7 +31,7 @@ use std::time::{Duration, Instant};
 
 use cavalry_client::{Cavalry, CommittedLog};
 use cavalry_driver::Driver;
-use cavalry_proto::cluster::CONSENSUS_STREAM_ID;
+use cavalry_proto::cluster::{CONSENSUS_STREAM_ID, Message, Stream};
 use cavalry_raft::{ConsensusModule, ElectionState, RaftError, Refused, Role};
 use cavalry_shm::counters::CountersReader;
 use cavalry_shm::counters::generated::{RECORDING_SYNCED_POSITION, SUBSCRIPTION_POSITION};
@@ -270,16 +273,82 @@ fn read_log(members: &mut [Member], at: usize, end: i64) -> Read {
 }
 
 /// The numbers of the entries a service read, a new leadership term event read as
-/// `None`: an entry these tests offer is its number and the number's complement.
+/// `None`: an entry these tests offer is its number and the number's complement. An
+/// entry that is neither fails the read: these tests append nothing else.
 fn numbers(read: &Read) -> Vec<Option<u32>> {
     read.iter()
-        .map(|(_, entry)| {
+        .map(|(position, entry)| {
             let payload = &entry[entry.len() - 8..];
             let number = u32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]);
             let check = u32::from_le_bytes([payload[4], payload[5], payload[6], payload[7]]);
-            (entry.len() == 40 && check == !number).then_some(number)
+            if entry.len() == 40 && check == !number {
+                return Some(number);
+            }
+            assert!(
+                matches!(
+                    Message::parse(Stream::Log, entry),
+                    Ok(Message::NewLeadershipTermEvent { .. })
+                ),
+                "the entry at {position} is neither an offered one nor a new leadership term \
+                 event: {entry:?}"
+            );
+            None
         })
         .collect()
+}
+
+/// The base the leader, `members[0]`, offers from: the end of its new leadership term
+/// event, once each member `holds` selects has committed the log to it. It is read
+/// from the log and not counted: a start or a cut can take more than one election,
+/// and each term a leader closed left its event in the log (`spec/cluster.md`, state
+/// 8). The leader appends its event as it closes its election and its recording syncs
+/// it later, so a log that ends in an older term's event is read again once the
+/// leader's append position has moved past it (work item 563).
+fn term_base(members: &mut [Member], holds: impl Fn(&Member) -> bool) -> i64 {
+    assert_eq!(
+        members[0].module.role(),
+        Role::Leader,
+        "{:?}",
+        states(members)
+    );
+    let term = members[0].module.leadership_term_id();
+    loop {
+        let mut end = 0;
+        run_until(members, "the leader's log committed", |members| {
+            end = members[0].module.append_position();
+            end > 0
+                && members
+                    .iter()
+                    .filter(|m| holds(m))
+                    .all(|m| m.module.commit_position() == end && m.module.append_position() == end)
+        });
+        let read = read_log(members, 0, end);
+        let last = read
+            .last()
+            .map(|(_, entry)| Message::parse(Stream::Log, entry));
+        if let Some(Ok(Message::NewLeadershipTermEvent {
+            leadership_term_id, ..
+        })) = last
+            && leadership_term_id == term
+        {
+            return end;
+        }
+        run_until(
+            members,
+            "the leader's new leadership term event synced",
+            |members| members[0].module.append_position() > end,
+        );
+    }
+}
+
+/// What a service reads of the log from `from` to `to` that holds only new leadership
+/// term events: one `None` for each.
+fn term_events(from: i64, to: i64) -> impl Iterator<Item = Option<u32>> {
+    assert_eq!((to - from) % FRAME, 0, "term events from {from} to {to}");
+    std::iter::repeat_n(
+        None,
+        usize::try_from((to - from) / FRAME).expect("to is past from"),
+    )
 }
 
 fn close(members: Vec<Member>) {
@@ -304,8 +373,9 @@ fn a_follower_cut_off_joins_again_and_holds_what_was_committed_without_it() {
     leader_first(&mut members);
     let leader = members[0].module.member_id();
     let term = members[0].module.leadership_term_id();
+    let base = term_base(&mut members, |_| true);
     offer(&mut members, 0, 100);
-    let first = FRAME + 100 * FRAME;
+    let first = base + 100 * FRAME;
     run_until(&mut members, "the first hundred committed", |members| {
         committed(members, first)
     });
@@ -362,7 +432,7 @@ fn a_follower_cut_off_joins_again_and_holds_what_was_committed_without_it() {
             "member {id}: {counts:?}"
         );
     }
-    let expected: Vec<Option<u32>> = std::iter::once(None).chain((0..210).map(Some)).collect();
+    let expected: Vec<Option<u32>> = term_events(0, base).chain((0..210).map(Some)).collect();
     let logs: Vec<Read> = (0..3).map(|at| read_log(&mut members, at, third)).collect();
     for (at, log) in logs.iter().enumerate() {
         let id = members[at].module.member_id();
@@ -402,8 +472,9 @@ fn a_leader_cut_off_is_replaced_and_joins_again_with_the_log_the_others_committe
     leader_first(&mut members);
     let old = members[0].module.member_id();
     let old_term = members[0].module.leadership_term_id();
+    let base = term_base(&mut members, |_| true);
     offer(&mut members, 0, 100);
-    let first = FRAME + 100 * FRAME;
+    let first = base + 100 * FRAME;
     run_until(&mut members, "the first hundred committed", |members| {
         committed(members, first)
     });
@@ -427,8 +498,9 @@ fn a_leader_cut_off_is_replaced_and_joins_again_with_the_log_the_others_committe
     leader_first(&mut members);
     let new = members[0].module.member_id();
     assert_ne!(new, old);
+    let new_base = term_base(&mut members, |m| m.module.member_id() != old);
     offer(&mut members, 200, 100);
-    let second = first + FRAME + 100 * FRAME;
+    let second = new_base + 100 * FRAME;
     run_until(&mut members, "the two commit a hundred", |members| {
         members
             .iter()
@@ -465,9 +537,9 @@ fn a_leader_cut_off_is_replaced_and_joins_again_with_the_log_the_others_committe
             "member {id}: {counts:?}"
         );
     }
-    let expected: Vec<Option<u32>> = std::iter::once(None)
+    let expected: Vec<Option<u32>> = term_events(0, base)
         .chain((0..100).map(Some))
-        .chain(std::iter::once(None))
+        .chain(term_events(first, new_base))
         .chain((200..310).map(Some))
         .collect();
     let logs: Vec<Read> = (0..3).map(|at| read_log(&mut members, at, third)).collect();
@@ -566,8 +638,9 @@ fn a_follower_whose_catch_up_ended_ahead_of_its_live_recording_runs_on() {
     leader_first(&mut members[..2]);
     let term = members[0].module.leadership_term_id();
     let on_time = members[1].module.member_id();
+    let base = term_base(&mut members[..2], |_| true);
     offer(&mut members[..2], 0, 100);
-    let first = FRAME + 100 * FRAME;
+    let first = base + 100 * FRAME;
     run_until(
         &mut members[..2],
         "the first hundred committed",
@@ -684,7 +757,7 @@ fn a_follower_whose_catch_up_ended_ahead_of_its_live_recording_runs_on() {
             "member {id}: {counts:?}"
         );
     }
-    let expected: Vec<Option<u32>> = std::iter::once(None).chain((0..2110).map(Some)).collect();
+    let expected: Vec<Option<u32>> = term_events(0, base).chain((0..2110).map(Some)).collect();
     let logs: Vec<Read> = (0..3).map(|at| read_log(&mut members, at, third)).collect();
     for (at, log) in logs.iter().enumerate() {
         let id = members[at].module.member_id();
@@ -698,5 +771,68 @@ fn a_follower_whose_catch_up_ended_ahead_of_its_live_recording_runs_on() {
     );
     assert!(totals.forwarded > 0 && totals.log_held > 0);
     assert_eq!((totals.dropped, totals.held, totals.cut), (0, 0, 0));
+    close(members);
+}
+
+/// A start of two terms. Once the first leader's term is committed, the leader is cut
+/// off before anything is offered, and the two others elect one of them in a term of
+/// its own, whose new leadership term event follows the first in the log. The base
+/// read from the log is the end of the second event, and the two commit and read ten
+/// entries from it, after at least two term events, three when the first election
+/// itself took two terms. It is the case a first election of two terms makes at
+/// random, which a count of one term event before the first offer failed with nothing
+/// lost (work item 563).
+#[test]
+fn a_start_of_two_terms_offers_from_the_base_read_from_the_log() {
+    let dir = TestDir::new("two-terms");
+    let relay = Relay::start(&free_ports(15), FAULTS);
+    let mut members = start(dir.path(), &relay);
+    run_until(&mut members, "a leader", |members| led(members, -1));
+    leader_first(&mut members);
+    let cut_off = members[0].module.member_id();
+    let first_term = members[0].module.leadership_term_id();
+    let first_base = term_base(&mut members, |_| true);
+
+    relay.cut(cut_off);
+    run_until(
+        &mut members,
+        "the two others elected a leader and the first gave up the lead",
+        |members| led(&members[1..], first_term) && members[0].module.role() == Role::Follower,
+    );
+    leader_first(&mut members);
+    assert_ne!(members[0].module.member_id(), cut_off);
+    let base = term_base(&mut members, |m| m.module.member_id() != cut_off);
+    assert!(
+        base >= first_base + FRAME,
+        "the second term's event follows the first: {first_base}, {base}"
+    );
+    offer(&mut members, 0, 10);
+    let end = base + 10 * FRAME;
+    run_until(&mut members, "the two commit ten", |members| {
+        members
+            .iter()
+            .filter(|m| m.module.member_id() != cut_off)
+            .all(|m| m.module.commit_position() == end && m.module.append_position() == end)
+    });
+
+    let expected: Vec<Option<u32>> = term_events(0, base).chain((0..10).map(Some)).collect();
+    let holders: Vec<usize> = (0..3)
+        .filter(|&at| members[at].module.member_id() != cut_off)
+        .collect();
+    let logs: Vec<Read> = holders
+        .iter()
+        .map(|&at| read_log(&mut members, at, end))
+        .collect();
+    for (log, &at) in logs.iter().zip(&holders) {
+        let id = members[at].module.member_id();
+        assert_eq!(numbers(log), expected, "member {id}");
+        assert_eq!(log, &logs[0], "member {id}");
+    }
+    println!(
+        "partition: member {cut_off} led term {first_term} and was cut off; member {} leads \
+         term {} from base {base}",
+        members[0].module.member_id(),
+        members[0].module.leadership_term_id()
+    );
     close(members);
 }
