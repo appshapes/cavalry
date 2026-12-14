@@ -4,6 +4,7 @@ and each place's read, on answers recorded in the shapes the registries serve, w
 network. `just test-scripts` runs them. Python 3.9 standard library only (ADR 0003)."""
 
 import base64
+import contextlib
 import hashlib
 import importlib.util
 import io
@@ -13,6 +14,7 @@ import subprocess
 import tempfile
 import unittest
 import zipfile
+from unittest import mock
 
 spec = importlib.util.spec_from_file_location(
     "release", os.path.join(os.path.dirname(os.path.abspath(__file__)), "release.py"))
@@ -129,6 +131,23 @@ class Tag(unittest.TestCase):
                     release.tag(text, on_master)
                 self.assertIn(part, str(refused.exception))
 
+    def test_head_on_master_and_a_checkout_without_origin_master(self):
+        with tempfile.TemporaryDirectory() as checkout:
+            def git(*arguments):
+                subprocess.run(["git", "-c", "user.name=release-test", "-c", "user.email=release-test@invalid",
+                                "-c", "commit.gpgsign=false", *arguments], cwd=checkout, check=True,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+            git("init", "-q")
+            git("commit", "-q", "--allow-empty", "-m", "first")
+            with self.assertRaises(release.ReleaseError) as refused:
+                release.head_on_master(checkout)
+            self.assertIn("git fetch origin master", str(refused.exception))
+            git("update-ref", "refs/remotes/origin/master", "HEAD")
+            self.assertTrue(release.head_on_master(checkout))
+            git("commit", "-q", "--allow-empty", "-m", "second")
+            self.assertFalse(release.head_on_master(checkout))
+
 
 class Manifest(Release):
     def test_every_name_holds_its_files(self):
@@ -215,6 +234,13 @@ class Npm(Release):
             with self.subTest(verdict=verdict):
                 self.assertEqual(self.verdict(release.NPM_KEY, {NPM: answer})[0], verdict)
 
+    def test_a_tarball_that_is_not_the_manifests_file_cannot_say(self):
+        replace(os.path.join(self.temp.name, "npm", f"appshapes-cavalry-{V}.tgz"), b"another tarball")
+        held = "sha512-" + base64.b64encode(hashlib.sha512(b"another tarball").digest()).decode()
+        verdict, said = self.verdict(release.NPM_KEY, {NPM: (200, {"versions": {V: {"dist": {"integrity": held}}}})})
+        self.assertEqual(verdict, "stop")
+        self.assertIn("the manifest holds", said)
+
 
 NUGET_INDEX = "https://api.nuget.org/v3-flatcontainer/appshapes.cavalry/index.json"
 NUGET_PACKAGE = f"https://api.nuget.org/v3-flatcontainer/appshapes.cavalry/{V}/appshapes.cavalry.{V}.nupkg"
@@ -234,6 +260,20 @@ class Nuget(Release):
         self.assertEqual(verdict, "stop")
         self.assertIn("cannot say", said)
 
+    def test_a_package_that_is_not_the_manifests_file_cannot_say(self):
+        replace(os.path.join(self.temp.name, "nuget", f"AppShapes.Cavalry.{V}.nupkg"), nupkg(extra=b"changed"))
+        verdict, said = self.verdict(release.NUGET_KEY, {NUGET_INDEX: (200, {"versions": [V]}),
+                                                         NUGET_PACKAGE: (200, nupkg(extra=b"changed"))})
+        self.assertEqual(verdict, "stop")
+        self.assertIn("the manifest holds", said)
+
+    def test_an_index_without_versions_cannot_say(self):
+        for index in ({}, {"versions": None}, {"versions": V}):
+            with self.subTest(index=index):
+                verdict, said = self.verdict(release.NUGET_KEY, {NUGET_INDEX: (200, index)})
+                self.assertEqual(verdict, "stop", said)
+                self.assertIn("cannot say", said)
+
 
 MAVEN = f"https://repo1.maven.org/maven2/com/appshapes/cavalry/{V}/cavalry-{V}"
 
@@ -249,28 +289,143 @@ class Maven(Release):
                 self.assertEqual(self.verdict(release.MAVEN_KEY, answers)[0], verdict)
 
 
-GITHUB = f"https://api.github.com/repos/appshapes/cavalry/releases/tags/v{V}"
+RELEASES = "https://api.github.com/repos/appshapes/cavalry/releases?per_page=100&page="
+BY_TAG = f"https://api.github.com/repos/appshapes/cavalry/releases/tags/v{V}"
 ASSET = f"cavalry-{V}-x86_64-unknown-linux-gnu.tar.gz"
 
 
+@contextlib.contextmanager
+def token(value):
+    """The environment with GITHUB_TOKEN set to `value`, or without it for None."""
+    with mock.patch.dict(os.environ):
+        os.environ.pop("GITHUB_TOKEN", None)
+        if value is not None:
+            os.environ["GITHUB_TOKEN"] = value
+        yield
+
+
+def a_release(tag, draft, assets, id_=1):
+    """One Release as the API's list of Releases gives it."""
+    return {"id": id_, "tag_name": tag, "name": tag, "draft": draft, "prerelease": False,
+            "assets": [{"name": name, "digest": f"sha256:{digest}", "browser_download_url":
+                        f"https://github.com/appshapes/cavalry/releases/download/{tag}/{name}"}
+                       for name, digest in assets.items()]}
+
+
+# A published Release of another version, which every list below holds beside the one read.
+EARLIER = a_release("v0.0.9", False, {"cavalry-0.0.9-x86_64-unknown-linux-gnu.tar.gz": "a" * 64}, id_=9)
+
+
 class GithubRelease(Release):
-    def test_absent_draft_same_other_and_short(self):
-        def held(draft, assets):
-            return (200, {"draft": draft, "assets": [{"name": name, "digest": f"sha256:{digest}",
-                                                      "browser_download_url": f"https://example.invalid/{name}"}
-                                                     for name, digest in assets.items()]})
-        for answer, verdict in (((404, b""), "publish"), (held(True, {}), "publish"),
-                                (held(True, {ASSET: sha(b"driver")}), "publish"),
-                                (held(False, {ASSET: sha(b"driver")}), "skip"),
-                                (held(False, {ASSET: "d" * 64}), "stop"),
-                                (held(False, {}), "stop")):
-            with self.subTest(verdict=verdict, answer=answer[1] if isinstance(answer[1], dict) else None):
-                self.assertEqual(self.verdict(release.RELEASE_KEY, {GITHUB: answer})[0], verdict)
+    def read_release(self, pages, held_token=None):
+        """The verdict, the text and the URLs asked, with the list of Releases served as
+        `pages` and GITHUB_TOKEN set to `held_token`."""
+        answers = Answers({f"{RELEASES}{number}": (200, page) for number, page in enumerate(pages, 1)})
+        with token(held_token):
+            verdict, said = release.read(self.made, release.RELEASE_KEY, get=answers, go_tag=lambda version: None)
+        return verdict, said, answers.asked
+
+    def test_absent_draft_same_other_and_short_from_the_list_of_releases(self):
+        ours = {ASSET: sha(b"driver")}
+        for listed, verdict in (([], "publish"), ([EARLIER], "publish"),
+                                ([a_release(f"v{V}", True, {}), EARLIER], "publish"),
+                                ([a_release(f"v{V}", True, ours), EARLIER], "publish"),
+                                ([a_release(f"v{V}", True, {ASSET: "d" * 64}), EARLIER], "stop"),
+                                ([a_release(f"v{V}", False, ours), EARLIER], "skip"),
+                                ([a_release(f"v{V}", False, {ASSET: "d" * 64}), EARLIER], "stop"),
+                                ([a_release(f"v{V}", False, {}), EARLIER], "stop")):
+            with self.subTest(verdict=verdict, listed=[(r["tag_name"], r["draft"], len(r["assets"])) for r in listed]):
+                got, said, asked = self.read_release([listed], held_token="t0ken")
+                self.assertEqual(got, verdict, said)
+                self.assertEqual(asked[0], f"{RELEASES}1")
+                self.assertNotIn(BY_TAG, asked)
+
+    def test_a_draft_is_finished_and_says_so(self):
+        verdict, said, _ = self.read_release([[a_release(f"v{V}", True, {ASSET: sha(b"driver")})]], held_token="t")
+        self.assertEqual(verdict, "publish")
+        self.assertIn("is a draft", said)
+
+    def test_no_release_seen_never_says_the_repository_has_none(self):
+        for held_token, part in ((None, "no published Release at v0.1.0; a draft cannot be seen from here"),
+                                 ("t0ken", "no Release at v0.1.0 that this token can see")):
+            with self.subTest(token=held_token is not None):
+                verdict, said, _ = self.read_release([[EARLIER]], held_token=held_token)
+                self.assertEqual(verdict, "publish")
+                self.assertIn(part, said)
+
+    def test_two_releases_at_the_tag_stop(self):
+        verdict, said, _ = self.read_release([[a_release(f"v{V}", True, {}, id_=2),
+                                               a_release(f"v{V}", True, {ASSET: sha(b"driver")}, id_=3)]], "t")
+        self.assertEqual(verdict, "stop")
+        self.assertIn("2 Releases at v0.1.0", said)
+
+    def test_every_page_is_read_to_a_short_one_and_to_a_bound(self):
+        full = [a_release(f"v0.0.{n}", False, {}, id_=n) for n in range(release.RELEASES_PAGE)]
+        verdict, _, asked = self.read_release([full, [a_release(f"v{V}", False, {ASSET: sha(b"driver")})]], "t")
+        self.assertEqual(verdict, "skip")
+        self.assertEqual(asked, [f"{RELEASES}1", f"{RELEASES}2"])
+        verdict, said, asked = self.read_release([full] * release.RELEASES_PAGES, "t")
+        self.assertEqual(verdict, "stop")
+        self.assertIn("cannot say", said)
+        self.assertEqual(len(asked), release.RELEASES_PAGES)
+
+    def test_a_list_that_cannot_be_read_cannot_say(self):
+        for answer in ((404, b""), (403, b"{}"), (500, b""), (200, {"tag_name": f"v{V}"}), (200, b"not json")):
+            with self.subTest(answer=answer):
+                with token(None):
+                    verdict, said = self.verdict(release.RELEASE_KEY, {f"{RELEASES}1": answer})
+                self.assertEqual(verdict, "stop")
+                self.assertIn("cannot say", said)
 
     def test_an_asset_with_no_digest_is_read_by_its_bytes(self):
-        url = f"https://example.invalid/{ASSET}"
-        answer = (200, {"draft": False, "assets": [{"name": ASSET, "browser_download_url": url}]})
-        self.assertEqual(self.verdict(release.RELEASE_KEY, {GITHUB: answer, url: (200, b"driver")})[0], "skip")
+        url = f"https://github.com/appshapes/cavalry/releases/download/v{V}/{ASSET}"
+        listed = [{"id": 1, "tag_name": f"v{V}", "draft": False, "assets": [{"name": ASSET, "digest": None,
+                                                                              "browser_download_url": url}]}]
+        with token(None):
+            verdict, _ = self.verdict(release.RELEASE_KEY, {f"{RELEASES}1": (200, listed), url: (200, b"driver")})
+        self.assertEqual(verdict, "skip")
+
+
+class Answered:
+    """What urlopen gives: a 200 with an empty list."""
+
+    status = 200
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def read(self):
+        return b"[]"
+
+
+class Token(unittest.TestCase):
+    def test_the_token_goes_to_api_github_com_alone_and_not_through_a_redirect(self):
+        sent = []
+
+        def answering(request, timeout):
+            sent.append(request)
+            return Answered()
+
+        saved = release.urllib.request.urlopen
+        release.urllib.request.urlopen = answering
+        try:
+            with token("t0ken"):
+                release.fetch(f"{RELEASES}1", "application/vnd.github+json")
+                release.fetch("https://index.crates.io/ca/va/cavalry-proto")
+                release.fetch(f"https://github.com/appshapes/cavalry/releases/download/v{V}/{ASSET}")
+                release.fetch("http://api.github.com/repos/appshapes/cavalry/releases")
+            with token(None):
+                release.fetch(f"{RELEASES}1", "application/vnd.github+json")
+        finally:
+            release.urllib.request.urlopen = saved
+        self.assertEqual(sent[0].unredirected_hdrs.get("Authorization"), "Bearer t0ken")
+        self.assertNotIn("Authorization", sent[0].headers)
+        for request in sent[1:]:
+            with self.subTest(url=request.full_url):
+                self.assertIsNone(request.get_header("Authorization"))
 
 
 GO = f"https://proxy.golang.org/github.com/appshapes/cavalry/clients/go/@v/v{V}.info"
@@ -286,6 +441,41 @@ class Go(Release):
                                       ({GO: info("f" * 40)}, COMMIT, "stop")):
             with self.subTest(verdict=verdict, tag=tag, proxy=bool(answers)):
                 self.assertEqual(self.verdict(release.GO_KEY, answers, go_tag=tag)[0], verdict)
+
+    def test_a_proxy_that_holds_the_version_and_gives_no_commit_cannot_say(self):
+        # The GOPROXY protocol's .info: `Version` and `Time`, and nothing else required.
+        bare = (200, {"Version": f"v{V}", "Time": "2026-12-14T00:00:00Z"})
+        for answer in (bare, (200, {"Version": f"v{V}", "Origin": None}),
+                       (200, {"Version": f"v{V}", "Origin": {"VCS": "git"}}),
+                       (200, {"Version": f"v{V}", "Origin": {"Hash": ""}})):
+            for tag in (None, COMMIT):
+                with self.subTest(answer=answer[1], tag=tag):
+                    verdict, said = self.verdict(release.GO_KEY, {GO: answer}, go_tag=tag)
+                    self.assertEqual(verdict, "stop", said)
+                    self.assertIn("cannot say", said)
+                    self.assertIn("no commit in Origin.Hash", said)
+
+
+class AnotherShape(Release):
+    """A 200 that lacks the field a read needs, or holds it as `null` or of another
+    type, cannot say: a missing field is never read as nothing held."""
+
+    def test_each_read_stops_on_a_200_of_another_shape(self):
+        shapes = {
+            "crates.io:cavalry-proto": (INDEX, [None, [], "x", {}, {"name": "cavalry-proto"}, {"vers": V}]),
+            release.PYPI_KEY: (PYPI, [None, [], {}, {"urls": {"a": 1}}, {"urls": [{"filename": "x"}]}]),
+            release.NPM_KEY: (NPM, [None, [], {}, {"name": "@appshapes/cavalry"}, {"versions": None},
+                                    {"versions": [V]}, {"versions": {V: {}}}]),
+            release.NUGET_KEY: (NUGET_INDEX, [None, [], {}, {"versions": None}, {"versions": V}]),
+            release.RELEASE_KEY: (f"{RELEASES}1", [None, {}, [None], ["x"], [{}], [{"tag_name": f"v{V}"}]]),
+            release.GO_KEY: (GO, [None, [], {}, {"Version": f"v{V}"}, {"Origin": None}, {"Origin": []}]),
+        }
+        for name, (url, bodies) in shapes.items():
+            for body in bodies:
+                with self.subTest(name=name, body=body), token(None):
+                    verdict, said = self.verdict(name, {url: (200, json.dumps(body).encode())})
+                    self.assertEqual(verdict, "stop", said)
+                    self.assertIn("cannot say", said)
 
 
 class Read(Release):
