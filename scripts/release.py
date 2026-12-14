@@ -43,17 +43,27 @@ Subcommands:
   asks GitHub for the job's OIDC token with the registry's audience and exchanges it at
   the registry for a short-lived token, which it never prints and then drops. The other
   three sign-ins are proved by their own actions (crates.io's and NuGet's) and by the
-  upload of Maven Central's bundle.
+  upload of Maven Central's bundle. Neither request follows a redirect, so the bearer
+  GitHub gives for asking and the OIDC token go to GitHub's token service and to the
+  registry and to no other host: a 3xx is an answer, and the proof fails on it.
 - `maven-bundle <manifest.json> <bundle.zip>`: Maven Central's bundle of the four files,
   each with the `.asc` signature the workflow made beside it and the `.md5` and `.sha1`
   this writes, under `com/appshapes/cavalry/<version>/`.
 - `maven-upload <bundle.zip>`, `maven-wait <id> <state> <seconds>`, `maven-publish
   <id>`, `maven-drop <id>`: the Portal's publisher API, signed in by the environment's
-  `MAVEN_CENTRAL_TOKEN_USERNAME` and `MAVEN_CENTRAL_TOKEN_PASSWORD`. The upload is
+  `MAVEN_CENTRAL_TOKEN_USERNAME` and `MAVEN_CENTRAL_TOKEN_PASSWORD`, which go to
+  central.sonatype.com and to no other host, not even through a redirect: no Portal
+  request follows one, and a 3xx is an answer the step fails on. The upload is
   `USER_MANAGED`, so the Portal validates the bundle and publishes nothing until
-  `maven-publish`. `maven-upload` prints the deployment's id, which the workflow keeps as
-  an artefact of the run. `maven-wait` polls every 10 seconds until the state is
-  reached, and fails at the bound or at `FAILED`, with the Portal's errors.
+  `maven-publish`. `maven-upload` prints the deployment's id, which step 0 keeps in a
+  file of its job for the Maven Central publish or the preflight's drop; a re-run
+  uploads a new bundle (docs/how-to/cut-a-release.md). `maven-wait` polls every 10 seconds until the state is
+  reached, and fails at `FAILED`, with the Portal's errors, or at the bound, with the
+  state, or, when the last request gave none, its HTTP status or that no answer came.
+
+How each place is read. No read needs a sign-in; GitHub's alone sends a token when the
+environment holds one, since without one it cannot see a draft:
+
 - crates.io: its sparse index, `https://index.crates.io/<a>/<b>/<crate>`, one JSON line
   for each version, whose `cksum` is the SHA-256 of the `.crate` crates.io received.
 - PyPI: `https://pypi.org/pypi/cavalry-client/<version>/json`, whose `urls` give each
@@ -634,13 +644,27 @@ def crates(made, run=subprocess.run):
 
 # Step 0's sign-ins, and Maven Central's Portal.
 
+class FollowNoRedirect(urllib.request.HTTPRedirectHandler):
+    """urllib follows a redirect of a GET, and of a POST as a GET, and carries the
+    request's headers to the host the redirect names. What `send` carries is a credential
+    for one host, GitHub's token service, PyPI, npm or the Portal, so it follows none: a
+    3xx comes back as the answer, which every caller refuses."""
+
+    def redirect_request(self, request, fp, code, msg, headers, newurl):
+        return None
+
+
+# build_opener leaves out the default redirect handler, since this one is a subclass of it.
+SENDER = urllib.request.build_opener(FollowNoRedirect)
+
+
 def send(method, url, headers=None, body=None):
-    """(status, body) of one request, within the bound; any status is an answer. A
-    CannotSay when no answer came."""
+    """(status, body) of one request, within the bound; any status is an answer, a
+    redirect's among them, since none is followed. A CannotSay when no answer came."""
     request = urllib.request.Request(url, data=body, method=method, headers=dict({"User-Agent": AGENT},
                                                                                  **(headers or {})))
     try:
-        with urllib.request.urlopen(request, timeout=SECONDS) as answer:
+        with SENDER.open(request, timeout=SECONDS) as answer:
             return answer.status, answer.read()
     except urllib.error.HTTPError as error:
         return error.code, error.read()
@@ -648,7 +672,17 @@ def send(method, url, headers=None, body=None):
         raise CannotSay(f"{method} {url} gave no answer in {SECONDS} seconds: {error}") from None
 
 
-AUDIENCES = {"pypi": ("pypi", "https://pypi.org/_/oidc/mint-token"),
+def json_object(body):
+    """The JSON object an answer holds, or None when it holds none: not JSON, or JSON of
+    another type."""
+    try:
+        said = json.loads(body)
+    except ValueError:
+        return None
+    return said if isinstance(said, dict) else None
+
+
+AUDIENCES = {"pypi":("pypi", "https://pypi.org/_/oidc/mint-token"),
              "npm": ("npm:registry.npmjs.org",
                      "https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/" + NPM.replace("/", "%2f"))}
 
@@ -665,18 +699,25 @@ def prove(registry, environ=os.environ, request=send):
                            {"Authorization": f"bearer {bearer}"})
     if status != 200:
         raise ReleaseError(f"GitHub gave no OIDC token for the audience {audience}: HTTP {status}")
-    oidc = json.loads(body)["value"]
+    oidc = (json_object(body) or {}).get("value")
+    if not isinstance(oidc, str) or not oidc:
+        # The answer is not printed: it may hold the token under another name.
+        raise CannotSay(f"GitHub's token service answered HTTP 200 with no OIDC token in `value` for the audience "
+                        f"{audience}: re-run the job, and if it answers so again, its answer has changed shape")
     if registry == "pypi":
         status, body = request("POST", url, {"Content-Type": "application/json"},
                                json.dumps({"token": oidc}).encode())
     else:
         status, body = request("POST", url, {"Authorization": f"Bearer {oidc}"})
-    if status not in (200, 201) or not json.loads(body).get("token"):
-        said = body.decode("utf-8", "replace")[:300]
+    granted = json_object(body) if status in (200, 201) else None
+    if not granted or not granted.get("token"):
+        # A refusal's answer is printed, and a 2xx's is not: it may hold a token.
+        said = (body.decode("utf-8", "replace")[:300] if status not in (200, 201)
+                else "an answer with no token in `token`")
         raise ReleaseError(f"{registry} refused this job's sign-in, HTTP {status}: {said}. Its trusted publisher must "
                            f"name this repository, the workflow release.yml and the environment release (work item "
                            f"482)")
-    return json.loads(body).get("expires") or "a token"
+    return granted.get("expires") or "a token"
 
 
 PORTAL = "https://central.sonatype.com/api/v1/publisher"
@@ -728,35 +769,58 @@ def maven_upload(bundle, name, request=send, environ=os.environ):
                              body)
     if status != 201:
         raise ReleaseError(f"the Portal refused the bundle, HTTP {status}: {answer.decode('utf-8', 'replace')[:300]}")
-    return answer.decode("utf-8").strip()
+    deployment = answer.decode("utf-8", "replace").strip()
+    # The id is one token, a UUID as the Portal gives it today: an empty or other answer
+    # is no id, and the steps after it would only run out on its refusals.
+    if not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z._-]{0,127}", deployment):
+        raise ReleaseError(f"the Portal accepted the bundle, HTTP 201, and gave no deployment id: {answer[:200]!r}. "
+                           f"Look for the deployment on the Portal's Deployments page, drop it, and run the job again")
+    return deployment
 
 
 def maven_state(deployment, request=send, environ=os.environ):
-    """(state, errors) of a deployment."""
+    """(state, errors) of a deployment; a CannotSay with the HTTP status and what the
+    Portal said, when it gave no state."""
     status, answer = request("POST", f"{PORTAL}/status?id={urllib.parse.quote(deployment)}", portal_headers(environ))
     if status != 200:
-        raise CannotSay(f"the Portal gave no state for {deployment}: HTTP {status}")
-    said = json.loads(answer)
+        said = answer.decode("utf-8", "replace")[:300].strip()
+        raise CannotSay(f"the Portal gave no state for {deployment}: HTTP {status}" + (f": {said}" if said else ""))
+    said = json_object(answer)
+    if said is None:
+        raise CannotSay(f"the Portal answered the status of {deployment} with no JSON object: {answer[:200]!r}")
     if said.get("deploymentState") not in STATES:
         raise CannotSay(f"the Portal gave the state {said.get('deploymentState')!r}, which is none of {STATES}")
     return said["deploymentState"], said.get("errors")
 
 
 def maven_wait(deployment, wanted, seconds, request=send, environ=os.environ, sleep=time.sleep, clock=time.monotonic):
-    """Polls until the deployment reaches `wanted` or a later state, within `seconds`."""
+    """Polls until the deployment reaches `wanted` or a later state, within `seconds`.
+    At the bound it names the state, or, when the last answer gave none, why: the HTTP
+    status that answer had, or that none came."""
     end = clock() + seconds
+    seen = None
     while True:
         try:
             state, errors = maven_state(deployment, request, environ)
+            unread = None
         except CannotSay as error:
-            state, errors = None, str(error)
+            state, errors, unread = None, None, error
+        seen = state or seen
         if state == "FAILED":
             raise ReleaseError(f"the Portal failed deployment {deployment}: {json.dumps(errors)}")
-        if state is not None and state != "FAILED" and STATES.index(state) >= STATES.index(wanted):
+        if state is not None and STATES.index(state) >= STATES.index(wanted):
             return state
         if clock() >= end:
-            raise ReleaseError(f"deployment {deployment} is {state or 'unknown'} after {seconds} seconds, not "
-                               f"{wanted}: the Portal page for it says why, and the run can be re-run once it is")
+            if unread is not None:
+                raise ReleaseError(
+                    f"deployment {deployment}'s state is unknown after {seconds} seconds, not {wanted}"
+                    + (f" (the last the Portal gave was {seen})" if seen else "")
+                    + f", since the last request for it gave none: {unread}. A 401 or 403 says the environment's "
+                      f"MAVEN_CENTRAL_TOKEN_USERNAME and MAVEN_CENTRAL_TOKEN_PASSWORD are not a Portal user token's "
+                      f"(work item 482); a 5xx or no answer says the Portal is down, and the run can be re-run once "
+                      f"it answers")
+            raise ReleaseError(f"deployment {deployment} is {state} after {seconds} seconds, not {wanted}: the Portal "
+                               f"page for it says why, and the run can be re-run once it is")
         sleep(10)
 
 
