@@ -181,8 +181,9 @@ fn a_leader_counts_the_acknowledgements_of_the_run_the_address_reaches() {
 /// Then the leader's host is gone. The first run and the third member, neither of
 /// which holds the entry, are a quorum, and the leader they elect lacks an entry the
 /// cluster committed: the cluster has lost it (invariant 1). No member checks the rule
-/// in this version, so this test holds the loss; the check that follows the beta
-/// turns it round, to a cluster that keeps the entry.
+/// in this version, and no run counts a floor answer it ignored, so no counter names
+/// the loss. This test holds the loss; the check that follows the beta turns it
+/// round, to a cluster that keeps the entry.
 #[test]
 fn an_address_moved_back_to_a_run_whose_log_lacks_a_committed_entry_loses_the_entry() {
     for seed in [7, 11, 13] {
@@ -191,9 +192,9 @@ fn an_address_moved_back_to_a_run_whose_log_lacks_a_committed_entry_loses_the_en
                 mut cluster,
                 leader,
                 member,
+                twin,
                 third,
                 held,
-                ..
             } = committed_on_the_second_run(seed);
             cluster.move_address(member);
             if started_again {
@@ -217,6 +218,15 @@ fn an_address_moved_back_to_a_run_whose_log_lacks_a_committed_entry_loses_the_en
                 cluster.append_position(member) >= Some(held),
                 "{case}: the first run kept its log"
             );
+            // No counter names the loss: the first run holds no vote floor and asks no
+            // floor answer, and the second run was answered with its own session.
+            for run in [member, twin, third] {
+                let counts = cluster.counts(run).expect("a run");
+                assert_eq!(
+                    counts.floor_answers_ignored, 0,
+                    "{case}: run {run} counted an ignored floor answer"
+                );
+            }
         }
     }
 }
