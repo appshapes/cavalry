@@ -359,5 +359,9 @@ fn every_vector_in_spec_vectors_client_protocol_json() {
             written, encoded,
             "{name}: the fields encode to different bytes"
         );
+        assert!(
+            vector.get("encoded").is_none() || encoded != bytes,
+            "{name}: `encoded` is given only where it differs from `bytes`"
+        );
     }
 }
