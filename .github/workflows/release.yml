@@ -279,9 +279,31 @@ jobs:
           python3 scripts/package-dotnet.py check "release/nuget/AppShapes.Cavalry.$VERSION.nupkg"
           python3 scripts/package-jvm.py check "release/maven/cavalry-$VERSION.jar"
           python3 scripts/package-node.py check "release/npm/appshapes-cavalry-$VERSION.tgz"
-          python3 scripts/go-module.py check "$(cat release/go/commit)"
           kill -TERM "$driver"
           wait "$driver"
+          # The Go module: `go get` links the library on the user's machine, so on Linux the
+          # example is linked and run at the floor, glibc 2.28, in scripts/floor.sh's
+          # container, with a driver of its own there, as `just package` runs it (ADR 0178).
+          commit=$(cat release/go/commit)
+          if [ "$(uname -s)" = Linux ]; then
+            scripts/floor.sh bash -c '
+              set -euo pipefail
+              export CAVALRY_DIR=/dev/shm/cavalry-go-check CAVALRY_LOG_DIR=/dev/shm/cavalry-go-check.log
+              "$1" run &
+              driver=$!
+              for _ in $(seq 1 100); do "$1" doctor >/dev/null 2>&1 && break; sleep 0.1; done
+              python3 scripts/go-module.py check "$2"
+              kill -TERM "$driver"
+              wait "$driver"
+            ' go-check "$driver_bin" "$commit"
+          else
+            "$driver_bin" run &
+            driver=$!
+            for _ in $(seq 1 100); do "$driver_bin" doctor >/dev/null 2>&1 && break; sleep 0.1; done
+            python3 scripts/go-module.py check "$commit"
+            kill -TERM "$driver"
+            wait "$driver"
+          fi
 
   publish:
     needs: [plan, check]
