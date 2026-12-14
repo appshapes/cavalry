@@ -36,7 +36,8 @@ Subcommands:
   holds. `--no-verify` writes the file from the sources without a build, so it runs no
   dependency's code in the job that holds the tokens.
 
-How each place is read, with no sign-in (the reads need none):
+How each place is read. No read needs a sign-in; GitHub's alone sends a token when the
+environment holds one, since without one it cannot see a draft:
 
 - crates.io: its sparse index, `https://index.crates.io/<a>/<b>/<crate>`, one JSON line
   for each version, whose `cksum` is the SHA-256 of the `.crate` crates.io received.
@@ -50,8 +51,18 @@ How each place is read, with no sign-in (the reads need none):
   package is compared entry by entry, without that one.
 - Maven Central: `https://repo1.maven.org/maven2/com/appshapes/cavalry/<version>/`, each
   file's bytes.
-- GitHub: the Release at the tag, by the API, each asset by its `digest` or its bytes;
-  and the Go module's tag, by the Go proxy's `.info`, whose `Origin.Hash` is the tag's
+- GitHub: the Release at the tag, found by its `tag_name` in the API's list of
+  Releases, `https://api.github.com/repos/appshapes/cavalry/releases`, and each asset
+  by its `digest` or its bytes. The API's endpoint for one tag serves a published
+  Release alone, and the list shows a draft only to a token that can push to the
+  repository: the `github` job's, which holds `contents: write`, and not the `publish`
+  job's `contents: read` (ADR 0198). So the read sends `GITHUB_TOKEN`, when the
+  environment holds it, as an `Authorization` header to api.github.com and to no other
+  host, not even through a redirect. A token also raises GitHub's bound on reads from
+  60 an hour for each address, past which GitHub answers 403 and the release stops. A
+  read that finds no Release at the tag says it found no published one, or none its
+  token can see, and never that the repository has none.
+- Go: the module's tag, by the Go proxy's `.info`, whose `Origin.Hash` is the tag's
   commit, and by `git ls-remote`.
 
 Every read has a bound: 30 seconds for each request, and three tries, five seconds
@@ -70,6 +81,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 
@@ -99,6 +111,9 @@ TAG = re.compile(r"v(\d+\.\d+\.\d+)(?:-preflight\.(\d+))?")
 SECONDS = 30
 TRIES = 3
 PAUSE = 5
+# The list of Releases is read a page at a time, to a bound of pages.
+RELEASES_PAGE = 100
+RELEASES_PAGES = 10
 
 
 class ReleaseError(Exception):
@@ -229,18 +244,32 @@ def manifest(directory, version):
 
 # Reading the registries.
 
+def github_token():
+    """The token release.yml gives the read in GITHUB_TOKEN, or None."""
+    return os.environ.get("GITHUB_TOKEN") or None
+
+
 def fetch(url, accept=None):
     """(status, body) of a GET, within the bound; 404 and 410 are answers. A CannotSay
-    when no answer came, or only 5xx ones."""
+    when no answer came, or only 5xx ones. A request to api.github.com carries
+    GITHUB_TOKEN when the environment holds it, and a request to any other host does
+    not."""
     headers = {"User-Agent": AGENT}
     if accept:
         headers["Accept"] = accept
+    where = urllib.parse.urlsplit(url)
+    token = github_token() if (where.scheme, where.hostname) == ("https", "api.github.com") else None
     last = None
     for attempt in range(TRIES):
         if attempt:
             time.sleep(PAUSE)
+        request = urllib.request.Request(url, headers=headers)
+        if token:
+            # Unredirected: urllib carries the other headers to the host a redirect
+            # names, and this one stays with api.github.com.
+            request.add_unredirected_header("Authorization", f"Bearer {token}")
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=SECONDS) as answer:
+            with urllib.request.urlopen(request, timeout=SECONDS) as answer:
                 return answer.status, answer.read()
         except urllib.error.HTTPError as error:
             if error.code < 500:
@@ -360,15 +389,46 @@ def read_maven(get, version, files):
     return "skip", f"Maven Central holds {version} with the same files"
 
 
+def releases_at(get, tag):
+    """Every Release in the repository's list of Releases whose tag name is `tag`. The
+    list holds the drafts when the token can push to the repository, and the published
+    Releases alone otherwise; the endpoint for one tag serves a published Release alone
+    whatever the token."""
+    held = []
+    for page in range(1, RELEASES_PAGES + 1):
+        url = f"https://api.github.com/repos/{REPOSITORY}/releases?per_page={RELEASES_PAGE}&page={page}"
+        status, body = get(url, "application/vnd.github+json")
+        if status != 200:
+            raise CannotSay(f"{url} answered {status}")
+        listed = json.loads(body)
+        if not isinstance(listed, list):
+            raise CannotSay(f"{url} answered with no list of Releases")
+        held += [release for release in listed if release["tag_name"] == tag]
+        if len(listed) < RELEASES_PAGE:
+            return held
+    raise CannotSay(f"the repository lists more than {RELEASES_PAGE * RELEASES_PAGES} Releases, and this reads "
+                    f"that many alone")
+
+
 def read_github_release(get, version, files):
-    url = f"https://api.github.com/repos/{REPOSITORY}/releases/tags/v{version}"
-    status, body = get(url, "application/vnd.github+json")
-    if not found(status, url):
-        return "publish", f"the repository has no Release at v{version}"
-    release = json.loads(body)
+    tag = f"v{version}"
+    at_tag = releases_at(get, tag)
+    if not at_tag:
+        if github_token():
+            return "publish", (f"the repository has no Release at {tag} that this token can see; a token sees a draft "
+                               f"only if it can push to the repository, as the github job's contents: write can")
+        return "publish", (f"the repository has no published Release at {tag}; a draft cannot be seen from here, "
+                           f"since the environment holds no GITHUB_TOKEN")
+    if len(at_tag) > 1:
+        return "stop", (f"the repository has {len(at_tag)} Releases at {tag}: "
+                        + ", ".join(f"id {release['id']}, " + ("a draft" if release["draft"] else "published")
+                                    for release in at_tag)
+                        + "; a release finishes one Release at its tag, so delete the drafts it must not finish "
+                          "in the repository's Releases, then re-run")
+    release = at_tag[0]
     ours = {os.path.basename(path): sha for path, sha in files.items()}
     held = {}
-    for asset in release.get("assets", []):
+    for asset in release["assets"]:
         said = asset.get("digest") or ""
         if said.startswith("sha256:"):
             held[asset["name"]] = said[len("sha256:"):]
@@ -380,7 +440,7 @@ def read_github_release(get, version, files):
     other = sorted(name for name in held if ours.get(name) != held[name])
     if other:
         return "stop", f"the Release v{version} holds assets this release did not make, or other bytes: {other}"
-    if release.get("draft"):
+    if release["draft"]:
         return "publish", f"the Release v{version} is a draft, with {sorted(held)}; the release finishes it"
     missing = sorted(set(ours) - set(held))
     if missing:
