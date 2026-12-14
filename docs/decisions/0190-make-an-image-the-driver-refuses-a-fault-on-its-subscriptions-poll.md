@@ -72,7 +72,11 @@ the client's own is a refusal of one of that subscription's images, whatever its
 when the client reads it after that subscription's `subscription ready`. The driver
 sends the answer to an `add subscription` before any image, so the order tells a
 refusal from the answer. The client checks for a refusal before it checks for the
-pending answer. The subscription's next poll reports the refusal as
+pending answer. A subscription added at a full registry is refused right after its
+`subscription ready`, perhaps in the same batch of events, before the client's
+conductor has taken the subscription from the user's thread. So the conductor takes
+every subscription the user's thread has queued before it marks one as answered, and
+no refusal finds its subscription missing. The subscription's next poll reports the refusal as
 `Fault::ImageRefused { error_code, count }`, named `image-refused`: the number of
 images refused since the poll before it, and the latest code. The subscription and the
 client go on.
@@ -130,21 +134,51 @@ and the driver closes the publication at its consumer position.
 ## Evidence
 
 `cavalry-client`'s test `an_image_past_the_images_registry_is_a_fault_on_its_subscription`
-runs against a driver of its own, with 16 subscriptions on one stream and 128 exclusive
-publications on it: 2,048 images.
-- The 129th publication's 16 images are refused. The next poll of each subscription
-  returns `ImageRefused` with a count of 1 and code 10. A message on the first
-  publication then reaches every subscription.
-- A seventeenth subscription on the stream gets 128 refusals right after its
-  `subscription ready`. Its first poll returns one fault with a count of 128.
-- With the client's check for a refusal moved after the pending answer, the
-  seventeenth subscription's first poll returned a count below 128.
-- With the refusal dropped, as before this decision, the first poll after the 129th
-  publication returned 0.
+(`tests/image_refused.rs`) runs against a driver of its own. It fills the images
+registry to 2,048 on one stream: 4 exclusive publications times 512 subscriptions.
+511 of the subscriptions are a filler's. The filler is a second client that writes
+`add subscription` to the command ring and maps no image. The test's client holds the
+4 publications and the 512th subscription. The test takes 0.25 s on a laptop.
+- A fifth publication is added, and each of its 512 images is refused:
+  `driver.registry_full` reads 512. The next poll of the test's subscription returns
+  `ImageRefused` with a count of 1 and code 10. The subscription still holds its 4
+  images, and a message on the first publication then reaches it.
+- A second subscription of the test's client, added at the full registry, is refused
+  an image of each of the 5 publications right after its `subscription ready`:
+  `driver.registry_full` reads 517. Its polls report all 5 refusals, and it holds no
+  image. Three more polls return 0, and the client is still open.
+- The fifth publication's offer returns `not connected`. None of its images was made,
+  so it has no subscriber.
 
-The unit tests of the client's `event` hold the order: an `error` before the
-subscription's `subscription ready` answers the add, and after it is a refusal, while
-the add is still pending.
+Three stand-ins were each run once and then removed:
+- The client's check for a refusal moved after its check for the pending answer.
+  The second subscription then reported 0 of its 5 refusals in 20 s: each was taken as
+  a second answer to its add.
+- The refusal dropped where the conductor reads it, as before this decision. The
+  first subscription's refusal was then never reported.
+- No admission of the queued subscriptions before the answer marks one. The test above
+  still passed, since the conductor also admits them on every cycle. The unit test
+  `a_queued_registration_is_admitted_before_its_answer_marks_it` failed, and it holds
+  that order.
+
+The unit test `an_error_after_its_subscriptions_answer_refuses_an_image_even_while_the_add_is_pending`
+holds the order of events: an `error` before the subscription's `subscription ready`
+answers the add, and after it is a refusal, while the add is still pending.
+
+The first form of the test filled the registry through the test's own client, which
+maps every image of its own: 2,048 logs of 192 MiB. It took 30 s to 106 s on a laptop:
+14 s to add the subscriptions and 16 s for the client's close. The same cost falls on
+each language's client, which runs the same Rust client through the C ABI. So the test
+at capacity through the C ABI runs once, in `cavalry-ffi`'s `tests/image_refused.rs`,
+with the same filler, in 0.24 s. `cavalry_subscription_poll` returns −1 with
+`cavalry_errcode` 123, and `cavalry_subscription_fault` gives 123, session 0 and
+`CAVALRY_NULL_POSITION`. With the fault mapped to 121 instead, the test failed. Each of
+the five clients' conformance runners checks that its package's four fault codes are
+those of `spec/vectors/c-abi.json`. No client branches on a fault's code: each passes
+the ABI's code through, so the constant is its whole mapping.
+
+`cavalry-raft`'s unit test `a_refused_image_is_passed_over_and_every_other_fault_is_not`
+holds the consensus module's rule.
 
 ## Consequences
 
