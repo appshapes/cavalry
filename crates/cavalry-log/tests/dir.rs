@@ -169,7 +169,10 @@ fn a_second_opener_is_refused_until_the_first_drops() {
     let message = refused.to_string();
     assert!(message.contains("--log-dir"), "{message}");
     assert!(
-        message.contains("docs/reference/durable-log.md#the-driver"),
+        message.contains(cavalry_proto::doc_url!(
+            "reference/durable-log",
+            "the-driver"
+        )),
         "{message}"
     );
     assert_eq!(first.catalog().slots(), 0);
@@ -513,7 +516,10 @@ fn every_error_names_the_page_that_explains_it() {
     for error in errors {
         let message = error.to_string();
         assert!(
-            message.contains("docs/reference/durable-log.md#"),
+            message.contains(concat!(
+                cavalry_proto::doc_url!("reference/durable-log"),
+                "#"
+            )),
             "{message}"
         );
         assert!(!error.reason().is_empty());

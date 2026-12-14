@@ -15,7 +15,7 @@ use crate::layout::{
     ENTRY_LENGTH, HEADER_LENGTH, IndexEntry, IndexHeader, LayoutError, index_file_name,
 };
 
-const DOC: &str = "docs/reference/durable-log.md#time-index";
+const DOC: &str = cavalry_proto::doc_url!("reference/durable-log", "time-index");
 
 /// Why an instant could not be resolved.
 #[derive(Debug)]

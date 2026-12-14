@@ -22,7 +22,7 @@ use crate::layout::{
     segment_file_name_into,
 };
 
-const DOC: &str = "docs/reference/durable-log.md#the-driver";
+const DOC: &str = cavalry_proto::doc_url!("reference/durable-log", "the-driver");
 
 /// How often the recorder syncs a recording's segment and index: once per second while
 /// it has unsynced bytes, the recording sync interval of `spec/client-protocol.md`,

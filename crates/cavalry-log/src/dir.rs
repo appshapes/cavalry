@@ -16,7 +16,7 @@ use crate::layout::{
     index_file_name, locate,
 };
 
-const DOC: &str = "docs/reference/durable-log.md#the-driver";
+const DOC: &str = cavalry_proto::doc_url!("reference/durable-log", "the-driver");
 
 /// How many time index entries the repair reads at a time: 16 KiB on the stack,
 /// whatever the index's length, so that the pass holds a fixed amount of memory for a

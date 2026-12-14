@@ -173,7 +173,7 @@ impl LayoutError {
 
 impl fmt::Display for LayoutError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        const DOC: &str = "docs/reference/durable-log.md#what-a-reader-rejects";
+        const DOC: &str = cavalry_proto::doc_url!("reference/durable-log", "what-a-reader-rejects");
         let reason = self.reason();
         match self {
             LayoutError::TooShort { length } => write!(
