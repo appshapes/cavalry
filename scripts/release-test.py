@@ -131,6 +131,23 @@ class Tag(unittest.TestCase):
                     release.tag(text, on_master)
                 self.assertIn(part, str(refused.exception))
 
+    def test_head_on_master_and_a_checkout_without_origin_master(self):
+        with tempfile.TemporaryDirectory() as checkout:
+            def git(*arguments):
+                subprocess.run(["git", "-c", "user.name=release-test", "-c", "user.email=release-test@invalid",
+                                "-c", "commit.gpgsign=false", *arguments], cwd=checkout, check=True,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+            git("init", "-q")
+            git("commit", "-q", "--allow-empty", "-m", "first")
+            with self.assertRaises(release.ReleaseError) as refused:
+                release.head_on_master(checkout)
+            self.assertIn("git fetch origin master", str(refused.exception))
+            git("update-ref", "refs/remotes/origin/master", "HEAD")
+            self.assertTrue(release.head_on_master(checkout))
+            git("commit", "-q", "--allow-empty", "-m", "second")
+            self.assertFalse(release.head_on_master(checkout))
+
 
 class Manifest(Release):
     def test_every_name_holds_its_files(self):
@@ -217,6 +234,13 @@ class Npm(Release):
             with self.subTest(verdict=verdict):
                 self.assertEqual(self.verdict(release.NPM_KEY, {NPM: answer})[0], verdict)
 
+    def test_a_tarball_that_is_not_the_manifests_file_cannot_say(self):
+        replace(os.path.join(self.temp.name, "npm", f"appshapes-cavalry-{V}.tgz"), b"another tarball")
+        held = "sha512-" + base64.b64encode(hashlib.sha512(b"another tarball").digest()).decode()
+        verdict, said = self.verdict(release.NPM_KEY, {NPM: (200, {"versions": {V: {"dist": {"integrity": held}}}})})
+        self.assertEqual(verdict, "stop")
+        self.assertIn("the manifest holds", said)
+
 
 NUGET_INDEX = "https://api.nuget.org/v3-flatcontainer/appshapes.cavalry/index.json"
 NUGET_PACKAGE = f"https://api.nuget.org/v3-flatcontainer/appshapes.cavalry/{V}/appshapes.cavalry.{V}.nupkg"
@@ -235,6 +259,13 @@ class Nuget(Release):
         verdict, said = self.verdict(release.NUGET_KEY, {NUGET_INDEX: (200, {"versions": [V]})})
         self.assertEqual(verdict, "stop")
         self.assertIn("cannot say", said)
+
+    def test_a_package_that_is_not_the_manifests_file_cannot_say(self):
+        replace(os.path.join(self.temp.name, "nuget", f"AppShapes.Cavalry.{V}.nupkg"), nupkg(extra=b"changed"))
+        verdict, said = self.verdict(release.NUGET_KEY, {NUGET_INDEX: (200, {"versions": [V]}),
+                                                         NUGET_PACKAGE: (200, nupkg(extra=b"changed"))})
+        self.assertEqual(verdict, "stop")
+        self.assertIn("the manifest holds", said)
 
     def test_an_index_without_versions_cannot_say(self):
         for index in ({}, {"versions": None}, {"versions": V}):

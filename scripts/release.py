@@ -65,8 +65,11 @@ environment holds one, since without one it cannot see a draft:
 - Go: the module's tag, by the Go proxy's `.info`, whose `Origin.Hash` is the tag's
   commit, and by `git ls-remote`.
 
-Every read has a bound: 30 seconds for each request, and three tries, five seconds
-apart, for an answer of 5xx or none. A registry that still does not answer cannot say,
+Every read has a bound: three tries, five seconds apart, for an answer of 5xx or none,
+and 30 seconds for each wait on the network within a try, to connect or for the next
+bytes. That bounds each wait, not a whole answer that keeps arriving slowly, nor
+`crates`'s `cargo package`: the job that runs this bounds the whole with its
+`timeout-minutes`. A registry that still does not answer cannot say,
 and stops the release. So does one that answers 200 without a field the read needs, or
 with that field `null` or of another type: the Go proxy's `.info` without a commit in
 `Origin.Hash`, npm's document or NuGet's index without `versions`. A missing field is
@@ -182,10 +185,15 @@ def tag(text, on_master):
     return ("preflight" if match.group(2) else "release"), version
 
 
-def head_on_master():
+def head_on_master(cwd=ROOT):
     """Whether this checkout's HEAD is an ancestor of origin/master, which the workflow
-    fetches before it asks."""
-    return subprocess.run(["git", "merge-base", "--is-ancestor", "HEAD", "origin/master"], cwd=ROOT,
+    fetches before it asks; a ReleaseError when the checkout holds no origin/master."""
+    held = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "origin/master^{commit}"], cwd=cwd,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    if not held:
+        raise ReleaseError("this checkout holds no origin/master, so whether the tag's commit is on master is "
+                           "unknown: run `git fetch origin master` first, as release.yml does")
+    return subprocess.run(["git", "merge-base", "--is-ancestor", "HEAD", "origin/master"], cwd=cwd,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
 
 
@@ -340,9 +348,7 @@ def read_npm(get, version, files):
         raise CannotSay(f"{url} answered with `versions` that is not an object")
     if version not in listed:
         return "publish", f"npm holds no {version}"
-    path = next(iter(files))
-    with open(path_in(files, path), "rb") as f:
-        ours = "sha512-" + base64.b64encode(hashlib.sha512(f.read()).digest()).decode("ascii")
+    ours = "sha512-" + base64.b64encode(hashlib.sha512(manifest_file(files)).digest()).decode("ascii")
     held = listed[version]["dist"]["integrity"]
     if held == ours:
         return "skip", f"npm holds {version} with the same SHA-512"
@@ -371,9 +377,7 @@ def read_nuget(get, version, files):
     status, body = get(url)
     if not found(status, url):
         raise CannotSay(f"nuget.org lists {version} and serves no package at {url}")
-    path = next(iter(files))
-    with open(path_in(files, path), "rb") as f:
-        ours = entries(f.read())
+    ours = entries(manifest_file(files))
     held = entries(body)
     if held == ours:
         return "skip", f"nuget.org holds {version} with the same entries, its signature aside"
@@ -500,6 +504,18 @@ def remote_go_tag(version):
 def path_in(files, path):
     """The file on disk of a manifest's path; `files` carries the manifest's directory."""
     return os.path.join(files.directory, path) if hasattr(files, "directory") else path
+
+
+def manifest_file(files):
+    """The bytes of a name's one file, which must still have the SHA-256 the manifest
+    holds for it, so that what a read compares is the file the release publishes."""
+    path = next(iter(files))
+    with open(path_in(files, path), "rb") as f:
+        data = f.read()
+    if digest(data) != files[path]:
+        raise CannotSay(f"{path_in(files, path)} has SHA-256 {digest(data)}, and the manifest holds {files[path]} for "
+                        f"it: read with the directory the manifest was written from")
+    return data
 
 
 class Files(dict):
