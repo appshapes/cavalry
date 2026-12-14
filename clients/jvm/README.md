@@ -548,13 +548,14 @@ You will see `1000 messages over cavalry:ipc, position 64000`.
 
 A program depends on the client as one jar, `com.appshapes:cavalry`. It holds the
 client's classes and, beside them, the shared library they load, at
-`com/appshapes/cavalry/native/<rid>/libcavalry_ffi`. A runtime identifier (RID), such
-as `linux-x64` or `osx-arm64`, names a platform; the names are .NET's, and the client
+`com/appshapes/cavalry/native/<rid>/libcavalry_ffi`. A runtime identifier (RID), such as
+`linux-x64` or `osx-arm64`, names a platform; the names are .NET's, and the client
 derives its own from `os.name` and `os.arch`. So a program that uses the jar needs no
-checkout and no Rust toolchain. The jar does not hold the driver: `cavalry run` still
-comes from a checkout. No jar is published yet: the release publishes one to Maven
-Central (work item 491), and until then a jar is built from a checkout. The jar has no
-dependency.
+checkout and no Rust toolchain. The jar does not hold the driver: the driver comes from
+[its release file](../../README.md#without-rust), one for each platform, which a release
+attaches to its GitHub Release (ADR 0196), or from a checkout. No jar is published yet:
+the release publishes one to Maven Central (work item 491), and until then a jar is
+built from a checkout. The jar has no dependency.
 
 ### Where it runs
 

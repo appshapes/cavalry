@@ -215,7 +215,12 @@ jobs:
       # acceptance test for the first slice): on Linux for every change, and on macOS
       # each week at master's head (ADRs 0170 and 0182). Its cluster tutorial starts
       # three members, as the heavy tests do, and stays here as the one check of the
-      # tutorial a pull request has (ADR 0183, "Alternatives considered").
+      # tutorial a pull request has (ADR 0183, "Alternatives considered"). Then the
+      # README's path without Rust (work item 489; ADR 0196): the driver from its
+      # release file and the Python client's example from its wheel, with cargo, rustc
+      # and rustup answering as commands that are not installed, the two built from
+      # the checkout as stand-ins for the downloads. It added 6 s on this runner
+      # (trial run 49299981816).
       - run: just quickstart
       # A client's package as a user installs it (work item 469; ADR 0166): the Python
       # client's wheel, built with the shared library inside by the package's own
@@ -254,6 +259,10 @@ jobs:
       # must stop at its guard. It pushes the commit to a bare repository in a
       # temporary directory, never to origin. At the floor Go is the one setup-go
       # installed above, mounted the same way.
+      # Then the driver's release file (work item 489; ADR 0196): `scripts/binaries.py`
+      # packs the binary built above with LICENSE and THIRD-PARTY-NOTICES.txt, unpacks
+      # it outside the checkout, checks its sum and the floor, and runs the unpacked
+      # driver until `cavalry doctor` reports no failure; under 2 s on this runner.
       # Last, the nine crates' publish, dry (work item 488; ADR 0192): their manifests
       # checked for what crates.io refuses, `cargo publish --workspace --dry-run`, and
       # their documentation as docs.rs builds it, for the two targets the toolchain step

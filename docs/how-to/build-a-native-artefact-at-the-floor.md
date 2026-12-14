@@ -116,14 +116,16 @@ Linux for everything it builds.
    prebuilds; then the Go module's static library, stripped, a release's tagged commit
    of the module made on `HEAD` with it, the same example built from that commit's
    module alone, the module without its library, and `HEAD`'s own module, which stops
-   at its guard. The .NET SDK, the JDK, Node and Go there are the host's own, which
+   at its guard; then the driver's release file, unpacked outside the checkout and run
+   as a driver ([Check the driver's release files](check-the-drivers-binaries.md)).
+   The .NET SDK, the JDK, Node and Go there are the host's own, which
    `scripts/floor.sh` mounts into the container as tool roots: .NET's own builds,
    Temurin's and Node's own run on glibc 2.28, and Go's own programs are linked
    statically. On a Mac, `just package` builds the macOS packages;
    `scripts/floor.sh bash scripts/package.sh` runs the Linux ones from a Mac, all but
    the .NET package, the jar, the Node package and the Go module, since the Mac's .NET
-   SDK, JDK, Node and Go cannot run in a Linux container, and a line says each is left
-   out.
+   SDK, JDK, Node and Go cannot run in a Linux container, and the driver's release
+   file, since that container is Linux on 64-bit ARM; a line says each is left out.
 
 ## How to verify it worked
 
@@ -146,6 +148,8 @@ Linux for everything it builds.
   go-module: built libcavalry_ffi.a for linux/amd64, ... bytes as cargo built it, ... without its debug information, ... as git stores it, SHA-256 ..., at the glibc floor, 2.28
   go-module: the README's example built from ...'s clients/go alone, served as the module's zip from a proxy, outside the checkout, with no build tag, linking lib/linux_amd64/libcavalry_ffi.a; it printed `1000 messages over cavalry:ipc, position 64000`
   go-module: the trial's commit, pushed to a bare repository in a temporary directory, checks as it holds it; nothing reached origin
+  binaries: cavalry-0.1.0-x86_64-unknown-linux-gnu.tar.gz: its SHA-256 matches its .sha256; it holds cavalry, LICENSE, THIRD-PARTY-NOTICES.txt and README.md alone, the two the checkout's; glibc-floor: <unpacked>/cavalry-0.1.0-x86_64-unknown-linux-gnu/cavalry needs glibc 2.28 at most, and the floor is 2.28; ...
+  binaries: the unpacked cavalry ran as a driver: `cavalry doctor` said it was running and `0 failed, ...`; it exited 0 on SIGTERM, and `doctor` then exited 1
   ```
 
 - On Linux, a file from `target/floor/` starts on your own system, whose glibc is

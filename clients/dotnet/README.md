@@ -548,16 +548,17 @@ You will see `1000 messages over cavalry:ipc, position 64000`.
 
 ## The package
 
-A program adds the client as a NuGet package, the file format of a built .NET
-library, named `AppShapes.Cavalry`. It holds the client's assembly, `Cavalry.dll`, and
-beside it the shared library that assembly loads, under `runtimes/<rid>/native/`. A
-runtime identifier (RID), such as `linux-x64` or `osx-arm64`, names a platform: .NET
-copies a package's library for the platform a program runs on into the program's own
-output, and lists that directory among the places native libraries are looked for. So
-a program that uses the package needs no checkout and no Rust toolchain. The package
-does not hold the driver: `cavalry run` still comes from a checkout. No package is
-published yet: the release publishes one to nuget.org (work item 491), and until then
-a package is built from a checkout.
+A program adds the client as a NuGet package, the file format of a built .NET library,
+named `AppShapes.Cavalry`. It holds the client's assembly, `Cavalry.dll`, and beside it
+the shared library that assembly loads, under `runtimes/<rid>/native/`. A runtime
+identifier (RID), such as `linux-x64` or `osx-arm64`, names a platform: .NET copies a
+package's library for the platform a program runs on into the program's own output, and
+lists that directory among the places native libraries are looked for. So a program that
+uses the package needs no checkout and no Rust toolchain. The package does not hold the
+driver: the driver comes from [its release file](../../README.md#without-rust), one for
+each platform, which a release attaches to its GitHub Release (ADR 0196), or from a
+checkout. No package is published yet: the release publishes one to nuget.org (work item
+491), and until then a package is built from a checkout.
 
 ### Where it runs
 

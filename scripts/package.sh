@@ -8,7 +8,8 @@
 #
 # Five clients' packages: the Python client's, the .NET client's, the JVM client's and
 # the Node client's (each client's README, "The package"), and the Go module's
-# (clients/go/README.md, "The module"). The script builds the driver and cavalry-ffi's
+# (clients/go/README.md, "The module"); and the driver's binary, as the release file a
+# release attaches to its GitHub Release. The script builds the driver and cavalry-ffi's
 # shared library in release, starts a driver on a directory of its own, and runs
 # scripts/package-python.py, which builds the wheel, installs it into a new environment
 # outside the checkout, runs the client README's example there against this driver, and
@@ -17,8 +18,10 @@
 # which does the same for the JVM client's jar; then scripts/package-node.py, which does
 # the same for the Node client's package; then `scripts/go-module.py trial`, which makes
 # a release's tagged commit of the Go module for this platform and builds the README's
-# example from it alone. A client's package joins here with a script of its own.
-# Last, scripts/publish-dry-run.py dry-runs the publish of the nine crates (ADR 0192).
+# example from it alone; then `scripts/binaries.py`, which packs the driver's release file and
+# runs the binary from it unpacked outside the checkout (ADR 0196). A client's package
+# joins here with a script of its own. Last, scripts/publish-dry-run.py dry-runs the
+# publish of the nine crates (ADR 0192).
 #
 # On Linux all of this runs at the floor, glibc 2.28, in the container that
 # scripts/floor.sh starts, which needs Docker (ADR 0178;
@@ -147,6 +150,28 @@ if [ -n "${CAVALRY_FLOOR_INSTALL:-}" ] && ! command -v go >/dev/null 2>&1; then
 else
     echo "package: the Go module, with $(go version)"
     python3 scripts/go-module.py trial
+fi
+
+# The driver's binary, as its release file (work item 489; ADR 0196):
+# cavalry-<version>-<target>.tar.gz, the binary built above with LICENSE,
+# THIRD-PARTY-NOTICES.txt and a README, and its .sha256 beside it in target/package/.
+# `scripts/binaries.py check` unpacks it outside the checkout as a download, checks the
+# floor (glibc 2.28, or macOS 11), and runs the unpacked binary as a driver of its own,
+# beside this one, until `doctor` says it runs and it stops on SIGTERM. The release has
+# a file for Linux on x86-64 and for macOS on Apple silicon alone. Elsewhere, such as in
+# the floor's container started from a Mac on Apple silicon, which is Linux on arm64, or
+# on an Intel Mac, the release file is left out with a line.
+case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64 | Darwin-arm64) release_file=yes ;;
+    *) release_file="" ;;
+esac
+if [ -z "$release_file" ]; then
+    echo "package: the driver's release file is left out: this is $(uname -s) on $(uname -m), and the release has a file for Linux on x86-64 and for macOS on Apple silicon alone"
+else
+    echo "package: the driver's binary, as its release file"
+    packed=$(python3 scripts/binaries.py pack target/release/cavalry target/package)
+    sed '$d' <<<"$packed"
+    python3 scripts/binaries.py check "$(tail -1 <<<"$packed")"
 fi
 
 # The crates' publish, dry (work item 488; ADR 0192): the nine crates' manifests checked

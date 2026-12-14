@@ -21,9 +21,10 @@ macro puts Node's registration code in the Node client's addon.
 The Python, Node, .NET and Java packages carry the file, and so does the Go module's
 release tag, as `clients/go/THIRD-PARTY-NOTICES.txt` beside the libraries; each
 package's script fails when its package lacks it (ADR 0195, "The licence notices"). The
-binaries' archive takes it with work item 489. The Python client holds a copy,
-`clients/python/THIRD-PARTY-NOTICES.txt`, which `clients/generate.py python` writes from
-this one.
+driver's release file carries it beside the binary, and `scripts/binaries.py` fails
+when the file lacks it or holds another than this one (ADR 0196). The Python client
+holds a copy, `clients/python/THIRD-PARTY-NOTICES.txt`, which `clients/generate.py
+python` writes from this one.
 
 `cargo metadata` fetches what a cold Cargo home lacks, so the check holds on a fresh
 runner. Python 3.9 standard library only (ADR 0003).

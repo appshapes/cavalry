@@ -56,9 +56,10 @@ what ADR 0187 keeps of ADR 0138's twelve features
 
 ## The ten-minute path
 
-Six commands, from a checkout, on a laptop or a cloud VM; `just quickstart` runs the
-same six in CI, on Linux for every commit and on macOS each week, and
-[the tutorial](docs/tutorials/publish-and-subscribe.md) says what each one shows.
+Six commands, from a checkout, on a laptop or a cloud VM. Without a Rust toolchain, the
+path [without Rust](#without-rust) below takes the driver from a release file.
+`just quickstart` runs both in CI, on Linux for every commit and on macOS each week, and
+[the tutorial](docs/tutorials/publish-and-subscribe.md) says what each of the six shows.
 
 ```sh
 cargo build --release -p cavalry --bin cavalry --example quickstart
@@ -81,6 +82,75 @@ recording back from the durable log and prints each message's position and body.
 configuration: the driver's directory is `/dev/shm/cavalry-<user>` on Linux and
 under the temporary directory elsewhere, and `CAVALRY_DIR` moves it
 ([configuration](docs/reference/config.md)).
+
+### Without Rust
+
+The same driver from a release file, and a program of the Python client from its
+package: no checkout, no `cargo`. It needs Python 3.9 or later with its `venv` module,
+which Debian and Ubuntu install as the package `python3-venv`. On Linux it needs x86-64
+and glibc 2.28 or later, and on macOS, Apple silicon and macOS 11 or later. `v` is the
+release to install. Set `t` to `x86_64-unknown-linux-gnu` on Linux or
+`aarch64-apple-darwin` on macOS. The block downloads the release file and its SHA-256,
+and checks the one against the other with `sha256sum`, or with `shasum` on a system that
+lacks `sha256sum`. It unpacks the file into `cavalry-$v-$t/`, which holds `cavalry`,
+`LICENSE`, `THIRD-PARTY-NOTICES.txt` and a `README.md`, starts the driver in the
+background, installs the Python client into an environment of its own, runs its
+program, asks `cavalry doctor` about the driver, which exits 0, and stops the driver:
+
+```sh
+v=0.1.0 t=x86_64-unknown-linux-gnu
+curl -fLO https://github.com/appshapes/cavalry/releases/download/v$v/cavalry-$v-$t.tar.gz
+curl -fLO https://github.com/appshapes/cavalry/releases/download/v$v/cavalry-$v-$t.tar.gz.sha256
+if command -v sha256sum >/dev/null; then sha256sum -c cavalry-$v-$t.tar.gz.sha256; else shasum -a 256 -c cavalry-$v-$t.tar.gz.sha256; fi
+tar -xzf cavalry-$v-$t.tar.gz
+cavalry-$v-$t/cavalry run &
+python3 -m venv cavalry-venv && cavalry-venv/bin/python -m pip install cavalry-client==$v
+cavalry-venv/bin/python - <<'PY'
+import cavalry
+
+with cavalry.Client() as client:                              # the driver at CAVALRY_DIR, or its default
+    subscription = client.add_subscription("cavalry:ipc", 1001)
+    publication = client.add_publication("cavalry:ipc", 1001)
+    received = []
+
+    def on_fragment(body, header):                            # body: a memoryview into the log, for the call
+        received.append(int.from_bytes(body[:4], "little"))
+
+    sent = 0
+    while sent < 1000:
+        result = publication.try_claim(32)                    # the position after the frame, or a code below 0
+        if result < 0:
+            subscription.poll(on_fragment, 10)                # back-pressured or not yet connected: drain, retry
+            continue
+        publication.claim[:4] = sent.to_bytes(4, "little")    # write into the log
+        publication.commit()
+        sent += 1
+    while len(received) < 1000:
+        subscription.poll(on_fragment, 10)
+    assert received == list(range(1000)), "every message once, in order"
+    print(f"{len(received)} messages over cavalry:ipc, position {publication.position()}")
+PY
+cavalry-$v-$t/cavalry doctor
+kill -TERM $!
+```
+
+The check prints the file's name and `OK`, and the program prints `1000 messages over
+cavalry:ipc, position 64000`. It is the Python
+client's example ([`clients/python/README.md`](clients/python/README.md#example)). A
+client of any language works with this driver, and each client's README says how to
+install its package. A client's package does not hold the driver: one driver serves
+every client on a host ([ADR 0196](docs/decisions/0196-ship-the-driver-as-one-release-file-for-each-platform.md)).
+
+No release is published yet. The first, 0.1.0, attaches the two release files and their
+`.sha256` files to its GitHub Release (work item 491). Until then `just quickstart` runs
+this path from a release file and a wheel it builds from the checkout, in the places the
+two downloads would put them, with `cargo`, `rustc` and `rustup` made to answer as
+commands that are not installed.
+
+On macOS, a web browser marks the file it downloads as quarantined, and macOS may then
+refuse to run the `cavalry` binary from it, which Apple has not notarized. `curl`, as
+above, sets no such mark. For a file downloaded in a browser, remove the mark from the
+unpacked binary: `xattr -d com.apple.quarantine cavalry-$v-$t/cavalry`.
 
 ## License
 
