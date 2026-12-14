@@ -159,13 +159,19 @@ def encode(layout, fields):
 
 
 def vector(region, type_id, name, fields=None, error=None, raw=None):
+    """A vector of the given bytes, `raw`, or of the fields' encoding. A valid vector
+    whose bytes are not its fields' encoding, a string's padding that is not zero
+    (ADR 0189), carries that encoding as `encoded`."""
     table = COMMANDS if region == "command" else EVENTS
+    encoded = None if fields is None else encode(table[type_id][1], fields)
     if raw is None:
-        raw = encode(table[type_id][1], fields)
+        raw = encoded
     v = {"name": name, "region": region, "type": type_id, "bytes": raw.hex()}
     if error is None:
         v["fields"] = dict(fields)
         v["fields"]["name"] = table[type_id][0]
+        if raw != encoded:
+            v["encoded"] = encoded.hex()
     else:
         v["error"] = error
     return v
@@ -286,6 +292,21 @@ VECTORS = [
           error_message="channel must be cavalry:ipc in this version (client-protocol.md, Error codes)"),
     event(ON_ERROR, "error-empty-message", offending_correlation_id=4, error_code=11,
           error_message=""),
+    # A reader passes over a string's padding, and a bytes field's, whatever its bytes,
+    # and a writer writes zeros: each of these decodes to the fields of the zero-padded
+    # message and encodes to `encoded` (ADR 0189).
+    vector("command", ADD_PUBLICATION, "string-padding-not-zero",
+           fields={"client_id": 0, "correlation_id": 1, "stream_id": 1001,
+                   "channel": IPC},
+           raw=struct.pack("<qqii", 0, 1, 1001, 11) + b"cavalry:ipc" + b"\xff"),
+    vector("command", ADD_COUNTER, "bytes-padding-not-zero",
+           fields={"client_id": 3, "correlation_id": 20, "counter_type_id": 109,
+                   "key": "020000", "label": COUNTER_LABEL},
+           raw=struct.pack("<qqii", 3, 20, 109, 3) + bytes.fromhex("020000") + b"\xff"
+           + encode_string(COUNTER_LABEL)),
+    vector("event", ON_ERROR, "event-string-padding-not-zero",
+           fields={"offending_correlation_id": 4, "error_code": 1, "error_message": "bad"},
+           raw=struct.pack("<qii", 4, 1, 3) + b"bad" + b"\xff"),
     event(ON_AVAILABLE_IMAGE, "available-image", correlation_id=7, session_id=-1234567890,
           stream_id=1001, subscriber_registration_id=6, subscriber_position_counter_id=14,
           log_file_name=LOG, source_identity=IPC),

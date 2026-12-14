@@ -23,7 +23,9 @@ Protocol).
   Python script beside it. The script is the page's reference encoder, independent of
   the Rust code, so the two must agree. Each vector is a name, the bytes as hex, and
   either the fields a conforming reader decodes or the error a conforming reader
-  reports. A vector may carry `inputs` instead of bytes: an arithmetic vector, whose
+  reports. A valid vector whose bytes a conforming writer would not write also carries
+  `encoded`, the bytes its fields encode to, where a page lets a reader pass over bytes
+  it does not read (ADR 0189). A vector may carry `inputs` instead of bytes: an arithmetic vector, whose
   fields a conforming implementation computes from the inputs, for the position and
   claim arithmetic a layout defines. An ABI page's vectors are a third kind: the
   names, signatures, fields and values a conforming header declares, which a reader
