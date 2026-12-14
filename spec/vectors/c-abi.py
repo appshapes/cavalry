@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write spec/vectors/c-abi.json: the vectors for spec/c-abi.md, version 7.
+"""Write spec/vectors/c-abi.json: the vectors for spec/c-abi.md, version 8.
 
 This script is the page's reference, independent of the Rust code and of the committed
 header: it lists, from the page's own tables, every opaque type, every struct with its
@@ -17,7 +17,7 @@ and a reader checks a header against them (spec/README.md, "Conventions").
 import json
 from pathlib import Path
 
-ABI_VERSION = 7
+ABI_VERSION = 8
 
 OPAQUE_TYPES = [
     "cavalry_context_t", "cavalry_t", "cavalry_publication_t", "cavalry_subscription_t",
@@ -301,6 +301,7 @@ DEFINES = {
     "CAVALRY_ERR_FAULT_IMAGE": 120,
     "CAVALRY_ERR_FAULT_IMAGES_FULL": 121,
     "CAVALRY_ERR_FAULT_CLOSED": 122,
+    "CAVALRY_ERR_FAULT_IMAGE_REFUSED": 123,
     "CAVALRY_ERR_TOO_LONG": 130,
     "CAVALRY_ERR_NULL": 131,
     "CAVALRY_ERR_CLAIM_OUTSTANDING": 132,

@@ -38,7 +38,7 @@ import (
 // The header's constants, as the ABI names them (spec/c-abi.md), in Go's casing.
 const (
 	DirEnv                            = "CAVALRY_DIR" // CAVALRY_DIR_ENV
-	ABIVersion                        = 7             // CAVALRY_ABI_VERSION
+	ABIVersion                        = 8             // CAVALRY_ABI_VERSION
 	MaxImages                         = 256           // CAVALRY_MAX_IMAGES
 	ServiceLogStreamID                = 104           // CAVALRY_SERVICE_LOG_STREAM_ID
 	NullPosition                      = -1            // CAVALRY_NULL_POSITION
@@ -84,6 +84,7 @@ const (
 	ErrFaultImage                     = 120           // CAVALRY_ERR_FAULT_IMAGE
 	ErrFaultImagesFull                = 121           // CAVALRY_ERR_FAULT_IMAGES_FULL
 	ErrFaultClosed                    = 122           // CAVALRY_ERR_FAULT_CLOSED
+	ErrFaultImageRefused              = 123           // CAVALRY_ERR_FAULT_IMAGE_REFUSED
 	ErrTooLong                        = 130           // CAVALRY_ERR_TOO_LONG
 	ErrNull                           = 131           // CAVALRY_ERR_NULL
 	ErrClaimOutstanding               = 132           // CAVALRY_ERR_CLAIM_OUTSTANDING
@@ -1220,8 +1221,9 @@ type CommittedLog struct {
 // poll from inside a handler of this log, which the ABI refuses and which touches
 // nothing here), and a *HandlerError when a handler call panicked. The error it returns
 // is a handler's panic alone: a poll that stopped on a fault returns -1 and a nil error,
-// so check the count. An Err whose Code is ErrFaultImage or ErrFaultImagesFull is the one
-// report that the replay's image failed a check or could not join: the log is ended
+// so check the count. An Err whose Code is ErrFaultImage, ErrFaultImagesFull or
+// ErrFaultImageRefused is the one report that the replay's image failed a check, could not
+// join, or may have been refused before it joined: the log is ended
 // short of its entries, the next poll returns 0 and clears Fault, and Err keeps the
 // failure only until the log's next one; Faulted keeps it (IsEnded). An entry whose
 // handler call panicked was delivered and is not delivered again: Position is past it,
@@ -1250,8 +1252,8 @@ func (l *CommittedLog) Poll(handler EntryHandler, fragmentLimit int) (int, error
 
 // Err is the failure of this log's last poll that returned -1, as Subscription.Err: an
 // *Error with the ABI function, code and message, kept until the log's next failure; nil
-// before the first. Its Code is ErrFaultImage, ErrFaultImagesFull or ErrFaultClosed for a
-// poll that stopped on a fault.
+// before the first. Its Code is ErrFaultImage, ErrFaultImagesFull, ErrFaultImageRefused or
+// ErrFaultClosed for a poll that stopped on a fault.
 func (l *CommittedLog) Err() error { return keptError(&l.state.err) }
 
 // Fault is what the last poll stopped on: the code, the session and the position; the
@@ -1323,9 +1325,11 @@ func (l *CommittedLog) WithdrawnAt() (int64, bool) {
 // image's session and the position; or zeros and false for a log whose image has not
 // faulted. The code is ErrFaultImage when a frame of the image failed a check, with the
 // reader's position, or when the image was gone before this client read it, with
-// NullPosition; it is ErrFaultImagesFull when the image could not join. The poll that
-// meets the fault returns -1 once, Fault answers it until the next poll and Err until the
-// log's next failure, and this answers it from that poll on, for as long as the log is
+// NullPosition; it is ErrFaultImagesFull when the image could not join, and
+// ErrFaultImageRefused, with session 0, when the driver refused an image of the log's
+// subscription and the log then ended, at the replay's end or 5 s after the open, with its image never joined:
+// the refused image may have been that one. The poll that meets the fault returns -1 once, Fault answers it until the next poll and Err until
+// the log's next failure, and this answers it from that poll on, for as long as the log is
 // held: a service that did not keep the poll's answer reads it here, once IsEnded is
 // true, and tells this end from a whole one. No entry from the fault on was delivered.
 // WithdrawnAt is false for such a log, and FailedAt is true only when the driver's

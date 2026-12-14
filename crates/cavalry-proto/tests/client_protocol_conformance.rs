@@ -1,6 +1,8 @@
 //! Runs every vector in `spec/vectors/client-protocol.json` against this crate: a valid
-//! vector decodes to its fields, those fields encode to the same bytes, and an invalid
-//! vector is rejected for the named reason (`spec/README.md`, "Conventions"; ADR 0019).
+//! vector decodes to its fields, those fields encode to the same bytes, or to the
+//! vector's `encoded` where a reader passed over padding that is not zero (ADR 0189),
+//! and an invalid vector is rejected for the named reason (`spec/README.md`,
+//! "Conventions"; ADR 0019).
 //! `just conformance` runs this test alone; `just test` runs it with the rest.
 
 use cavalry_proto::client_protocol::{Command, Event, VERSION};
@@ -347,9 +349,19 @@ fn every_vector_in_spec_vectors_client_protocol_json() {
 
         let fields = fields.unwrap_or_else(|error| panic!("{name}: rejected: {error}"));
         assert_eq!(fields, vector["fields"], "{name}: fields");
+        // The vector's own bytes, or the bytes a writer writes for them where they are
+        // not those: a string's padding that is not zero (ADR 0189).
+        let encoded = vector.get("encoded").map_or_else(
+            || bytes.clone(),
+            |encoded| hex(encoded.as_str().expect("encoded is hex")),
+        );
         assert_eq!(
-            written, bytes,
+            written, encoded,
             "{name}: the fields encode to different bytes"
+        );
+        assert!(
+            vector.get("encoded").is_none() || encoded != bytes,
+            "{name}: `encoded` is given only where it differs from `bytes`"
         );
     }
 }

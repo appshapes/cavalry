@@ -140,7 +140,7 @@ fn run(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
             Ok(entries) => entries,
             // The fault of the log's own image, the replay's: the handle is ended, and
             // keeps the fault, which is read below after the other two reports.
-            Err(Fault::Image { .. } | Fault::ImagesFull { .. }) => 0,
+            Err(Fault::Image { .. } | Fault::ImagesFull { .. } | Fault::ImageRefused { .. }) => 0,
             Err(fault) => {
                 // A closed client says why: the driver went, or it timed this client
                 // out, or the client could not keep up with the driver's events.
@@ -224,6 +224,15 @@ fn run(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
                     } => format!(
                         "a frame of the replay's image failed the `{reason}` check at \
                          position {position}"
+                    ),
+                    Fault::ImageRefused { error_code, count } => format!(
+                        "image-refused: the driver could not make {count} of the log's \
+                         subscription's images, the latest refused with code {error_code}, \
+                         and the log then ended with its replay's image never joined: \
+                         code 10 is the driver's 2,048 images or its counters file at \
+                         capacity, which `cavalry doctor` shows as driver.registry_full above \
+                         0; remove the subscriptions and publications nobody reads on the \
+                         member's driver"
                     ),
                     _ => "the replay's image could not join: the subscription already \
                           held 256 images"

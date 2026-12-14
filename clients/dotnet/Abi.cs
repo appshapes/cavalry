@@ -24,7 +24,7 @@ public static unsafe partial class Abi
     internal const string Library = "cavalry_ffi";
 
     public const string DIR_ENV = "CAVALRY_DIR"; // CAVALRY_DIR_ENV
-    public const int ABI_VERSION = 7; // CAVALRY_ABI_VERSION
+    public const int ABI_VERSION = 8; // CAVALRY_ABI_VERSION
     public const int MAX_IMAGES = 256; // CAVALRY_MAX_IMAGES
     public const int SERVICE_LOG_STREAM_ID = 104; // CAVALRY_SERVICE_LOG_STREAM_ID
     public const int NULL_POSITION = -1; // CAVALRY_NULL_POSITION
@@ -70,6 +70,7 @@ public static unsafe partial class Abi
     public const int ERR_FAULT_IMAGE = 120; // CAVALRY_ERR_FAULT_IMAGE
     public const int ERR_FAULT_IMAGES_FULL = 121; // CAVALRY_ERR_FAULT_IMAGES_FULL
     public const int ERR_FAULT_CLOSED = 122; // CAVALRY_ERR_FAULT_CLOSED
+    public const int ERR_FAULT_IMAGE_REFUSED = 123; // CAVALRY_ERR_FAULT_IMAGE_REFUSED
     public const int ERR_TOO_LONG = 130; // CAVALRY_ERR_TOO_LONG
     public const int ERR_NULL = 131; // CAVALRY_ERR_NULL
     public const int ERR_CLAIM_OUTSTANDING = 132; // CAVALRY_ERR_CLAIM_OUTSTANDING

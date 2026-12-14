@@ -63,6 +63,7 @@ use crate::counter::Counter;
 use crate::error::ClientError;
 use crate::publication::{Offer, Publication};
 use crate::recording::Recording;
+use crate::subscription::Fault;
 use crate::{NULL_LENGTH, NULL_POSITION};
 
 /// The longest response channel a session has: `cavalry:udp?endpoint=`, a host name
@@ -968,6 +969,17 @@ fn read_snapshot(client: &mut Cavalry, recording_id: i64) -> Result<Option<Snaps
             },
             SNAPSHOT_LOAD_LIMIT,
         );
+        // An image the driver refused names no session: it may be another service's
+        // replay on the stream, or this one's. It is passed over (ADR 0190). When it
+        // was this replay's, the load ends with nothing read, as for any replay that
+        // plays nothing to it: at the replay's end, if the driver ends it first for
+        // want of a subscriber, or else by its own timeout below, 5 s with no message,
+        // which stops the replay. Another subscription on the stream can hold an image
+        // of the replay, and the driver then does not end it.
+        let polled = match polled {
+            Err(Fault::ImageRefused { .. }) => Ok(0),
+            polled => polled,
+        };
         if polled.is_err() || reader.reading == Reading::Failed {
             let _ = replay.stop(client);
             return Ok(None);

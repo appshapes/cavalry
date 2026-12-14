@@ -1393,8 +1393,9 @@ class CommittedLog:
     def poll(self, handler, fragment_limit):
         """One ABI call, and its result: the count of entries delivered, or -1 when the
         poll stopped on a fault. `fault()` then reads the fault, until the next poll: a
-        code of `CAVALRY_ERR_FAULT_IMAGE` or `CAVALRY_ERR_FAULT_IMAGES_FULL` is the one
-        report that the replay's image failed a check or could not join, the log is ended
+        code of `CAVALRY_ERR_FAULT_IMAGE`, `CAVALRY_ERR_FAULT_IMAGES_FULL` or
+        `CAVALRY_ERR_FAULT_IMAGE_REFUSED` is the one report that the replay's image failed a
+        check, could not join, or may have been refused before it joined, the log is ended
         short of its entries, and the next poll returns 0 and clears the fault here;
         `faulted()` keeps it (`is_ended`). The handler's exceptions, if any, are raised after the
         ABI call returns: one that is not an `Exception` as itself, else the first as
@@ -1488,8 +1489,10 @@ class CommittedLog:
         `CAVALRY_ERR_FAULT_IMAGE` when a frame of the image failed a check, with the
         reader's position, or when the image was gone before this client read it, with
         `NULL_POSITION`; it is `CAVALRY_ERR_FAULT_IMAGES_FULL` when the image could not
-        join. The poll that meets the fault returns -1 once, `fault()` answers it until
-        the next poll, and this answers it from that poll on, for as long as the log is
+        join, and `CAVALRY_ERR_FAULT_IMAGE_REFUSED`, with session 0, when the driver refused
+        an image of the log's subscription and the log then ended, at the replay's end or 5 s after the open, with
+        its image never joined: the refused image may have been that one. The poll that
+        meets the fault returns -1 once, `fault()` answers it until the next poll, and this answers it from that poll on, for as long as the log is
         held: a service that did not keep the poll's answer reads it here, once
         `is_ended` is true, and tells this end from a whole one. No entry from the fault
         on was delivered. `withdrawn_at()` is None for such a log, and `failed_at()` is a

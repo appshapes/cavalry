@@ -649,11 +649,14 @@ impl Cavalry {
         let removal = Arc::new(std::sync::atomic::AtomicI64::new(
             crate::subscription::NOT_REMOVED,
         ));
+        let refusals = Arc::new(crate::subscription::Refusals::new());
         let mut registration = Registration {
             registration_id: correlation_id,
             images,
             retired: retired_consumer,
             removal: Arc::clone(&removal),
+            refusals: Arc::clone(&refusals),
+            answered: false,
         };
         let deadline = Instant::now() + RESPONSE_TIMEOUT;
         loop {
@@ -697,6 +700,7 @@ impl Cavalry {
                     incoming,
                     retired,
                     removal,
+                    refusals,
                 );
                 if !refused {
                     return Ok(subscription);
@@ -1743,7 +1747,7 @@ impl Cavalry {
     ///             Ok(entries) => entries,
     ///             // The fault of the log's own image: the handle is ended, and keeps
     ///             // the fault, which is read below after the other two reports.
-    ///             Err(Fault::Image { .. } | Fault::ImagesFull { .. }) => 0,
+    ///             Err(Fault::Image { .. } | Fault::ImagesFull { .. } | Fault::ImageRefused { .. }) => 0,
     ///             // The client is closed, and `Cavalry::closed` says why.
     ///             Err(closed) => return Err(closed.into()),
     ///         };

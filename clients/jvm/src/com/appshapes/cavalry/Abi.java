@@ -43,7 +43,7 @@ public final class Abi {
     }
 
     public static final String DIR_ENV = "CAVALRY_DIR"; // CAVALRY_DIR_ENV
-    public static final int ABI_VERSION = 7; // CAVALRY_ABI_VERSION
+    public static final int ABI_VERSION = 8; // CAVALRY_ABI_VERSION
     public static final int MAX_IMAGES = 256; // CAVALRY_MAX_IMAGES
     public static final int SERVICE_LOG_STREAM_ID = 104; // CAVALRY_SERVICE_LOG_STREAM_ID
     public static final int NULL_POSITION = -1; // CAVALRY_NULL_POSITION
@@ -89,6 +89,7 @@ public final class Abi {
     public static final int ERR_FAULT_IMAGE = 120; // CAVALRY_ERR_FAULT_IMAGE
     public static final int ERR_FAULT_IMAGES_FULL = 121; // CAVALRY_ERR_FAULT_IMAGES_FULL
     public static final int ERR_FAULT_CLOSED = 122; // CAVALRY_ERR_FAULT_CLOSED
+    public static final int ERR_FAULT_IMAGE_REFUSED = 123; // CAVALRY_ERR_FAULT_IMAGE_REFUSED
     public static final int ERR_TOO_LONG = 130; // CAVALRY_ERR_TOO_LONG
     public static final int ERR_NULL = 131; // CAVALRY_ERR_NULL
     public static final int ERR_CLAIM_OUTSTANDING = 132; // CAVALRY_ERR_CLAIM_OUTSTANDING

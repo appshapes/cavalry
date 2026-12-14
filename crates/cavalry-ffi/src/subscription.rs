@@ -130,13 +130,14 @@ pub struct cavalry_header_values_t {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct cavalry_fault_t {
-    /// `CAVALRY_ERR_FAULT_IMAGE`, `_IMAGES_FULL`, `_CLOSED`, or 0. From a cluster
-    /// service's poll it is whichever code `cavalry_errcode` gave after that poll:
-    /// one of the first two, `CAVALRY_ERR_CLUSTER_ENTRY`, or the client's or the
-    /// driver's, which for a client that is closed is `CAVALRY_ERR_CLOSED` and never
-    /// `_FAULT_CLOSED` (ADR 0155).
+    /// `CAVALRY_ERR_FAULT_IMAGE`, `_IMAGES_FULL`, `_IMAGE_REFUSED`, `_CLOSED`, or 0.
+    /// From a cluster service's poll it is whichever code `cavalry_errcode` gave after
+    /// that poll: one of the first three, `CAVALRY_ERR_CLUSTER_ENTRY`, or the client's
+    /// or the driver's, which for a client that is closed is `CAVALRY_ERR_CLOSED` and
+    /// never `_FAULT_CLOSED` (ADR 0155).
     pub code: i32,
-    /// The image's session id for 120 and 121, else 0.
+    /// The image's session id for 120 and 121, else 0: an image the driver refused,
+    /// 123, names no session (ADR 0190).
     pub session_id: i32,
     /// The reader's position when the check failed, for 120, else
     /// `CAVALRY_NULL_POSITION`. A 120 with `CAVALRY_NULL_POSITION` is an image that
@@ -208,7 +209,10 @@ pub(crate) fn fault_fields(fault: &cavalry_client::Fault) -> cavalry_fault_t {
             ..
         } => (session_id, position),
         cavalry_client::Fault::ImagesFull { session_id } => (session_id, CAVALRY_NULL_POSITION),
-        cavalry_client::Fault::Closed => (0, CAVALRY_NULL_POSITION),
+        // The refusal names no session: the message gives the count and the code.
+        cavalry_client::Fault::ImageRefused { .. } | cavalry_client::Fault::Closed => {
+            (0, CAVALRY_NULL_POSITION)
+        }
     };
     cavalry_fault_t {
         code,
