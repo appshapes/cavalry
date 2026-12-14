@@ -86,8 +86,11 @@ their reader runs them in a checkout, where the path opens at their commit.
 `doc_url!` under `crates/*/src`, generated files included, and every URL of the book
 written out in a page, a README, a client or an example. It fails when the page is
 not in the built book, the section is not one of that page's `id`s as mdBook wrote
-it, or a URL written out names a version other than the tree's
-(`scripts/lint-docs.py urls`). `just lint-docs` fails on a string in the Rust under
+it, a section is joined to a page's constant at run time, a URL is longer than the
+122 bytes the C ABI keeps whole at a message's end, or a URL written out names a
+version other than the tree's (`scripts/lint-docs.py urls`). The same check reads
+every link of the built book, as a reader clicks it, and fails on one that names no
+file of the book or no id of its page. `just lint-docs` fails on a string in the Rust under
 `crates/*/src`, or in a client's code or its generator, that names a page as a path,
 `docs/<kind>/<page>.md`. A new version makes the URLs written out stale, and the
 version's change writes them again. A decision's URLs are not read: an Accepted
@@ -105,6 +108,20 @@ checkout and on GitHub, and is a 404 in a published book. The preprocessor
 `https://github.com/appshapes/cavalry/blob/<ref>/<path>`, the ref being `v<version>`
 for a release's book and `master` for any other. The pages in the repository keep
 their relative links.
+
+A reference page that is a spec page, `\{{#include ../../spec/<page>.md}}` alone, holds
+links written from `spec/`, as `../docs/glossary.md`, which mdBook reads from
+`docs/reference/` and so names no page. The preprocessor reads such a page's links
+from `spec/`: one into `docs/` is written from the reference page's directory, and
+one to a spec page that the book holds goes to its reference page.
+
+**The book's first page is a page of contents.** mdBook writes the first chapter a
+second time as the book's root, `index.html`, with the links it has in its own
+directory. With the tutorial first, eight of its links, written from `tutorials/`,
+named no page at the root, which is the page each version's address shows. The first
+chapter is `docs/README.md`, at the root of `docs/`: the title, one line on what
+Cavalry is and one page of each kind, with no step, command or code
+(`.claude/rules/docs.md`).
 
 ## Alternatives considered
 
@@ -133,6 +150,11 @@ their relative links.
 
 ## Evidence
 
+- The built book's links. Before the spec rule, the four `../docs/glossary.md` of
+  the spec pages, three in the durable log and one in the cluster protocol, built to
+  `reference/../docs/glossary.html`, which the book does not hold. With the rule, the
+  new check read 10,208 links with the tutorial first, and found the tutorial's eight
+  at the root that named nothing. With the first page: 10,205 links, none dead.
 - The counts in Context are of `master` at 97c8366, by a script over every `.rs`
   file of `crates/` that skips comment lines.
 - A `doc_url!` nested in `concat!` compiles and gives one literal: rustc 1.99,

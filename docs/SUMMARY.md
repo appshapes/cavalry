@@ -1,7 +1,10 @@
 # Summary
 
 The four kinds of page, in the order `.claude/rules/docs.md` defines them. Every page
-under `docs/` is listed here; `just lint-docs` fails on one that is not.
+under `docs/` is listed here; `just lint-docs` fails on one that is not. The first
+page, before the four, is the book's root, `index.html`, which says what each kind is.
+
+[Cavalry](README.md)
 
 # Tutorials
 

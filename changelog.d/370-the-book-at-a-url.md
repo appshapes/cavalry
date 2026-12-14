@@ -5,3 +5,5 @@
   put on that site by a workflow
   ([ADR 0197](docs/decisions/0197-publish-each-versions-book-at-a-url-and-name-its-pages-by-it-in-every-message.md);
   [Publish the book](docs/how-to/publish-the-book.md)).
+- The book's first page lists one page of each kind, and the links of the reference
+  pages that hold a spec page reach the glossary.
