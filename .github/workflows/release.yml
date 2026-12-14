@@ -18,9 +18,9 @@
 #
 # No permission is given at the top. Every action is pinned by commit, with its version
 # in a trailing comment. A tag or an input reaches a step through `env:`, never inside
-# `run:` text. The workflow keeps `name: release`, which the Pages workflow of work item
-# 370 names in its `workflow_run` (a name, not a file), and the job `github` keeps that
-# name and no `name:` key, since that workflow reads the job by it.
+# `run:` text. The workflow keeps `name: release`, and the job `github` that name and no
+# `name:` key: the Pages workflow that work item 370 adds names this workflow in its
+# `workflow_run` (by name, not by file) and reads the job by its name.
 
 name: release
 
@@ -324,8 +324,9 @@ jobs:
         with:
           name: release
           path: .
-      # The tools, with no action of a third party (ADR 0198: this job's actions are the
-      # checkout, GitHub's artefact actions and the registries' own): the runner's rustup
+      # The tools, with no other action (ADR 0198: this job's actions are the checkout, the
+      # download of the build and gather jobs' files, and the registries' own sign-in and
+      # upload actions): the runner's rustup
       # installs the build's Rust, a Node of a pinned SHA-256 brings npm 11.5.1 or later,
       # which trusted publishing needs, and the runner's own .NET SDK pushes the package.
       - name: the tools, from the runner and from pinned downloads
@@ -368,14 +369,11 @@ jobs:
           python3 scripts/release.py read manifest.json
           maven=$(python3 scripts/release.py read manifest.json maven:com.appshapes:cavalry | awk '{print $2}')
           echo "maven=$maven" >> "$GITHUB_OUTPUT"
-      # A re-run's earlier attempts may have left a deployment at the Portal.
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: steps.step-0.outputs.maven == 'publish'
-        with:
-          pattern: maven-deployment-*
-          path: earlier
-      # Once Maven Central serves the release's files, the read says `skip`, and neither
-      # a bundle nor an earlier attempt's deployment is touched again.
+      # Once Maven Central serves the release's files, the read says `skip`, and no bundle
+      # is made again. A re-run before then uploads a new bundle: a deployment an earlier
+      # attempt left at the Portal stays there until a person drops it, and the Portal
+      # refuses to publish a version Maven Central already holds
+      # (docs/how-to/cut-a-release.md, "When a job fails").
       - name: step 0, Maven Central's bundle, signed, uploaded and validated
         if: steps.step-0.outputs.maven == 'publish'
         env:
@@ -393,13 +391,6 @@ jobs:
             printf '%s' "$MAVEN_GPG_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 \
               --armor --detach-sign --output "$file.asc" "$file"
           done
-          touch maven-dropped.txt
-          if [ -d earlier ]; then
-            earlier=$(cat earlier/*/maven-deployment.txt 2>/dev/null || true)
-            dropped=$(cat earlier/*/maven-dropped.txt 2>/dev/null || true)
-            # shellcheck disable=SC2086
-            python3 scripts/release.py maven-earlier maven-dropped.txt $earlier dropped $dropped
-          fi
           python3 scripts/release.py maven-bundle manifest.json maven-bundle.zip
           deployment=$(python3 scripts/release.py maven-upload maven-bundle.zip)
           echo "$deployment" > maven-deployment.txt
@@ -414,17 +405,7 @@ jobs:
           set -euo pipefail
           if [ -f maven-deployment.txt ]; then
             python3 scripts/release.py maven-drop "$(cat maven-deployment.txt)"
-            cat maven-deployment.txt >> maven-dropped.txt
           fi
-      # What this attempt uploaded and dropped at the Portal, for a re-run's step 0.
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: maven-deployment-${{ github.run_attempt }}
-          path: |
-            maven-deployment.txt
-            maven-dropped.txt
-          if-no-files-found: ignore
 
       # The release, in ADR 0198's order. Each name is read again right before its publish.
       - id: crates
@@ -645,11 +626,19 @@ jobs:
           printed=$(from/go-app/example)
           grep -qx '1000 messages over cavalry:ipc, position 64000' <<< "$printed" || {
             echo "$printed"; echo "release: the Go module's example did not print its line" >&2; exit 1; }
-          # The nine crates from crates.io, as `cargo add cavalry` takes them: the README's program.
-          cargo new --quiet --vcs none from/rust-app
-          cp crates/cavalry/examples/quickstart.rs from/rust-app/src/main.rs
-          (cd from/rust-app && cargo add --quiet "cavalry@=$VERSION" && cargo build --quiet --release)
-          printed=$(from/rust-app/target/release/rust-app)
+          # The nine crates from crates.io, as `cargo add cavalry` takes them: the README's
+          # program, in a package outside the checkout, whose workspace would otherwise take
+          # it in and could give it the checkout's own `cavalry` by path.
+          app="$RUNNER_TEMP/rust-app"
+          cargo new --quiet --vcs none "$app"
+          cp crates/cavalry/examples/quickstart.rs "$app/src/main.rs"
+          (cd "$app" && cargo add --quiet "cavalry@=$VERSION" && cargo build --quiet --release)
+          if grep -q 'path *=' "$app/Cargo.toml"; then
+            cat "$app/Cargo.toml"; echo "release: the program takes cavalry by path, not from crates.io" >&2; exit 1
+          fi
+          grep -q "registry+https://github.com/rust-lang/crates.io-index" "$app/Cargo.lock" || {
+            echo "release: the program's Cargo.lock takes nothing from crates.io" >&2; exit 1; }
+          printed=$("$app/target/release/rust-app")
           echo "$printed"
           grep -q 'over cavalry:udp' <<< "$printed" || {
             echo "release: the crate's program did not print its line over cavalry:udp" >&2; exit 1; }

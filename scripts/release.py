@@ -54,17 +54,6 @@ Subcommands:
   `maven-publish`. `maven-upload` prints the deployment's id, which the workflow keeps as
   an artefact of the run. `maven-wait` polls every 10 seconds until the state is
   reached, and fails at the bound or at `FAILED`, with the Portal's errors.
-- `maven-earlier <record> <id>... [dropped <id>...]`: before a re-run uploads the bundle
-  again, the deployments of the run's earlier attempts, less the ones after `dropped`,
-  which an earlier attempt dropped. One `VALIDATED` or `FAILED` is dropped. One
-  `PUBLISHING` or `PUBLISHED` stops the step: wait until repo1.maven.org serves the
-  version, and run again; the read then says `skip`, and step 0 leaves Maven Central
-  alone. Every deployment dropped, now or before, is appended to `<record>`, which the
-  attempt keeps for the next.
-
-How each place is read. No read needs a sign-in; GitHub's alone sends a token when the
-environment holds one, since without one it cannot see a draft:
-
 - crates.io: its sparse index, `https://index.crates.io/<a>/<b>/<crate>`, one JSON line
   for each version, whose `cksum` is the SHA-256 of the `.crate` crates.io received.
 - PyPI: `https://pypi.org/pypi/cavalry-client/<version>/json`, whose `urls` give each
@@ -779,29 +768,6 @@ def maven_act(deployment, method, request=send, environ=os.environ):
                            f"HTTP {status}: {answer.decode('utf-8', 'replace')[:300]}")
 
 
-def maven_earlier(deployments, dropped=(), request=send, environ=os.environ):
-    """Before step 0 uploads a bundle again, the deployments of the run's earlier
-    attempts, less those an attempt already dropped (`dropped`, which each attempt
-    records, so no attempt asks the Portal about a deployment it no longer keeps): each
-    VALIDATED or FAILED one is dropped; one PUBLISHING or PUBLISHED stops the step, since
-    Maven Central then holds or will hold the version. Step 0 runs this only while the
-    read of Maven Central says `publish`: once repo1.maven.org serves the release's
-    files, the read says `skip` and step 0 leaves Maven Central alone. Their states."""
-    seen = {}
-    for deployment in deployments:
-        if deployment in dropped:
-            continue
-        state, _ = maven_state(deployment, request, environ)
-        seen[deployment] = state
-        if state in ("PUBLISHING", "PUBLISHED"):
-            raise ReleaseError(f"an earlier attempt's deployment {deployment} is {state}: Maven Central holds this "
-                               f"version or soon will. Wait until repo1.maven.org serves it, then run the failed jobs "
-                               f"again: the read will skip Maven Central")
-        if state in ("VALIDATED", "FAILED"):
-            maven_act(deployment, "DELETE", request, environ)
-    return seen
-
-
 def main(argv):
     try:
         if len(argv) == 2 and argv[0] == "tag":
@@ -862,20 +828,6 @@ def main(argv):
         if len(argv) == 4 and argv[0] == "maven-wait" and argv[2] in STATES:
             print(f"release: deployment {argv[1]} is {maven_wait(argv[1], argv[2], int(argv[3]))}")
             return 0
-        if len(argv) >= 2 and argv[0] == "maven-earlier":
-            # maven-earlier <record> <id>...: ids that follow `dropped` were dropped before.
-            ids = argv[2:]
-            earlier, dropped = (ids[:ids.index("dropped")], ids[ids.index("dropped") + 1:]) if "dropped" in ids \
-                else (ids, [])
-            with open(argv[1], "a", encoding="utf-8") as record:
-                for deployment in dropped:
-                    record.write(deployment + "\n")
-                for deployment, state in maven_earlier(earlier, set(dropped)).items():
-                    if state in ("VALIDATED", "FAILED"):
-                        record.write(deployment + "\n")
-                    print(f"release: an earlier attempt's deployment {deployment} was {state}"
-                          + ("; dropped" if state in ("VALIDATED", "FAILED") else ""))
-            return 0
         if len(argv) == 2 and argv[0] in ("maven-publish", "maven-drop"):
             maven_act(argv[1], "POST" if argv[0] == "maven-publish" else "DELETE")
             print(f"release: deployment {argv[1]} {'published' if argv[0] == 'maven-publish' else 'dropped'}")
@@ -893,7 +845,7 @@ def main(argv):
     print("usage: python3 scripts/release.py tag <tag> | manifest <directory> <version> <manifest.json> | "
           "read <manifest.json> [<name>] | release-ready <manifest.json> | crates <manifest.json> | prove pypi|npm | "
           "maven-bundle <manifest.json> <bundle.zip> | maven-upload <bundle.zip> | maven-wait <id> <state> <seconds> | "
-          "maven-earlier <record> <id>... [dropped <id>...] | maven-publish <id> | maven-drop <id>", file=sys.stderr)
+          "maven-publish <id> | maven-drop <id>", file=sys.stderr)
     return 2
 
 

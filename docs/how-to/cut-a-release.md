@@ -58,8 +58,10 @@ approval.
 3. **Optionally, a preflight.** A tag `v<version>-preflight.<n>` runs the builds and
    step 0 in the environment `release`: the sign-ins, the crates packed again and
    compared, the fifteen names read, and Maven Central's bundle uploaded and validated,
-   then dropped. Nothing is published. It asks for the owner's approval, as a release
-   does.
+   then dropped. No version is published. It asks for the owner's approval, as a
+   release does. One sign-in can leave a mark: while PyPI's trusted publisher for
+   `cavalry-client` is still pending, the first exchange of the job's token creates the
+   project on PyPI, with no file in it.
 
    ```sh
    # ignore: pushes a tag to GitHub
@@ -110,13 +112,17 @@ approval.
 - **In `publish` or `github`**: read the failed step's log, settle its cause, and use
   "Re-run failed jobs" on the run's page. The re-run keeps the built files, so every
   registry is compared against the same bytes, and each name already published reads
-  `skip`. A second attempt of `publish` asks for the owner's approval again. Maven
-  Central's deployment of an earlier attempt is dropped before a new upload when it is
-  validated or failed; one already publishing stops the step until repo1.maven.org
-  serves the version, and the re-run after that skips Maven Central. npm and NuGet may
-  take some minutes to list a version they accepted: a re-run in those minutes reads
-  `publish`, and the registry refuses the second push. Wait until the registry lists
-  the version, and run it again.
+  `skip`. A second attempt of `publish` asks for the owner's approval again.
+- **Maven Central on a re-run.** Until repo1.maven.org serves the release's files, a
+  re-run uploads a new bundle, and the deployment an earlier attempt left at the Portal
+  stays there. Drop it on the Portal's Deployments page (central.sonatype.com) when its
+  state is VALIDATED or FAILED. When the Maven Central step failed after it asked the
+  Portal to publish, wait until repo1.maven.org serves the version before the re-run:
+  the read then says `skip`, and step 0 makes no bundle.
+- **A registry that accepted a publish and does not list it yet.** crates.io, npm and
+  NuGet may take some minutes to list a version they accepted. A re-run in those
+  minutes reads `publish`, and the registry refuses the second publish. Wait until it
+  lists the version, and run it again.
 - **In `verify`**: a registry serves bytes this release did not make, or does not serve
   them within 45 minutes, or a client taken from its registry fails its example. That
   is a finding for a person, never a reason to publish again. The release stays as it
