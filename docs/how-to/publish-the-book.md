@@ -44,7 +44,7 @@ what makes its messages' links answer
    rehearsal of a release, and starts no deploy. The run completes only after
    `verify`'s waits on the registries, so start the deploy by hand as soon as the job
    `github` is green: `gh workflow run pages.yml`. The run that follows by itself
-   deploys the same files again. Find the runs:
+   deploys the same books again. Find the runs:
 
    ```sh
    gh run list --workflow pages.yml --limit 3
@@ -88,7 +88,8 @@ what makes its messages' links answer
 ## How to verify it worked
 
 - The run's `check` job is green. It read one section of the newest version's book at
-  its URL.
+  its URL. The newest is the version that the root page of the run's own deploy names:
+  that page carries the run's id, as `<meta name="cavalry-run" content="<run id>">`.
 - From any machine:
 
   ```sh
@@ -127,9 +128,14 @@ what makes its messages' links answer
   Release was published. Find the job that publishes it in
   `.github/workflows/release.yml`, set `PUBLISHING_JOB` in `scripts/pages.py` to its
   name, and run `gh workflow run pages.yml`.
-- **The `check` job fails with `did not answer ... in 20 reads 15 s apart`.** The
-  deploy did not take. Read the `deploy` job's log, and the repository's Pages
-  settings.
+- **The `check` job fails with `did not answer with this run's root page, stamped
+  <run id>, in 20 reads 15 s apart`.** Pages did not serve the run's deploy within
+  five minutes. Read the `deploy` job's log, and the repository's Pages settings. Once
+  they are right, re-run the `check` job alone: it keeps the run's id.
+- **The `check` job fails with `did not answer with id="the-driver-directory"`.** Pages
+  served the run's root page, but not that section of the version it names. Read the
+  `deploy` job's log. Then unpack that version's book file as step 4 does, and look for
+  `reference/client-protocol.html` and its `id="the-driver-directory"` in it.
 - **`just docs` fails with `urls: ... which is no id of that page; mdBook wrote
   <id>`.** A message names a section by an id that mdBook does not give that heading.
   Name the id mdBook wrote in the message's `doc_url!`. A heading that changed its

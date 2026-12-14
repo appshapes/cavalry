@@ -93,14 +93,60 @@ class Site(unittest.TestCase):
         with self.assertRaisesRegex(pages.Fail, "exists"):
             pages.site(self.books, self.tmp / "site", None)
 
+    def test_the_root_page_carries_the_runs_id_in_a_run_and_nothing_outside_one(self):
+        book_file(self.books, "0.1.0")
+        pages.site(self.books, self.tmp / "site", None, "42")
+        self.assertIn('<meta name="cavalry-run" content="42">', (self.tmp / "site" / "index.html").read_text())
+        pages.site(self.books, self.tmp / "site2", None)
+        self.assertNotIn("cavalry-run", (self.tmp / "site2" / "index.html").read_text())
+
+    def test_main_stamps_the_root_page_with_github_run_id_and_refuses_one_that_is_no_id(self):
+        book_file(self.books, "0.1.0")
+        with mock.patch.dict(pages.os.environ, {"GITHUB_RUN_ID": "42"}), \
+                mock.patch.object(sys, "stdout", io.StringIO()):
+            self.assertEqual(pages.main(["pages.py", "site", str(self.books), str(self.tmp / "site")]), 0)
+        self.assertIn('<meta name="cavalry-run" content="42">', (self.tmp / "site" / "index.html").read_text())
+        with mock.patch.dict(pages.os.environ, {"GITHUB_RUN_ID": '42">'}), \
+                mock.patch.object(sys, "stderr", io.StringIO()) as err:
+            self.assertEqual(pages.main(["pages.py", "site", str(self.books), str(self.tmp / "site2")]), 1)
+        self.assertIn("GITHUB_RUN_ID is '42\">', which is no run's id", err.getvalue())
+        self.assertFalse((self.tmp / "site2").exists())
+
+
+SECTION = f"{pages.BOOK}0.2.0/reference/client-protocol.html#the-driver-directory"
+
 
 class Check(unittest.TestCase):
     def test_the_newest_versions_section_answers_after_the_site_did_not_at_first(self):
         reads = iter([None, "<p>old</p>", '<h2 id="the-driver-directory">'])
-        root = '<meta http-equiv="refresh" content="0; url=0.2.0/">'
+        root = pages.root_page(["0.2.0", "0.1.0"], None)
         with mock.patch.object(pages, "answer", side_effect=lambda url: root if url == pages.BOOK else next(reads)):
-            self.assertEqual(pages.check(None, tries=3, wait=0),
-                             f"{pages.BOOK}0.2.0/reference/client-protocol.html#the-driver-directory")
+            self.assertEqual(pages.check(None, tries=3, wait=0), SECTION)
+
+    def test_the_version_is_the_one_the_root_page_of_this_runs_deploy_names(self):
+        # Pages serves earlier deploys first: no answer, a preview's root with no release,
+        # a root that sends to 0.1.0 with no run's id, and another run's. Each answers
+        # with its section, as the live site would; only this run's root may choose.
+        roots = iter([None, pages.root_page([], "master"), pages.root_page(["0.1.0"], None),
+                      pages.root_page(["0.1.0"], None, "41"), pages.root_page(["0.2.0", "0.1.0"], None, "42")])
+        sections = []
+
+        def answer(url):
+            if url == pages.BOOK:
+                return next(roots)
+            sections.append(url)
+            return '<h2 id="the-driver-directory">'
+        with mock.patch.object(pages, "answer", side_effect=answer):
+            self.assertEqual(pages.check(None, "42", tries=5, wait=0), SECTION)
+        self.assertEqual(sections, [SECTION.partition("#")[0]])
+
+    def test_a_root_page_of_this_run_that_never_comes_fails_after_the_bounded_reads(self):
+        with mock.patch.object(pages, "answer", return_value=pages.root_page(["0.1.0"], None, "41")) as answer:
+            with self.assertRaisesRegex(pages.Fail, r"did not answer with this run's root page, stamped 42, "
+                                                    r"in 4 reads .* re-run this job alone"):
+                pages.check(None, "42", tries=4, wait=0)
+        self.assertEqual(answer.call_count, 4)
+        self.assertEqual({c.args[0] for c in answer.call_args_list}, {pages.BOOK})
 
     def test_a_site_that_never_answers_fails_after_the_bounded_reads(self):
         with mock.patch.object(pages, "answer", return_value=None) as answer:
@@ -111,6 +157,12 @@ class Check(unittest.TestCase):
     def test_with_no_release_the_root_page_is_read(self):
         with mock.patch.object(pages, "answer", return_value="<h1>Cavalry</h1>"):
             self.assertEqual(pages.check(None, tries=1, wait=0), pages.BOOK)
+
+    def test_with_no_release_the_root_page_of_this_runs_deploy_is_the_site(self):
+        roots = iter([None, pages.root_page([], None), pages.root_page([], "master", "42")])
+        with mock.patch.object(pages, "answer", side_effect=lambda url: next(roots)) as answer:
+            self.assertEqual(pages.check(None, "42", tries=3, wait=0), pages.BOOK)
+        self.assertEqual(answer.call_count, 3)
 
 
 

@@ -13,16 +13,19 @@ book under its version (ADR 0197).
     pages.py site <books-dir> <site-dir> [--preview <built-book-dir> <ref>]
         unpack each book file into <site-dir>/<version>/, add a built book under
         <site-dir>/preview/, and write the root page, which lists the versions newest
-        first and sends the reader to the newest, and the site's 404 page
+        first and sends the reader to the newest, and the site's 404 page; in a
+        workflow run, the root page carries the run's id, GITHUB_RUN_ID
     pages.py check [<version>]
         read one page and one section of the newest version's book at its URL, or of
         <version>'s, and fail when either does not answer; with no version and no book,
-        the root page
+        the root page. With no version, in a workflow run, the newest is the one that
+        the root page of the run's own deploy names, once Pages serves that page
 
 The site's address is `BOOK` in crates/cavalry-proto/src/lib.rs, the address every
 message names a section under. A run without a preview makes the site from the
 published Releases alone, so two such runs with the same Releases deploy the same
-files, and the second changes nothing. A preview stays until the next run without one.
+books, and the second changes nothing but the run's id on the root page. A preview
+stays until the next run without one.
 
 Standard library only, like scripts/lint-docs.py (ADR 0003).
 """
@@ -31,6 +34,7 @@ from __future__ import annotations
 
 import html
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -50,6 +54,14 @@ CHECKED = ("reference/client-protocol.html", "the-driver-directory")
 # How long `check` waits for a deploy to answer: Pages serves a deploy within a minute
 # or two. Bounded, so that a site that never answers fails the run.
 TRIES, WAIT_SECONDS = 20, 15
+# The root page names the newest version by sending the reader to it.
+NEWEST = re.compile(r'<meta http-equiv="refresh" content="0; url=([^/"]+)/">')
+ROOT_TITLE = "<h1>Cavalry</h1>"
+# The root page's mark of the workflow run that made it. Every job of a run reads the
+# run's id in GITHUB_RUN_ID, and a re-run of one job keeps it, so `check` knows the
+# root page of its own run's deploy from an earlier deploy's that Pages still serves.
+# An earlier root names an older version, or none, and the check would read that.
+RUN_STAMP = '<meta name="cavalry-run" content="{}">'
 
 
 class Fail(Exception):
@@ -90,7 +102,7 @@ def unpack(path: Path, version: str, into: Path) -> None:
     staging.rmdir()
 
 
-def root_page(versions: list[str], preview: str | None) -> str:
+def root_page(versions: list[str], preview: str | None, run: str | None = None) -> str:
     newest = versions[0] if versions else None
     items = "\n".join(f'    <li><a href="{v}/">Cavalry {v}</a>{" (the newest)" if v == newest else ""}</li>'
                       for v in versions)
@@ -98,16 +110,17 @@ def root_page(versions: list[str], preview: str | None) -> str:
         items += (f'\n    <li><a href="preview/">A preview at {html.escape(preview)}</a>, '
                   f"which is no release</li>")
     refresh = f'\n  <meta http-equiv="refresh" content="0; url={newest}/">' if newest else ""
+    stamp = f"\n  {RUN_STAMP.format(run)}" if run else ""
     lead = (f'<p>The book of each release of Cavalry. The newest is <a href="{newest}/">{newest}</a>.</p>'
             if newest else "<p>No release of Cavalry has a book here yet.</p>")
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Cavalry</title>{refresh}
+  <title>Cavalry</title>{refresh}{stamp}
 </head>
 <body>
-  <h1>Cavalry</h1>
+  {ROOT_TITLE}
   {lead}
   <ul>
 {items}
@@ -119,7 +132,8 @@ def root_page(versions: list[str], preview: str | None) -> str:
 """
 
 
-def site(books_dir: Path, site_dir: Path, preview: tuple[Path, str] | None) -> list[str]:
+def site(books_dir: Path, site_dir: Path, preview: tuple[Path, str] | None,
+         run: str | None = None) -> list[str]:
     found = books(books_dir)
     if site_dir.exists():
         raise Fail(f"{site_dir} exists; the site is written into a new directory")
@@ -132,7 +146,8 @@ def site(books_dir: Path, site_dir: Path, preview: tuple[Path, str] | None) -> l
         if not (built / "index.html").is_file():
             raise Fail(f"{built} holds no built book")
         shutil.copytree(built, site_dir / "preview")
-    (site_dir / "index.html").write_text(root_page(versions, preview[1] if preview else None), encoding="utf-8")
+    (site_dir / "index.html").write_text(root_page(versions, preview[1] if preview else None, run),
+                                         encoding="utf-8")
     newest = site_dir / versions[0] / "404.html" if versions else None
     if newest and newest.is_file():
         shutil.copyfile(newest, site_dir / "404.html")
@@ -214,23 +229,52 @@ def answer(url: str) -> str | None:
         return None
 
 
-def check(version: str | None, tries: int = TRIES, wait: float = WAIT_SECONDS) -> str:
-    """The URL that answered, after at most `tries` reads `wait` seconds apart."""
-    if version is None:
-        root = answer(BOOK)
-        newest = re.search(r'<meta http-equiv="refresh" content="0; url=([^/"]+)/">', root or "")
-        version = newest.group(1) if newest else None
+def check(version: str | None, run: str | None = None, tries: int = TRIES,
+          wait: float = WAIT_SECONDS) -> str:
+    """The URL that answered, after at most `tries` rounds of reads `wait` seconds apart.
+
+    With no version, the root page names the newest, read in the same bounded rounds:
+    with `run`, only the root page stamped with that run's id, which is this run's
+    deploy, and with none, as on a person's machine, whichever root page Pages serves.
+    A root page that names no version is the whole site, and is what answers."""
     page, section = CHECKED
-    url = f"{BOOK}{version}/{page}" if version else BOOK
-    want = f'id="{section}"' if version else "<h1>Cavalry</h1>"
+    want = f'id="{section}"'
+    root_reads = section_reads = 0
     for attempt in range(tries):
-        text = answer(url)
-        if text is not None and want in text:
-            return f"{url}#{section}" if version else url
-        if attempt + 1 < tries:
+        if attempt:
             time.sleep(wait)
-    raise Fail(f"{url} did not answer with {want} in {tries} reads {wait:g} s apart: Pages may "
-               f"not be enabled for the repository, or the deploy did not take; see the deploy job")
+        if version is None:
+            root_reads += 1
+            root = answer(BOOK) or ""
+            if ROOT_TITLE not in root or (run is not None and RUN_STAMP.format(run) not in root):
+                continue
+            newest = NEWEST.search(root)
+            if newest is None:
+                return BOOK
+            version = newest.group(1)
+        section_reads += 1
+        url = f"{BOOK}{version}/{page}"
+        if want in (answer(url) or ""):
+            return f"{url}#{section}"
+    if version is None:
+        which = f"this run's root page, stamped {run}," if run else "its root page"
+        raise Fail(f"{BOOK} did not answer with {which} in {root_reads} reads {wait:g} s apart: "
+                   f"Pages may not be enabled for the repository, or the deploy did not take. "
+                   f"Read the deploy job's log and the repository's Pages settings, then "
+                   + ("re-run this job alone, which keeps the run's id" if run else "check again"))
+    raise Fail(f"{BOOK}{version}/{page} did not answer with {want} in {section_reads} reads "
+               f"{wait:g} s apart: the deploy did not take, or the book of {version} has no such "
+               f"section. Read the deploy job's log, and the book file of {version}, then check again")
+
+
+def run_id() -> str | None:
+    """This workflow run's id, which `site` puts on the root page and `check` waits for,
+    or None outside a workflow run."""
+    run = os.environ.get("GITHUB_RUN_ID", "")
+    if run and not re.fullmatch(r"[0-9]+", run):
+        raise Fail(f"GITHUB_RUN_ID is {run!r}, which is no run's id: run pages.py in a workflow "
+                   f"run, which sets it, or with it unset")
+    return run or None
 
 
 def main(argv: list[str]) -> int:
@@ -240,14 +284,14 @@ def main(argv: list[str]) -> int:
             print(f"pages: book files of {len(got)} release(s) in {argv[2]}")
         elif argv[1:2] == ["site"] and len(argv) in (4, 7) and (len(argv) == 4 or argv[4] == "--preview"):
             preview = (Path(argv[5]), argv[6]) if len(argv) == 7 else None
-            versions = site(Path(argv[2]), Path(argv[3]), preview)
+            versions = site(Path(argv[2]), Path(argv[3]), preview, run_id())
             print(f"pages: the site in {argv[3]} holds the book of {', '.join(versions) or 'no release'}"
                   + (f" and a preview at {preview[1]}" if preview else ""))
         elif len(argv) == 3 and argv[1] == "published":
             # A line for $GITHUB_OUTPUT.
             print(f"published={'true' if published(argv[2]) else 'false'}")
         elif argv[1:2] == ["check"] and len(argv) in (2, 3):
-            print(f"pages: {check(argv[2] if len(argv) == 3 else None)} answers")
+            print(f"pages: {check(argv[2] if len(argv) == 3 else None, run_id())} answers")
         else:
             sys.stderr.write("usage: pages.py published <run-id> | gather <books-dir> | "
                              "site <books-dir> <site-dir> [--preview <built-book-dir> <ref>] | "

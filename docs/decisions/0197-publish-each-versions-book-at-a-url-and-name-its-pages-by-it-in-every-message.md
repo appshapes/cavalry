@@ -62,11 +62,18 @@ at `master`, never at a tag:
   `preview/`, which the root page names as no release.
 
 A run without `preview` makes the site from the published Releases alone, so two such
-runs with the same Releases deploy the same files, and the second changes nothing. A
-preview stays until the next run without one. Runs go one at a time.
+runs with the same Releases deploy the same books, and the second changes nothing but
+the run's id on the root page (below). A preview stays until the next run without one.
+Runs go one at a time.
 
 After the deploy the workflow reads one page and one section of the newest version's
-book at its URL, and fails when either does not answer.
+book at its URL, and fails when either does not answer. The newest is the version that
+the root page of the run's own deploy names. Pages serves a deploy a minute or two
+after it, and until then it serves an earlier root page, which names an older version
+or none. So the root page carries the run's id, `GITHUB_RUN_ID`, which every job of
+the run reads and a re-run of one job keeps. The check reads the root page until it
+carries its own run's id, then that version's section, within one bound of 20 reads
+15 s apart.
 
 **Every message names its page by its URL in the book of its own version.**
 `cavalry_proto::doc_url!("reference/client-protocol", "the-driver-directory")` is
@@ -155,6 +162,11 @@ no step, command or code (`.claude/rules/docs.md`).
 - **Deploy from the release's tag run,** as one of its jobs. Its `GITHUB_REF` is the
   tag, which a rule that names the default branch refuses (Context). A run at
   `master` needs no rule changed and nothing more of the owner.
+- **Hand the newest version from the job that makes the site to the check,** as an
+  output of that job. The check would wait for that version's section. But a root
+  page with no release, or a deploy of the versions the site served already, answers
+  as well before the run's deploy is served as after it. The run's id on the root
+  page tells the run's own deploy from every other.
 - **Check the anchors with `lint-docs`' own rule for headings,** `canon`, which drops
   every character but letters and digits so that GitHub's and mdBook's ids compare
   equal. A message then names an id that `canon` accepts and mdBook did not write,
