@@ -494,7 +494,7 @@ line below:
 cargo build --release -p cavalry --bin cavalry   # the driver
 cargo build --release -p cavalry-ffi --lib       # libcavalry_ffi.a, which cgo links
 target/release/cavalry run &                     # one driver per host
-(cd clients/go && go run ./example)              # builds the package with cgo, then runs it
+(cd clients/go && go run -tags cavalry_checkout ./example)  # links the library cargo built
 kill -TERM %1
 ```
 
@@ -503,7 +503,12 @@ with the library before. cgo links `libcavalry_ffi.a` by its path, and the cache
 not see that file change (`go help cache`: it "does not detect changes to C libraries
 imported with cgo"). With no Go source changed:
 
-- `go run` runs the program it linked before. `go run -a ./example` once links it
+In a checkout every `go` command takes `-tags cavalry_checkout`, which links the
+library `cargo` built; without it the module's guard stops the build ("The module",
+below).
+
+- `go run` runs the program it linked before. `go run -tags cavalry_checkout -a
+  ./example` once links it
   again, and a plain `go run` after that runs the new one.
 - `go test` prints the result it cached. `go test -count=1` links and runs again each
   time; `-a` once is not enough, since the next plain `go test` prints the older

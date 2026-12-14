@@ -16,8 +16,6 @@
 package cavalry
 
 /*
-#cgo CFLAGS: -I${SRCDIR}/../../crates/cavalry-ffi/include
-#cgo LDFLAGS: ${SRCDIR}/../../target/release/libcavalry_ffi.a
 #cgo linux LDFLAGS: -lpthread -ldl -lm
 #cgo darwin LDFLAGS: -framework CoreFoundation -framework Security
 

@@ -3735,7 +3735,8 @@ class GoPackage(unittest.TestCase):
     def test_the_generated_go_is_gofmts_and_vets_clean_when_go_is_on_the_path(self):
         """gofmt's layout is the generator's own, so the committed files never need a
         formatter; `go vet` compiles the module's cgo against the header, which needs the
-        C compiler and no library. Without `go`, as on a machine that builds no client,
+        C compiler and no library, with the checkout's link (`-tags cavalry_checkout`, ADR
+        0193): without it the module's guard stops the build, as it must on master. Without `go`, as on a machine that builds no client,
         the check is CI's (`just conformance`)."""
         if shutil.which("go") is None or shutil.which("gofmt") is None:
             print("generate-test: no go on the path; gofmt and vet are checked in CI")
@@ -3746,7 +3747,7 @@ class GoPackage(unittest.TestCase):
                     f.write(content)
             listed = subprocess.run(["gofmt", "-l", tmp], capture_output=True, text=True, check=True).stdout
             self.assertEqual(listed.strip(), "", listed)
-        vet = subprocess.run(["go", "vet", "./..."], cwd=os.path.join(gen.ROOT, "clients", "go"), capture_output=True, text=True)
+        vet = subprocess.run(["go", "vet", "-tags", "cavalry_checkout", "./..."], cwd=os.path.join(gen.ROOT, "clients", "go"), capture_output=True, text=True)
         self.assertEqual(vet.returncode, 0, vet.stderr)
 
     def test_check_fails_on_a_module_that_differs_and_says_what_to_do(self):

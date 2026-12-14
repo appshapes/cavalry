@@ -124,6 +124,8 @@ class Header:
     callbacks: list[Callback] = field(default_factory=list)
     functions: list[Function] = field(default_factory=list)
     macros: list[str] = field(default_factory=list)
+    # The header's text as committed, which the Go module carries as its own copy (ADR 0193).
+    text: str = ""
 
 
 def strip_comments(text: str) -> str:
@@ -148,7 +150,7 @@ def parse(text: str) -> Header:
     """The header's declarations. cbindgen writes one shape for each kind, so a regular
     expression per kind reads it; anything the expressions miss is a change to the header
     this generator has to learn, and the test against the vectors says so."""
-    header = Header()
+    header = Header(text=text)
     for m in re.finditer(r"^#define (CAVALRY_[A-Z0-9_]+) (.+)$", text, flags=re.M):
         header.defines.append((m.group(1), m.group(2).strip()))
     for m in re.finditer(r"^#define (cavalry_\w+)\(", text, flags=re.M):
