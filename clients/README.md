@@ -129,8 +129,15 @@ jar to a directory of its own, loads it, and removes the copy at once, and
 `just package` builds it, runs the client README's example from a directory outside the
 checkout with the jar alone, shows on Linux that a temporary directory mounted noexec
 is refused with the client's error, and runs the same jar without its library, which
-must fail (`scripts/package-jvm.py`). The other two clients take their library from a
-checkout until their own part of work item 369.
+must fail (`scripts/package-jvm.py`). The Node client is the fourth: `node/package.json`,
+generated, describes the npm package `@appshapes/cavalry`, which holds the addon built
+for each platform under `prebuilds/<platform>-<arch>/`, so nothing runs at install, and
+`node/README.md`, "The package", says how it is built and where the addon is found.
+`just package` packs it with `npm pack`, installs the tarball into a new project
+outside the checkout with no registry and runs the client README's example there, then
+does the same with the package packed without its prebuilds, which must fail
+(`scripts/package-node.py`). The Go client takes its library from a checkout until its
+own part of work item 369.
 
 ## Released together
 
@@ -146,7 +153,7 @@ built from the same checkout, or regenerate the package from the library's heade
 | Client | Package | Runner | Decided in |
 | --- | --- | --- | --- |
 | `python/` | `cavalry`, `ctypes` over the shared library; installed as the wheel `cavalry-client` | `conformance/python/` | ADR 0046 (card 205); ADR 0124 (work item 229) |
-| `node/` | `@cavalry/client`, an N-API addon in C over the header, linked with the static library | `conformance/node/` | ADR 0046 (card 206); ADR 0124 (work item 229) |
+| `node/` | `@appshapes/cavalry`, an N-API addon in C over the header, linked with the static library | `conformance/node/` | ADR 0046 (card 206); ADR 0124 (work item 229) |
 | `go/` | `github.com/appshapes/cavalry/clients/go`, cgo over the header, linked with the static library | `conformance/go/` | ADR 0046 (card 207); ADR 0124 (work item 229) |
 | `jvm/` | `com.appshapes.cavalry`, `java.lang.foreign` over the shared library, Java 25 and nothing else; added as the jar `com.appshapes:cavalry` | `conformance/jvm/` | ADR 0046 (card 208); ADR 0124 (work item 229) |
 | `dotnet/` | `Cavalry`, P/Invoke with the source-generated marshalling over the shared library, .NET 10 and nothing else; added as the NuGet package `AppShapes.Cavalry` | `conformance/dotnet/` | ADR 0046 (card 209); ADR 0124 (work item 229) |

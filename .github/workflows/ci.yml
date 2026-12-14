@@ -240,6 +240,12 @@ jobs:
       # outside the checkout with the jar alone; a noexec java.io.tmpdir, which must be
       # refused; then the same jar without its library, which must fail. At the floor the
       # JDK is the one setup-java installed above, mounted the same way.
+      # Then the Node client's package, @appshapes/cavalry (work item 485), packed by npm
+      # with the addon under prebuilds/<platform>-<arch>/, installed from the tarball
+      # alone into a new project outside the checkout with no install script, and the
+      # README's example run there; then the same package without its prebuilds, which
+      # must fail. At the floor Node is the one setup-node installed above, mounted the
+      # same way, and the addon is built there by npm's own node-gyp.
       # Last, the nine crates' publish, dry (work item 488; ADR 0192): their manifests
       # checked for what crates.io refuses, `cargo publish --workspace --dry-run`, and
       # their documentation as docs.rs builds it, for the two targets the toolchain step

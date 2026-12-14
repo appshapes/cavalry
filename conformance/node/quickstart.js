@@ -875,23 +875,27 @@ function withCommas(n) {
 /** The load-time check (spec/c-abi.md, "Versions and what a reader rejects"): a package whose
  * ABI_VERSION is not the library's fails when it is required, before any other function,
  * with CavalryError naming both numbers. The package is the committed index.js with its
- * version one higher and the addon's path made absolute, required from a directory of its
- * own, as conformance/python/quickstart.py patches `_abi.CAVALRY_ABI_VERSION`. */
+ * version one higher, required from a directory of its own whose build/Release holds a
+ * link to the checkout's addon, where the copy's loadAddon looks, as
+ * conformance/python/quickstart.py patches `_abi.CAVALRY_ABI_VERSION`. */
 function refusedAtLoad() {
   const version = cavalry.ABI_VERSION;
   const source = fs.readFileSync(path.join(CLIENT, "index.js"), "utf8");
-  const relative = 'require(path.join(__dirname, "build", "Release", "cavalry_addon.node"))';
+  const checkouts = 'path.join(__dirname, "build", "Release", name)';
   const bumped = source
-    .replace(/^const ABI_VERSION = (\d+);$/m, (_, found) => `const ABI_VERSION = ${Number(found) + 1};`)
-    .replace(relative, `require(${JSON.stringify(path.join(CLIENT, "build", "Release", "cavalry_addon.node"))})`);
-  if (bumped === source || !bumped.includes(`const ABI_VERSION = ${version + 1};`) || bumped.includes(relative)) {
+    .replace(/^const ABI_VERSION = (\d+);$/m, (_, found) => `const ABI_VERSION = ${Number(found) + 1};`);
+  if (bumped === source || !bumped.includes(`const ABI_VERSION = ${version + 1};`) || !bumped.includes(checkouts)) {
     fail("could not make a package of the next ABI version from clients/node/index.js; keep its `const ABI_VERSION` " +
-         "line and the addon's require as the generator writes them, so this check can find them");
+         "line and loadAddon's search of build/Release beside it as the generator writes them, so this check can " +
+         "find them");
   }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cavalry-node-abi-"));
   let refusal = null;
   try {
     fs.writeFileSync(path.join(dir, "index.js"), bumped);
+    fs.mkdirSync(path.join(dir, "build", "Release"), { recursive: true });
+    fs.symlinkSync(path.join(CLIENT, "build", "Release", "cavalry_addon.node"),
+                   path.join(dir, "build", "Release", "cavalry_addon.node"));
     try {
       require(path.join(dir, "index.js"));
     } catch (thrown) {

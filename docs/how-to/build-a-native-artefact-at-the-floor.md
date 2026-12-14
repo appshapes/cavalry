@@ -110,13 +110,16 @@ Linux for everything it builds.
    environment, and the client README's example against the driver; then the .NET
    client's package, its restore into a new project, and the same example; then the
    JVM client's jar, the same example run with the jar alone, the refusal of a
-   temporary directory mounted noexec, and the jar without its library. The .NET SDK
-   and the JDK there are the host's own, which `scripts/floor.sh` mounts into the
-   container as tool roots: .NET's own builds and Temurin's run on glibc 2.28. On a
-   Mac, `just package` builds the macOS packages; `scripts/floor.sh bash
-   scripts/package.sh` runs the Linux ones from a Mac, all but the .NET package and
-   the jar, since the Mac's .NET SDK and JDK cannot run in a Linux container, and a
-   line says each is left out.
+   temporary directory mounted noexec, and the jar without its library; then the Node
+   client's addon, built there by npm's own `node-gyp`, its package, its install from
+   the tarball into a new project, the same example, and the package without its
+   prebuilds. The .NET SDK, the JDK and Node there are the host's own, which
+   `scripts/floor.sh` mounts into the container as tool roots: .NET's own builds,
+   Temurin's and Node's own run on glibc 2.28. On a Mac, `just package` builds the
+   macOS packages; `scripts/floor.sh bash scripts/package.sh` runs the Linux ones from
+   a Mac, all but the .NET package, the jar and the Node package, since the Mac's .NET
+   SDK, JDK and Node cannot run in a Linux container, and a line says each is left
+   out.
 
 ## How to verify it worked
 
@@ -133,6 +136,9 @@ Linux for everything it builds.
   package: jvm: built cavalry-0.1.0.jar, ... bytes, with com/appshapes/cavalry/native/linux-x64/libcavalry_ffi.so inside, ...
   package: jvm: ran from a directory outside the checkout with the jar alone; the README's example printed `1000 messages over cavalry:ipc, position 64000`; ...
   package: jvm: with java.io.tmpdir on /dev/shm, mounted noexec, the client refuses with the error that says to give a directory that allows execution, and leaves nothing there
+  package: node: built cavalry_addon.node for linux-x64, ... bytes, with npm's own node-gyp against the headers Node ships with
+  package: node: packed appshapes-cavalry-0.1.0.tgz, ... bytes, with prebuilds/linux-x64/cavalry_addon.node inside; ...
+  package: node: installed into a new project outside the checkout from the tarball alone, with no install script; the README's example printed `1000 messages over cavalry:ipc, position 64000`; ...
   ```
 
 - On Linux, a file from `target/floor/` starts on your own system, whose glibc is
