@@ -16,9 +16,6 @@
 package cavalry
 
 /*
-#cgo linux LDFLAGS: -lpthread -ldl -lm
-#cgo darwin LDFLAGS: -framework CoreFoundation -framework Security
-
 #include <stdlib.h>
 
 #include "cavalry.h"

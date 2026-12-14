@@ -3228,11 +3228,15 @@ class GoPackage(unittest.TestCase):
 
     def test_each_platform_links_its_library_through_its_guard(self):
         files = gen_go.write_go(self.header)
-        for platform, constraint in (("linux_amd64", "linux && !android && amd64"),
-                                     ("darwin_arm64", "darwin && !ios && arm64")):
+        for platform, constraint, system in (("linux_amd64", "linux && !android && amd64", "-lpthread -ldl -lm"),
+                                             ("darwin_arm64", "darwin && !ios && arm64",
+                                              "-framework CoreFoundation -framework Security")):
             link = files[f"link_{platform}.go"]
             self.assertTrue(link.startswith(f"//go:build !cavalry_checkout && {constraint}\n"), link[:80])
-            self.assertIn(f"${{SRCDIR}}/lib/{platform}/libcavalry_ffi.a", link)
+            # The library first, then the system libraries it needs, on the next line:
+            # GNU ld with --as-needed drops a shared library no object before it needs.
+            self.assertIn(f"#cgo LDFLAGS: ${{SRCDIR}}/lib/{platform}/libcavalry_ffi.a\n#cgo LDFLAGS: {system}\n",
+                          link)
             self.assertIn(f'#include "library_{platform}.h"', link)
             guard = files[f"library_{platform}.h"]
             self.assertIn("#error", guard)
@@ -3244,6 +3248,50 @@ class GoPackage(unittest.TestCase):
                                          "!(darwin && !ios && arm64)\n"), other[:120])
         self.assertIn("#error", other)
         self.assertIn("clients/go/README.md#the-module", other)
+
+    def test_the_link_files_alone_name_the_system_libraries_after_the_library(self):
+        """go/build collects a package's `#cgo LDFLAGS` file by file in name order, and
+        cavalry.go sorts before link_*.go: a system library named there came before the
+        library on the link line, and GNU ld with --as-needed, Ubuntu's default, left out
+        libdl, whose `dlsym` the library calls before glibc 2.34 (work item 486's review)."""
+        files = gen_go.write_go(self.header)
+        for name, text in files.items():
+            if not name.startswith("link_"):
+                self.assertNotIn("LDFLAGS", text, name)
+        self.assertNotIn("LDFLAGS", files["link_other.go"])
+        self.assertIn("#cgo LDFLAGS: ${SRCDIR}/../../target/release/libcavalry_ffi.a\n"
+                      "#cgo linux LDFLAGS: -lpthread -ldl -lm\n"
+                      "#cgo darwin LDFLAGS: -framework CoreFoundation -framework Security\n",
+                      files["link_checkout.go"])
+        self.assertEqual(gen_go.SYSTEM_LIBRARIES, {"linux": "-lpthread -ldl -lm",
+                                                   "darwin": "-framework CoreFoundation -framework Security"})
+
+    def test_go_collects_the_library_before_the_system_libraries_when_go_is_on_the_path(self):
+        """The link line's order as Go itself collects it from the committed module, for
+        each platform a release holds a library for, with and without the checkout's
+        tag. `go list` reads the files and runs no compiler. Without `go`, the check is
+        CI's."""
+        if shutil.which("go") is None:
+            print("generate-test: no go on the path; the link line's order is checked in CI")
+            return
+        for goos, goarch, system in (("linux", "amd64", "-ldl"), ("darwin", "arm64", "CoreFoundation")):
+            for tags, library in (("", f"/lib/{goos}_{goarch}/libcavalry_ffi.a"),
+                                  ("-tags=cavalry_checkout", "/target/release/libcavalry_ffi.a")):
+                env = dict(os.environ, GOOS=goos, GOARCH=goarch, CGO_ENABLED="1", GOFLAGS=tags, GOWORK="off",
+                           GOTOOLCHAIN="local")
+                listed = subprocess.run(["go", "list", "-json=CgoLDFLAGS", "."],
+                                        cwd=os.path.join(gen.ROOT, "clients", "go"), env=env, capture_output=True,
+                                        text=True)
+                self.assertEqual(listed.returncode, 0, listed.stderr)
+                flags = json.loads(listed.stdout).get("CgoLDFLAGS", [])
+                where = f"{goos}/{goarch} {tags or 'with no tag'}: {flags}"
+                at = [i for i, flag in enumerate(flags) if flag.endswith("libcavalry_ffi.a")]
+                self.assertEqual(len(at), 1, where)
+                self.assertTrue(flags[at[0]].endswith(library), where)
+                self.assertIn(system, flags, where)
+                self.assertLess(at[0], flags.index(system), where)
+                self.assertLess(at[0], min(i for i, flag in enumerate(flags) if flag.startswith(("-l", "-framework"))),
+                                where)
 
     def test_the_committed_module_is_what_the_header_gives(self):
         files = gen_go.write_go(self.header)

@@ -90,6 +90,29 @@ class Platforms(unittest.TestCase):
     def test_the_readme_has_the_line_the_check_compares(self):
         self.assertTrue(go.readme_line().startswith("1000 messages over cavalry:ipc"))
 
+    def test_the_check_links_on_linux_as_ubuntus_gcc_does(self):
+        # --as-needed, which the floor's gcc does not pass: a link file that names -ldl
+        # before the library fails at the floor's glibc then, as on Ubuntu 20.04 (work
+        # item 486's review). The caller's own Go and cgo settings are left out.
+        saved = {k: os.environ.get(k) for k in ("GOFLAGS", "CGO_LDFLAGS")}
+        os.environ.update(GOFLAGS="-tags=cavalry_checkout", CGO_LDFLAGS="-L/elsewhere")
+        try:
+            linux = go.go_environment("/work", linux=True)
+            darwin = go.go_environment("/work", linux=False)
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k)
+                else:
+                    os.environ[k] = v
+        self.assertEqual(go.AS_NEEDED, "-Wl,--as-needed")
+        self.assertEqual(linux["CGO_LDFLAGS"], go.AS_NEEDED)
+        self.assertNotIn("CGO_LDFLAGS", darwin)
+        for env in (linux, darwin):
+            self.assertEqual(env["GOFLAGS"], "-mod=mod -modcacherw")
+            self.assertEqual(env["GOPROXY"], "file:///work/proxy")
+            self.assertEqual(env["CGO_ENABLED"], "1")
+
 
 class Commit(unittest.TestCase):
     def setUp(self):

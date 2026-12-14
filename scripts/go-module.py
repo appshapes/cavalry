@@ -30,8 +30,9 @@ Subcommands:
   a directory outside the checkout. A proxy of files there serves that copy as the
   module's zip, in the form of Go's module proxy protocol, and a new program that
   requires the module from it, in a module cache of its own, is the README's example.
-  It is built with no build tag and none of the caller's Go settings. On Linux it must
-  need no glibc newer than 2.28. It is run against the driver CAVALRY_DIR names, which
+  It is built with no build tag and none of the caller's Go settings. On Linux it is
+  linked with `--as-needed`, as Debian's and Ubuntu's gcc links, and must need no glibc
+  newer than 2.28. It is run against the driver CAVALRY_DIR names, which
   must be running, and must print the line the commit's README promises. Then the two
   controls: the copy without its library must fail to link for want of it, and the
   release's own `clients/go`, master's, must stop at its guard with the message that
@@ -84,6 +85,13 @@ PLATFORMS = {"linux_amd64": ("Linux", "x86_64"), "darwin_arm64": ("Darwin", "arm
 MOST_BYTES = 8 * 1024 * 1024
 MACOS_TARGET = "11.0"
 STEP_SECONDS = 600
+# How the check links on Linux: as Debian's and Ubuntu's gcc does by default, and the
+# floor's does not. Under --as-needed GNU ld keeps a shared library only for a reference
+# from an object before it on the line, and before glibc 2.34 the library's `dlsym`, which
+# Rust's std calls when it starts a thread, is libdl's and not libc's. A link file that
+# named `-ldl` before the archive linked at the floor and would have failed on Ubuntu
+# 20.04 (work item 486's review); linked this way, it fails here.
+AS_NEEDED = "-Wl,--as-needed"
 
 
 def fail(what):
@@ -330,11 +338,29 @@ def serve(copy, proxy, tag):
                 z.write(path, f"{MODULE}@{tag}/{os.path.relpath(path, copy).replace(os.sep, '/')}")
 
 
+def go_environment(root, linux):
+    """The environment of a build in `root`: none of the caller's Go settings, a module
+    cache and a proxy of its own, and on Linux the link of Debian's and Ubuntu's gcc,
+    AS_NEEDED."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GO") and k not in ("CGO_CFLAGS", "CGO_LDFLAGS")}
+    # -modcacherw: the module cache Go writes is read-only otherwise, and the temporary
+    # directory could not be removed. GOENV=off: nor the settings `go env -w` wrote.
+    env.update(GOENV="off", GOCACHE=os.path.join(root, "go-cache"), GOPATH=os.path.join(root, "go-path"),
+               GOPROXY="file://" + os.path.join(root, "proxy"), GOSUMDB="off", GOWORK="off",
+               GOFLAGS="-mod=mod -modcacherw", GOTOOLCHAIN="local", CGO_ENABLED="1")
+    if linux:
+        # CGO_LDFLAGS comes first on the link line, before every library the module's
+        # link files name, so --as-needed holds for each of them.
+        env["CGO_LDFLAGS"] = AS_NEEDED
+    return env
+
+
 def build(work, copy, name, tag):
     """Builds the README's example as a new program that requires the module at its
     version, fetched from a proxy that serves `copy` alone, into a module cache of its
     own, with no build tag, no workspace and none of the caller's Go settings: as a user
-    who ran `go get` builds it. Gives Go's exit code, what it printed, and the program."""
+    who ran `go get` builds it, on Linux with Ubuntu's link. Gives Go's exit code, what it
+    printed, and the program."""
     root = os.path.join(work, name)
     copied = os.path.join(root, "copy")
     shutil.copytree(copy, copied)
@@ -344,12 +370,7 @@ def build(work, copy, name, tag):
     with open(os.path.join(app, "go.mod"), "w", encoding="utf-8") as f:
         f.write(f"module example.com/{name}\n\ngo 1.24\n\nrequire {MODULE} {tag}\n")
     shutil.copyfile(os.path.join(copy, "example", "main.go"), os.path.join(app, "main.go"))
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GO") and k not in ("CGO_CFLAGS", "CGO_LDFLAGS")}
-    # -modcacherw: the module cache Go writes is read-only otherwise, and the temporary
-    # directory could not be removed. GOENV=off: nor the settings `go env -w` wrote.
-    env.update(GOENV="off", GOCACHE=os.path.join(root, "go-cache"), GOPATH=os.path.join(root, "go-path"),
-               GOPROXY="file://" + os.path.join(root, "proxy"), GOSUMDB="off", GOWORK="off",
-               GOFLAGS="-mod=mod -modcacherw", GOTOOLCHAIN="local", CGO_ENABLED="1")
+    env = go_environment(root, host_platform().startswith("linux_"))
     binary = os.path.join(root, "example.bin")
     built = run(["go", "build", "-o", binary, "."], f"the build of {name}", cwd=app, env=env, check=False)
     return built.returncode, (built.stdout + built.stderr).decode("utf-8", "replace"), binary

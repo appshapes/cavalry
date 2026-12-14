@@ -5,11 +5,15 @@
 // holds for this platform, lib/darwin_arm64/libcavalry_ffi.a (ADR 0193). On master the
 // library is not there, and library_darwin_arm64.h stops the build with what to do; the
 // release's tag replaces that header with one that names the library and its SHA-256.
+// The system libraries come after the library, which needs them: a linker that keeps a
+// library only for an object before it, as GNU ld does with --as-needed, would leave
+// them out otherwise.
 
 package cavalry
 
 /*
 #cgo LDFLAGS: ${SRCDIR}/lib/darwin_arm64/libcavalry_ffi.a
+#cgo LDFLAGS: -framework CoreFoundation -framework Security
 #include "library_darwin_arm64.h"
 */
 import "C"

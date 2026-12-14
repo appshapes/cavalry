@@ -630,6 +630,14 @@ compare them. In a checkout, `-tags cavalry_checkout` takes `link_checkout.go` i
 place of the per-platform files: it links `target/release/libcavalry_ffi.a`, which
 `cargo build --release -p cavalry-ffi --lib` writes, and none of `lib/`.
 
+Each link file names the library first, and on the line after it the system libraries
+the library needs: `-lpthread -ldl -lm` on Linux, and the frameworks CoreFoundation and
+Security on macOS. No other file of the module names a library, because Go collects
+the link flags file by file in name order. Debian's and Ubuntu's `gcc` link with
+`--as-needed`: the linker keeps a shared library only if an object before it on the
+line needs it. Before glibc 2.34 the library's `dlsym` is in libdl and not in libc, so
+with `-ldl` before the library a build on Ubuntu 20.04 fails with an undefined `dlsym`.
+
 ### Why the library is in the tag's tree
 
 Go has no place for a native file of a module other than the module's own tree, and no
@@ -645,7 +653,9 @@ them, since the tags are reached from the repository's refs.
 `just package` builds this platform's library, makes a release's tagged commit of the
 module on `HEAD`, and builds the example above from that commit's `clients/go` alone.
 Go fetches it there from a proxy of files that serves the module as its proxy would,
-and builds it with no build tag; the example is run against a driver. Then it checks
+and builds it with no build tag; the example is run against a driver. On Linux it links
+with `--as-needed`, as Debian's and Ubuntu's `gcc` does and the floor's does not, so a
+link file that names a system library before the library fails there. Then it checks
 that the module without its library fails to link, and that `master`'s `clients/go`
 stops at its guard. CI runs it on Linux at the floor for every change.
 
