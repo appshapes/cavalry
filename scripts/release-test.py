@@ -4,6 +4,7 @@ and each place's read, on answers recorded in the shapes the registries serve, w
 network. `just test-scripts` runs them. Python 3.9 standard library only (ADR 0003)."""
 
 import base64
+import contextlib
 import hashlib
 import importlib.util
 import io
@@ -89,6 +90,24 @@ class Release(unittest.TestCase):
 
     def verdict(self, name, answers, go_tag=None):
         return release.read(self.made, name, get=Answers(answers), go_tag=lambda version: go_tag)
+
+
+class Load(unittest.TestCase):
+    def test_a_manifest_moved_with_its_files_is_read_where_it_lands_and_a_changed_file_is_refused(self):
+        with tempfile.TemporaryDirectory() as here, tempfile.TemporaryDirectory() as there:
+            write_release(os.path.join(here, "release"))
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(release.main(["manifest", os.path.join(here, "release"), V,
+                                               os.path.join(here, "manifest.json")]), 0)
+            os.rename(os.path.join(here, "release"), os.path.join(there, "release"))
+            os.rename(os.path.join(here, "manifest.json"), os.path.join(there, "manifest.json"))
+            made = release.load(os.path.join(there, "manifest.json"))
+            self.assertEqual(made["directory"], os.path.join(there, "release"))
+            wheel = sorted(made["names"][release.PYPI_KEY])[0]
+            replace(os.path.join(there, "release", wheel), b"another wheel")
+            with self.assertRaises(release.ReleaseError) as refused:
+                release.load(os.path.join(there, "manifest.json"))
+            self.assertIn(wheel, str(refused.exception))
 
 
 class Names(unittest.TestCase):
@@ -434,6 +453,17 @@ class Portal(Release):
         with self.assertRaises(release.ReleaseError) as refused:
             wait(*[state("VALIDATING")] * 5, seconds=30)
         self.assertIn("after 30 seconds", str(refused.exception))
+
+    def test_an_earlier_attempts_deployment_is_dropped_or_stops(self):
+        state = lambda name: (200, {"deploymentId": "d", "deploymentState": name})
+        requests = Requests(state("VALIDATED"), (204, b""), state("FAILED"), (204, b""), state("PENDING"))
+        self.assertEqual(release.maven_earlier(["a", "b", "c"], request=requests, environ=PORTAL_ENV),
+                         {"a": "VALIDATED", "b": "FAILED", "c": "PENDING"})
+        self.assertEqual([sent[0] for sent in requests.sent], ["POST", "DELETE", "POST", "DELETE", "POST"])
+        for name in ("PUBLISHING", "PUBLISHED"):
+            with self.subTest(state=name), self.assertRaises(release.ReleaseError) as refused:
+                release.maven_earlier(["a"], request=Requests(state(name)), environ=PORTAL_ENV)
+            self.assertIn("repo1.maven.org", str(refused.exception))
 
     def test_publish_and_drop(self):
         requests = Requests((204, b""), (204, b""), (400, b"not validated"))

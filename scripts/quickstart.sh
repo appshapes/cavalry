@@ -181,9 +181,13 @@ READER
         grep -qx '1000 messages over cavalry:ipc, position 64000' <<<"$printed" || {
             echo "quickstart: the Python program did not print the README's line" >&2; exit 1; }
         step "10. without Rust: cavalry doctor, then stop the driver"
-        report=$("cavalry-$v-$t/cavalry" doctor 2>&1 || true)
+        # The README says doctor exits 0 on a healthy driver: keep its status, print the
+        # report, and require both.
+        status=0
+        report=$("cavalry-$v-$t/cavalry" doctor 2>&1) || status=$?
         grep -q ' 0 failed' <<<"$report" || { printf '%s\n' "$report"; echo "quickstart: doctor reported a failure" >&2; exit 1; }
         tail -1 <<<"$report"
+        [ "$status" -eq 0 ] || { printf '%s\n' "$report"; echo "quickstart: doctor exited $status, and the README says it exits 0" >&2; exit 1; }
         kill -TERM "$driver_pid"
         wait "$driver_pid"
         trap - EXIT

@@ -46,6 +46,7 @@ under `docs/` is listed here; `just lint-docs` fails on one that is not.
 - [Check the driver's release files](how-to/check-the-drivers-binaries.md)
 - [Install Cavalry](how-to/install-cavalry.md)
 - [Report a problem](how-to/report-a-problem.md)
+- [Cut a release](how-to/cut-a-release.md)
 
 # Reference
 

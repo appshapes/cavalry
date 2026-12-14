@@ -322,6 +322,11 @@ jobs:
           python3 scripts/release.py prove npm
           python3 scripts/release.py crates manifest.json
           python3 scripts/release.py read manifest.json
+      # A re-run's earlier attempts may have left a deployment at the Portal.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: maven-deployment-*
+          path: earlier
       - name: step 0, Maven Central's bundle, signed, uploaded and validated
         env:
           MAVEN_GPG_PRIVATE_KEY: ${{ secrets.MAVEN_GPG_PRIVATE_KEY }}
@@ -338,6 +343,9 @@ jobs:
             printf '%s' "$MAVEN_GPG_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 \
               --armor --detach-sign --output "$file.asc" "$file"
           done
+          if [ -d earlier ]; then
+            python3 scripts/release.py maven-earlier $(cat earlier/*/maven-deployment.txt)
+          fi
           python3 scripts/release.py maven-bundle manifest.json maven-bundle.zip
           deployment=$(python3 scripts/release.py maven-upload maven-bundle.zip)
           echo "$deployment" > maven-deployment.txt

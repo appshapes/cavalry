@@ -6,6 +6,7 @@ user runs it, against a running driver (work item 484; ADR 0166; clients/jvm/REA
     python3 scripts/package-jvm.py build <directory>             # writes the jar there, prints its path
     python3 scripts/package-jvm.py gather <natives> <directory>  # the release's jar, of both platforms
     python3 scripts/package-jvm.py check <jar>                   # steps 2 to 4 on a jar, on this platform
+    python3 scripts/package-jvm.py maven <directory>             # the pom, sources jar and javadoc jar beside the jar
     python3 scripts/package-jvm.py                               # the gate; scripts/package.sh runs it
 
 `build` compiles `clients/jvm/src` with `javac --release 25`, every lint a warning and every

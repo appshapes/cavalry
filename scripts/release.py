@@ -54,6 +54,10 @@ Subcommands:
   `maven-publish`. `maven-upload` prints the deployment's id, which the workflow keeps as
   an artefact of the run. `maven-wait` polls every 10 seconds until the state is
   reached, and fails at the bound or at `FAILED`, with the Portal's errors.
+- `maven-earlier <id>...`: before a re-run uploads the bundle again, the deployments of
+  the run's earlier attempts. One `VALIDATED` or `FAILED` is dropped. One `PUBLISHING`
+  or `PUBLISHED` stops the step: wait until repo1.maven.org serves the version, and run
+  again; the read then skips Maven Central.
 
 How each place is read, with no sign-in (the reads need none):
 
@@ -428,6 +432,23 @@ def read_go(get, version, commit, remote_tag):
     return "skip", f"clients/go/v{version} names this release's commit {commit}"
 
 
+def load(path):
+    """The manifest at `path`, carried from one job to another. Its directory is stored
+    relative to the manifest's own, since a macOS runner's workspace is not Linux's, and
+    every file is checked against the manifest's SHA-256 before anything reads it: the
+    file compared with a registry is the manifest's file."""
+    with open(path, encoding="utf-8") as f:
+        made = json.load(f)
+    made["directory"] = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(path)), made["directory"]))
+    for name in names():
+        for file, sha in made["names"][name].items():
+            with open(os.path.join(made["directory"], file), "rb") as f:
+                if digest(f.read()) != sha:
+                    raise ReleaseError(f"{file} under {made['directory']} is not the file the manifest names: "
+                                       f"its SHA-256 differs. Download the run's artefact `release` again")
+    return made
+
+
 def release_ready(made, get=fetch):
     """None when the Release at the tag is a draft, or published, holding every asset of
     the manifest with its bytes and nothing else; otherwise what it lacks."""
@@ -655,6 +676,23 @@ def maven_act(deployment, method, request=send, environ=os.environ):
                            f"HTTP {status}: {answer.decode('utf-8', 'replace')[:300]}")
 
 
+def maven_earlier(deployments, request=send, environ=os.environ):
+    """Before step 0 uploads a bundle again, the deployments of the run's earlier
+    attempts: each VALIDATED or FAILED one is dropped; one PUBLISHING or PUBLISHED stops
+    the step, since Maven Central then holds or will hold the version. Their states."""
+    seen = {}
+    for deployment in deployments:
+        state, _ = maven_state(deployment, request, environ)
+        seen[deployment] = state
+        if state in ("PUBLISHING", "PUBLISHED"):
+            raise ReleaseError(f"an earlier attempt's deployment {deployment} is {state}: Maven Central holds this "
+                               f"version or soon will. Wait until repo1.maven.org serves it, then run the failed jobs "
+                               f"again: the read will skip Maven Central")
+        if state in ("VALIDATED", "FAILED"):
+            maven_act(deployment, "DELETE", request, environ)
+    return seen
+
+
 def main(argv):
     try:
         if len(argv) == 2 and argv[0] == "tag":
@@ -663,16 +701,16 @@ def main(argv):
             return 0
         if len(argv) == 4 and argv[0] == "manifest":
             made = manifest(argv[1], argv[2])
+            stored = dict(made, directory=os.path.relpath(made["directory"], os.path.dirname(os.path.abspath(argv[3]))))
             with open(argv[3], "w", encoding="utf-8") as f:
-                json.dump(made, f, indent=2, sort_keys=True)
+                json.dump(stored, f, indent=2, sort_keys=True)
             for name in names():
                 for path, sha in sorted(made["names"][name].items()):
                     print(f"release: {name}: {path} SHA-256 {sha}")
             print(f"release: {GO_KEY}: commit {made['commit']}")
             return 0
         if len(argv) in (2, 3) and argv[0] == "read":
-            with open(argv[1], encoding="utf-8") as f:
-                made = json.load(f)
+            made = load(argv[1])
             stops = 0
             for name in ([argv[2]] if len(argv) == 3 else names()):
                 verdict, said = read(made, name)
@@ -683,8 +721,7 @@ def main(argv):
                       file=sys.stderr)
             return 1 if stops else 0
         if len(argv) == 2 and argv[0] == "release-ready":
-            with open(argv[1], encoding="utf-8") as f:
-                made = json.load(f)
+            made = load(argv[1])
             lacking = release_ready(made)
             if lacking:
                 print(f"release: the Release v{made['version']} is not ready to publish: {lacking}", file=sys.stderr)
@@ -692,8 +729,7 @@ def main(argv):
             print(f"release: the Release v{made['version']} holds every asset with this release's bytes")
             return 0
         if len(argv) == 2 and argv[0] == "crates":
-            with open(argv[1], encoding="utf-8") as f:
-                made = json.load(f)
+            made = load(argv[1])
             findings = crates(made)
             for finding in findings:
                 print(f"release: {finding}", file=sys.stderr)
@@ -707,8 +743,7 @@ def main(argv):
             print(f"release: {argv[1]} took this job's sign-in, and gave {prove(argv[1])}")
             return 0
         if len(argv) == 3 and argv[0] == "maven-bundle":
-            with open(argv[1], encoding="utf-8") as f:
-                made = json.load(f)
+            made = load(argv[1])
             for name in maven_bundle(made, argv[2]):
                 print(f"release: {argv[2]}: {name}")
             return 0
@@ -717,6 +752,11 @@ def main(argv):
             return 0
         if len(argv) == 4 and argv[0] == "maven-wait" and argv[2] in STATES:
             print(f"release: deployment {argv[1]} is {maven_wait(argv[1], argv[2], int(argv[3]))}")
+            return 0
+        if len(argv) >= 1 and argv[0] == "maven-earlier":
+            for deployment, state in maven_earlier(argv[1:]).items():
+                print(f"release: an earlier attempt's deployment {deployment} was {state}"
+                      + ("; dropped" if state in ("VALIDATED", "FAILED") else ""))
             return 0
         if len(argv) == 2 and argv[0] in ("maven-publish", "maven-drop"):
             maven_act(argv[1], "POST" if argv[0] == "maven-publish" else "DELETE")
@@ -735,7 +775,7 @@ def main(argv):
     print("usage: python3 scripts/release.py tag <tag> | manifest <directory> <version> <manifest.json> | "
           "read <manifest.json> [<name>] | release-ready <manifest.json> | crates <manifest.json> | prove pypi|npm | "
           "maven-bundle <manifest.json> <bundle.zip> | maven-upload <bundle.zip> | maven-wait <id> <state> <seconds> | "
-          "maven-publish <id> | maven-drop <id>", file=sys.stderr)
+          "maven-earlier <id>... | maven-publish <id> | maven-drop <id>", file=sys.stderr)
     return 2
 
 

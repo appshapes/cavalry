@@ -1,0 +1,138 @@
+# Cut a release
+
+A how-to page: one task, publishing a version of Cavalry under its fifteen names with
+`.github/workflows/release.yml`, from its dry run to the read of what each registry
+serves. Why the workflow is built as it is, and what it never does, is
+[ADR 0198](../decisions/0198-release-from-a-tag-through-one-approval-and-read-every-registry-before-each-publish.md).
+
+Most of a publish cannot be taken back. crates.io never replaces a version, PyPI never
+takes a file name twice, npm and NuGet never take a version twice, Maven Central keeps
+what it publishes, and Go's proxy keeps the first version it sees. So every step below
+before the tag only reads, and the one step that publishes waits for the owner's
+approval.
+
+## Prerequisites
+
+- `gh`, signed in, with write access to this repository.
+- The commit to release, on `master`, checked as
+  [Check a commit before a release](check-a-commit-before-a-release.md) says.
+- The version in every place a release reads it: the workspace's
+  `[workspace.package]` and its `cavalry-*` pins in `Cargo.toml`,
+  `clients/python/pyproject.toml`, `clients/node/package.json`,
+  `clients/dotnet/Cavalry.csproj` and `clients/jvm/pom.xml`. The workflow's first job
+  refuses a tag whose version is not all of these.
+- The GitHub environment `release`, set up once by the owner: it admits tags `v*` alone,
+  it asks for the owner's approval, and it holds Maven Central's token and signing key
+  as secrets and the NuGet account's name as a variable. Each registry trusts the
+  workflow `release.yml` in this repository, in that environment, to publish its
+  names: crates.io, PyPI, npm and NuGet take no long-lived token. No session approves
+  a deployment to `release`.
+
+## Steps
+
+1. **Run the dry run** at the commit to release, from `master`:
+
+   ```sh
+   # ignore: starts a workflow on GitHub
+   gh workflow run release.yml --ref master
+   gh run list --workflow release.yml --limit 1
+   ```
+
+   It builds every file on Linux and on macOS, gathers both platforms into the jar, the
+   NuGet package and the npm tarball, and checks each file on each platform against
+   that platform's driver. It signs in to nothing and reaches no environment. It takes
+   about forty minutes. Every job but `publish`, `github` and `verify` is green, and
+   those three are skipped.
+
+2. **Read what it would publish.** The `gather` job's step "what each registry holds
+   now" prints one line for each of the fifteen names:
+
+   ```text
+   release: publish crates.io:cavalry-proto: crates.io holds no 0.1.0
+   ```
+
+   Before a first release every line says `publish`. A line that says `stop` names a
+   registry that holds this version with other bytes, or that cannot say what it holds:
+   the release would stop there, so read the line and settle it first. The run's
+   artefact `release` holds every file with its SHA-256 in `manifest.json`.
+
+3. **Optionally, a preflight.** A tag `v<version>-preflight.<n>` runs the builds and
+   step 0 in the environment `release`: the sign-ins, the crates packed again and
+   compared, the fifteen names read, and Maven Central's bundle uploaded and validated,
+   then dropped. Nothing is published. It asks for the owner's approval, as a release
+   does.
+
+   ```sh
+   # ignore: pushes a tag to GitHub
+   git tag v0.1.0-preflight.1 <commit>
+   git push origin v0.1.0-preflight.1
+   ```
+
+4. **Push the release's tag** at the same commit:
+
+   ```sh
+   # ignore: pushes a tag to GitHub
+   git tag v0.1.0 <commit>
+   git push origin v0.1.0
+   ```
+
+   A `v<version>` tag is never moved, deleted or pushed again, even when its run
+   published nothing. A release that cannot go on from its tag goes on as the next
+   patch version.
+
+5. **The owner approves** the deployment to `release` on the run's page. The `publish`
+   job then runs step 0, and stops before any publish if a sign-in, a crate, a read or
+   Maven Central's validation fails. Then it publishes in ADR 0198's order: the nine
+   crates, PyPI, npm, NuGet and Maven Central, each read again right before its publish.
+
+6. **Deploy the book's site** as soon as the `github` job is green. That job publishes
+   the Release and pushes the Go module's tag `clients/go/v<version>` last.
+
+   ```sh
+   # ignore: starts a workflow on GitHub
+   gh workflow run pages.yml
+   ```
+
+   The Pages workflow deploys by itself when the release's run completes, but the run
+   completes only after `verify`, up to an hour and a half later; running it now puts
+   the book and the install page in front of users with the release. A second deploy
+   is harmless. Until work item 370's `pages.yml` is on `master` there is no such
+   workflow, and the book is not part of a release.
+
+## When a job fails
+
+- **Before the approval** (`plan`, `build`, `gather`, `check`): nothing was published.
+  Fix the cause on `master`. The tag cannot be moved, so the release is the next patch
+  version, from a new commit and a new tag.
+- **In `publish` or `github`**: read the failed step's log, settle its cause, and use
+  "Re-run failed jobs" on the run's page. The re-run keeps the built files, so every
+  registry is compared against the same bytes, and each name already published reads
+  `skip`. A second attempt of `publish` asks for the owner's approval again. Maven
+  Central's deployment of an earlier attempt is dropped before a new upload when it is
+  validated or failed; one already publishing stops the step until Maven Central
+  serves the version, and the re-run after that skips it.
+- **In `verify`**: a registry serves bytes this release did not make, or does not serve
+  them within 45 minutes, or a client taken from its registry fails its example. That
+  is a finding for a person, never a reason to publish again. The release stays as it
+  is, and the finding is a work item.
+
+## How to verify it worked
+
+The run's `verify (linux)` and `verify (macos)` jobs are green. Each read every
+registry until it served this release's files, then took the driver from the Release
+and each client from its registry, as a user does, and ran each client's example
+against that driver.
+
+Then read one name yourself:
+
+```sh
+# ignore: reads the registries
+curl -fsS https://index.crates.io/ca/va/cavalry | tail -1
+gh release view v0.1.0
+```
+
+You will see the crate's entry for the version, and the Release with the driver's
+release file for each platform beside its `.sha256`.
+
+When something here does not behave as this page says, [Report a problem](report-a-problem.md)
+says what to send.
