@@ -21,6 +21,19 @@ each against the ones packaged before it, in dependency order. It stops at each
 upload. So the nine are checked as crates.io would get them, in the order they would
 be published in.
 
+**Why each run builds from nothing.** cargo takes a registry's crate of one version as
+never changing. The dry run's registry holds the nine at the workspace's version, 0.1.0
+until the release, so cargo would take a crate it unpacked or built in an earlier run
+as this run's. It unpacks a crate of a registry under its home's `registry/src`, and
+builds it in the target directory, and keeps both. A check that reused them would
+build each crate against a sibling as it was then. It could fail on a change that the
+sibling's own source explains, or pass while a crate would not build against the
+sibling that would be published. So the check gives the dry run a target directory and
+a cargo home of its own, in a temporary directory that it removes at the end. That home
+shares the downloads of yours, `registry/index`, `registry/cache` and `git`, and your
+configuration, so crates.io's crates are not downloaded again. The cost is a build of
+the nine and their dependencies in every run (work item 573).
+
 ## Prerequisites
 
 - A checkout of this repository. Every command below runs at its root.
@@ -65,7 +78,7 @@ It exits 0 and prints three lines:
 
 ```text
 publish: the nine crates' manifests give crates.io what it asks for, at version 0.1.0, each dependency between them at =0.1.0; nothing else is publishable
-publish: cargo packaged and verified the nine, each against the ones before it, and stopped at each upload, in this order: cavalry-proto, cavalry-log, cavalry-shm, cavalry-client, cavalry-driver, cavalry-control, cavalry-ffi, cavalry-raft, cavalry; the largest is ... bytes, under 10485760
+publish: cargo packaged and verified the nine, each against the ones before it, and stopped at each upload, in this order: cavalry-proto, cavalry-log, cavalry-shm, cavalry-client, cavalry-driver, cavalry-control, cavalry-ffi, cavalry-raft, cavalry; the largest is ... bytes, under 10485760; the verify build started from nothing, with a target directory and a cargo home of its own
 publish: the documentation of the nine builds as docs.rs builds it, for x86_64-unknown-linux-gnu, aarch64-apple-darwin
 ```
 
