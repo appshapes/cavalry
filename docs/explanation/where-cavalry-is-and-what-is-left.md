@@ -197,7 +197,7 @@ commit of ADR 0187 it does not yet name them.
 | A log purged below a snapshot | By hand, with the member stopped | After the beta |
 | Dynamic membership, authentication, suspend and resume | Absent | Out |
 | Encryption, a metrics export, a console, discovery, Kubernetes, kernel bypass, Windows | Absent | Out |
-| Packages | None is released, and a client is used from a checkout. The nine crates are publishable, and `just package` dry-runs their publish to crates.io in dependency order (ADR 0192). The Python client's wheel and the .NET client's NuGet package, `AppShapes.Cavalry`, are built, installed and run in CI by `just package` (ADR 0166, ADR 0178), and one development build of it, version 0.0.0, is on PyPI to hold the name `cavalry-client`: it is not to be installed | Feature 10 |
+| Packages | None is released, and a client is used from a checkout. The nine crates are publishable, and `just package` dry-runs their publish to crates.io in dependency order (ADR 0192). The Python client's wheel, the .NET client's NuGet package, `AppShapes.Cavalry`, and the JVM client's jar, `com.appshapes:cavalry`, are built, installed and run in CI by `just package` (ADR 0166, ADR 0178), and one development build of the Python wheel, version 0.0.0, is on PyPI to hold the name `cavalry-client`: it is not to be installed | Feature 10 |
 
 ## What the cluster does when something fails
 
