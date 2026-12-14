@@ -728,7 +728,10 @@ fn the_version_check_and_the_strings_refuse_what_the_page_says() {
             errmsg()
         );
         assert!(
-            errmsg().ends_with("docs/reference/client-protocol.md#error-codes"),
+            errmsg().ends_with(cavalry_proto::doc_url!(
+                "reference/client-protocol",
+                "error-codes"
+            )),
             "{}",
             errmsg()
         );
@@ -743,7 +746,10 @@ fn the_version_check_and_the_strings_refuse_what_the_page_says() {
         assert_eq!(cavalry_init(&mut client, other), -1);
         assert_eq!(cavalry_errcode(), CAVALRY_ERR_NOT_FOUND);
         assert!(
-            errmsg().contains("; see docs/reference/client-protocol.md#the-driver-directory"),
+            errmsg().contains(concat!(
+                "; see ",
+                cavalry_proto::doc_url!("reference/client-protocol", "the-driver-directory")
+            )),
             "{}",
             errmsg()
         );

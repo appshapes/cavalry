@@ -238,7 +238,10 @@ unsafe extern "C" fn collect(
                         "read it with cavalry_header_values, and the entry's position with \
                          cavalry_committed_log_entry_position;"
                     )
-                    && message.ends_with("; see docs/reference/c-abi.md#what-a-header-carries"),
+                    && message.ends_with(concat!(
+                        "; see ",
+                        cavalry_proto::doc_url!("reference/c-abi", "what-a-header-carries")
+                    )),
                 "{message}"
             );
         };
@@ -379,7 +382,10 @@ fn a_driver_with_no_member_answers_the_open_with_a_null_handle_and_no_error() {
         assert_eq!(cavalry_committed_log(&mut log, ptr::null_mut(), 0), -1);
         assert_eq!(cavalry_errcode(), CAVALRY_ERR_NULL);
         assert!(log.is_null());
-        assert!(errmsg().contains("docs/reference/c-abi.md#when-a-function-cannot-answer"));
+        assert!(errmsg().contains(cavalry_proto::doc_url!(
+            "reference/c-abi",
+            "when-a-function-cannot-answer"
+        )));
         let null = ptr::null_mut::<cavalry_committed_log_t>();
         let mut clientd = Collected::default();
         let clientd = ptr::addr_of_mut!(clientd).cast::<c_void>();
@@ -587,7 +593,10 @@ fn a_service_reads_the_committed_log_through_the_c_handler_with_each_entrys_posi
         }
         assert_eq!(answers, vec![(-1, CAVALRY_ERR_NO_POSITION)]);
         assert!(
-            errmsg().contains("docs/reference/c-abi.md#a-frames-position"),
+            errmsg().contains(cavalry_proto::doc_url!(
+                "reference/c-abi",
+                "a-frames-position"
+            )),
             "{}",
             errmsg()
         );

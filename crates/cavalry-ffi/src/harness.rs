@@ -320,7 +320,10 @@ mod tests {
     use crate::codes::CAVALRY_ERR_TOO_LONG;
     use crate::error::offer_code;
 
-    const ANCHOR: &str = "; see docs/reference/c-abi.md#result-codes";
+    const ANCHOR: &str = concat!(
+        "; see ",
+        cavalry_proto::doc_url!("reference/c-abi", "result-codes")
+    );
 
     #[test]
     fn a_refusal_names_its_define_and_what_to_do_next() {

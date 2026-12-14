@@ -228,9 +228,13 @@ fn an_image_past_the_images_registry_is_code_123_on_its_subscriptions_poll() {
             "{message}"
         );
         assert!(
-            message.ends_with(
-                "see docs/reference/client-protocol.md#an-image-the-driver-could-not-make"
-            ),
+            message.ends_with(concat!(
+                "see ",
+                cavalry_proto::doc_url!(
+                    "reference/client-protocol",
+                    "an-image-the-driver-could-not-make"
+                )
+            )),
             "{message}"
         );
         let mut fault = std::mem::zeroed::<cavalry_fault_t>();
