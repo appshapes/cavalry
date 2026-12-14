@@ -191,7 +191,9 @@ jobs:
           python3 scripts/package-node.py gather natives gathered
           python3 scripts/package-jvm.py maven gathered
           # The Go tag's commit, made once and carried to the jobs that check and push it.
-          commit=$(python3 scripts/go-module.py commit HEAD golibs)
+          # It says what it made on stdout, then prints the commit's id as its last line.
+          commit=$(python3 scripts/go-module.py commit HEAD golibs | tail -1)
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "release: go-module.py commit printed no commit id" >&2; exit 1; }
           git update-ref refs/release/go "$commit"
           mkdir -p release/crates release/wheels release/npm release/nuget release/maven release/release release/go
           git bundle create go.bundle refs/release/go
