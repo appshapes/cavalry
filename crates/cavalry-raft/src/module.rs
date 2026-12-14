@@ -112,12 +112,13 @@ const NO_SYNC_ASKED: i64 = -1;
 /// (`spec/cluster.md`, "Values"; ADR 0129).
 pub const SNAPSHOT_INTERVAL: i64 = 256 << 20;
 
-const DOC: &str = "docs/reference/cluster.md#roles-and-the-election";
-const DOC_MEMBERS: &str = "docs/reference/cluster.md#members-and-streams";
-const DOC_LOG: &str = "docs/reference/cluster.md#the-log";
-const DOC_LOG_RECORDINGS: &str = "docs/reference/cluster.md#the-logs-recordings";
-const DOC_KEPT_LOG: &str = "docs/reference/durable-log.md#log-recordings";
-const DOC_HOLD: &str = "docs/reference/durable-log.md#the-driver";
+const DOC: &str = cavalry_proto::doc_url!("reference/cluster", "roles-and-the-election");
+const DOC_MEMBERS: &str = cavalry_proto::doc_url!("reference/cluster", "members-and-streams");
+const DOC_LOG: &str = cavalry_proto::doc_url!("reference/cluster", "the-log");
+const DOC_LOG_RECORDINGS: &str =
+    cavalry_proto::doc_url!("reference/cluster", "the-logs-recordings");
+const DOC_KEPT_LOG: &str = cavalry_proto::doc_url!("reference/durable-log", "log-recordings");
+const DOC_HOLD: &str = cavalry_proto::doc_url!("reference/durable-log", "the-driver");
 /// What an operator does with a member whose log directory is lost (`spec/cluster.md`,
 /// "A member that lost its log"; ADR 0145), the words of each refusal that leaves a
 /// member out of the cluster for want of the log directory it had.
