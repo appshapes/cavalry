@@ -604,7 +604,11 @@ is built on its own platform. `python3 scripts/package-jvm.py gather <natives>
 <jar>`, with a driver running, runs the example above against the jar on the platform
 it runs on, and then the same jar without its libraries, which must fail. The release
 runs `check` on each platform before it publishes the jar
-([ADR 0198](../../docs/decisions/0198-release-from-a-tag-through-one-approval-and-read-every-registry-before-each-publish.md)).
+([ADR 0198](../../docs/decisions/0198-release-from-a-tag-through-one-approval-and-read-every-registry-before-each-publish.md)). Maven Central
+requires three more files beside the jar, and `python3 scripts/package-jvm.py maven
+<directory>` writes them: `cavalry-<version>.pom`, a copy of `clients/jvm/pom.xml`;
+`cavalry-<version>-sources.jar`, the client's Java sources and the licence; and
+`cavalry-<version>-javadoc.jar`, the JDK's `javadoc` of those sources.
 
 ### Where the library is found
 

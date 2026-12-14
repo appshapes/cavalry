@@ -97,6 +97,24 @@ class Release(unittest.TestCase):
         return release.read(self.made, name, get=Answers(answers), go_tag=lambda version: go_tag)
 
 
+class Load(unittest.TestCase):
+    def test_a_manifest_moved_with_its_files_is_read_where_it_lands_and_a_changed_file_is_refused(self):
+        with tempfile.TemporaryDirectory() as here, tempfile.TemporaryDirectory() as there:
+            write_release(os.path.join(here, "release"))
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(release.main(["manifest", os.path.join(here, "release"), V,
+                                               os.path.join(here, "manifest.json")]), 0)
+            os.rename(os.path.join(here, "release"), os.path.join(there, "release"))
+            os.rename(os.path.join(here, "manifest.json"), os.path.join(there, "manifest.json"))
+            made = release.load(os.path.join(there, "manifest.json"))
+            self.assertEqual(made["directory"], os.path.join(there, "release"))
+            wheel = sorted(made["names"][release.PYPI_KEY])[0]
+            replace(os.path.join(there, "release", wheel), b"another wheel")
+            with self.assertRaises(release.ReleaseError) as refused:
+                release.load(os.path.join(there, "manifest.json"))
+            self.assertIn(wheel, str(refused.exception))
+
+
 class Names(unittest.TestCase):
     def test_fifteen_names_and_the_crates_in_the_order_of_adr_0192(self):
         self.assertEqual(len(release.names()), 15)
@@ -279,6 +297,94 @@ class Nuget(Release):
                 self.assertIn("cannot say", said)
 
 
+class NugetSigned(unittest.TestCase):
+    """`nuget-signed` with a fake of openssl and `dotnet nuget sign`; `just nuget-signed`
+    runs the real two on a gathered package."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.package = os.path.join(self.temp.name, f"AppShapes.Cavalry.{V}.nupkg")
+        replace(self.package, nupkg())
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def signing(self, signed=lambda data: data, status=0, sign=True):
+        """A fake run: openssl succeeds, and `dotnet nuget sign` writes `signed` of the
+        copy it was given into its --output directory, with `.signature.p7s` added when
+        `sign`. The steps are kept."""
+        self.steps = []
+
+        def run(step, cwd, env, capture_output, text):
+            self.steps.append(step)
+            if step[0] == "dotnet" and status == 0:
+                with open(step[3], "rb") as f:
+                    data = signed(f.read())
+                written = os.path.join(step[step.index("--output") + 1], os.path.basename(step[3]))
+                replace(written, data)
+                if sign:
+                    with zipfile.ZipFile(written, "a") as archive:
+                        archive.writestr(".signature.p7s", b"signature")
+                return subprocess.CompletedProcess(step, 0, "warn : NU3002: not timestamped\nwarn : -----BEGIN", "")
+            return subprocess.CompletedProcess(step, status if step[0] == "dotnet" else 0, "", "refused")
+        return run
+
+    def test_a_signature_alone_passes_and_the_package_is_left_as_it_was(self):
+        with open(self.package, "rb") as f:
+            before = f.read()
+        findings, said = release.nuget_signed(self.package, run=self.signing())
+        self.assertEqual(findings, [])
+        self.assertIn("entries() the same: yes", said)
+        self.assertIn("NU3002", said)
+        self.assertNotIn("BEGIN", said)
+        with open(self.package, "rb") as f:
+            self.assertEqual(f.read(), before)
+        sign = self.steps[-1]
+        self.assertEqual(sign[:3], ["dotnet", "nuget", "sign"])
+        self.assertNotEqual(sign[3], self.package)
+        self.assertNotIn("--certificate-password", sign)
+        self.assertIn("--output", sign)
+
+    def test_a_changed_entry_is_named(self):
+        def changed(data):
+            out = io.BytesIO()
+            with zipfile.ZipFile(io.BytesIO(data)) as source, zipfile.ZipFile(out, "w") as archive:
+                for name in source.namelist():
+                    archive.writestr(name, b"<package>other</package>" if name.endswith(".nuspec")
+                                     else source.read(name))
+            return out.getvalue()
+        findings, said = release.nuget_signed(self.package, run=self.signing(changed))
+        self.assertEqual(len(findings), 1)
+        self.assertIn("AppShapes.Cavalry.nuspec", findings[0])
+        self.assertIn("entries() the same: no", said)
+
+    def test_no_signature_and_a_signed_package_are_no_test(self):
+        findings, _ = release.nuget_signed(self.package, run=self.signing(sign=False))
+        self.assertEqual(len(findings), 1)
+        self.assertIn("holds no .signature.p7s", findings[0])
+        replace(self.package, nupkg(_signature_p7s=b"signature"))
+        findings, _ = release.nuget_signed(self.package, run=self.signing(sign=False))
+        self.assertEqual(len(findings), 1)
+        self.assertIn("holds .signature.p7s already", findings[0])
+
+    def test_a_step_that_fails_or_cannot_start_is_said(self):
+        findings, _ = release.nuget_signed(self.package, run=self.signing(status=1))
+        self.assertEqual(len(findings), 1)
+        self.assertIn("`dotnet nuget sign` failed with exit status 1: refused", findings[0])
+
+        def absent(step, **_):
+            raise FileNotFoundError(2, "No such file or directory", step[0])
+        findings, _ = release.nuget_signed(self.package, run=absent)
+        self.assertIn("openssl could not start", findings[0])
+
+    def test_a_file_that_is_no_zip_is_no_package(self):
+        replace(self.package, b"not a package")
+        findings, _ = release.nuget_signed(self.package, run=self.signing())
+        self.assertEqual(len(findings), 1)
+        self.assertIn("is no zip file", findings[0])
+        self.assertEqual(self.steps, [])
+
+
 MAVEN = f"https://repo1.maven.org/maven2/com/appshapes/cavalry/{V}/cavalry-{V}"
 
 
@@ -380,6 +486,17 @@ class GithubRelease(Release):
                     verdict, said = self.verdict(release.RELEASE_KEY, {f"{RELEASES}1": answer})
                 self.assertEqual(verdict, "stop")
                 self.assertIn("cannot say", said)
+
+    def test_a_draft_is_ready_with_every_asset_and_not_before(self):
+        def listed(draft, assets):
+            return {f"{RELEASES}1": (200, [a_release(f"v{V}", draft, assets)])}
+        for answers, ready in ((listed(True, {ASSET: sha(b"driver")}), True),
+                               (listed(False, {ASSET: sha(b"driver")}), True),
+                               (listed(True, {}), False), (listed(True, {ASSET: "d" * 64}), False),
+                               ({f"{RELEASES}1": (200, [])}, False)):
+            with self.subTest(answers=answers), token("a token that can push"):
+                lacking = release.release_ready(self.made, get=Answers(answers))
+                self.assertEqual(lacking is None, ready, lacking)
 
     def test_an_asset_with_no_digest_is_read_by_its_bytes(self):
         url = f"https://github.com/appshapes/cavalry/releases/download/v{V}/{ASSET}"
@@ -709,6 +826,14 @@ class Portal(Release):
         self.assertIn(b'name="bundle"', body)
         with self.assertRaises(release.ReleaseError):
             release.maven_upload(bundle, "cavalry", request=Requests(), environ={})
+        # The Portal answers an upload with 201 alone.
+        with self.assertRaises(release.ReleaseError):
+            release.maven_upload(bundle, "cavalry", request=Requests((200, b"28570f16-da32-4c14-bd2e-c1acc0782365")),
+                                 environ=PORTAL_ENV)
+        for answer in (b"", b"\n", b"two words", b"\xff\xfe", b'{"id": "x"}'):
+            with self.subTest(answer=answer), self.assertRaises(release.ReleaseError) as refused:
+                release.maven_upload(bundle, "cavalry", request=Requests((201, answer)), environ=PORTAL_ENV)
+            self.assertIn("no deployment id", str(refused.exception))
 
     def test_the_wait_ends_at_its_state_at_failed_and_at_its_bound(self):
         state = lambda name, **more: (200, dict({"deploymentId": "d", "deploymentState": name}, **more))
@@ -757,6 +882,10 @@ class Portal(Release):
         self.assertEqual([sent[0] for sent in requests.sent], ["POST", "DELETE"])
         with self.assertRaises(release.ReleaseError):
             release.maven_act("d", "POST", request=requests, environ=PORTAL_ENV)
+        # The Portal answers 204 alone: another 2xx is not the answer it documents.
+        for method in ("POST", "DELETE"):
+            with self.subTest(method=method), self.assertRaises(release.ReleaseError):
+                release.maven_act("d", method, request=Requests((200, b"")), environ=PORTAL_ENV)
 
 
 if __name__ == "__main__":

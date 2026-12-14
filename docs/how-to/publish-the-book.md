@@ -34,8 +34,9 @@ what makes its messages' links answer
    ```
 
    `just book-file` prints the file's path and size, about 6 MB. The workflow
-   `release`, which work item 491 builds, will write and upload the file by itself;
-   until it does, this step is how a release gets its book.
+   `release` writes the file and uploads it with the release's other files
+   ([Cut a release](cut-a-release.md)), so a release it published holds it already;
+   this step is for a release that does not.
 
 2. Deploy the site. When a run of the workflow `release` for a tag `v<version>`
    completes, `.github/workflows/pages.yml` runs by itself, and deploys when that

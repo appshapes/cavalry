@@ -50,6 +50,7 @@ page, before the four, is the book's root, `index.html`, which says what each ki
 - [Install Cavalry](how-to/install-cavalry.md)
 - [Report a problem](how-to/report-a-problem.md)
 - [Publish the book](how-to/publish-the-book.md)
+- [Cut a release](how-to/cut-a-release.md)
 
 # Reference
 

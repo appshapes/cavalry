@@ -386,12 +386,26 @@ docs:
 # The book of this tree's version as one file for its release,
 # target/package/cavalry-book-<version>.tar.gz, which unpacks to cavalry-book-<version>/
 # (ADR 0197). Its links out of docs/ name the release's tag, and its site address is
-# the one Pages serves the version at. It goes on the GitHub Release: work item 491's
-# workflow `release` will upload it, and until then the person who publishes the
-# release does, with `gh release upload` (docs/how-to/publish-the-book.md, step 1).
+# the one Pages serves the version at. It goes on the GitHub Release: the workflow
+# `release` writes it in its gather job and uploads it with the driver's release files
+# (ADR 0198); for a release without one, a person does, with `gh release upload`
+# (docs/how-to/publish-the-book.md, step 1).
 # .github/workflows/pages.yml puts every release's book on the site.
 book-file:
     python3 scripts/book-file.py
+
+# The test of the NuGet read on a signed package that ADR 0198's Consequences asks for.
+# A copy of the package is signed by `dotnet nuget sign`, with a certificate that
+# openssl makes for this run alone. The copy must hold .signature.p7s, and its other
+# entries must be the package's, byte for byte. nuget.org adds its signature as that
+# same entry, so its package of a release then reads `skip`, not `stop`. Give it a
+# release's gathered package, from the artefact `release` of a run of release.yml:
+# `gh run download <run> -n release -D target/run`, then
+# `just nuget-signed target/run/release/nuget/AppShapes.Cavalry.<version>.nupkg`.
+# Needs the .NET SDK and openssl. It signs in to nothing and changes no file outside a
+# temporary directory.
+nuget-signed PACKAGE:
+    python3 scripts/release.py nuget-signed {{quote(PACKAGE)}}
 
 # Fail if a public item, counter, config key or spec/ changed without docs, a page is
 # missing from docs/SUMMARY.md, an ADR is malformed, or an accepted ADR was edited. The

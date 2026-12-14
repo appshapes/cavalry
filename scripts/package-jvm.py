@@ -6,6 +6,7 @@ user runs it, against a running driver (work item 484; ADR 0166; clients/jvm/REA
     python3 scripts/package-jvm.py build <directory>             # writes the jar there, prints its path
     python3 scripts/package-jvm.py gather <natives> <directory>  # the release's jar, of both platforms
     python3 scripts/package-jvm.py check <jar>                   # steps 2 to 4 on a jar, on this platform
+    python3 scripts/package-jvm.py maven <directory>             # the pom, sources jar and javadoc jar beside the jar
     python3 scripts/package-jvm.py                               # the gate; scripts/package.sh runs it
 
 `build` compiles `clients/jvm/src` with `javac --release 25`, every lint a warning and every
@@ -439,8 +440,41 @@ def workspace(work):
     return work, temp
 
 
+def maven(directory):
+    """Maven Central's other three files beside a jar, written into `directory`: the pom,
+    the sources jar and the javadoc jar, each named as Central wants,
+    cavalry-<version>.pom, -sources.jar and -javadoc.jar. Central requires all three
+    beside the jar (ADR 0198). The sources jar holds the client's Java sources and the
+    licence; the javadoc jar, the JDK's javadoc of them. Their paths."""
+    for tool in ("javadoc", "jar"):
+        if shutil.which(tool) is None:
+            fail(f"{tool} is not on the path: install a JDK of release 25 or later, and run this again; {HELP}")
+    stem = os.path.join(os.path.abspath(directory), f"cavalry-{version()}")
+    os.makedirs(directory, exist_ok=True)
+    shutil.copyfile(os.path.join(CLIENT, "pom.xml"), stem + ".pom")
+    sources = sorted(os.path.join(PACKAGE, name) for name in os.listdir(os.path.join(CLIENT, "src", PACKAGE))
+                     if name.endswith(".java"))
+    with tempfile.TemporaryDirectory(prefix="cavalry-maven-") as work:
+        tree = os.path.join(work, "sources")
+        for source in sources:
+            os.makedirs(os.path.dirname(os.path.join(tree, source)), exist_ok=True)
+            shutil.copyfile(os.path.join(CLIENT, "src", source), os.path.join(tree, source))
+        os.makedirs(os.path.join(tree, "META-INF"))
+        shutil.copyfile(os.path.join(ROOT, "LICENSE"), os.path.join(tree, "META-INF", "LICENSE"))
+        run(["jar", "--create", "--file", stem + "-sources.jar", "-C", tree, "."], "the sources jar")
+        docs = os.path.join(work, "javadoc")
+        run(["javadoc", "--release", "25", "-quiet", "-d", docs, "-sourcepath", os.path.join(CLIENT, "src"),
+             PACKAGE.replace("/", ".")], "the client's javadoc")
+        run(["jar", "--create", "--file", stem + "-javadoc.jar", "-C", docs, "."], "the javadoc jar")
+    return [stem + ".pom", stem + "-sources.jar", stem + "-javadoc.jar"]
+
+
 def main():
     arguments = sys.argv[1:]
+    if len(arguments) == 2 and arguments[0] == "maven":
+        for path in maven(arguments[1]):
+            print(f"package: jvm: wrote {path}, {os.path.getsize(path)} bytes; SHA-256 {NATIVES.digest(path)}")
+        return 0
     if len(arguments) == 2 and arguments[0] == "build":
         with tempfile.TemporaryDirectory(prefix="cavalry-jar-natives-") as work:
             print(build(arguments[1], natives_of(work)))
@@ -457,7 +491,8 @@ def main():
             check(os.path.abspath(arguments[1]), work, temp, expected)
         return 0
     if arguments:
-        fail("usage: python3 scripts/package-jvm.py [build <directory> | gather <natives> <directory> | check <jar>]")
+        fail("usage: python3 scripts/package-jvm.py [build <directory> | gather <natives> <directory> | check <jar> | "
+             "maven <directory>]")
     expected = environment_checked()
     with tempfile.TemporaryDirectory(prefix="cavalry-package-jvm-") as work:
         work, temp = workspace(work)

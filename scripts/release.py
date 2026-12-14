@@ -31,6 +31,10 @@ Subcommands:
 - `read <manifest.json> [<name>]`: reads each name, or the one named, and prints one
   line for each: `publish`, `skip` or `stop`, with what was found. Exits 0 when no name
   stops, and 1 when one does.
+- `release-ready <manifest.json>`: exits 0 when the Release at the tag, read with the
+  github job's token (`GITHUB_TOKEN`), which a draft needs, holds every asset of the
+  manifest with its bytes and nothing else. The github job asks it between the
+  draft's upload and its publish.
 - `crates <manifest.json>`: packs the nine crates at this checkout with `cargo package
   --no-verify --locked` and requires each `.crate` to have the SHA-256 the manifest
   holds. `--no-verify` writes the file from the sources without a build, so it runs no
@@ -51,10 +55,20 @@ Subcommands:
   central.sonatype.com and to no other host, not even through a redirect: no Portal
   request follows one, and a 3xx is an answer the step fails on. The upload is
   `USER_MANAGED`, so the Portal validates the bundle and publishes nothing until
-  `maven-publish`. `maven-upload` prints the deployment's id, which the workflow keeps as
-  an artefact of the run. `maven-wait` polls every 10 seconds until the state is
+  `maven-publish`. `maven-upload` prints the deployment's id, which step 0 keeps in a
+  file of its job for the Maven Central publish or the preflight's drop; a re-run
+  uploads a new bundle (docs/how-to/cut-a-release.md). `maven-wait` polls every 10 seconds until the state is
   reached, and fails at `FAILED`, with the Portal's errors, or at the bound, with the
   state, or, when the last request gave none, its HTTP status or that no answer came.
+- `nuget-signed <package.nupkg>`: the test of the NuGet read that ADR 0198's
+  Consequences asks for. It signs a copy of the package with `dotnet nuget sign` and a
+  self-signed code-signing certificate that `openssl` makes for this run alone, then
+  requires the signed copy to hold `.signature.p7s` and `entries()` to find the same
+  entries in both. nuget.org adds its repository signature as that same entry, so this
+  says the read of NuGet below, and the verify job's, would say `skip` for nuget.org's
+  package of this release, not `stop`. Everything it writes is in a temporary
+  directory: the package and every certificate store are left as they were, and it
+  signs in to nothing.
 
 How each place is read. No read needs a sign-in; GitHub's alone sends a token when the
 environment holds one, since without one it cannot see a draft:
@@ -103,6 +117,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -141,6 +156,8 @@ PAUSE = 5
 # The list of Releases is read a page at a time, to a bound of pages.
 RELEASES_PAGE = 100
 RELEASES_PAGES = 10
+# The entry a NuGet signature is, at the root of the package, nuget.org's among them.
+SIGNATURE = ".signature.p7s"
 
 
 class ReleaseError(Exception):
@@ -381,7 +398,7 @@ def read_npm(get, version, files):
 def entries(data):
     """{name: bytes} of a NuGet package's entries, without the signature nuget.org adds."""
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        return {name: archive.read(name) for name in archive.namelist() if name != ".signature.p7s"}
+        return {name: archive.read(name) for name in archive.namelist() if name != SIGNATURE}
 
 
 def read_nuget(get, version, files):
@@ -514,6 +531,36 @@ def read_go(get, version, commit, remote_tag):
     return "skip", f"clients/go/v{version} names this release's commit {commit}"
 
 
+def load(path):
+    """The manifest at `path`, carried from one job to another. Its directory is stored
+    relative to the manifest's own, since a macOS runner's workspace is not Linux's, and
+    every file is checked against the manifest's SHA-256 before anything reads it: the
+    file compared with a registry is the manifest's file."""
+    with open(path, encoding="utf-8") as f:
+        made = json.load(f)
+    made["directory"] = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(path)), made["directory"]))
+    for name in names():
+        for file, sha in made["names"][name].items():
+            with open(os.path.join(made["directory"], file), "rb") as f:
+                if digest(f.read()) != sha:
+                    raise ReleaseError(f"{file} under {made['directory']} is not the file the manifest names: "
+                                       f"its SHA-256 differs. Download the run's artefact `release` again")
+    return made
+
+
+def release_ready(made, get=fetch):
+    """None when the Release at the tag is a draft, or published, holding every asset of
+    the manifest with its bytes and nothing else; otherwise what it lacks."""
+    verdict, said = read_github_release(get, made["version"], Files(made["names"][RELEASE_KEY], made["directory"]))
+    if verdict == "skip":
+        return None
+    if verdict == "publish" and "is a draft" in said:
+        held = {asset["name"] for asset in releases_at(get, f"v{made['version']}")[0]["assets"]}
+        missing = sorted({os.path.basename(path) for path in made["names"][RELEASE_KEY]} - held)
+        return f"the draft lacks {missing}" if missing else None
+    return said
+
+
 def remote_go_tag(version):
     """The commit origin's tag clients/go/v<version> names, or None."""
     try:
@@ -605,6 +652,82 @@ def crates(made, run=subprocess.run):
             if got != want:
                 findings.append(f"{crate}: packed here with SHA-256 {got}, and the build job's is {want}")
     return findings
+
+
+# The NuGet read, tried on a signed package (ADR 0198, Consequences).
+
+def nuget_signed(package, run=subprocess.run):
+    """Signs a copy of the NuGet package at `package` and compares the two as the NuGet
+    read compares nuget.org's package with the release's: (findings, what was found).
+    The findings are empty when signing added `.signature.p7s` and `entries()` finds the
+    same entries in both."""
+    name = os.path.basename(package)
+    with open(package, "rb") as f:
+        unsigned = f.read()
+    if not zipfile.is_zipfile(io.BytesIO(unsigned)):
+        return [f"{package} is no zip file, so it is no NuGet package"], ""
+    # Telemetry off and no banner: the job's log holds what signing said, and nothing else.
+    environment = dict(os.environ, DOTNET_CLI_TELEMETRY_OPTOUT="1", DOTNET_NOLOGO="1")
+    with tempfile.TemporaryDirectory(prefix="cavalry-release-nuget-") as temp:
+        key, certificate, pfx = (os.path.join(temp, part) for part in ("signer.key", "signer.pem", "signer.pfx"))
+        copy, signed = os.path.join(temp, "unsigned"), os.path.join(temp, "signed")
+        os.mkdir(copy)
+        os.mkdir(signed)
+        shutil.copyfile(package, os.path.join(copy, name))
+        # A key of 3072 bits and SHA-256, valid for two days, for code signing alone:
+        # what `dotnet nuget sign` asks of an author's certificate. The PKCS #12 file has
+        # an empty password, so no password reaches a command line.
+        steps = (
+            ["openssl", "req", "-x509", "-newkey", "rsa:3072", "-sha256", "-days", "2", "-nodes",
+             "-subj", "/CN=Cavalry release test signer", "-addext", "basicConstraints=critical,CA:FALSE",
+             "-addext", "keyUsage=critical,digitalSignature", "-addext", "extendedKeyUsage=codeSigning",
+             "-keyout", key, "-out", certificate],
+            ["openssl", "pkcs12", "-export", "-inkey", key, "-in", certificate, "-out", pfx, "-passout", "pass:"],
+            ["dotnet", "nuget", "sign", os.path.join(copy, name), "--certificate-path", pfx, "--output", signed],
+        )
+        said = []
+        for step in steps:
+            try:
+                done = run(step, cwd=temp, env=environment, capture_output=True, text=True)
+            except OSError as error:
+                return [f"{step[0]} could not start: {error}. This needs the .NET SDK's `dotnet` and `openssl` "
+                        f"on the PATH"], ""
+            if done.returncode != 0:
+                return [f"`{' '.join(step[:3])}` failed with exit status {done.returncode}: "
+                        f"{(done.stderr.strip() or done.stdout.strip())[-2000:]}"], ""
+            if step[0] == "dotnet":
+                # Its warnings by their codes alone, and not the certificate it prints:
+                # NU3002 for no timestamp, NU3018 and NU3042 for a root it does not trust.
+                said = [line.strip() for line in (done.stdout + done.stderr).splitlines()
+                        if re.search(r"\bNU\d{4}\b", line)]
+        written = os.path.join(signed, name)
+        if not os.path.isfile(written):
+            return [f"dotnet nuget sign wrote no {name} under its --output directory"], ""
+        with open(written, "rb") as f:
+            data = f.read()
+    if not zipfile.is_zipfile(io.BytesIO(data)):
+        return [f"the {name} dotnet nuget sign wrote is no zip file"], ""
+    with zipfile.ZipFile(io.BytesIO(unsigned)) as archive:
+        before = archive.namelist()
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        after = archive.namelist()
+        signature = archive.getinfo(SIGNATURE).file_size if SIGNATURE in after else None
+    findings = []
+    if SIGNATURE in before:
+        findings.append(f"{name} holds {SIGNATURE} already, so it is not the unsigned package the gather job makes")
+    if signature is None:
+        findings.append(f"the package dotnet nuget sign wrote holds no {SIGNATURE}, so the comparison was not tried "
+                        f"on a signed package")
+    ours, theirs = entries(unsigned), entries(data)
+    differ = sorted(entry for entry in set(ours) | set(theirs) if ours.get(entry) != theirs.get(entry))
+    if differ:
+        findings.append(f"signing changed entries other than {SIGNATURE}: {differ}, so the NuGet read would say "
+                        f"`stop` for nuget.org's package of every release")
+    summary = (f"{name}: {len(unsigned):,} bytes, SHA-256 {digest(unsigned)}, {len(before)} entries; signed by "
+               f"dotnet nuget sign: {len(data):,} bytes, SHA-256 {digest(data)}, {len(after)} entries, {SIGNATURE} "
+               f"of {signature or 0:,} bytes added; entries() the same: {'yes' if not differ else 'no'}"
+               + (f". dotnet nuget sign said: {' | '.join(said)}" if said else ""))
+    return findings, summary
 
 
 # Step 0's sign-ins, and Maven Central's Portal.
@@ -734,7 +857,13 @@ def maven_upload(bundle, name, request=send, environ=os.environ):
                              body)
     if status != 201:
         raise ReleaseError(f"the Portal refused the bundle, HTTP {status}: {answer.decode('utf-8', 'replace')[:300]}")
-    return answer.decode("utf-8").strip()
+    deployment = answer.decode("utf-8", "replace").strip()
+    # The id is one token, a UUID as the Portal gives it today: an empty or other answer
+    # is no id, and the steps after it would only run out on its refusals.
+    if not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z._-]{0,127}", deployment):
+        raise ReleaseError(f"the Portal accepted the bundle, HTTP 201, and gave no deployment id: {answer[:200]!r}. "
+                           f"Look for the deployment on the Portal's Deployments page, drop it, and run the job again")
+    return deployment
 
 
 def maven_state(deployment, request=send, environ=os.environ):
@@ -799,16 +928,16 @@ def main(argv):
             return 0
         if len(argv) == 4 and argv[0] == "manifest":
             made = manifest(argv[1], argv[2])
+            stored = dict(made, directory=os.path.relpath(made["directory"], os.path.dirname(os.path.abspath(argv[3]))))
             with open(argv[3], "w", encoding="utf-8") as f:
-                json.dump(made, f, indent=2, sort_keys=True)
+                json.dump(stored, f, indent=2, sort_keys=True)
             for name in names():
                 for path, sha in sorted(made["names"][name].items()):
                     print(f"release: {name}: {path} SHA-256 {sha}")
             print(f"release: {GO_KEY}: commit {made['commit']}")
             return 0
         if len(argv) in (2, 3) and argv[0] == "read":
-            with open(argv[1], encoding="utf-8") as f:
-                made = json.load(f)
+            made = load(argv[1])
             stops = 0
             for name in ([argv[2]] if len(argv) == 3 else names()):
                 verdict, said = read(made, name)
@@ -818,9 +947,16 @@ def main(argv):
                 print(f"release: {stops} name(s) stop the release; nothing is published while one does; {HELP}",
                       file=sys.stderr)
             return 1 if stops else 0
+        if len(argv) == 2 and argv[0] == "release-ready":
+            made = load(argv[1])
+            lacking = release_ready(made)
+            if lacking:
+                print(f"release: the Release v{made['version']} is not ready to publish: {lacking}", file=sys.stderr)
+                return 1
+            print(f"release: the Release v{made['version']} holds every asset with this release's bytes")
+            return 0
         if len(argv) == 2 and argv[0] == "crates":
-            with open(argv[1], encoding="utf-8") as f:
-                made = json.load(f)
+            made = load(argv[1])
             findings = crates(made)
             for finding in findings:
                 print(f"release: {finding}", file=sys.stderr)
@@ -830,12 +966,23 @@ def main(argv):
                 return 1
             print(f"release: the nine crates packed here have the build job's SHA-256s")
             return 0
+        if len(argv) == 2 and argv[0] == "nuget-signed":
+            findings, summary = nuget_signed(argv[1])
+            for finding in findings:
+                print(f"release: {finding}", file=sys.stderr)
+            if findings:
+                print(f"release: the NuGet read compares nuget.org's package with this one by its entries, "
+                      f"{SIGNATURE} aside, and a signed copy of this one does not compare so; {HELP}", file=sys.stderr)
+                return 1
+            print(f"release: {summary}")
+            print(f"release: signing added {SIGNATURE} and changed no other entry, so the NuGet read says `skip` "
+                  f"for this package once nuget.org has signed it")
+            return 0
         if len(argv) == 2 and argv[0] == "prove" and argv[1] in AUDIENCES:
             print(f"release: {argv[1]} took this job's sign-in, and gave {prove(argv[1])}")
             return 0
         if len(argv) == 3 and argv[0] == "maven-bundle":
-            with open(argv[1], encoding="utf-8") as f:
-                made = json.load(f)
+            made = load(argv[1])
             for name in maven_bundle(made, argv[2]):
                 print(f"release: {argv[2]}: {name}")
             return 0
@@ -860,7 +1007,8 @@ def main(argv):
               f"jobs' files; {HELP}", file=sys.stderr)
         return 1
     print("usage: python3 scripts/release.py tag <tag> | manifest <directory> <version> <manifest.json> | "
-          "read <manifest.json> [<name>] | crates <manifest.json> | prove pypi|npm | "
+          "read <manifest.json> [<name>] | release-ready <manifest.json> | crates <manifest.json> | "
+          "nuget-signed <package.nupkg> | prove pypi|npm | "
           "maven-bundle <manifest.json> <bundle.zip> | maven-upload <bundle.zip> | maven-wait <id> <state> <seconds> | "
           "maven-publish <id> | maven-drop <id>", file=sys.stderr)
     return 2

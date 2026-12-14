@@ -1,0 +1,674 @@
+# The release (work item 491; ADR 0198). It publishes one version under fifteen names in
+# six places, through one approval of the owner, and reads every registry before each
+# publish. docs/how-to/cut-a-release.md is how a person runs it.
+#
+# Three starts:
+# - by hand (`gh workflow run release.yml --ref <branch>`): the dry run. It builds every
+#   file on both platforms, checks each one there, and prints what it would publish
+#   with its SHA-256 and what each registry holds now. It signs in to nothing and
+#   reaches no environment.
+# - a tag v<version>-preflight.<n>: the builds and step 0, in the environment
+#   `release`, then Maven Central's validated bundle is dropped. Nothing is published.
+# - a tag v<version>: the release. Its commit is on master and its version is the
+#   workspace's and every package's, or `plan` refuses it.
+#
+# The environment `release` admits tags `v*` alone and waits for the owner's approval.
+# No session approves a deployment to it. `publish` is the one job that names it, so
+# the one approval gates everything after it.
+#
+# No permission is given at the top. Every action is pinned by commit, with its version
+# in a trailing comment. A tag or an input reaches a step through `env:`, never inside
+# `run:` text. The workflow keeps `name: release`, and the job `github` that name and no
+# `name:` key: .github/workflows/pages.yml names this workflow in its `workflow_run` (by
+# name, not by file), reads the job by its name, and takes the book's file,
+# cavalry-book-<version>.tar.gz, from the Release that job publishes.
+
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      kind: ${{ steps.plan.outputs.kind }}
+      version: ${{ steps.plan.outputs.version }}
+      rust: ${{ steps.plan.outputs.rust }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # Every later job installs this one toolchain, so a re-run of `publish` packs the
+          # crates with the cargo that packed them in `build` (ADR 0198).
+          echo "rust=$(rustc --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT" = push ] && [ "$REF_TYPE" = tag ]; then
+            git fetch --no-tags origin master
+            said=$(python3 scripts/release.py tag "$REF_NAME")
+            read -r kind version <<< "$said"
+          else
+            kind=dry-run
+            version=$(python3 -c 'import importlib.util as u; s=u.spec_from_file_location("r","scripts/release.py"); m=u.module_from_spec(s); s.loader.exec_module(m); print(m.versions()["Cargo.toml [workspace.package]"])')
+          fi
+          echo "kind=$kind" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "release: $kind of $version at $(git rev-parse HEAD)"
+
+  build:
+    name: build (${{ matrix.name }})
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { name: linux, runner: ubuntu-24.04 }
+          - { name: macos, runner: macos-15 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ needs.plan.outputs.rust }}
+          targets: x86_64-unknown-linux-gnu, aarch64-apple-darwin
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: clients/go/go.mod
+          cache: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+        with:
+          tool: cbindgen@0.29.4
+      # No build cache: what a release publishes is built from its commit alone.
+      # `just package` runs every package's gate here, on the files kept below: the
+      # glibc floor on Linux, macOS 11 on a Mac, and the crates' publish, dry.
+      - run: just package
+      - name: keep what the release publishes from this platform
+        run: |
+          set -euo pipefail
+          mkdir -p kept/release kept/go
+          if [ "$(uname -s)" = Linux ]; then
+            floor=scripts/floor.sh
+            target=target/floor
+          else
+            floor=
+            target=target
+          fi
+          $floor python3 scripts/natives.py collect kept/natives
+          $floor python3 scripts/package-python.py wheel kept/wheel
+          $floor python3 scripts/go-module.py library kept/go
+          cp "$target"/package/cavalry-*.tar.gz "$target"/package/cavalry-*.tar.gz.sha256 kept/release/
+          if [ "$(uname -s)" = Linux ]; then
+            # The nine .crate files, written from the sources without a build: `just
+            # package` verified each by building it, and the same commit packs to the
+            # same bytes (ADR 0198).
+            cargo package --no-verify --locked --target-dir crates-target \
+              -p cavalry-proto -p cavalry-log -p cavalry-shm -p cavalry-client -p cavalry-driver \
+              -p cavalry-control -p cavalry-ffi -p cavalry-raft -p cavalry
+            mkdir kept/crates
+            cp crates-target/package/*.crate kept/crates/
+          fi
+          find kept -type f | sort
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: built-${{ matrix.name }}
+          path: kept/
+          if-no-files-found: error
+
+  gather:
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      # mdBook for the book's file, the version CI's gates pin.
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+        with:
+          tool: mdbook@0.5.4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: built-*
+          path: built
+      - name: gather both platforms into each package, and lay out the release
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir natives golibs
+          cp -R built/built-linux/natives/. natives/
+          cp -R built/built-macos/natives/. natives/
+          cp -R built/built-linux/go/. golibs/
+          cp -R built/built-macos/go/. golibs/
+          python3 scripts/natives.py show natives
+          python3 scripts/package-jvm.py gather natives gathered
+          python3 scripts/package-dotnet.py gather natives gathered
+          python3 scripts/package-node.py gather natives gathered
+          python3 scripts/package-jvm.py maven gathered
+          # The Go tag's commit, made once and carried to the jobs that check and push it.
+          # It says what it made on stdout, then prints the commit's id as its last line.
+          commit=$(python3 scripts/go-module.py commit HEAD golibs | tail -1)
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "release: go-module.py commit printed no commit id" >&2; exit 1; }
+          git update-ref refs/release/go "$commit"
+          mkdir -p release/crates release/wheels release/npm release/nuget release/maven release/release release/go
+          git bundle create go.bundle refs/release/go
+          echo "$commit" > release/go/commit
+          cp built/built-linux/crates/*.crate release/crates/
+          cp built/built-linux/wheel/*.whl built/built-macos/wheel/*.whl release/wheels/
+          cp gathered/appshapes-cavalry-*.tgz release/npm/
+          cp gathered/AppShapes.Cavalry.*.nupkg release/nuget/
+          cp gathered/cavalry-*.jar gathered/cavalry-*.pom release/maven/
+          cp built/built-linux/release/* built/built-macos/release/* release/release/
+          # The book of this version as one file, which the github job puts on the Release
+          # beside the driver's files and .github/workflows/pages.yml takes from there
+          # (ADR 0197; docs/how-to/publish-the-book.md).
+          python3 scripts/book-file.py release/release
+          python3 scripts/release.py manifest release "$VERSION" manifest.json
+      # ADR 0198 compares nuget.org's package with this one by entries, since nuget.org
+      # signs what it takes: sign a copy here with a certificate of this run and require
+      # `.signature.p7s` to be the one entry signing adds, on every run, the dry run too.
+      - name: the NuGet package, signed as nuget.org signs it, holds the same entries
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: python3 scripts/release.py nuget-signed "release/nuget/AppShapes.Cavalry.$VERSION.nupkg"
+      - name: what each registry holds now
+        # On a dry run this only informs; on a tag, step 0 reads again and stops.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/release.py read manifest.json || echo "release: a name above stops the release"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: |
+            release/
+            manifest.json
+            go.bundle
+          if-no-files-found: error
+
+  check:
+    name: check (${{ matrix.name }})
+    needs: [plan, gather]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { name: linux, runner: ubuntu-24.04 }
+          - { name: macos, runner: macos-15 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: clients/go/go.mod
+          cache: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      # Into a directory of its own, never over the checkout: an entry of the artefact
+      # would replace the file at its path, scripts/release.py or .git/config among them,
+      # and gather, which made it, runs code this job must not (ADR 0198).
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: artefacts
+      - name: check each file the release would publish, on this platform, against its driver
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          git fetch artefacts/go.bundle refs/release/go:refs/release/go
+          mkdir unpacked
+          case "$(uname -s)" in Linux) target=x86_64-unknown-linux-gnu ;; *) target=aarch64-apple-darwin ;; esac
+          (cd artefacts/release/release && if command -v sha256sum >/dev/null; then sha256sum -c "cavalry-$VERSION-$target.tar.gz.sha256"; else shasum -a 256 -c "cavalry-$VERSION-$target.tar.gz.sha256"; fi)
+          tar -xzf "artefacts/release/release/cavalry-$VERSION-$target.tar.gz" -C unpacked
+          driver_bin=$(ls -d unpacked/cavalry-*/cavalry)
+          if [ -d /dev/shm ]; then base=/dev/shm; else base="${RUNNER_TEMP}"; fi
+          export CAVALRY_DIR="$base/cavalry-check-$$"
+          export CAVALRY_LOG_DIR="${CAVALRY_DIR}.log"
+          "$driver_bin" run &
+          driver=$!
+          for _ in $(seq 1 100); do "$driver_bin" doctor >/dev/null 2>&1 && break; sleep 0.1; done
+          "$driver_bin" doctor
+          case "$(uname -s)" in Linux) wheel=artefacts/release/wheels/*manylinux*.whl ;; *) wheel=artefacts/release/wheels/*macosx*.whl ;; esac
+          python3 scripts/package-python.py check $wheel
+          python3 scripts/package-dotnet.py check "artefacts/release/nuget/AppShapes.Cavalry.$VERSION.nupkg"
+          python3 scripts/package-jvm.py check "artefacts/release/maven/cavalry-$VERSION.jar"
+          python3 scripts/package-node.py check "artefacts/release/npm/appshapes-cavalry-$VERSION.tgz"
+          kill -TERM "$driver"
+          wait "$driver"
+          # The Go module: `go get` links the library on the user's machine, so on Linux the
+          # example is linked and run at the floor, glibc 2.28, in scripts/floor.sh's
+          # container, with a driver of its own there, as `just package` runs it (ADR 0178).
+          commit=$(cat artefacts/release/go/commit)
+          if [ "$(uname -s)" = Linux ]; then
+            scripts/floor.sh bash -c '
+              set -euo pipefail
+              export CAVALRY_DIR=/dev/shm/cavalry-go-check CAVALRY_LOG_DIR=/dev/shm/cavalry-go-check.log
+              "$1" run &
+              driver=$!
+              for _ in $(seq 1 100); do "$1" doctor >/dev/null 2>&1 && break; sleep 0.1; done
+              python3 scripts/go-module.py check "$2"
+              kill -TERM "$driver"
+              wait "$driver"
+            ' go-check "$driver_bin" "$commit"
+          else
+            "$driver_bin" run &
+            driver=$!
+            for _ in $(seq 1 100); do "$driver_bin" doctor >/dev/null 2>&1 && break; sleep 0.1; done
+            python3 scripts/go-module.py check "$commit"
+            kill -TERM "$driver"
+            wait "$driver"
+          fi
+
+  publish:
+    needs: [plan, check]
+    if: needs.plan.outputs.kind != 'dry-run'
+    runs-on: ubuntu-24.04
+    environment: release
+    timeout-minutes: 120
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # Into a directory of its own, never over the checkout: an entry of the artefact
+      # would replace the file at its path, scripts/release.py or .git/config among them,
+      # and gather, which made it, runs code this job must not (ADR 0198).
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: artefacts
+      # The tools, with no other action (ADR 0198: this job's actions are the checkout, the
+      # download of the build and gather jobs' files, and the registries' own sign-in and
+      # upload actions): the runner's rustup
+      # installs the build's Rust, a Node of a pinned SHA-256 brings npm 11.5.1 or later,
+      # which trusted publishing needs, and the runner's own .NET SDK pushes the package.
+      - name: the tools, from the runner and from pinned downloads
+        env:
+          RUST: ${{ needs.plan.outputs.rust }}
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUST" --profile minimal --no-self-update
+          rustup default "$RUST"
+          node=node-v24.22.3-linux-x64
+          curl -fsSL -o "$RUNNER_TEMP/$node.tar.xz" "https://nodejs.org/dist/v24.22.3/$node.tar.xz"
+          echo "4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb  $RUNNER_TEMP/$node.tar.xz" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/$node.tar.xz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$node/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/$node/bin/npm" --version
+          dotnet --version
+
+      # Step 0, before any publish: the five sign-ins, the nine crates packed here and
+      # compared, all fifteen names read, and Maven Central's bundle validated.
+      - id: crates-step-0
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      - uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: ${{ vars.NUGET_USER }}
+      - name: step 0, the sign-ins this script proves, the crates and the fifteen names
+        id: step-0
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 - "$(npm --version)" <<'CHECK'
+          import sys
+          held = tuple(int(part) for part in sys.argv[1].split("."))
+          if held < (11, 5, 1):
+              sys.exit(f"release: npm {sys.argv[1]} cannot publish with a trusted publisher; it needs 11.5.1 or later")
+          CHECK
+          python3 scripts/release.py prove pypi
+          python3 scripts/release.py prove npm
+          python3 scripts/release.py crates artefacts/manifest.json
+          python3 scripts/release.py read artefacts/manifest.json
+          maven=$(python3 scripts/release.py read artefacts/manifest.json maven:com.appshapes:cavalry | awk '{print $2}')
+          echo "maven=$maven" >> "$GITHUB_OUTPUT"
+      # Once Maven Central serves the release's files, the read says `skip`, and no bundle
+      # is made again. A re-run before then uploads a new bundle: a deployment an earlier
+      # attempt left at the Portal stays there until a person drops it, and the Portal
+      # refuses to publish a version Maven Central already holds
+      # (docs/how-to/cut-a-release.md, "When a job fails").
+      - name: step 0, Maven Central's bundle, signed, uploaded and validated
+        if: steps.step-0.outputs.maven == 'publish'
+        env:
+          MAVEN_GPG_PRIVATE_KEY: ${{ secrets.MAVEN_GPG_PRIVATE_KEY }}
+          MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
+          MAVEN_CENTRAL_TOKEN_USERNAME: ${{ secrets.MAVEN_CENTRAL_TOKEN_USERNAME }}
+          MAVEN_CENTRAL_TOKEN_PASSWORD: ${{ secrets.MAVEN_CENTRAL_TOKEN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          mkdir -m 700 "$GNUPGHOME"
+          printf '%s\n' "$MAVEN_GPG_PRIVATE_KEY" | gpg --batch --import
+          for file in artefacts/release/maven/*; do
+            case "$file" in *.asc) continue ;; esac
+            printf '%s' "$MAVEN_GPG_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 \
+              --armor --detach-sign --output "$file.asc" "$file"
+          done
+          python3 scripts/release.py maven-bundle artefacts/manifest.json maven-bundle.zip
+          deployment=$(python3 scripts/release.py maven-upload maven-bundle.zip)
+          echo "$deployment" > maven-deployment.txt
+          echo "release: Maven Central's deployment $deployment"
+          python3 scripts/release.py maven-wait "$deployment" VALIDATED 1800
+      - name: the preflight ends here, and drops Maven Central's bundle
+        if: needs.plan.outputs.kind == 'preflight'
+        env:
+          MAVEN_CENTRAL_TOKEN_USERNAME: ${{ secrets.MAVEN_CENTRAL_TOKEN_USERNAME }}
+          MAVEN_CENTRAL_TOKEN_PASSWORD: ${{ secrets.MAVEN_CENTRAL_TOKEN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -f maven-deployment.txt ]; then
+            python3 scripts/release.py maven-drop "$(cat maven-deployment.txt)"
+          fi
+
+      # The release, in ADR 0198's order. Each name is read again right before its publish.
+      - id: crates
+        if: needs.plan.outputs.kind == 'release'
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      - name: the nine crates
+        if: needs.plan.outputs.kind == 'release'
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates.outputs.token }}
+        run: |
+          set -euo pipefail
+          for crate in cavalry-proto cavalry-log cavalry-shm cavalry-client cavalry-driver cavalry-control \
+                       cavalry-ffi cavalry-raft cavalry; do
+            verdict=$(python3 scripts/release.py read artefacts/manifest.json "crates.io:$crate" | awk '{print $2}')
+            if [ "$verdict" = publish ]; then
+              cargo publish --no-verify --locked -p "$crate"
+            fi
+          done
+      - id: pypi
+        if: needs.plan.outputs.kind == 'release'
+        run: |
+          set -euo pipefail
+          verdict=$(python3 scripts/release.py read artefacts/manifest.json pypi:cavalry-client | awk '{print $2}')
+          echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
+      - if: needs.plan.outputs.kind == 'release' && steps.pypi.outputs.verdict == 'publish'
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: artefacts/release/wheels/
+          # A wheel already up is skipped by name: the read above found its bytes the same.
+          skip-existing: true
+      - name: npm
+        if: needs.plan.outputs.kind == 'release'
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          verdict=$(python3 scripts/release.py read artefacts/manifest.json npm:@appshapes/cavalry | awk '{print $2}')
+          if [ "$verdict" = publish ]; then
+            npm publish "artefacts/release/npm/appshapes-cavalry-$VERSION.tgz" --ignore-scripts --access public
+          fi
+      - id: nuget
+        if: needs.plan.outputs.kind == 'release'
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: ${{ vars.NUGET_USER }}
+      - name: NuGet
+        if: needs.plan.outputs.kind == 'release'
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          NUGET_API_KEY: ${{ steps.nuget.outputs.NUGET_API_KEY }}
+        run: |
+          set -euo pipefail
+          verdict=$(python3 scripts/release.py read artefacts/manifest.json nuget:AppShapes.Cavalry | awk '{print $2}')
+          if [ "$verdict" = publish ]; then
+            dotnet nuget push "artefacts/release/nuget/AppShapes.Cavalry.$VERSION.nupkg" --api-key "$NUGET_API_KEY" \
+              --source https://api.nuget.org/v3/index.json
+          fi
+      - name: Maven Central
+        if: needs.plan.outputs.kind == 'release'
+        env:
+          MAVEN_CENTRAL_TOKEN_USERNAME: ${{ secrets.MAVEN_CENTRAL_TOKEN_USERNAME }}
+          MAVEN_CENTRAL_TOKEN_PASSWORD: ${{ secrets.MAVEN_CENTRAL_TOKEN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          verdict=$(python3 scripts/release.py read artefacts/manifest.json maven:com.appshapes:cavalry | awk '{print $2}')
+          if [ "$verdict" = publish ]; then
+            deployment=$(cat maven-deployment.txt)
+            python3 scripts/release.py maven-publish "$deployment"
+            python3 scripts/release.py maven-wait "$deployment" PUBLISHING 600
+          fi
+
+  github:
+    needs: [plan, publish]
+    if: needs.plan.outputs.kind == 'release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # Into a directory of its own, never over the checkout: an entry of the artefact
+      # would replace the file at its path, scripts/release.py or .git/config among them,
+      # and gather, which made it, runs code this job must not (ADR 0198).
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: artefacts
+      - name: the Release, as a draft, read back, then published
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # gh reads GH_TOKEN; scripts/release.py reads GITHUB_TOKEN, which sees a draft.
+          GITHUB_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          verdict=$(python3 scripts/release.py read artefacts/manifest.json github:release | awk '{print $2}')
+          if [ "$verdict" = publish ]; then
+            if ! gh release view "v$VERSION" >/dev/null 2>&1; then
+              gh release create "v$VERSION" --draft --verify-tag --title "Cavalry $VERSION" \
+                --notes "Cavalry $VERSION. What changed is in CHANGELOG.md; how to install it is docs/how-to/install-cavalry.md."
+            fi
+            held=$(gh release view "v$VERSION" --json assets --jq '.assets[].name')
+            for file in artefacts/release/release/*; do
+              if ! grep -qxF "$(basename "$file")" <<< "$held"; then
+                gh release upload "v$VERSION" "$file"
+              fi
+            done
+            python3 scripts/release.py release-ready artefacts/manifest.json
+            gh release edit "v$VERSION" --draft=false
+          fi
+          python3 scripts/release.py read artefacts/manifest.json github:release
+      - name: the Go module's tag, last
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          git fetch artefacts/go.bundle refs/release/go:refs/release/go
+          verdict=$(python3 scripts/release.py read artefacts/manifest.json go:github.com/appshapes/cavalry/clients/go | awk '{print $2}')
+          if [ "$verdict" = publish ]; then
+            commit=$(cat artefacts/release/go/commit)
+            # The read above found no such tag on origin and nothing at the proxy. The
+            # check jobs ran go-module.py check, the commit's shape and the module's
+            # example, on both platforms at this commit; this step pushes it alone.
+            git push --no-follow-tags origin "$commit:refs/tags/clients/go/v$VERSION"
+          fi
+
+  verify:
+    name: verify (${{ matrix.name }})
+    needs: [plan, github]
+    if: needs.plan.outputs.kind == 'release'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    permissions: {}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux, runner: ubuntu-24.04 }
+          - { name: macos, runner: macos-15 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: clients/go/go.mod
+          cache: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ needs.plan.outputs.rust }}
+      # Into a directory of its own, never over the checkout: an entry of the artefact
+      # would replace the file at its path, scripts/release.py or .git/config among them,
+      # and gather, which made it, runs code this job must not (ADR 0198).
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: artefacts
+      - name: each registry serves what this release made
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # A registry may take minutes to serve what it accepted: read again every
+          # minute, for at most 45 minutes, until every name is the same.
+          for attempt in $(seq 1 45); do
+            if python3 scripts/release.py read artefacts/manifest.json > read.txt 2>&1 && ! grep -q '^release: publish' read.txt; then
+              cat read.txt
+              exit 0
+            fi
+            sleep 60
+          done
+          cat read.txt
+          echo "release: after 45 minutes a registry above does not serve this release's file: a finding for a person, never a reason to publish again (ADR 0198)" >&2
+          exit 1
+      - name: the driver from the Release, and each client from its registry, as a user takes it
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir from
+          case "$(uname -s)" in Linux) target=x86_64-unknown-linux-gnu ;; *) target=aarch64-apple-darwin ;; esac
+          base="https://github.com/appshapes/cavalry/releases/download/v$VERSION"
+          curl -fsSL -o "from/cavalry-$VERSION-$target.tar.gz" "$base/cavalry-$VERSION-$target.tar.gz"
+          curl -fsSL -o "from/cavalry-$VERSION-$target.tar.gz.sha256" "$base/cavalry-$VERSION-$target.tar.gz.sha256"
+          (cd from && if command -v sha256sum >/dev/null; then sha256sum -c ./*.sha256; else shasum -a 256 -c ./*.sha256; fi)
+          tar -xzf "from/cavalry-$VERSION-$target.tar.gz" -C from
+          driver_bin=$(ls -d from/cavalry-*/cavalry)
+          if [ -d /dev/shm ]; then base=/dev/shm; else base="${RUNNER_TEMP}"; fi
+          export CAVALRY_DIR="$base/cavalry-verify-$$"
+          export CAVALRY_LOG_DIR="${CAVALRY_DIR}.log"
+          "$driver_bin" run &
+          driver=$!
+          for _ in $(seq 1 100); do "$driver_bin" doctor >/dev/null 2>&1 && break; sleep 0.1; done
+          "$driver_bin" doctor
+          python3 -m pip download --no-deps --only-binary :all: --dest from "cavalry-client==$VERSION"
+          python3 scripts/package-python.py check from/cavalry_client-*.whl
+          (cd from && npm pack "@appshapes/cavalry@$VERSION")
+          python3 scripts/package-node.py check "from/appshapes-cavalry-$VERSION.tgz"
+          curl -fsSL -o "from/AppShapes.Cavalry.$VERSION.nupkg" \
+            "https://api.nuget.org/v3-flatcontainer/appshapes.cavalry/$VERSION/appshapes.cavalry.$VERSION.nupkg"
+          python3 scripts/package-dotnet.py check "from/AppShapes.Cavalry.$VERSION.nupkg"
+          curl -fsSL -o "from/cavalry-$VERSION.jar" \
+            "https://repo1.maven.org/maven2/com/appshapes/cavalry/$VERSION/cavalry-$VERSION.jar"
+          python3 scripts/package-jvm.py check "from/cavalry-$VERSION.jar"
+          # The Go module from Go's proxy, checked against the checksum database, as `go get` takes it.
+          mkdir from/go-app
+          printf 'module example.com/verify\n\ngo 1.24\n\nrequire github.com/appshapes/cavalry/clients/go v%s\n' \
+            "$VERSION" > from/go-app/go.mod
+          cp clients/go/example/main.go from/go-app/
+          (cd from/go-app && GOFLAGS=-mod=mod GOWORK=off GOTOOLCHAIN=local CGO_ENABLED=1 \
+            GOPATH="$RUNNER_TEMP/go-path" GOCACHE="$RUNNER_TEMP/go-cache" go build -o example .)
+          printed=$(from/go-app/example)
+          grep -qx '1000 messages over cavalry:ipc, position 64000' <<< "$printed" || {
+            echo "$printed"; echo "release: the Go module's example did not print its line" >&2; exit 1; }
+          # The nine crates from crates.io, as `cargo add cavalry` takes them: the README's
+          # program, in a package outside the checkout, whose workspace would otherwise take
+          # it in and could give it the checkout's own `cavalry` by path.
+          app="$RUNNER_TEMP/rust-app"
+          cargo new --quiet --vcs none "$app"
+          cp crates/cavalry/examples/quickstart.rs "$app/src/main.rs"
+          (cd "$app" && cargo add --quiet "cavalry@=$VERSION" && cargo build --quiet --release)
+          if grep -q 'path *=' "$app/Cargo.toml"; then
+            cat "$app/Cargo.toml"; echo "release: the program takes cavalry by path, not from crates.io" >&2; exit 1
+          fi
+          grep -q "registry+https://github.com/rust-lang/crates.io-index" "$app/Cargo.lock" || {
+            echo "release: the program's Cargo.lock takes nothing from crates.io" >&2; exit 1; }
+          printed=$("$app/target/release/rust-app")
+          echo "$printed"
+          grep -q 'over cavalry:udp' <<< "$printed" || {
+            echo "release: the crate's program did not print its line over cavalry:udp" >&2; exit 1; }
+          kill -TERM "$driver"
+          wait "$driver"
