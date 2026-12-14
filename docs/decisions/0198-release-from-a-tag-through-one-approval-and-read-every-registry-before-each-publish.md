@@ -79,7 +79,8 @@ environment, never inside `run:` text.
    - its Go static library;
    - its driver release file (`scripts/binaries.py pack`).
 
-   The Linux job also packages and verifies the crates.
+   The Linux job also packs and verifies the crates with `cargo package`, which builds
+   each crate from the `.crate` file it wrote, and keeps each file's SHA-256.
 2. **Gather**, on Linux. From a natives directory of both platforms it packs the jar,
    the NuGet package and the npm package (`scripts/package-jvm.py`,
    `scripts/package-dotnet.py`, `scripts/package-node.py`, each `gather <natives>
@@ -100,7 +101,10 @@ environment, never inside `run:` text.
    - crates go up by `cargo publish --no-verify`, since the build job verified them at
      the same commit. `cargo publish` packs a crate from the job's own checkout and
      cannot upload a file made elsewhere, so the job packs each crate first with `cargo
-     package` and stops unless its SHA-256 is the one the build job kept for it;
+     package --no-verify` and stops unless its SHA-256 is the one the build job kept for
+     it. `--no-verify` writes the `.crate` file from the sources without a build.
+     Without it, `cargo package` builds the crate from that file, and so runs the build
+     scripts and procedural macros of its dependencies in the job that holds the token;
    - npm publishes the packed file with scripts ignored;
    - the jar, its pom and its sources and javadoc jars are signed here, not built here.
 
@@ -147,11 +151,13 @@ is the safe way to fail. A check inside one build, such as the Python gate's two
 of the wheel in one job, is no such comparison.
 
 The nine crates are the one exception, because `cargo publish` packs from a checkout. A
-crate is source, not a build: `cargo package` compiles nothing, and writes the same
-modification time, owner and order for every file, so one commit packs to the same
-bytes. The publish job packs each crate at the tag's commit and compares it with the
-SHA-256 the build job kept, before it reads the registry. A difference stops the release
-before that crate goes up.
+crate is source, not a build. `cargo package` writes the `.crate` file from the sources
+without a build, with the same modification time, owner and order for every file, so
+one commit packs to the same bytes. Only its verification, which `--no-verify` leaves
+out, builds, and it builds from that file after the file is written, so the file is
+the same either way. The publish job packs each crate at the tag's commit with `cargo
+package --no-verify` and compares it with the SHA-256 the build job kept, before it
+reads the registry. A difference stops the release before that crate goes up.
 
 **A release that cannot be finished.** A `v<version>` tag is never moved or deleted, nor
 pushed again, even when its run published nothing; the owner confirmed it on work item
@@ -232,6 +238,13 @@ on a commit whose tree is this branch's at 7122698a with the trial's workflow ad
 - On each platform, the check job verified the release file's SHA-256, started its
   driver, and ran the `check` of all four packages: each example printed its line, and
   each control failed with its client's error.
+
+On GitHub's ubuntu runner of run 49345703036, with cargo 1.100.1, at 51373fd5:
+- `cargo package -p cavalry-proto --locked --no-verify` printed `Packaged`, and no
+  `Verifying` or `Compiling` line. `cargo package -p cavalry-proto --locked` printed
+  `Verifying` and `Compiling` after `Packaged`: the verification builds. Both wrote
+  `cavalry-proto-0.1.0.crate` with SHA-256
+  `e91f779244a23517d7c17ca4b01f0f847e83b6a9058f481e7c52384b2f1330aa`.
 
 ## Consequences
 
