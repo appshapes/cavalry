@@ -86,10 +86,9 @@ approval.
    Maven Central's validation fails. Then it publishes in ADR 0198's order: the nine
    crates, PyPI, npm, NuGet and Maven Central, each read again right before its publish.
 
-6. **Deploy the book's site**, when `.github/workflows/pages.yml` is on `master`. Work
-   item 370 adds it; until it is there, no workflow publishes the book, and this step
-   is left out. Once it is there, run it as soon as the `github` job is green. That
-   job publishes the Release and pushes the Go module's tag `clients/go/v<version>`
+6. **Deploy the book's site** as soon as the `github` job is green. That job publishes
+   the Release, with the book's file `cavalry-book-<version>.tar.gz` beside the
+   driver's release files, and pushes the Go module's tag `clients/go/v<version>`
    last.
 
    ```sh
@@ -97,10 +96,11 @@ approval.
    gh workflow run pages.yml
    ```
 
-   The Pages workflow also deploys by itself when the release's run completes, but the
-   run completes only after `verify`, which waits up to 45 minutes for the registries;
-   running it now puts the book in front of users with the release. A second deploy is
-   harmless.
+   `.github/workflows/pages.yml` also deploys by itself when the release's run
+   completes, but the run completes only after `verify`, which waits up to 45 minutes
+   for the registries; running it now puts the book in front of users with the
+   release. A second deploy is harmless. [Publish the book](publish-the-book.md) says
+   how to read the deploy and what the site serves.
 
 ## When a job fails
 

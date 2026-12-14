@@ -19,8 +19,9 @@
 # No permission is given at the top. Every action is pinned by commit, with its version
 # in a trailing comment. A tag or an input reaches a step through `env:`, never inside
 # `run:` text. The workflow keeps `name: release`, and the job `github` that name and no
-# `name:` key: the Pages workflow that work item 370 adds names this workflow in its
-# `workflow_run` (by name, not by file) and reads the job by its name.
+# `name:` key: .github/workflows/pages.yml names this workflow in its `workflow_run` (by
+# name, not by file), reads the job by its name, and takes the book's file,
+# cavalry-book-<version>.tar.gz, from the Release that job publishes.
 
 name: release
 
@@ -172,6 +173,10 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 10.0.x
+      # mdBook for the book's file, the version CI's gates pin.
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+        with:
+          tool: mdbook@0.5.4
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: built-*
@@ -205,6 +210,10 @@ jobs:
           cp gathered/AppShapes.Cavalry.*.nupkg release/nuget/
           cp gathered/cavalry-*.jar gathered/cavalry-*.pom release/maven/
           cp built/built-linux/release/* built/built-macos/release/* release/release/
+          # The book of this version as one file, which the github job puts on the Release
+          # beside the driver's files and .github/workflows/pages.yml takes from there
+          # (ADR 0197; docs/how-to/publish-the-book.md).
+          python3 scripts/book-file.py release/release
           python3 scripts/release.py manifest release "$VERSION" manifest.json
       - name: what each registry holds now
         # On a dry run this only informs; on a tag, step 0 reads again and stops.
