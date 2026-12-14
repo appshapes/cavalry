@@ -50,6 +50,13 @@ The client API implementation, re-exported by the `cavalry` crate. Data plane.
   subscription's next poll returns `Fault::Image` with the reason `Fault::GONE` and
   `NULL_POSITION`, once, which says that frames published after the join, if any,
   were not delivered, and the subscription and the client go on (ADR 0078).
+- Tells a subscription of every image the driver could not make for it, its images
+  registry of 2,048 or its counters file full: the subscription's next poll returns
+  `Fault::ImageRefused`, `image-refused`, with how many were refused since the poll
+  before and the driver's latest code, and the subscription, its other images and the
+  client go on. A committed log holds such a refusal until its replay's image joins,
+  when the refusal was another session's, or the driver ends the replay, which then
+  had no subscriber, after 5 s: the log then ends on the refusal (ADR 0190).
 - Lets a `cavalry:udp` publication choose the term length of its log:
   `|term-length=<length>` on its channel, a power of two from 65536 to 67108864 written
   in bytes or with `k`, `m` or `g`, as `|term-length=1m`. The log is three terms,

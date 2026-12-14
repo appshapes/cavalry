@@ -3,7 +3,10 @@
 //! of a subscription with an `error` under the subscription's registration id, which
 //! answers no command. The subscription's next poll reports it, `image-refused`, and the
 //! subscription, its other images and the client go on (`spec/client-protocol.md`, "An
-//! image the driver could not make"; ADR 0190; issue 16).
+//! image the driver could not make"; ADR 0190; issue 16). And a committed log whose
+//! replay's image is refused ends on the refusal only when the driver ends the replay,
+//! which has no subscriber, 5 s after its start: not at once, so that a caller that
+//! opens the log again does so at the driver's pace.
 //!
 //! The registry fills as the driver's own test of it does
 //! (`crates/cavalry-driver/tests/driver.rs`, `the_image_registry_is_bounded_and_says_so`):
@@ -23,9 +26,14 @@ use std::time::{Duration, Instant};
 use cavalry_client::{Cavalry, Fault, Offer, Publication, Subscription};
 use cavalry_driver::{Driver, spec};
 use cavalry_proto::client_protocol::Command;
+use cavalry_proto::cluster::{
+    LOG_RECORDINGS_FILE_PREFIX, MAX_LOG_RECORDINGS_LENGTH, write_log_recordings,
+};
 use cavalry_shm::command_ring::CommandRing;
 use cavalry_shm::counters::CountersReader;
-use cavalry_shm::counters::generated::DRIVER_REGISTRY_FULL;
+use cavalry_shm::counters::generated::{
+    CLUSTER_COMMIT_POSITION, CLUSTER_LOG_RECORDING_ID, DRIVER_REGISTRY_FULL,
+};
 
 /// A directory of its own per test, removed when the guard drops.
 struct TestDir(PathBuf);
@@ -117,6 +125,10 @@ struct Filler {
 
 impl Filler {
     fn subscribe(dir: &Path, subscriptions: usize) -> Self {
+        Self::subscribe_on(dir, STREAM_ID, subscriptions)
+    }
+
+    fn subscribe_on(dir: &Path, stream_id: i32, subscriptions: usize) -> Self {
         let ring = CommandRing::open(dir, true).expect("the ring opens");
         let mut producer = ring.producer(spec::DRIVER_TIMEOUT).expect("a producer");
         let client_id = producer.next_correlation_id();
@@ -125,7 +137,7 @@ impl Filler {
             let command = Command::AddSubscription {
                 client_id,
                 correlation_id: producer.next_correlation_id(),
-                stream_id: STREAM_ID,
+                stream_id,
                 channel: b"cavalry:ipc",
             };
             let length = command.write(&mut buffer).expect("encodes");
@@ -276,5 +288,182 @@ fn an_image_past_the_images_registry_is_a_fault_on_its_subscription() {
     drop(publications);
     drop(filler);
     client.close().expect("the client closes");
+    driver.close().expect("the driver closes");
+}
+
+/// A member's id, for the committed log's test: the key of its two counters.
+const MEMBER: i32 = 3;
+
+/// A committed log opened on a driver whose images registry is full. Its replay's image
+/// is refused, and the replay, with no subscriber, is ended by the driver after its
+/// connect timeout, 5 s. The log holds the refusal until then: every poll returns 0 and
+/// the log is not ended. Then one poll returns the refusal, as the log's own fault, and
+/// the log is ended with it, with nothing delivered and no other report. So a service
+/// or a consensus module that opens the log again on each end does so every 5 s, as it
+/// did before the refusal was reported, and not in every duty cycle (ADR 0190).
+///
+/// The member is played by a client of the driver, as in `tests/committed_log.rs`: a
+/// recording of a stream of its own, the two counters a service finds it by, and its
+/// file. The registry is filled as in the test above, with 3 publications: 683
+/// subscriptions of the filler times 3 is 2,049 pairs, one past the registry.
+#[test]
+fn a_committed_log_whose_replays_image_is_refused_ends_on_it_when_the_replay_ends() {
+    const RECORDED_STREAM: i32 = 1610;
+    const FILL_PUBLICATIONS: usize = 3;
+    const FILL_SUBSCRIPTIONS: usize = spec::MAX_IMAGES / FILL_PUBLICATIONS + 1;
+    const ENTRIES: i64 = 3;
+    let dir = TestDir::new("committed-log");
+    let driver = Driver::start(dir.path(), dir.path().join("log")).expect("the driver starts");
+    let mut member = Cavalry::connect_to(dir.path()).expect("the member's client connects");
+    let key = MEMBER.to_le_bytes();
+    let log_recording_id = member
+        .add_counter(
+            CLUSTER_LOG_RECORDING_ID.0,
+            &key,
+            &format!("cluster.log_recording_id {MEMBER}"),
+        )
+        .expect("the recording's id counter");
+    log_recording_id.store_release(-1).expect("stores");
+    let commit_position = member
+        .add_counter(
+            CLUSTER_COMMIT_POSITION.0,
+            &key,
+            &format!("cluster.commit_position {MEMBER}"),
+        )
+        .expect("the commit position counter");
+    // The member's log: a recording of its stream, three entries, all committed.
+    let mut publication = member
+        .add_exclusive_publication("cavalry:ipc", RECORDED_STREAM)
+        .expect("the member's publication");
+    let recording = member
+        .start_recording("cavalry:ipc", RECORDED_STREAM)
+        .expect("the member's recording");
+    let mut end = 0;
+    for _ in 0..ENTRIES {
+        let deadline = Instant::now() + WAIT;
+        end = loop {
+            if let Ok(position) = publication.offer(&[7u8; 32]) {
+                break position;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the member's offer never went through"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        };
+    }
+    let deadline = Instant::now() + WAIT;
+    while recording.synced_position() != end {
+        assert!(
+            Instant::now() < deadline,
+            "the member's recording never synced"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let mut file = vec![0; MAX_LOG_RECORDINGS_LENGTH];
+    let length = write_log_recordings(
+        &mut file,
+        MEMBER,
+        recording.recording_id(),
+        0,
+        std::iter::empty(),
+    )
+    .expect("the file is written");
+    std::fs::write(
+        dir.path()
+            .join(format!("{LOG_RECORDINGS_FILE_PREFIX}{MEMBER}")),
+        &file[..length],
+    )
+    .expect("the file is stored");
+    log_recording_id
+        .store_release(recording.recording_id())
+        .expect("stores");
+    commit_position.store_release(end).expect("stores");
+
+    // The registry filled past its 2,048: the filler's subscriptions first, then the
+    // member's publications.
+    let filler = Filler::subscribe_on(dir.path(), STREAM_ID, FILL_SUBSCRIPTIONS);
+    let fill: Vec<Publication> = (0..FILL_PUBLICATIONS)
+        .map(|_| {
+            member
+                .add_exclusive_publication("cavalry:ipc", STREAM_ID)
+                .expect("a publication of the fill")
+        })
+        .collect();
+    // The driver makes a publication's images after its answer: the fill is complete
+    // when the one pair past the registry has been refused.
+    let deadline = Instant::now() + WAIT;
+    while registry_full(dir.path()) == 0 {
+        assert!(Instant::now() < deadline, "the registry never filled");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let full = registry_full(dir.path());
+
+    // The service opens the log: its subscription, then the replay, whose image the
+    // driver refuses.
+    let mut service = Cavalry::connect_to(dir.path()).expect("the service connects");
+    let opened = Instant::now();
+    let mut log = service
+        .committed_log(0)
+        .expect("the driver answers")
+        .expect("the member has its log");
+    let deadline = Instant::now() + WAIT;
+    while registry_full(dir.path()) == full {
+        assert!(
+            Instant::now() < deadline,
+            "the replay's image was not refused"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // Held while the replay lasts: the driver cannot end it before 5 s.
+    while opened.elapsed() < Duration::from_secs(4) {
+        assert_eq!(
+            log.poll(|_, _, _| panic!("an entry, through no image"), 16),
+            Ok(0),
+            "the log reported the refusal before its replay ended"
+        );
+        assert!(!log.is_ended(), "the log ended before its replay did");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // Then the replay's end makes the refusal the log's own fault, once.
+    let refused = Fault::ImageRefused {
+        error_code: 10,
+        count: 1,
+    };
+    let deadline = Instant::now() + WAIT;
+    loop {
+        match log.poll(|_, _, _| panic!("an entry, through no image"), 16) {
+            Ok(0) => {
+                assert!(!log.is_ended(), "the log ended with no fault");
+                assert!(Instant::now() < deadline, "the log never ended");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(fault) => {
+                assert_eq!(fault, refused);
+                break;
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    assert!(
+        opened.elapsed() >= Duration::from_secs(5),
+        "ended after {:?}",
+        opened.elapsed()
+    );
+    assert!(log.is_ended());
+    assert_eq!(log.faulted(), Some(refused));
+    assert_eq!(
+        (log.withdrawn_at(), log.failed_at(), log.position()),
+        (None, None, 0)
+    );
+    assert_eq!(log.poll(|_, _, _| {}, 16), Ok(0), "reported once");
+
+    drop(log);
+    drop(fill);
+    drop(filler);
+    service.close().expect("the service closes");
+    drop(publication);
+    drop(recording);
+    member.close().expect("the member's client closes");
     driver.close().expect("the driver closes");
 }
