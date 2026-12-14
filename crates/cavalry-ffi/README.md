@@ -5,10 +5,17 @@ The `extern "C"` ABI and its cbindgen header. Data plane, and the other crate wh
 
 ## What this does
 
-- Exposes the client API as a C ABI, `spec/c-abi.md` version 7, declared by the
+- Exposes the client API as a C ABI, `spec/c-abi.md` version 8, declared by the
   committed header `include/cavalry.h`, so one Rust core serves every language. The
   thin clients under `clients/` for Python, Node, Go, the JVM and .NET are generated
   over it and released together.
+- Tells a subscriber of every message it will not receive. A poll stops on a fault
+  and returns −1 with the fault's code, and `cavalry_subscription_fault` gives its
+  fields: 120 an image that failed a check or was gone, 121 an image past the
+  subscription's 256, 122 a closed client, and 123 one or more images the driver
+  could not make for the subscription, its images registry or its counters file at
+  capacity. The subscription's other images go on, and so does the client, after
+  every fault but 122 (`spec/c-abi.md`, "Error codes"; ADR 0190).
 - Feeds a cluster's committed log to a service in C: `cavalry_committed_log` opens the
   log of the member on the client's driver, `cavalry_committed_log_poll` hands the
   fragment handler the entries a quorum has committed and none past the commit
@@ -241,7 +248,7 @@ Running it prints one line, such as `received "hello" from session -1716223105`.
 program built against another version of the header is refused at its first call:
 
 ```text
-cavalry_context_init refused (abi-version): the program was built against ABI version 6 and this library is version 7; rebuild the program against this library's header; see docs/reference/c-abi.md#versions-and-what-a-reader-rejects
+cavalry_context_init refused (abi-version): the program was built against ABI version 7 and this library is version 8; rebuild the program against this library's header; see docs/reference/c-abi.md#versions-and-what-a-reader-rejects
 ```
 
 A session with a cluster is the same calls in C, in this order. The block is

@@ -30,6 +30,7 @@ construction. Python 3.9 standard library only (ADR 0003).
 """
 
 import ctypes
+import json
 import os
 import socket
 import sys
@@ -52,6 +53,11 @@ CODE_NAMES = {
     cavalry.ADMIN_ACTION: "ADMIN_ACTION", cavalry.CLOSED: "CLOSED",
     cavalry.MAX_POSITION_EXCEEDED: "MAX_POSITION_EXCEEDED", cavalry.ERROR: "ERROR",
 }
+
+
+# The codes of the four faults a poll stops on (spec/c-abi.md, "Error codes").
+FAULT_CODES = ("CAVALRY_ERR_FAULT_IMAGE", "CAVALRY_ERR_FAULT_IMAGES_FULL", "CAVALRY_ERR_FAULT_CLOSED",
+               "CAVALRY_ERR_FAULT_IMAGE_REFUSED")
 
 
 def fail(what):
@@ -600,6 +606,17 @@ def main():
         fail(f"a package of ABI version {package + 1} was refused with {refusal}; expected CAVALRY_ERR_ABI_VERSION "
              f"naming both versions")
     print(f"conformance/python: ABI version: a package of version {package + 1} was refused in load: {refusal}")
+
+    # The four faults a poll stops on, as spec/vectors/c-abi.json gives their codes: the
+    # package maps each, 123, an image the driver could not make, among them (ADR 0190).
+    with open(os.path.join("spec", "vectors", "c-abi.json"), encoding="utf-8") as vectors:
+        defines = json.load(vectors)["defines"]
+    for name in FAULT_CODES:
+        if getattr(_abi, name, None) != defines[name]:
+            fail(f"{name} is {getattr(_abi, name, None)} in the package and {defines[name]} in "
+                 f"spec/vectors/c-abi.json")
+    print(f"conformance/python: fault codes: {', '.join(str(defines[name]) for name in FAULT_CODES)}, "
+          f"as spec/vectors/c-abi.json gives them")
 
     abi = cavalry.library()
     # What a reader rejects, both ways: another version is refused with the code, and the

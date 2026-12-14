@@ -39,6 +39,10 @@ stats_alloc = "0.1"
 # The conformance test reads spec/vectors/c-abi.json, as cavalry-proto's reads its
 # page's vectors.
 serde_json = "1"
+# The test of an image the driver refused fills the driver's images registry through a
+# client that writes its commands to the ring and maps no image, as cavalry-client's
+# test of it does (ADR 0190). Dev only.
+cavalry-shm = { path = "../cavalry-shm" }
 
 # One of the two crates where `unsafe` is permitted (CLAUDE.md, "Unsafe"). It cannot
 # inherit the workspace table, which denies unsafe_code, so it carries its own. Every

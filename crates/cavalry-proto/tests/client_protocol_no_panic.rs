@@ -3,7 +3,7 @@
 //! the spec's five reasons. Never a panic (invariant 2; CLAUDE.md gate 1, "frame
 //! parsers are fuzzed"; ADR 0019). The bytes themselves need not round-trip: a string's
 //! padding is zero when written and not read, so a padding byte a mutation set is
-//! decoded past and written back as zero. This runs on every `just test`.
+//! decoded past and written back as zero (ADR 0189). This runs on every `just test`.
 
 use cavalry_proto::client_protocol::{Command, CommandType, Event, EventType};
 

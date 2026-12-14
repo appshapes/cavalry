@@ -235,6 +235,7 @@ pub(crate) const fn fault_code(fault: &Fault) -> c_int {
     match fault {
         Fault::Image { .. } => CAVALRY_ERR_FAULT_IMAGE,
         Fault::ImagesFull { .. } => CAVALRY_ERR_FAULT_IMAGES_FULL,
+        Fault::ImageRefused { .. } => CAVALRY_ERR_FAULT_IMAGE_REFUSED,
         Fault::Closed => CAVALRY_ERR_FAULT_CLOSED,
     }
 }
@@ -461,6 +462,20 @@ mod tests {
         assert_eq!(
             String::from_utf8(message()).expect("UTF-8"),
             fault.to_string()
+        );
+        let fault = Fault::ImageRefused {
+            error_code: 10,
+            count: 3,
+        };
+        set_cluster(&ClusterError::Log(fault));
+        assert_eq!(cavalry_errcode(), CAVALRY_ERR_FAULT_IMAGE_REFUSED);
+        let text = String::from_utf8(message()).expect("UTF-8");
+        assert_eq!(text, fault.to_string());
+        assert!(
+            text.ends_with(
+                "see docs/reference/client-protocol.md#an-image-the-driver-could-not-make"
+            ),
+            "{text}"
         );
     }
 

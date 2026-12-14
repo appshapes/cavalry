@@ -1090,6 +1090,16 @@ mod tests {
         );
         assert_eq!(error::cavalry_errcode(), CAVALRY_ERR_FAULT_IMAGES_FULL);
 
+        let fault = stopped_on(&ClusterError::Log(Fault::ImageRefused {
+            error_code: 10,
+            count: 2,
+        }));
+        assert_eq!(
+            (fault.code, fault.session_id, fault.position),
+            (CAVALRY_ERR_FAULT_IMAGE_REFUSED, 0, CAVALRY_NULL_POSITION)
+        );
+        assert_eq!(error::cavalry_errcode(), CAVALRY_ERR_FAULT_IMAGE_REFUSED);
+
         let fault = stopped_on(&ClusterError::Log(Fault::Closed));
         assert_eq!(
             (fault.code, fault.session_id, fault.position),

@@ -700,15 +700,7 @@ impl Conductor {
                     client_id,
                     shared.pending(),
                     &|correlation_id| recordings.awaits(correlation_id),
-                    // A subscription is registered before its command goes, so the
-                    // registrations queued now are admitted before the registry is
-                    // asked, and an image of this client's finds its subscription.
-                    &mut |registration_id| {
-                        while let Some(registration) = registrations.poll() {
-                            registry.admit(registration);
-                        }
-                        registry.holds(registration_id)
-                    },
+                    &mut |ask| answer_ask(registrations, registry, ask),
                     type_id,
                     message,
                 );
@@ -783,6 +775,10 @@ impl Conductor {
                             }
                         }
                         Outcome::ArmedAnswer(response) => self.recordings.answer(response),
+                        Outcome::ImageRefused {
+                            subscriber_registration_id,
+                            error_code,
+                        } => self.image_refused(subscriber_registration_id, error_code),
                     }
                 }
                 Ok(false) => break,
@@ -833,6 +829,20 @@ impl Conductor {
             .images
             .offer(event)
             .map_err(|_| Closed::Overrun)
+    }
+
+    /// An image the driver could not make for a subscription of this client's: added
+    /// to the subscription's refusals, which its next poll reports as one fault, never
+    /// full (ADR 0190). A subscription whose handle is gone, which nothing polls, has
+    /// it dropped.
+    fn image_refused(&mut self, subscriber_registration_id: i64, error_code: i32) {
+        let Some(registration) = self.registry.get(subscriber_registration_id) else {
+            return;
+        };
+        if registration.images.peer_dropped() {
+            return;
+        }
+        registration.refusals.add(error_code);
     }
 
     /// `unavailable image`: tells the subscription, which retires the image on its next
@@ -1039,6 +1049,27 @@ impl Registry {
             .any(|registration| registration.registration_id == registration_id)
     }
 
+    /// Marks the subscription with `registration_id` answered: its `subscription ready`
+    /// was read, and an `error` under its id from now on answers no command. Returns
+    /// whether it is registered here.
+    pub(crate) fn answer(&mut self, registration_id: i64) -> bool {
+        match self.get(registration_id) {
+            Some(registration) => {
+                registration.answered = true;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Whether an `error` under `registration_id` is a refusal of one of a
+    /// subscription's images: the subscription is registered here and answered.
+    pub(crate) fn refuses(&self, registration_id: i64) -> bool {
+        self.subscriptions.iter().any(|registration| {
+            registration.registration_id == registration_id && registration.answered
+        })
+    }
+
     /// Forgets the registration whose `remove subscription` had correlation id
     /// `correlation_id`, which the driver has now answered: it announces nothing more
     /// for that subscription. Returns whether one was forgotten.
@@ -1185,6 +1216,45 @@ enum Outcome {
     /// The second answer to an armed `start recording` of this client: `recording
     /// ready` or `error` under the arming command's correlation id.
     ArmedAnswer(Response),
+    /// `error` under the registration id of one of this client's subscriptions that
+    /// was answered: the driver could not make one of its images (ADR 0190).
+    ImageRefused {
+        subscriber_registration_id: i64,
+        error_code: i32,
+    },
+}
+
+/// Answers what [`event`] asks of this client's subscriptions. A subscription is
+/// registered before its command goes, so the registrations queued now are admitted
+/// before the registry is asked: the subscription's answer, its images and their
+/// refusals find it, even when the answer is read in the cycle in which the user's
+/// thread queued the registration, after that cycle's own admission.
+fn answer_ask(
+    registrations: &mut spsc::Consumer<Registration>,
+    registry: &mut Registry,
+    ask: Ask,
+) -> bool {
+    while let Some(registration) = registrations.poll() {
+        registry.admit(registration);
+    }
+    match ask {
+        Ask::Holds(registration_id) => registry.holds(registration_id),
+        Ask::Answered(registration_id) => registry.answer(registration_id),
+        Ask::Refuses(registration_id) => registry.refuses(registration_id),
+    }
+}
+
+/// What [`event`] asks of this client's subscriptions, by registration id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ask {
+    /// Whether the subscription is this client's: an `available image` for it is.
+    Holds(i64),
+    /// The subscription's `subscription ready` was read: mark it answered
+    /// ([`Registry::answer`]). The answer is ignored.
+    Answered(i64),
+    /// Whether an `error` under the id is a refusal of one of the subscription's
+    /// images: a subscription of this client's that was answered ([`Registry::refuses`]).
+    Refuses(i64),
 }
 
 /// The recordings whose stop this client follows: one registration per `start
@@ -1351,8 +1421,8 @@ fn log_name(log_file_name: &[u8]) -> Option<(LogDirectory, i64)> {
 /// an event it cannot decode may be the one it needed (`spec/client-protocol.md`, "What
 /// the driver rejects"); `available image` and `unavailable image` are for the
 /// subscription they name, whatever is pending, and an `available image` is this
-/// client's only when `subscribes` accepts the subscriber registration id it names
-/// ([`Registry::holds`], asked once the queued registrations are admitted): the driver
+/// client's only when `subscriptions` holds the subscriber registration id it names
+/// ([`Ask::Holds`], asked once the queued registrations are admitted): the driver
 /// announces every image to every client, and one that is another client's is nothing
 /// to this one, with nothing copied from it, so that a conductor allocates nothing for
 /// its neighbours' images (card 253); `replay stopped` is for the replay
@@ -1360,7 +1430,13 @@ fn log_name(log_file_name: &[u8]) -> Option<(LogDirectory, i64)> {
 /// `recording ready` or an `error` that names a correlation id `awaits` accepts is the
 /// second answer to an armed `start recording`, for that recording's handle, and is
 /// checked before the pending command's answer, since the image may arrive while the
-/// user's thread still names the arming command's id as pending; `publication ready`,
+/// user's thread still names the arming command's id as pending; a `subscription
+/// ready` marks its subscription answered ([`Ask::Answered`]), and an `error` that
+/// names a subscription of this client's that is answered is a refusal of one of its
+/// images, whatever its code, checked before the pending command's answer too, since
+/// the user's thread may still name that subscription's `add subscription` as pending
+/// (`spec/client-protocol.md`, "An image the driver could not make"; ADR 0190);
+/// `publication ready`,
 /// `exclusive publication ready`, `subscription ready`, `operation success`, `counter
 /// ready`, `recording ready`, `replay ready` and `error` with the pending correlation id
 /// are the answer; every other event leaves the client open and is nothing to it. An
@@ -1369,7 +1445,7 @@ fn event(
     client_id: i64,
     pending: i64,
     awaits: &dyn Fn(i64) -> bool,
-    subscribes: &mut dyn FnMut(i64) -> bool,
+    subscriptions: &mut dyn FnMut(Ask) -> bool,
     type_id: i32,
     message: &[u8],
 ) -> Result<Outcome, Closed> {
@@ -1378,6 +1454,11 @@ fn event(
         && id == client_id
     {
         return Err(Closed::ClientTimeout);
+    }
+    // Before any refusal of the subscription's images, which the driver sends after
+    // this answer; the answer itself goes on below, to the pending command.
+    if let Event::SubscriptionReady { correlation_id, .. } = event {
+        subscriptions(Ask::Answered(correlation_id));
     }
     match event {
         Event::AvailableImage {
@@ -1394,7 +1475,7 @@ fn event(
             // one that is another client's: its source identity, `cavalry:ipc` or the
             // sender's address, is made a `String` for this client's subscription
             // alone, so a client's conductor allocates nothing for its neighbours.
-            if !subscribes(subscriber_registration_id) {
+            if !subscriptions(Ask::Holds(subscriber_registration_id)) {
                 return Ok(Outcome::Nothing);
             }
             return Ok(Outcome::ImageAvailable {
@@ -1464,6 +1545,18 @@ fn event(
                 code: error_code,
                 message: String::from_utf8_lossy(error_message).into_owned(),
             }));
+        }
+        // A refusal of an image of a subscription that was answered: it answers no
+        // command, even while the subscription's own add is still pending.
+        Event::Error {
+            offending_correlation_id,
+            error_code,
+            ..
+        } if subscriptions(Ask::Refuses(offending_correlation_id)) => {
+            return Ok(Outcome::ImageRefused {
+                subscriber_registration_id: offending_correlation_id,
+                error_code,
+            });
         }
         _ => {}
     }
@@ -1567,9 +1660,10 @@ mod tests {
     use cavalry_shm::spsc;
 
     use super::{
-        CountersWriter, Event, LogDirectory, MAX_REPLAYS, MAX_SUBSCRIPTIONS, NO_PENDING, Outcome,
-        RECORDING_REGISTRY, RecordingRegistration, RecordingRegistry, Registry, ReplayRegistration,
-        ReplayRegistry, SUBSCRIPTION_POSITION, SUBSCRIPTION_REGISTRY, announced, event, log_name,
+        Ask, CountersWriter, Event, LogDirectory, MAX_REPLAYS, MAX_SUBSCRIPTIONS, NO_PENDING,
+        Outcome, RECORDING_REGISTRY, RecordingRegistration, RecordingRegistry, Registry,
+        ReplayRegistration, ReplayRegistry, SUBSCRIPTION_POSITION, SUBSCRIPTION_REGISTRY,
+        announced, answer_ask, event, log_name,
     };
     use crate::error::Closed;
     use crate::recording::RecordingStop;
@@ -2286,7 +2380,7 @@ mod tests {
                 5,
                 40,
                 &|id| registry.awaits(id),
-                &mut |_| true,
+                &mut holds_every,
                 type_id,
                 &message
             ),
@@ -2300,7 +2394,7 @@ mod tests {
             5,
             40,
             &|id| registry.awaits(id),
-            &mut |_| true,
+            &mut holds_every,
             type_id,
             &message,
         );
@@ -2337,7 +2431,7 @@ mod tests {
             5,
             NO_PENDING,
             &|id| registry.awaits(id),
-            &mut |_| true,
+            &mut holds_every,
             type_id,
             &message,
         );
@@ -2368,7 +2462,7 @@ mod tests {
                 5,
                 NO_PENDING,
                 &|id| registry.awaits(id),
-                &mut |_| true,
+                &mut holds_every,
                 type_id,
                 &message
             ),
@@ -2472,6 +2566,8 @@ mod tests {
                 images,
                 retired: retired_consumer,
                 removal: Arc::clone(&removal),
+                refusals: Arc::new(crate::subscription::Refusals::new()),
+                answered: false,
             },
             Side {
                 incoming,
@@ -2646,6 +2742,12 @@ mod tests {
         );
     }
 
+    /// What `event` is told by a client that holds every subscription it is asked
+    /// about, none of them answered.
+    fn holds_every(ask: Ask) -> bool {
+        matches!(ask, Ask::Holds(_))
+    }
+
     // Vectors from `spec/vectors/client-protocol.json`, by name.
 
     /// `client-timeout`: type 3850, client id 5.
@@ -2671,11 +2773,18 @@ mod tests {
     fn client_timeout_for_this_client_closes_it() {
         let (type_id, message) = CLIENT_TIMEOUT;
         assert_eq!(
-            event(5, NO_PENDING, &|_| false, &mut |_| true, type_id, message),
+            event(
+                5,
+                NO_PENDING,
+                &|_| false,
+                &mut holds_every,
+                type_id,
+                message
+            ),
             Err(Closed::ClientTimeout)
         );
         assert_eq!(
-            event(5, 3, &|_| false, &mut |_| true, type_id, message),
+            event(5, 3, &|_| false, &mut holds_every, type_id, message),
             Err(Closed::ClientTimeout)
         );
     }
@@ -2684,7 +2793,14 @@ mod tests {
     fn client_timeout_for_another_client_leaves_it_open() {
         let (type_id, message) = CLIENT_TIMEOUT;
         assert_eq!(
-            event(6, NO_PENDING, &|_| false, &mut |_| true, type_id, message),
+            event(
+                6,
+                NO_PENDING,
+                &|_| false,
+                &mut holds_every,
+                type_id,
+                message
+            ),
             Ok(Outcome::Nothing)
         );
     }
@@ -2693,11 +2809,18 @@ mod tests {
     fn a_decoded_event_nobody_waits_for_leaves_it_open() {
         let (type_id, message) = OPERATION_SUCCESS;
         assert_eq!(
-            event(5, NO_PENDING, &|_| false, &mut |_| true, type_id, message),
+            event(
+                5,
+                NO_PENDING,
+                &|_| false,
+                &mut holds_every,
+                type_id,
+                message
+            ),
             Ok(Outcome::Nothing)
         );
         assert_eq!(
-            event(5, 4, &|_| false, &mut |_| true, type_id, message),
+            event(5, 4, &|_| false, &mut holds_every, type_id, message),
             Ok(Outcome::Nothing),
             "another command's"
         );
@@ -2707,7 +2830,7 @@ mod tests {
     fn the_pending_commands_event_is_its_answer() {
         let (type_id, message) = OPERATION_SUCCESS;
         assert_eq!(
-            event(5, 3, &|_| false, &mut |_| true, type_id, message),
+            event(5, 3, &|_| false, &mut holds_every, type_id, message),
             Ok(Outcome::Answer(Response::Success { correlation_id: 3 }))
         );
         // `error`: type 3841, offending correlation id 4, code 1, message "abc".
@@ -2715,13 +2838,116 @@ mod tests {
             4, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 0x61, 0x62, 0x63, 0,
         ];
         assert_eq!(
-            event(5, 4, &|_| false, &mut |_| true, 3841, error),
+            event(5, 4, &|_| false, &mut holds_every, 3841, error),
             Ok(Outcome::Answer(Response::Error {
                 correlation_id: 4,
                 code: 1,
                 message: "abc".to_string()
             }))
         );
+    }
+
+    /// An `error` under a subscription's registration id answers its `add subscription`
+    /// until the subscription's `subscription ready` is read, and after that is a
+    /// refusal of one of its images, whatever its code, even while the user's thread
+    /// still names the add as pending (ADR 0190). An `error` under an id no
+    /// subscription here holds is the pending command's answer or nothing, as before.
+    #[test]
+    fn an_error_after_its_subscriptions_answer_refuses_an_image_even_while_the_add_is_pending() {
+        let encode = |event: Event<'_>| {
+            let mut buffer = [0u8; 256];
+            let length = event.write(&mut buffer).expect("the event encodes");
+            (event.event_type() as i32, buffer[..length].to_vec())
+        };
+        let error = |offending_correlation_id, error_code| {
+            encode(Event::Error {
+                offending_correlation_id,
+                error_code,
+                error_message: b"the driver's images registry holds 2048 and is full",
+            })
+        };
+        let (ready_type, ready) = encode(Event::SubscriptionReady {
+            correlation_id: 6,
+            channel_status_indicator_id: -1,
+        });
+        let mut registry = Registry::with_capacity(4);
+        let (registration, _side) = registration(6);
+        assert!(registry.admit(registration));
+        let mut ask = |ask| match ask {
+            Ask::Holds(id) => registry.holds(id),
+            Ask::Answered(id) => registry.answer(id),
+            Ask::Refuses(id) => registry.refuses(id),
+        };
+        let refused = |code| {
+            Ok(Outcome::ImageRefused {
+                subscriber_registration_id: 6,
+                error_code: code,
+            })
+        };
+
+        // Before the answer: the driver refused the add itself.
+        let (type_id, message) = error(6, 10);
+        assert_eq!(
+            event(5, 6, &|_| false, &mut ask, type_id, &message),
+            Ok(Outcome::Answer(Response::Error {
+                correlation_id: 6,
+                code: 10,
+                message: "the driver's images registry holds 2048 and is full".to_string(),
+            }))
+        );
+        // The answer, then a refusal in the same batch, the add still pending.
+        assert_eq!(
+            event(5, 6, &|_| false, &mut ask, ready_type, &ready),
+            Ok(Outcome::Answer(Response::SubscriptionReady {
+                correlation_id: 6
+            }))
+        );
+        assert_eq!(
+            event(5, 6, &|_| false, &mut ask, type_id, &message),
+            refused(10)
+        );
+        // Later, with nothing pending or another command pending, and whatever the code.
+        assert_eq!(
+            event(5, NO_PENDING, &|_| false, &mut ask, type_id, &message),
+            refused(10)
+        );
+        let (type_id, message) = error(6, 11);
+        assert_eq!(
+            event(5, 9, &|_| false, &mut ask, type_id, &message),
+            refused(11)
+        );
+        // Another id: the pending command's answer, or nothing.
+        let (type_id, message) = error(9, 10);
+        assert!(matches!(
+            event(5, 9, &|_| false, &mut ask, type_id, &message),
+            Ok(Outcome::Answer(Response::Error {
+                correlation_id: 9,
+                ..
+            }))
+        ));
+        assert_eq!(
+            event(5, NO_PENDING, &|_| false, &mut ask, type_id, &message),
+            Ok(Outcome::Nothing)
+        );
+        // A subscription the registry does not hold is never answered, nor refused.
+        assert!(!registry.answer(8));
+        assert!(!registry.refuses(8));
+    }
+
+    /// A registration still in its queue when the subscription's answer is read, as when
+    /// the user's thread queued it after the conductor's admission of that cycle, is
+    /// admitted before it is marked answered, so its refusals that follow find it.
+    #[test]
+    fn a_queued_registration_is_admitted_before_its_answer_marks_it() {
+        let mut registry = Registry::with_capacity(4);
+        let (mut queue, mut queued) = spsc::queue::<Registration>(4);
+        let (registration, _side) = registration(6);
+        assert!(queue.offer(registration).is_ok());
+        assert!(!registry.holds(6), "not admitted yet");
+        assert!(answer_ask(&mut queued, &mut registry, Ask::Answered(6)));
+        assert!(answer_ask(&mut queued, &mut registry, Ask::Refuses(6)));
+        assert!(answer_ask(&mut queued, &mut registry, Ask::Holds(6)));
+        assert!(!answer_ask(&mut queued, &mut registry, Ask::Refuses(7)));
     }
 
     #[test]
@@ -2747,7 +2973,7 @@ mod tests {
                 5,
                 NO_PENDING,
                 &|_| false,
-                &mut |id| id == 6,
+                &mut |ask| ask == Ask::Holds(6),
                 0x0F02,
                 &message
             ),
@@ -2769,8 +2995,8 @@ mod tests {
                 5,
                 NO_PENDING,
                 &|_| false,
-                &mut |id| {
-                    asked.push(id);
+                &mut |ask| {
+                    asked.push(ask);
                     false
                 },
                 0x0F02,
@@ -2778,7 +3004,7 @@ mod tests {
             ),
             Ok(Outcome::Nothing)
         );
-        assert_eq!(asked, [6]);
+        assert_eq!(asked, [Ask::Holds(6)]);
         assert_eq!(
             event(5, 7, &|_| false, &mut |_| false, 0x0F02, &message),
             Ok(Outcome::Nothing)
@@ -2818,7 +3044,14 @@ mod tests {
                 "the `{error}` vector"
             );
             assert_eq!(
-                event(5, NO_PENDING, &|_| false, &mut |_| true, type_id, message),
+                event(
+                    5,
+                    NO_PENDING,
+                    &|_| false,
+                    &mut holds_every,
+                    type_id,
+                    message
+                ),
                 Err(Closed::Corrupt),
                 "the `{error}` vector"
             );

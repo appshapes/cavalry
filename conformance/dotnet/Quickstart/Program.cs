@@ -40,6 +40,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Threading;
 using Cavalry;
 
@@ -52,6 +53,32 @@ public static class Quickstart
     const int STREAM = 1001;
     const int REPLAY_STREAM = 2001;
     const long WAIT_TICKS_PER_SECOND_FACTOR = 10;
+
+    /// <summary>The four faults a poll stops on, as spec/vectors/c-abi.json gives their codes:
+    /// the package maps each, 123, an image the driver could not make, among them (ADR 0190).
+    /// run.sh runs this from the repository's root.</summary>
+    static void FaultCodes()
+    {
+        using JsonDocument vectors = JsonDocument.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine("spec", "vectors", "c-abi.json")));
+        JsonElement defines = vectors.RootElement.GetProperty("defines");
+        (string Name, int Code)[] codes =
+        {
+            ("CAVALRY_ERR_FAULT_IMAGE", Abi.ERR_FAULT_IMAGE),
+            ("CAVALRY_ERR_FAULT_IMAGES_FULL", Abi.ERR_FAULT_IMAGES_FULL),
+            ("CAVALRY_ERR_FAULT_CLOSED", Abi.ERR_FAULT_CLOSED),
+            ("CAVALRY_ERR_FAULT_IMAGE_REFUSED", Abi.ERR_FAULT_IMAGE_REFUSED),
+        };
+        var given = new List<string>();
+        foreach (var (name, code) in codes)
+        {
+            if (!defines.TryGetProperty(name, out JsonElement define) || define.GetInt32() != code)
+            {
+                Fail(name + " is " + code + " in the package and " + (define.ValueKind == JsonValueKind.Undefined ? "absent" : define.ToString()) + " in spec/vectors/c-abi.json");
+            }
+            given.Add(code.ToString(CultureInfo.InvariantCulture));
+        }
+        Say("fault codes: " + string.Join(", ", given) + ", as spec/vectors/c-abi.json gives them");
+    }
 
     static void Fail(string what)
     {
@@ -900,6 +927,7 @@ public static class Quickstart
         }
         Say("ABI version: a package of version " + (version + 1) + " was refused by CheckAbiVersion: " + refusal.Message);
         if (Abi.LibraryAbiVersion() != version) Fail("the library's ABI version is " + Abi.LibraryAbiVersion() + ", the package's " + version);
+        FaultCodes();
 
         long[] latencies;
         long[] allocated;

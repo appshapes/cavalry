@@ -9,7 +9,7 @@
 
 use std::fmt;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 
 use crate::owned::Owned as Counter;
 use cavalry_proto::client_protocol::{Command, NULL_POSITION};
@@ -70,6 +70,65 @@ pub(crate) struct Registration {
     /// keeps the registration until it reads the driver's answer to that command, and
     /// releases every record the driver announces for it meanwhile (ADR 0179).
     pub(crate) removal: Arc<AtomicI64>,
+    /// Shared with the subscription: the images the driver refused it, which its next
+    /// poll reports (ADR 0190).
+    pub(crate) refusals: Arc<Refusals>,
+    /// Whether the conductor has read the subscription's `subscription ready`: an
+    /// `error` under its registration id after that answers no command, and is a
+    /// refusal of one of its images (`spec/client-protocol.md`, "An image the driver
+    /// could not make"). The conductor's alone.
+    pub(crate) answered: bool,
+}
+
+/// The images the driver refused a subscription since its last poll, which the
+/// conductor adds and the subscription's next poll takes whole (ADR 0190): one word,
+/// the latest error code in its high half and the count in its low half. A slot of
+/// one, never full: refusals between two polls merge, and the count stops at
+/// `u32::MAX`, more images than a driver holds. A word of 0 is no refusal.
+///
+/// In a 128-byte slot of its own, as the client's state word is: the subscription
+/// loads it on every poll, and the conductor's store, rare as it is, must not share
+/// the line with what either thread writes often (ADR 0011).
+#[repr(C, align(128))]
+pub(crate) struct Refusals(AtomicU64);
+
+impl Refusals {
+    pub(crate) fn new() -> Self {
+        Self(AtomicU64::new(0))
+    }
+
+    /// Adds one refusal with the driver's `error_code`. Called by the conductor alone.
+    pub(crate) fn add(&self, error_code: i32) {
+        // A compare-and-swap loop: the poll's take may empty the word between the
+        // load and the store, and its count must not come back.
+        let mut word = self.0.load(Ordering::Relaxed);
+        loop {
+            let count = u32::try_from(word & u64::from(u32::MAX))
+                .unwrap_or(u32::MAX)
+                .saturating_add(1);
+            let next = (u64::from(error_code.cast_unsigned()) << 32) | u64::from(count);
+            match self
+                .0
+                .compare_exchange_weak(word, next, Ordering::Release, Ordering::Relaxed)
+            {
+                Ok(_) => return,
+                Err(actual) => word = actual,
+            }
+        }
+    }
+
+    /// Takes every refusal added since the last take: the latest error code and the
+    /// count, or `None`. One relaxed load when there is none, which is every poll but
+    /// the one after a refusal.
+    pub(crate) fn take(&self) -> Option<(i32, u32)> {
+        if self.0.load(Ordering::Relaxed) == 0 {
+            return None;
+        }
+        let word = self.0.swap(0, Ordering::Acquire);
+        let count = u32::try_from(word & u64::from(u32::MAX)).unwrap_or(u32::MAX);
+        let error_code = u32::try_from(word >> 32).unwrap_or(0).cast_signed();
+        (count > 0).then_some((error_code, count))
+    }
 }
 
 /// [`Registration::removal`] while the subscription has sent no `remove subscription`.
@@ -111,6 +170,21 @@ pub enum Fault {
         /// The image's session id.
         session_id: i32,
     },
+    /// The driver could not make one or more images of this subscription since the
+    /// poll before: its images registry held its capacity, 2,048, or its counters file
+    /// had no record for the image's position, and it answered with an `error` under
+    /// the subscription's registration id (`spec/client-protocol.md`, "An image the
+    /// driver could not make"; ADR 0190). No frame of those publishers reaches this
+    /// subscription, and this fault is the report. The refusal names no session.
+    /// Refusals that arrive between two polls are one fault. The subscription keeps
+    /// its other images, and it and its client go on.
+    ImageRefused {
+        /// The driver's error code of the latest refusal: 10, resource temporarily
+        /// unavailable, in this version.
+        error_code: i32,
+        /// How many images the driver refused since the poll before, 1 or more.
+        count: u32,
+    },
     /// The client this subscription belongs to is closed, by [`crate::Cavalry::close`]
     /// or by what its conductor found, and [`crate::Cavalry::closed`] says which: no
     /// image comes or goes from here, so nothing more is read, as Aeron's closed
@@ -124,11 +198,12 @@ impl Fault {
     /// reader rejects").
     pub const GONE: &'static str = "gone";
 
-    /// The fault's name: `image`, `images-full` or `closed`.
+    /// The fault's name: `image`, `images-full`, `image-refused` or `closed`.
     pub const fn reason(&self) -> &'static str {
         match self {
             Fault::Image { .. } => "image",
             Fault::ImagesFull { .. } => "images-full",
+            Fault::ImageRefused { .. } => "image-refused",
             Fault::Closed => "closed",
         }
     }
@@ -171,6 +246,16 @@ impl fmt::Display for Fault {
                 "poll stopped ({reason}): this subscription holds {MAX_IMAGES} images and the \
                  driver announced session {session_id}; it is retired unread; split the stream's \
                  readers across subscriptions; see {DOC}"
+            ),
+            Fault::ImageRefused { error_code, count } => write!(
+                f,
+                "poll stopped ({reason}): the driver could not make {count} of this \
+                 subscription's images since the poll before, the latest refused with error \
+                 code {error_code}; no frame of those publishers reaches this subscription, \
+                 and its other images and the client go on. Code 10 is the driver's images \
+                 registry or counters file at capacity: remove the subscriptions and \
+                 publications nobody reads, then remove this subscription and add it again; \
+                 see docs/reference/client-protocol.md#an-image-the-driver-could-not-make"
             ),
             Fault::Closed => write!(
                 f,
@@ -283,6 +368,8 @@ pub struct Subscription {
     released: bool,
     /// Shared with the conductor's registration: the removal's correlation id.
     removal: Arc<AtomicI64>,
+    /// Shared with the conductor's registration: the images the driver refused.
+    refusals: Arc<Refusals>,
     scratch: Vec<u8>,
 }
 
@@ -298,6 +385,7 @@ impl Subscription {
         incoming: spsc::Consumer<ImageEvent>,
         retired: spsc::Producer<Retired>,
         removal: Arc<AtomicI64>,
+        refusals: Arc<Refusals>,
     ) -> Self {
         Self {
             registration_id,
@@ -313,6 +401,7 @@ impl Subscription {
             removed: false,
             released: false,
             removal,
+            refusals,
             scratch: vec![0u8; 64],
         }
     }
@@ -661,8 +750,13 @@ impl Subscription {
         }
     }
 
-    /// Applies what the conductor queued: new images join, withdrawn ones go.
+    /// Applies what the conductor queued: new images join, withdrawn ones go. The
+    /// images the driver refused since the last poll come first, as one fault; the
+    /// queue's events are applied at the next poll (ADR 0190).
     fn apply_events(&mut self) -> Result<(), Fault> {
+        if let Some((error_code, count)) = self.refusals.take() {
+            return Err(Fault::ImageRefused { error_code, count });
+        }
         while let Some(event) = self.incoming.poll() {
             match event {
                 ImageEvent::Available {
@@ -840,5 +934,59 @@ impl fmt::Debug for Subscription {
             .field("images", &self.images.len())
             .field("closed", &self.is_closed())
             .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::Ordering;
+
+    use super::{Fault, Refusals};
+
+    /// The slot of one (ADR 0190): refusals between two takes merge into one, with
+    /// their count and the latest code, whatever its sign; a take empties it; and the
+    /// count stops at `u32::MAX` rather than wrap to a word that reads as none.
+    #[test]
+    fn refusals_merge_into_one_until_taken_and_the_count_stops_at_its_bound() {
+        let refusals = Refusals::new();
+        assert_eq!(refusals.take(), None);
+        refusals.add(10);
+        assert_eq!(refusals.take(), Some((10, 1)));
+        assert_eq!(refusals.take(), None, "a take empties the slot");
+        for _ in 0..127 {
+            refusals.add(10);
+        }
+        refusals.add(-3);
+        assert_eq!(
+            refusals.take(),
+            Some((-3, 128)),
+            "the latest code, every refusal"
+        );
+        refusals.0.store(u64::from(u32::MAX) - 1, Ordering::Relaxed);
+        refusals.add(10);
+        refusals.add(10);
+        assert_eq!(refusals.take(), Some((10, u32::MAX)));
+        assert_eq!(refusals.take(), None);
+    }
+
+    /// The fault's message says what was refused, how many, the latest code, what to
+    /// do next, and the docs anchor; its name is `image-refused`.
+    #[test]
+    fn an_image_refused_says_how_many_the_latest_code_and_what_to_do() {
+        let fault = Fault::ImageRefused {
+            error_code: 10,
+            count: 128,
+        };
+        assert_eq!(fault.reason(), "image-refused");
+        let message = fault.to_string();
+        for part in [
+            "poll stopped (image-refused)",
+            "128 of this subscription's images",
+            "error code 10",
+            "remove this subscription and add it again",
+            "docs/reference/client-protocol.md#an-image-the-driver-could-not-make",
+        ] {
+            assert!(message.contains(part), "{part:?} in {message:?}");
+        }
     }
 }
