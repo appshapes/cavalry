@@ -34,6 +34,8 @@ from __future__ import annotations
 
 import re
 
+from book import with_book
+
 MODULE = "github.com/appshapes/cavalry/clients/go"
 INITIALISMS = {"ABI": "ABI", "IO": "IO", "EOS": "EOS", "UTF8": "UTF8", "ID": "ID"}
 C_LIMITS = {"INT64_MAX": "math.MaxInt64", "INT64_MIN": "math.MinInt64", "INT32_MAX": "math.MaxInt32",
@@ -89,7 +91,7 @@ def write_go(header) -> dict[str, str]:
         imports.append("math")
     import_block = "\n".join(f'\t"{i}"' for i in sorted(imports))
     code = GO_CLIENT.replace("@CONSTANTS@", constants).replace("@IMPORTS@", import_block)
-    code = code.replace("@MAX_SUBSCRIPTIONS@", str(MAX_SUBSCRIPTIONS))
+    code = with_book(code.replace("@MAX_SUBSCRIPTIONS@", str(MAX_SUBSCRIPTIONS)))
     return {
         "go.mod": GO_MOD,
         "cavalry.go": code,
@@ -1242,7 +1244,7 @@ func CheckABIVersion(expected int32) error {
 		"the library this package links is ABI version %d and this package was generated from a header of ABI "+
 			"version %d; rebuild the library from the same checkout (cargo build --release -p cavalry-ffi --lib) or "+
 			"regenerate the package from the library's header with python3 clients/generate.py go; see "+
-			"docs/reference/c-abi.md#versions-and-what-a-reader-rejects", found, expected)}
+			"@BOOK@reference/c-abi.html#versions-and-what-a-reader-rejects", found, expected)}
 }
 
 // The table the trampolines read subscriptions, committed logs, cluster sessions and
