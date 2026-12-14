@@ -28,7 +28,9 @@ It does four things, in order, and reports every finding before it fails:
    sibling that would be published. The run's cargo home links the real one's
    `registry/index`, `registry/cache` and `git` and its configuration, so that
    crates.io's crates are not downloaded again, but not its `registry/src`. Building
-   the dependencies again is what the certainty costs.
+   the dependencies again is what the certainty costs. It links no credentials,
+   `credentials.toml` or `credentials`, on purpose: the dry run uploads nothing, and a
+   gate that every pull request runs keeps no token in reach.
 3. It checks that each packaged crate is under crates.io's limit of 10 MiB, and
    prints the order the nine would be uploaded in.
 4. It builds each crate's documentation as docs.rs does, alone, with its own
@@ -190,8 +192,10 @@ def cargo_home():
     return Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
 
 
-# What the run's own cargo home links from the real one. Nothing unpacked, and no
-# credentials: `registry/src` is where cargo unpacks the overlay's crates and keeps them.
+# What the run's own cargo home links from the real one. Nothing unpacked:
+# `registry/src` is where cargo unpacks the overlay's crates and keeps them. And no
+# credentials, `credentials.toml` or `credentials`, on purpose: the dry run uploads
+# nothing, and a gate every pull request runs keeps no token in reach.
 SHARED = ("registry/index", "registry/cache", "git", "config.toml", "config")
 
 

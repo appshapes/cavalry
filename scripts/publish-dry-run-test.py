@@ -161,12 +161,18 @@ class FromNothing(unittest.TestCase):
                 (real / d).mkdir(parents=True)
             (real / "config.toml").write_text("[net]\n")
             (real / "credentials.toml").write_text("[registry]\n")
+            (real / "credentials").write_text("[registry]\n")
             P.fresh_home(real, home)
             for shared in ("registry/index", "registry/cache", "git", "config.toml"):
                 self.assertTrue((home / shared).is_symlink(), shared)
                 self.assertEqual((home / shared).resolve(), (real / shared).resolve())
-            for kept_out in ("registry/src", "credentials.toml", "bin", "config"):
+            for kept_out in ("registry/src", "credentials.toml", "credentials", "bin", "config"):
                 self.assertFalse(os.path.lexists(home / kept_out), kept_out)
+
+    def test_no_credentials_file_is_ever_shared(self):
+        # The leader's condition on work item 573: a gate every pull request runs has
+        # no token in reach. Hold the list itself, so a later addition is seen.
+        self.assertFalse([s for s in P.SHARED if "credential" in s])
 
     def test_a_home_with_nothing_downloaded_gives_an_empty_one(self):
         with tempfile.TemporaryDirectory() as tmp:
