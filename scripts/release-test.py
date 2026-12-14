@@ -457,6 +457,30 @@ class Token(unittest.TestCase):
                 self.assertIsNone(request.get_header("Authorization"))
 
 
+class Unanswered(unittest.TestCase):
+    def test_an_answer_cut_short_and_a_git_that_hangs_cannot_say(self):
+        import http.client
+        tried = []
+
+        def cut_short(request, timeout):
+            tried.append(request)
+            raise http.client.IncompleteRead(b"", 10)
+
+        with mock.patch.object(release.urllib.request, "urlopen", cut_short), \
+                mock.patch.object(release.time, "sleep", lambda seconds: None):
+            with self.assertRaises(release.CannotSay):
+                release.fetch("https://index.crates.io/ca/va/cavalry-proto")
+            with self.assertRaises(release.CannotSay):
+                release.send("POST", "https://pypi.org/_/oidc/mint-token")
+        self.assertEqual(len(tried), release.TRIES + 1)
+
+        def hangs(*arguments, **options):
+            raise subprocess.TimeoutExpired(arguments[0], options.get("timeout"))
+
+        with mock.patch.object(release.subprocess, "run", hangs), self.assertRaises(release.CannotSay):
+            release.remote_go_tag(V)
+
+
 GO = f"https://proxy.golang.org/github.com/appshapes/cavalry/clients/go/@v/v{V}.info"
 
 
