@@ -236,8 +236,8 @@ quickstart:
 # backend, install it into a new environment outside the checkout, run the client
 # README's example there, and fail unless it prints the line the README promises with
 # the library the package holds; then the control, the same wheel without its library,
-# which must fail. Nothing comes from a package index and nothing is published. What CI
-# runs on Linux and macOS. clients/python/README.md, "The package", is the page.
+# which must fail. Nothing is published, and only the last step, the nine crates' publish
+# dry run (ADR 0192), reads a package index, crates.io's. What CI runs on Linux and macOS. clients/python/README.md, "The package", is the page.
 # On Linux all of it runs at the floor, in a container of glibc 2.28 that
 # scripts/floor.sh starts, so it needs Docker there: the driver and the library are
 # linked against that glibc, scripts/glibc-floor.py fails either that needs a newer

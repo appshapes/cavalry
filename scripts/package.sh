@@ -21,7 +21,8 @@
 # scripts/floor.sh starts, which needs Docker (ADR 0178;
 # docs/how-to/build-a-native-artefact-at-the-floor.md).
 #
-# Nothing is published and nothing comes from a package index.
+# Nothing is published. Only the last step reads a package index: the publish dry run
+# reads crates.io's, to resolve the nine crates' dependencies.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
