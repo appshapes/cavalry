@@ -1804,9 +1804,11 @@ bool cavalry_committed_log_withdrawn_at(const cavalry_committed_log_t *log,
  Whether the replay's image, the log's own, faulted; when it did, the fault is
  written through `fault` as `cavalry_committed_log_fault` wrote it for the poll that
  met it: the code, `CAVALRY_ERR_FAULT_IMAGE`, `CAVALRY_ERR_FAULT_IMAGES_FULL`, or
- `CAVALRY_ERR_FAULT_IMAGE_REFUSED` when the driver refused an image of the log's
- subscription before the replay's image joined, which may have been that image (ADR
- 0190); the image's session id, 0 for a refusal, which names none; and the reader's
+ `CAVALRY_ERR_FAULT_IMAGE_REFUSED` when the replay ended before its image joined,
+ after the driver refused an image of the log's subscription, which may have been
+ that image: the driver ends a replay that has no subscriber after 5 s, so such a
+ log ends then, and not at the refusal (ADR 0190); the image's session id, 0 for a
+ refusal, which names none; and the reader's
  position when the check failed, or `CAVALRY_NULL_POSITION` where the fault has
  none. The poll that meets the fault returns −1 once and later polls return 0; this
  answers from that poll on, for the life of the handle, so a service that did not
