@@ -525,8 +525,12 @@ def write_python(header: Header) -> dict[str, str]:
     out.append('                           f"(clients/python/README.md#the-package): a package\'s own library is loaded "')
     out.append('                           f"before CAVALRY_FFI_LIBRARY is read. In a checkout, build the library again, or "')
     out.append('                           f"regenerate the client from the library\'s header with `python3 "')
-    out.append('                           f"clients/generate.py python`. The first `Client(library_path=...)` of a process "')
-    out.append('                           f"loads the library you name, whatever the search finds; see "')
+    out.append('                           f"clients/generate.py python`. A process keeps the first library it loads, at "')
+    out.append('                           f"the first of `cavalry.Client()`, `cavalry.library()`, `cavalry.version()` or "')
+    out.append('                           f"`cavalry.abi_version()` that succeeds, and a path passed after that is not "')
+    out.append('                           f"read. This refusal kept nothing, so the next of these calls searches again, "')
+    out.append('                           f"and `Client(library_path=...)` loads the library you name, whatever the "')
+    out.append('                           f"search finds; see "')
     out.append('                           f"docs/reference/c-abi.md#versions-and-what-a-reader-rejects")')
     out.append("    held = ctypes.PyDLL(path)")
     out.append("    for name, (restype, argtypes) in FUNCTIONS.items():")
@@ -711,9 +715,10 @@ _library = None
 
 
 def library(path=None):
-    """The loaded ABI, loaded once per process. A library whose ABI version is not this
-    package's is refused here, before any other function, with `CavalryError`, code
-    `CAVALRY_ERR_ABI_VERSION` (`_abi.load`)."""
+    """The loaded ABI. A process keeps the first library that loads, and `path` is read
+    only until then. A library whose ABI version is not this package's is refused here,
+    before any other function, with `CavalryError`, code `CAVALRY_ERR_ABI_VERSION`
+    (`_abi.load`), and is not kept, so the next call searches again."""
     global _library
     if _library is None:
         _library = _abi.load(path or find_library())

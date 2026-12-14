@@ -256,4 +256,5 @@ under `docs/` is listed here; `just lint-docs` fails on one that is not.
 - [0191. Refuse a log directory a driver's start would remove, and know a driver's directories by what they hold](decisions/0191-refuse-a-log-directory-a-drivers-start-would-remove.md)
 - [0192. Make the nine crates publishable, pin the family to one exact version, and dry-run their publish in CI](decisions/0192-make-the-nine-crates-publishable-and-dry-run-their-publish-in-ci.md)
 - [0173. State that a member id runs on one host and one log directory at a time](decisions/0173-state-that-a-member-id-runs-on-one-host-and-one-log-directory-at-a-time.md)
+- [0194. State which driver a client works with, and show its refusal in every client](decisions/0194-state-which-driver-a-client-works-with-and-show-its-refusal-in-every-client.md)
 - [0193. Hold the Go module's static libraries in its release tag's commit alone](decisions/0193-hold-the-go-modules-static-libraries-in-its-release-tags-commit.md)

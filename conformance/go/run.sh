@@ -6,7 +6,9 @@
 # which need no driver; checks that
 # its generated files are gofmt's, starts a driver on a directory of its own, runs
 # conformance/go/quickstart through clients/go with the runner's Go, then
-# clients/go/README.md's example through conformance/go/readme; then starts three cluster
+# clients/go/README.md's example through conformance/go/readme; then conformance/go/version,
+# the version round, beside a driver of its own whose counters file says another version
+# (conformance/version-round.sh; ADR 0194); then starts three cluster
 # members on the loopback, each a `cavalry run` in a member's role, and runs beside one of
 # them, member 1 unless it joined late (conformance/log-member.sh), the package's one
 # test that needs a member, a committed log's open with the table
@@ -94,6 +96,14 @@ echo "conformance/go: run quickstart"
 # line the README says the reader will see (conformance/go/readme).
 echo "conformance/go: run clients/go/README.md's example"
 (cd conformance/go && go run ./readme)
+
+# The version round (conformance/version-round.sh; ADR 0194): a client meets a driver it
+# cannot work with as an error. A driver of the round's own, whose counters file is
+# written to version 0 and then to one above its own; the client is refused each time,
+# with CAVALRY_ERR_COUNTERS and the core's words for the older side.
+. conformance/version-round.sh
+version_go() { (cd conformance/go && go run ./version "$@"); }
+version_round go version_go || exit 1
 
 # The committed log: three members of one cluster, each with five loopback ports, its own
 # driver directory and its own log directory, started together as

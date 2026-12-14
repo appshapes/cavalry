@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Builds the driver and cavalry-ffi's shared library in release, builds the .NET client with
 # the runner's SDK (.NET 10, every warning an error: no package reference, no native shim),
-# then conformance/dotnet's Quickstart, Readme, CommittedLog, Cluster, Snapshot and Closed, starts a driver on a
+# then conformance/dotnet's Quickstart, Readme, Version, CommittedLog, Cluster, Snapshot and Closed, starts a driver on a
 # directory of its own, runs Quickstart through clients/dotnet with the runner's runtime,
-# then clients/dotnet/README.md's example through Readme; then starts three cluster members
+# then clients/dotnet/README.md's example through Readme; then Version, the version round,
+# beside a driver of its own whose counters file says another version
+# (conformance/version-round.sh; ADR 0194); then starts three cluster members
 # on the loopback, each a `cavalry run` in a member's role, and runs CommittedLog beside
 # one of them, member 1 unless it joined late (conformance/log-member.sh), the client's
 # committed log against a cluster (spec/c-abi.md, version 2; ADR 0070), and then Cluster,
@@ -63,6 +65,7 @@ dotnet build -c Release conformance/dotnet/CommittedLog/CommittedLog.csproj
 dotnet build -c Release conformance/dotnet/Cluster/Cluster.csproj
 dotnet build -c Release conformance/dotnet/Snapshot/Snapshot.csproj
 dotnet build -c Release conformance/dotnet/Closed/Closed.csproj
+dotnet build -c Release conformance/dotnet/Version/Version.csproj
 
 echo "conformance/dotnet: cavalry run, in the background, on $CAVALRY_DIR"
 target/release/cavalry run &
@@ -83,6 +86,13 @@ dotnet conformance/dotnet/Quickstart/bin/Release/net10.0/Quickstart.dll
 # line the README says the reader will see (conformance/dotnet/Readme).
 echo "conformance/dotnet: run clients/dotnet/README.md's example"
 dotnet conformance/dotnet/Readme/bin/Release/net10.0/Readme.dll
+
+# The version round (conformance/version-round.sh; ADR 0194): a client meets a driver it
+# cannot work with as an error. A driver of the round's own, whose counters file is
+# written to version 0 and then to one above its own; the client is refused each time,
+# with CAVALRY_ERR_COUNTERS and the core's words for the older side.
+. conformance/version-round.sh
+version_round dotnet dotnet conformance/dotnet/Version/bin/Release/net10.0/Version.dll || exit 1
 
 # The committed log: three members of one cluster, each with five loopback ports, its own
 # driver directory and its own log directory, started together as

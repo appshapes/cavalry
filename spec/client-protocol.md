@@ -343,6 +343,40 @@ closed and a ring whose heartbeat is older than the driver timeout is a dead dri
 on the first read as on any other, and the client refuses each at once: it cannot tell
 a driver about to start there from none.
 
+### Which driver a client works with
+
+A client attaches to a driver only when each of the driver's three files is of the
+version the client reads (ADR 0194). There is nothing to negotiate: no command and no
+event carries a version. The client reads the three versions as it attaches, in the
+order above, before it makes its lock file or sends a command. They are the command
+ring's (`spec/command-ring.md`), the broadcast buffer's (`spec/broadcast-buffer.md`)
+and the counters file's (`spec/counters-file.md`), each the `i32` at offset 8 of the
+file's header, and each compared with the version of its page. A file of another
+version is refused with `version`, as that file's page says, and the client does not
+attach: it has sent no command and made no file. Each refusal's message gives both
+versions. The counters file's also says which of the two programs is the older build,
+and says to stop the driver and every client of it and start them from one build, the
+driver first. The command ring's and the broadcast buffer's say to upgrade the older
+side. Through the C ABI each is `cavalry_init`'s −1, with the thread's error
+`CAVALRY_ERR_COMMAND_RING`, `CAVALRY_ERR_BROADCAST` or `CAVALRY_ERR_COUNTERS` and the
+message as `cavalry_errmsg` gives it (`spec/c-abi.md`, "Versions and what a reader
+rejects"). Every client of `clients/` shows the counters file's refusal in its own
+error form in `conformance/`, for a driver of an older build and for a driver of a
+newer one.
+
+A generated client reads one number before these: the C ABI's version, when it loads
+the library (`spec/c-abi.md`, "Versions and what a reader rejects"). That number is
+between the client's package and the library, which holds the client's core, and says
+nothing of the driver.
+
+The pairs Cavalry supports are a release's clients and that release's driver: Cavalry
+releases them together, from one build. For release 0.1.0, the first, that is one
+pair: the clients and the driver of 0.1.0. A client and a driver of two releases are
+not supported, even where the three versions agree and the client attaches; a later
+release states the pairs it supports in an ADR of its own. To change a host's
+release, stop its driver and every client of the driver, and start them from the new
+release, the driver first, as version 11 needs ("Crossing to this version").
+
 ## Encoding
 
 A command is a command ring record whose type is the command's type id and whose message

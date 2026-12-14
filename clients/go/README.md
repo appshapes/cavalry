@@ -29,6 +29,16 @@ caller's bytes is passed to `cavalry_publication_offer` as the address of its fi
 element, which cgo allows because the bytes hold no Go pointer and the ABI copies them
 before it returns.
 
+**Which driver it works with.** A client is supported with the driver of its own
+release: for 0.1.0, the driver of 0.1.0 (`spec/client-protocol.md`, "Which driver a
+client works with"; ADR 0194). Against a driver whose counters file is of another
+version, `cavalry.NewClient` returns a `*cavalry.Error` from `cavalry_init`, whose
+`Code` is `cavalry.ErrCounters`, before it sends a command; the message gives both
+versions, says which of the two is the older build, and says to stop the driver and
+every client of it and start them from one build, the driver first.
+`conformance/go/version` shows the refusal for a driver of an older build and for one
+of a newer build.
+
 ### The committed log
 
 A service is a program beside a cluster member that applies the entries the cluster
