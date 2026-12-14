@@ -28,8 +28,9 @@ because a valid vector must encode back to its own bytes.
 Commands and events travel between a client and its driver through shared memory:
 the command ring and the broadcast buffer. Neither is recorded in a log. A command's
 bytes are never replayed, so invariant 1's byte-for-byte replay is a property of the
-log and not of these bytes. ADR 0010 has the driver bound every field a peer writes
-before it uses the field; padding is never used, so it has no bound to hold.
+log and not of these bytes. ADR 0010 has a reader treat every field its peer can write as
+untrusted input, and bound it before it uses it; padding is never used, so it has no
+bound to hold.
 
 Aeron's flyweights read a string by its length and do not look at the bytes after it.
 Most of Aeron's command strings come last in their message and have no padding. Where
@@ -97,11 +98,10 @@ what the key means.
     "rejected: message rejected (string)" where fields were expected.
   - A conformance test that still compared with `bytes` reported "the fields encode to
     different bytes".
-  - A reader that checked only the padding after its first byte passed the first three
-    vectors, each with one padding byte, and was rejected at the fourth,
-    `event-string-padding-not-zero-in-every-byte`.
-
-  Both stand-ins were then removed.
+- A third stand-in was a reader that checked only the padding after its first byte. It
+  passed the first three vectors, each with one padding byte, and was rejected at the
+  fourth, `event-string-padding-not-zero-in-every-byte`.
+- All three stand-ins were then removed.
 
 ## Consequences
 
