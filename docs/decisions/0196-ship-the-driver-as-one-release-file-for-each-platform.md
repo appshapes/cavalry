@@ -83,27 +83,30 @@ nothing.
 ## Evidence
 
 - **Sizes.** On macOS on Apple silicon the binary is 3,169,360 bytes and its release
-  file 1,146,940 bytes. On Linux at the floor, built on GitHub's hosted runner, the
-  binary is 3,685,360 bytes and its release file 1,254,645 bytes. A full `strip`
+  file 1,146,941 bytes. On Linux at the floor, built on GitHub's hosted runner, the
+  binary is 3,685,360 bytes and its release file 1,254,652 bytes. A full `strip`
   would make the macOS binary 2,753,328 bytes and the Linux binary 3,130,016. `pack` refuses a binary over 12 MiB:
   one that big holds what it should not, such as the debug information.
 - **The floor and the control.** `check` read the Linux binary as needing glibc 2.28
   at most. A binary built on the runner's own glibc, 2.39, was refused with the
   functions that need it, which is the control. On macOS, `otool -l` reads `minos
   11.0`, Rust's default for the target.
-- **Twenty runs of `check` in a row**, which each start the unpacked driver, on
-  2026-12-14:
-  - on GitHub's hosted Linux runner at the floor, 20 of 20, 319 to 341 ms each, with
-    `doctor` reporting `0 failed, 2 warnings` (throwaway run 49295091972);
-  - on an Apple silicon Mac, 20 of 20, 385 to 440 ms each, at a one-minute load of
-    10.4 to 10.8, with `doctor` reporting `0 failed, 0 warnings`.
+- **Twenty runs of `check` in a row**, which each start the unpacked driver, at the
+  change's code on 2026-12-14:
+  - on GitHub's hosted Linux runner at the floor, 20 of 20, 308 to 332 ms each, with
+    `doctor` reporting `0 failed, 2 warnings` (throwaway run 49299981816);
+  - on an Apple silicon Mac, 20 of 20 twice, 386 to 403 ms each, with `doctor`
+    reporting `0 failed, 0 warnings`.
+
+  An earlier run at a first draft, 49295091972, passed 20 of 20 too.
 - **`just quickstart` with the second path, 20 of 20 in a row** on the hosted Linux
-  runner (the same run). The path without Rust took 8 s on the first run, which
-  builds `cavalry-ffi`'s library, and 3 to 6 s on the others. The whole quickstart
-  passed on the Mac too, with the path without Rust in 3 s.
+  runner (the same run), 15 to 47 s each. The path without Rust took 6 s on the first
+  run, which builds `cavalry-ffi`'s library, and 2 to 3 s on the others. On the Mac,
+  20 of 20, 15 to 21 s each, the path without Rust 2 to 3 s, at a one-minute load of
+  5.4 to 8.1.
 - **Cost in CI.** `pack` takes under 1 s and `check` 0.33 s on the runner, inside
-  `just package`, which builds the driver already. The second path adds 8 s to `just
-  quickstart`, whose first path took 18 s on the same runner.
+  `just package`, which builds the driver already. The second path adds 6 s to `just
+  quickstart`, whose first path took 22 s in the same run.
 - **The same bytes.** Two `pack` runs on one binary gave the same file: the entries
   are sorted, owned by user 0, and dated by `HEAD`'s commit, and the gzip header's
   date is 0.

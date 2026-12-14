@@ -219,7 +219,8 @@ jobs:
       # README's path without Rust (work item 489; ADR 0196): the driver from its
       # release file and the Python client's example from its wheel, with cargo, rustc
       # and rustup answering as commands that are not installed, the two built from
-      # the checkout as stand-ins for the downloads. It added 8 s on this runner (trial run 49295091972).
+      # the checkout as stand-ins for the downloads. It added 6 s on this runner
+      # (trial run 49299981816).
       - run: just quickstart
       # A client's package as a user installs it (work item 469; ADR 0166): the Python
       # client's wheel, built with the shared library inside by the package's own
