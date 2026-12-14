@@ -67,7 +67,10 @@ environment holds one, since without one it cannot see a draft:
 
 Every read has a bound: 30 seconds for each request, and three tries, five seconds
 apart, for an answer of 5xx or none. A registry that still does not answer cannot say,
-and stops the release. Python 3.9 standard library only (ADR 0003).
+and stops the release. So does one that answers 200 without a field the read needs, or
+with that field `null` or of another type: the Go proxy's `.info` without a commit in
+`Origin.Hash`, npm's document or NuGet's index without `versions`. A missing field is
+never read as "nothing held". Python 3.9 standard library only (ADR 0003).
 """
 
 import base64
@@ -301,11 +304,12 @@ def read_crate(get, crate, version, files):
         return "publish", "crates.io has no such crate"
     want = next(iter(files.values()))
     for line in body.decode("utf-8").splitlines():
+        # Indexed, not defaulted: a line without `vers` or `cksum` cannot say.
         entry = json.loads(line)
-        if entry.get("vers") == version:
-            if entry.get("cksum") == want:
+        if entry["vers"] == version:
+            if entry["cksum"] == want:
                 return "skip", f"crates.io holds {version} with the same SHA-256"
-            return "stop", f"crates.io holds {version} with SHA-256 {entry.get('cksum')}, and this release's is {want}"
+            return "stop", f"crates.io holds {version} with SHA-256 {entry['cksum']}, and this release's is {want}"
     return "publish", f"crates.io holds no {version}"
 
 
@@ -330,13 +334,16 @@ def read_npm(get, version, files):
     status, body = get(url, "application/json")
     if not found(status, url):
         return "publish", "npm has no such package"
-    entry = json.loads(body).get("versions", {}).get(version)
-    if entry is None:
+    # Indexed, not defaulted: a document without `versions` cannot say what npm holds.
+    listed = json.loads(body)["versions"]
+    if not isinstance(listed, dict):
+        raise CannotSay(f"{url} answered with `versions` that is not an object")
+    if version not in listed:
         return "publish", f"npm holds no {version}"
     path = next(iter(files))
     with open(path_in(files, path), "rb") as f:
         ours = "sha512-" + base64.b64encode(hashlib.sha512(f.read()).digest()).decode("ascii")
-    held = entry.get("dist", {}).get("integrity")
+    held = listed[version]["dist"]["integrity"]
     if held == ours:
         return "skip", f"npm holds {version} with the same SHA-512"
     return "stop", f"npm holds {version} with integrity {held}, and this release's is {ours}"
@@ -352,7 +359,13 @@ def read_nuget(get, version, files):
     lower = NUGET.lower()
     url = f"https://api.nuget.org/v3-flatcontainer/{lower}/index.json"
     status, body = get(url)
-    if not found(status, url) or version not in json.loads(body).get("versions", []):
+    if not found(status, url):
+        return "publish", "nuget.org has no such package"
+    # Indexed, not defaulted: an index without `versions` cannot say what nuget.org holds.
+    listed = json.loads(body)["versions"]
+    if not isinstance(listed, list):
+        raise CannotSay(f"{url} answered with `versions` that is not a list")
+    if version not in listed:
         return "publish", f"nuget.org holds no {version}"
     url = f"https://api.nuget.org/v3-flatcontainer/{lower}/{version}/{lower}.{version}.nupkg"
     status, body = get(url)
@@ -452,7 +465,17 @@ def read_go(get, version, commit, remote_tag):
     """`remote_tag` is the commit origin's tag clients/go/v<version> names, or None."""
     url = f"https://proxy.golang.org/{GO_MODULE}/@v/v{version}.info"
     status, body = get(url)
-    proxy = json.loads(body).get("Origin", {}).get("Hash") if found(status, url) else None
+    proxy = None
+    if found(status, url):
+        # The GOPROXY protocol requires `Version` and `Time` alone. A proxy that holds the
+        # version and gives no commit cannot say whether it is this release's, and it
+        # keeps the first one it saw (ADR 0193).
+        info = json.loads(body)
+        origin = info.get("Origin") if isinstance(info, dict) else None
+        proxy = origin.get("Hash") if isinstance(origin, dict) else None
+        if not isinstance(proxy, str) or not re.fullmatch(r"[0-9a-f]{40}", proxy):
+            raise CannotSay(f"the Go proxy holds v{version}, and its .info gives no commit in Origin.Hash "
+                            f"({body[:200]!r}), so whether it holds this release's commit is unknown")
     if remote_tag is None and proxy is None:
         return "publish", f"neither the repository nor the Go proxy has clients/go/v{version}"
     said = {where: hash_ for where, hash_ in (("the repository's tag", remote_tag), ("the Go proxy", proxy)) if hash_}
@@ -510,7 +533,9 @@ def read(made, name, get=fetch, go_tag=remote_go_tag):
             return read_go(get, version, made["commit"], go_tag(version))
     except CannotSay as error:
         return "stop", f"cannot say: {error}"
-    except (ValueError, KeyError, zipfile.BadZipFile) as error:
+    except (ValueError, KeyError, TypeError, AttributeError, zipfile.BadZipFile) as error:
+        # A field missing, `null`, or of another type: the registry answered, but not in
+        # the shape this reads, so it cannot say what it holds.
         return "stop", f"cannot say: the answer is not what this reads ({type(error).__name__}: {error})"
     raise ReleaseError(f"{name} is not one of the release's names: {', '.join(names())}")
 

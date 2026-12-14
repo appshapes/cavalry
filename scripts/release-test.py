@@ -236,6 +236,13 @@ class Nuget(Release):
         self.assertEqual(verdict, "stop")
         self.assertIn("cannot say", said)
 
+    def test_an_index_without_versions_cannot_say(self):
+        for index in ({}, {"versions": None}, {"versions": V}):
+            with self.subTest(index=index):
+                verdict, said = self.verdict(release.NUGET_KEY, {NUGET_INDEX: (200, index)})
+                self.assertEqual(verdict, "stop", said)
+                self.assertIn("cannot say", said)
+
 
 MAVEN = f"https://repo1.maven.org/maven2/com/appshapes/cavalry/{V}/cavalry-{V}"
 
@@ -403,6 +410,41 @@ class Go(Release):
                                       ({GO: info("f" * 40)}, COMMIT, "stop")):
             with self.subTest(verdict=verdict, tag=tag, proxy=bool(answers)):
                 self.assertEqual(self.verdict(release.GO_KEY, answers, go_tag=tag)[0], verdict)
+
+    def test_a_proxy_that_holds_the_version_and_gives_no_commit_cannot_say(self):
+        # The GOPROXY protocol's .info: `Version` and `Time`, and nothing else required.
+        bare = (200, {"Version": f"v{V}", "Time": "2026-12-14T00:00:00Z"})
+        for answer in (bare, (200, {"Version": f"v{V}", "Origin": None}),
+                       (200, {"Version": f"v{V}", "Origin": {"VCS": "git"}}),
+                       (200, {"Version": f"v{V}", "Origin": {"Hash": ""}})):
+            for tag in (None, COMMIT):
+                with self.subTest(answer=answer[1], tag=tag):
+                    verdict, said = self.verdict(release.GO_KEY, {GO: answer}, go_tag=tag)
+                    self.assertEqual(verdict, "stop", said)
+                    self.assertIn("cannot say", said)
+                    self.assertIn("no commit in Origin.Hash", said)
+
+
+class AnotherShape(Release):
+    """A 200 that lacks the field a read needs, or holds it as `null` or of another
+    type, cannot say: a missing field is never read as nothing held."""
+
+    def test_each_read_stops_on_a_200_of_another_shape(self):
+        shapes = {
+            "crates.io:cavalry-proto": (INDEX, [None, [], "x", {}, {"name": "cavalry-proto"}, {"vers": V}]),
+            release.PYPI_KEY: (PYPI, [None, [], {}, {"urls": {"a": 1}}, {"urls": [{"filename": "x"}]}]),
+            release.NPM_KEY: (NPM, [None, [], {}, {"name": "@appshapes/cavalry"}, {"versions": None},
+                                    {"versions": [V]}, {"versions": {V: {}}}]),
+            release.NUGET_KEY: (NUGET_INDEX, [None, [], {}, {"versions": None}, {"versions": V}]),
+            release.RELEASE_KEY: (f"{RELEASES}1", [None, {}, [None], ["x"], [{}], [{"tag_name": f"v{V}"}]]),
+            release.GO_KEY: (GO, [None, [], {}, {"Version": f"v{V}"}, {"Origin": None}, {"Origin": []}]),
+        }
+        for name, (url, bodies) in shapes.items():
+            for body in bodies:
+                with self.subTest(name=name, body=body), token(None):
+                    verdict, said = self.verdict(name, {url: (200, json.dumps(body).encode())})
+                    self.assertEqual(verdict, "stop", said)
+                    self.assertIn("cannot say", said)
 
 
 class Read(Release):
