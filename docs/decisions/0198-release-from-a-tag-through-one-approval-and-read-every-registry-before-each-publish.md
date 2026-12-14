@@ -61,8 +61,9 @@ of three ways:
 - **Dry run.** Started by hand on any branch. It builds every artefact on both
   platforms, checks each one there, and prints what it would publish, with SHA-256.
   It signs in to nothing and reaches no environment.
-- **Preflight.** A tag `v<version>-preflight.<n>`. It runs the builds and step 0, then
-  stops. It makes no GitHub Release of any kind.
+- **Preflight.** A tag `v<version>-preflight.<n>`, held to the release's rules: its
+  commit is on `master`, and its version is the workspace's and every package's. It
+  runs the builds and step 0, then stops. It makes no GitHub Release of any kind.
 - **Release.** A tag `v<version>`, whose commit is on `master`. Its version is the
   workspace's and every package's; the workflow refuses anything else.
 
@@ -99,14 +100,17 @@ environment, never inside `run:` text.
    nothing to the repository. It compiles nothing:
    - crates go up by `cargo publish --no-verify`, since the build job verified them at
      the same commit. `cargo publish` packs a crate from the job's own checkout and
-     cannot upload a file made elsewhere, so the job packs each crate first with `cargo
-     package` and stops unless its SHA-256 is the one the build job kept for it;
+     cannot upload a file made elsewhere, so step 0 packs the nine first with `cargo
+     package`, as below;
    - npm publishes the packed file with scripts ignored;
    - the jar, its pom and its sources and javadoc jars are signed here, not built here.
 
    Its actions are the checkout, the download of the build and gather jobs' files, and
    the registries' own sign-in and upload actions. Step 0 runs before any publish:
    - it proves the five sign-ins;
+   - it packs all nine crates at the tag's commit with `cargo package`, and compares
+     each one's SHA-256 with the one the build job kept for it, before the first
+     publish of any name;
    - it reads all fifteen names;
    - it uploads Maven Central's bundle for the Portal to check and waits until the
      Portal reads it as valid, which publishes nothing.
@@ -124,6 +128,20 @@ environment, never inside `run:` text.
    Nothing in it runs unless `publish` succeeded. So the owner's one approval gates
    all of it, while the registries' job cannot write to the repository and the
    repository's job holds no secret of the environment.
+6. **Verify**, one job on each platform, which needs `github` and runs for a
+   `v<version>` tag alone. It holds no permission and no secret. It takes each of the
+   fifteen names from where a user takes it, and runs the README's example from it
+   against a driver: the driver from the Release's own release file, by the path
+   without Rust, and each client from its registry. It also reads each registry's
+   checksum for the version and requires the one of the file the build and gather jobs
+   made. For the crates, that is where the packing `cargo publish` does itself is read:
+   crates.io's index records the SHA-256 of the `.crate` it received. Each wait on a
+   registry that has not yet served the version has a bound, and the step that runs out
+   of it fails with the name it waited on.
+
+   The release is out when this job runs. So a failure here is a finding for a person,
+   in the work item the run names. It is never a reason to move a tag, or to publish a
+   name again.
 
 **Every publish reads first.** Before each publish, and in step 0 for all fifteen names,
 the workflow reads what the registry holds under the name and version:
@@ -149,9 +167,10 @@ of the wheel in one job, is no such comparison.
 The nine crates are the one exception, because `cargo publish` packs from a checkout. A
 crate is source, not a build: `cargo package` compiles nothing, and writes the same
 modification time, owner and order for every file, so one commit packs to the same
-bytes. The publish job packs each crate at the tag's commit and compares it with the
-SHA-256 the build job kept, before it reads the registry. A difference stops the release
-before that crate goes up.
+bytes. Step 0 packs all nine at the tag's commit and compares each with the SHA-256 the
+build job kept, so a difference stops the release before any name is published. The
+verify job then reads, in crates.io's index, the SHA-256 of what `cargo publish` packed
+and sent.
 
 **A release that cannot be finished.** A `v<version>` tag is never moved or deleted, nor
 pushed again, even when its run published nothing; the owner confirmed it on work item
@@ -236,7 +255,7 @@ on a commit whose tree is this branch's at 7122698a with the trial's workflow ad
 ## Consequences
 
 - A package of a release is checked on each platform as the file that is published, not
-  as a file like it.
+  as a file like it, and again after the release, as a user takes it from its registry.
 - Every package script has the gate and `check`, and the gate runs `check` itself, so a
   change that breaks `check` fails `just package` in every pull request. The three that
   hold both platforms also have `gather`. The Python script also has `wheel`, and the JVM
