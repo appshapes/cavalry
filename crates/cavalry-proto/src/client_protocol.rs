@@ -112,7 +112,7 @@ pub const MAX_REPLAYS: usize = 64;
 pub const MAX_RECORDINGS: usize = 1024;
 
 /// The docs anchor every error message names.
-const DOC: &str = "docs/reference/client-protocol.md#what-the-driver-rejects";
+const DOC: &str = crate::doc_url!("reference/client-protocol", "what-the-driver-rejects");
 
 /// The type id of a command ring record that carries a command: `spec/client-protocol.md`,
 /// "Commands".

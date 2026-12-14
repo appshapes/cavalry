@@ -32,7 +32,7 @@ pub const MIN_CHANNEL_TERM_LENGTH: u32 = crate::udp::MIN_TERM_LENGTH;
 pub const MAX_CHANNEL_TERM_LENGTH: u32 = 64 * 1024 * 1024;
 
 /// The docs anchor every error message names.
-const DOC: &str = "docs/reference/udp.md#the-channel-uri";
+const DOC: &str = crate::doc_url!("reference/udp", "the-channel-uri");
 
 /// Why a channel was refused. [`ChannelError::reason`] is the name the spec and the
 /// vectors use; every variant is error code 1 in the client protocol.

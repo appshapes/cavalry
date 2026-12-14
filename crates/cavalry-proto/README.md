@@ -83,6 +83,11 @@ Data plane.
   would refuse, into the caller's buffer, at most 1,025 entries (ADR 0103). A check
   that fails says what a reader does next; `LogRecordingsError::found` is what it
   found alone, for a writer, whose refused entries are its own.
+- Names the section of the book that explains a message, for every crate: `doc_url!`
+  gives a page's or a section's URL in the book of the calling crate's own version,
+  `https://appshapes.github.io/cavalry/<version>/<page>.html#<section>`, as a
+  `&'static str` made at compile time, and `BOOK` is the address every version's book
+  is under (ADR 0197). Every error message and every `doctor` finding ends with one.
 
 In Aeron, this is the transport protocol specification and its frame layouts
 ([glossary](../../docs/glossary.md)).
@@ -142,7 +147,7 @@ Running it prints one line, the rejection with its reason, what to do and the do
 anchor:
 
 ```text
-frame rejected (version): version 1, this reader knows 0; the writer runs another Cavalry version, upgrade the older side; see docs/reference/frame.md#what-a-reader-rejects
+frame rejected (version): version 1, this reader knows 0; the writer runs another Cavalry version, upgrade the older side; see https://appshapes.github.io/cavalry/0.1.0/reference/frame.html#what-a-reader-rejects
 ```
 
 ## What to read next

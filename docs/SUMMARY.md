@@ -43,6 +43,7 @@ under `docs/` is listed here; `just lint-docs` fails on one that is not.
 - [Find a wait that does not return](how-to/find-a-wait-that-does-not-return.md)
 - [Build a native artefact at the floor](how-to/build-a-native-artefact-at-the-floor.md)
 - [Check that the crates would publish](how-to/check-that-the-crates-would-publish.md)
+- [Publish the book](how-to/publish-the-book.md)
 
 # Reference
 
@@ -259,3 +260,4 @@ under `docs/` is listed here; `just lint-docs` fails on one that is not.
 - [0194. State which driver a client works with, and show its refusal in every client](decisions/0194-state-which-driver-a-client-works-with-and-show-its-refusal-in-every-client.md)
 - [0195. Freeze 0.1.0's surfaces, state what 0.1.x promises, and carry the linked crates' notices](decisions/0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md)
 - [0193. Hold the Go module's static libraries in its release tag's commit alone](decisions/0193-hold-the-go-modules-static-libraries-in-its-release-tags-commit.md)
+- [0197. Publish each version's book at a URL, and name its pages by it in every message](decisions/0197-publish-each-versions-book-at-a-url-and-name-its-pages-by-it-in-every-message.md)

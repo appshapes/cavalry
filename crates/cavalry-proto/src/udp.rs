@@ -23,7 +23,7 @@ use crate::frame::{DataFrameHeader, FRAME_ALIGNMENT, FrameError, FrameType, HEAD
 pub const VERSION: i8 = 0;
 
 /// The docs anchor every error message names.
-const DOC: &str = "docs/reference/udp.md#what-a-reader-rejects";
+const DOC: &str = crate::doc_url!("reference/udp", "what-a-reader-rejects");
 
 /// Length of a setup frame in bytes.
 pub const SETUP_LENGTH: usize = 40;
