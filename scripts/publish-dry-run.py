@@ -17,6 +17,18 @@ It does four things, in order, and reports every finding before it fails:
    publishable member, verifies each by building it against a local overlay of the
    members packaged before it, and stops at each upload, in dependency order. A crate
    is checked although its dependencies are not on crates.io at that version yet.
+   The verify build starts from nothing in every run (work item 573): a target
+   directory and a cargo home of its own, in a temporary directory removed at the end.
+   Cargo takes a registry's crate of one version as never changing, and the overlay is
+   a registry at the workspace's version, 0.1.0 until the release. So a target
+   directory or a cargo home kept from an earlier run gives the verify build a
+   sibling's source as it was then, unpacked under the cargo home's `registry/src`,
+   and its build in the target directory: the dry run could fail on a change the
+   sibling's source explains, or pass while a crate would not build against the
+   sibling that would be published. The run's cargo home links the real one's
+   `registry/index`, `registry/cache` and `git` and its configuration, so that
+   crates.io's crates are not downloaded again, but not its `registry/src`. Building
+   the dependencies again is what the certainty costs.
 3. It checks that each packaged crate is under crates.io's limit of 10 MiB, and
    prints the order the nine would be uploaded in.
 4. It builds each crate's documentation as docs.rs does, alone, with its own
@@ -38,6 +50,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -172,6 +185,29 @@ def upload_order(output):
     return [m.group(1) for m in re.finditer(r"^\s*Uploading (\S+) v", output, re.MULTILINE)]
 
 
+def cargo_home():
+    """The cargo home cargo would use here: CARGO_HOME, or ~/.cargo."""
+    return Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
+
+
+# What the run's own cargo home links from the real one. Nothing unpacked, and no
+# credentials: `registry/src` is where cargo unpacks the overlay's crates and keeps them.
+SHARED = ("registry/index", "registry/cache", "git", "config.toml", "config")
+
+
+def fresh_home(real, home):
+    """Make `home`, a cargo home for one dry run, whose downloads are `real`'s and whose
+    unpacked sources start empty. A path `real` does not have is left out, and cargo
+    makes it in `home` if it needs it."""
+    for shared in SHARED:
+        source = real / shared
+        if source.exists():
+            link = home / shared
+            link.parent.mkdir(parents=True, exist_ok=True)
+            link.symlink_to(source, target_is_directory=source.is_dir())
+    return home
+
+
 def installed_targets():
     """The targets whose standard library is installed: rustup's list, or the host alone."""
     if shutil.which("rustup"):
@@ -197,18 +233,24 @@ def main():
     metadata = json.loads(subprocess.run(["cargo", "metadata", "--format-version", "1", "--no-deps"],
                                          capture_output=True, text=True, check=True).stdout)
     version = next(p["version"] for p in metadata["packages"] if p["name"] == "cavalry")
-    target_directory = Path(metadata["target_directory"])
     findings = check_manifests(metadata["packages"], version)
     if findings:
         fail(findings)
     print(f"publish: the nine crates' manifests give crates.io what it asks for, at version {version}, each "
           f"dependency between them at ={version}; nothing else is publishable")
 
-    # 2. The dry run, in dependency order.
+    # 2. The dry run, in dependency order, from nothing (the header says why).
+    with tempfile.TemporaryDirectory(prefix="cavalry-publish-dry-run-") as work:
+        return dry_run(version, findings, fresh_home(cargo_home(), Path(work) / "cargo-home"),
+                       Path(work) / "target")
+
+
+def dry_run(version, findings, home, target_directory):
     # No colour, whatever CARGO_TERM_COLOR says (CI sets it to always): the order is read
     # from the status lines.
     dry = subprocess.run(["cargo", "publish", "--workspace", "--dry-run", "--allow-dirty", "--locked",
-                          "--color", "never"], capture_output=True, text=True)
+                          "--color", "never", "--target-dir", str(target_directory)],
+                         capture_output=True, text=True, env={**os.environ, "CARGO_HOME": str(home)})
     output = dry.stdout + dry.stderr
     if dry.returncode != 0:
         sys.stderr.write(output)
@@ -223,8 +265,8 @@ def main():
     sizes = []
     for name in order:
         # `--workspace` leaves each packaged crate under <target>/package/tmp-crate/ (cargo
-        # 1.99); a single crate's is under <target>/package/. The target directory is
-        # cargo's, which CARGO_TARGET_DIR or a config may move.
+        # 1.99); a single crate's is under <target>/package/. The target directory is the
+        # run's own.
         tried = [target_directory / "package" / where / f"{name}-{version}.crate" for where in ("tmp-crate", ".")]
         crate = next((c for c in tried if c.is_file()), None)
         if crate is None:
@@ -239,7 +281,8 @@ def main():
         fail(findings)
     print(f"publish: cargo packaged and verified the nine, each against the ones before it, and stopped at each "
           f"upload, in this order: {', '.join(order)}; the largest is {max(sizes)} bytes, under "
-          f"{MOST_BYTES}")
+          f"{MOST_BYTES}; the verify build started from nothing, with a target directory and a cargo home "
+          f"of its own")
 
     # 4. The documentation, as docs.rs builds it.
     installed = installed_targets()

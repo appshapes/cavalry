@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 """Tests of `scripts/publish-dry-run.py` (work item 488; ADR 0192): the checks of what
 crates.io refuses and cargo does not, on made-up manifests as `cargo metadata` gives
-them; the order read from cargo's output; the version of cargo it needs. The dry run
-itself is `just package`'s.
+them; the order read from cargo's output; the version of cargo it needs; the cargo
+home and target directory of its own that the verify build starts from (work item
+573). The dry run itself is `just package`'s.
 
 Run by `just test` through `test-scripts`. Python 3.9 standard library (ADR 0003).
 """
 
+import contextlib
 import copy
 import importlib.util
+import io
+import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -143,6 +148,60 @@ class Output(unittest.TestCase):
         self.assertLess(P.cargo_version("cargo 1.89.0 (c24e10642 2025-06-23)"), P.LEAST_CARGO)
         self.assertGreaterEqual(P.cargo_version("cargo 1.99.0 (5f94df478 2026-08-27)"), P.LEAST_CARGO)
         self.assertIsNone(P.cargo_version("not cargo"))
+
+
+class FromNothing(unittest.TestCase):
+    """The verify build's own cargo home and target directory (work item 573)."""
+
+    def test_the_runs_home_shares_downloads_and_configuration_and_nothing_unpacked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            real, home = Path(tmp) / "real", Path(tmp) / "home"
+            for d in ("registry/index/index.crates.io-x", "registry/cache/index.crates.io-x",
+                      "registry/src/-c4856160ee0a12ef/cavalry-client-0.1.0", "git/db", "bin"):
+                (real / d).mkdir(parents=True)
+            (real / "config.toml").write_text("[net]\n")
+            (real / "credentials.toml").write_text("[registry]\n")
+            P.fresh_home(real, home)
+            for shared in ("registry/index", "registry/cache", "git", "config.toml"):
+                self.assertTrue((home / shared).is_symlink(), shared)
+                self.assertEqual((home / shared).resolve(), (real / shared).resolve())
+            for kept_out in ("registry/src", "credentials.toml", "bin", "config"):
+                self.assertFalse(os.path.lexists(home / kept_out), kept_out)
+
+    def test_a_home_with_nothing_downloaded_gives_an_empty_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "real").mkdir()
+            P.fresh_home(Path(tmp) / "real", Path(tmp) / "home")
+            self.assertFalse(os.path.lexists(Path(tmp) / "home"))
+
+    def test_the_real_home_is_cargo_home_or_dot_cargo(self):
+        saved = os.environ.pop("CARGO_HOME", None)
+        try:
+            self.assertEqual(P.cargo_home(), Path.home() / ".cargo")
+            os.environ["CARGO_HOME"] = "/somewhere/cargo"
+            self.assertEqual(P.cargo_home(), Path("/somewhere/cargo"))
+        finally:
+            os.environ.pop("CARGO_HOME", None)
+            if saved is not None:
+                os.environ["CARGO_HOME"] = saved
+
+    def test_the_dry_run_builds_in_the_runs_own_target_directory_and_home(self):
+        seen = []
+
+        def run(args, **kwargs):
+            seen.append((args, kwargs.get("env") or {}))
+            return subprocess.CompletedProcess(args, 101, "", "error: refused\n")
+
+        real_run, P.subprocess.run = P.subprocess.run, run
+        try:
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                P.dry_run("0.1.0", [], Path("/w/cargo-home"), Path("/w/target"))
+        finally:
+            P.subprocess.run = real_run
+        args, env = seen[0]
+        self.assertEqual(args[:3], ["cargo", "publish", "--workspace"])
+        self.assertEqual(args[args.index("--target-dir") + 1], "/w/target")
+        self.assertEqual(env["CARGO_HOME"], "/w/cargo-home")
 
 
 if __name__ == "__main__":
