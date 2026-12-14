@@ -10,8 +10,13 @@ use cavalry_shm::command_ring::CommandRingError;
 use cavalry_shm::counters::CountersError;
 use cavalry_shm::log::LogError;
 
-/// The docs anchor every message names.
-const DOC: &str = "docs/reference/client-protocol.md#the-driver-directory";
+/// The section of the book most messages name; a thread's panic names its thread's own
+/// below (ADR 0197).
+const DOC: &str = cavalry_proto::doc_url!("reference/client-protocol", "the-driver-directory");
+const DOC_RECORDER: &str = cavalry_proto::doc_url!("reference/durable-log", "the-driver");
+const DOC_REPLAYER: &str = cavalry_proto::doc_url!("reference/client-protocol", "commands");
+const DOC_SENDER: &str = cavalry_proto::doc_url!("reference/udp", "the-sender");
+const DOC_RECEIVER: &str = cavalry_proto::doc_url!("reference/udp", "the-receiver");
 
 /// Why [`crate::Driver::start`] or [`crate::Driver::close`] failed.
 #[derive(Debug)]
@@ -220,7 +225,7 @@ impl fmt::Display for DriverError {
                 "driver failed (recorder): the recorder thread of the driver on {} panicked; \
                  its recordings stay live in the catalog, and the next driver to open the \
                  directory stops them at what was written; see \
-                 docs/reference/durable-log.md#the-driver",
+                 {DOC_RECORDER}",
                 log_dir.display()
             ),
             DriverError::Replayer { log_dir } => write!(
@@ -228,7 +233,7 @@ impl fmt::Display for DriverError {
                 "driver failed (replayer): the replayer thread of the driver on {} panicked; \
                  its replays stopped where they were, and a client that was reading one sees \
                  its images end there; start the replays again on the next driver; see \
-                 docs/reference/client-protocol.md#commands",
+                 {DOC_REPLAYER}",
                 log_dir.display()
             ),
             DriverError::Sender { dir } => write!(
@@ -236,7 +241,7 @@ impl fmt::Display for DriverError {
                 "driver failed (sender): the sender thread of the driver at {} panicked; its \
                  cavalry:udp publications stopped on the wire, and their receivers time their \
                  images out; add the publications again on the next driver; see \
-                 docs/reference/udp.md#the-sender",
+                 {DOC_SENDER}",
                 dir.display()
             ),
             DriverError::Receiver { dir } => write!(
@@ -244,7 +249,7 @@ impl fmt::Display for DriverError {
                 "driver failed (receiver): the receiver thread of the driver at {} panicked; its \
                  cavalry:udp subscriptions' images stopped filling, and their senders read not \
                  connected after the connection timeout; add the subscriptions again on the next \
-                 driver; see docs/reference/udp.md#the-receiver",
+                 driver; see {DOC_RECEIVER}",
                 dir.display()
             ),
         }

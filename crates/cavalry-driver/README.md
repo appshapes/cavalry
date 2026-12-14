@@ -357,7 +357,7 @@ fn main() -> Result<(), DriverError> {
 Running it prints one line, the refusal with its reason, what to do and the docs anchor:
 
 ```text
-driver refused (driver-active): another driver holds /tmp/cavalry-driver-readme-4242, running or starting there, pid 4242; stop that driver, or start this one on another directory; see docs/reference/client-protocol.md#the-driver-directory
+driver refused (driver-active): another driver holds /tmp/cavalry-driver-readme-4242, running or starting there, pid 4242; stop that driver, or start this one on another directory; see https://appshapes.github.io/cavalry/0.1.0/reference/client-protocol.html#the-driver-directory
 ```
 
 ## What to read next
