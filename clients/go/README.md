@@ -660,8 +660,8 @@ clang: error: no such file or directory: '<your module>/vendor/github.com/appsha
 ```
 
 On Linux `gcc` names the same path, with `lib/linux_amd64/`, and says `No such file or
-directory`. In 0.1.0, build from the module cache instead: remove `vendor/`, or build
-with `-mod=mod`. Go then links the library from the module's own copy, which `go get`
+directory`. Build from the module cache instead: remove `vendor/`, or build with
+`-mod=mod`. Go then links the library from the module's own copy, which `go get`
 put in the module cache, `go env GOMODCACHE`.
 
 ### Why the library is in the tag's tree
