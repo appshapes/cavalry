@@ -531,6 +531,168 @@ public class Example {
 
 You will see `1000 messages over cavalry:ipc, position 64000`.
 
+## The package
+
+A program depends on the client as one jar, `com.appshapes:cavalry`. It holds the
+client's classes and, beside them, the shared library they load, at
+`com/appshapes/cavalry/native/<rid>/libcavalry_ffi`. A runtime identifier (RID), such
+as `linux-x64` or `osx-arm64`, names a platform; the names are .NET's, and the client
+derives its own from `os.name` and `os.arch`. So a program that uses the jar needs no
+checkout and no Rust toolchain. The jar does not hold the driver: `cavalry run` still
+comes from a checkout. No jar is published yet: the release publishes one to Maven
+Central (work item 491), and until then a jar is built from a checkout. The jar has no
+dependency.
+
+### Where it runs
+
+| System | RID | The oldest it runs on |
+| --- | --- | --- |
+| Linux on x86-64 | `linux-x64` | glibc 2.28 |
+| macOS on Apple silicon | `osx-arm64` | macOS 11 |
+
+glibc is the C library of most Linux systems, and `ldd --version` prints a system's.
+2.28 is the floor of every native file of Cavalry
+([ADR 0178](../../docs/decisions/0178-build-every-native-artefact-for-glibc-2-28-in-an-image-of-it-and-run-it-there.md)):
+RHEL 8, Debian 10, Ubuntu 20.04 and every later release of the three have it or a
+newer one. The client needs Java 25.
+
+### How it is built
+
+Run both commands from the checkout's root, with a JDK of Java 25 or later:
+
+```sh
+cargo build --release -p cavalry-ffi --lib            # libcavalry_ffi, which the jar will hold
+python3 scripts/package-jvm.py build target/package   # writes the jar and prints its path
+```
+
+On Linux, run both through `scripts/floor.sh`, which runs a command at the floor,
+glibc 2.28, and writes under `target/floor/`
+([Build a native artefact at the floor](../../docs/how-to/build-a-native-artefact-at-the-floor.md)):
+the build refuses a library that needs a newer glibc than the table above promises.
+The second command prints `target/package/cavalry-0.1.0.jar`, as an absolute path. It
+compiles `clients/jvm/src` with the JDK's `javac --release 25`, with every lint a
+warning and every warning an error. It puts the library `cargo` built under
+`com/appshapes/cavalry/native/<rid>/`, with the RID read from the library's own
+header, never from the machine that builds. Then the JDK's `jar` writes the jar, with
+no build tool and nothing from a repository. The jar also carries the repository's
+licence, `META-INF/LICENSE`, and `pom.xml`, Maven's description of it, at
+`META-INF/maven/com.appshapes/cavalry/`. The generator writes `clients/jvm/pom.xml`:
+the coordinates, the version, which is the workspace's, the licence Apache-2.0, and
+no dependency.
+
+### Where the library is found
+
+`Abi.findLibrary` looks in three places, in order, and loads the first library it
+finds:
+
+1. The jar's own, at `com/appshapes/cavalry/native/<rid>/` among the client's
+   classes. The JVM loads a library from a file and not from inside a jar, so the
+   client copies it out first. The copy goes to a new directory of its own under
+   `java.io.tmpdir`, named `cavalry-ffi-<pid>-<random>`, which only this user may read
+   or write, so no other user can change the file before it is loaded.
+2. `CAVALRY_FFI_LIBRARY`, when it is set: a path, or a bare name with no directory in
+   it, which the system loader finds. A path with no file at it is an error, not a
+   reason to look further.
+3. `target/release/libcavalry_ffi` of a checkout, found by walking up from the
+   directory the classes were loaded from, which is how the Example finds the library
+   `cargo` built.
+
+The jar comes first so that a program that depends on it loads the library it was
+built with, whatever its environment says
+([ADR 0166](../../docs/decisions/0166-carry-the-native-library-inside-a-clients-package-and-look-for-it-there-first.md)).
+The cost: a program with the jar on its class path cannot load another library through
+the variable. When no place holds a library, the `CavalryException` from `findLibrary`
+names every place it tried, in order, and what to do. `Abi.library()` returns the
+path the library was loaded from.
+
+**The copy's bound.** A process makes one copy, one file in one directory, and a later
+call of `findLibrary` returns the same path. It removes the file and the directory as
+soon as the library is loaded: the loaded library stays mapped, and only its name
+goes. A copy that could not be written, or could not be loaded, is removed too. Only a
+process killed in the moment between the copy and the load leaves its directory, with
+the one file, for the system's cleaner of temporary files. The client removes nothing
+another process made. A process id cannot show that the process which made a copy
+has ended: an id is reused, and containers that share `/tmp` each number their
+processes from 1.
+
+**A directory that forbids execution.** Where `java.io.tmpdir` is on a filesystem
+mounted `noexec`, which forbids loading code from it, the copy cannot be loaded. The
+client then fails with a `CavalryException` that names the copy and the cause. Start
+Java with `-Djava.io.tmpdir=` set to a directory that allows execution.
+
+**How these errors reach a program.** The client finds and loads the library while
+the JVM initialises the class `Abi`, at the client's first use. So a
+`CavalryException` thrown then, by the search above or by the load, arrives as the
+cause of an `ExceptionInInitializerError`, and a later use of the client throws
+`NoClassDefFoundError`. A `catch (CavalryException e)` around `new Client()` does not
+catch it. The cause's message says what to do.
+
+### How a program depends on it, and how that is checked
+
+With the jar on its class path and the native access the client needs, the Example's
+program runs from any directory, against a driver started with `cavalry run`, and
+prints the same line:
+
+```sh
+java --enable-native-access=ALL-UNNAMED -cp target/package/cavalry-0.1.0.jar clients/jvm/example/Example.java
+```
+
+A Maven build depends on it by its coordinates, once the jar is in a repository it
+reads. Maven's own command puts it in the local one, `~/.m2/repository`, under the
+coordinates of its `pom.xml`:
+`mvn install:install-file -Dfile=target/package/cavalry-0.1.0.jar -DpomFile=clients/jvm/pom.xml`.
+No gate runs Maven. The dependency is then:
+
+```xml
+<dependency>
+  <groupId>com.appshapes</groupId>
+  <artifactId>cavalry</artifactId>
+  <version>0.1.0</version>
+</dependency>
+```
+
+A program run from such a build needs `--enable-native-access=ALL-UNNAMED` too, or
+the JVM prints a warning at the client's first native call.
+
+`just package` does all of this with a driver of its own (`scripts/package.sh`,
+`scripts/package-jvm.py`). CI runs it on Linux for every pull request and every commit
+on `master`, and on macOS each week at `master`'s head (ADRs 0170 and 0182). Before a
+release, a Mac runs it in `just pre-release`. On Linux it runs in the floor's
+container, glibc 2.28, with the runner's own JDK mounted there (`scripts/floor.sh`,
+its tool roots). The steps:
+
+1. It builds the jar as above, in a directory outside the checkout. It fails unless the
+   jar holds the library `cargo` built byte for byte, the client's classes, the
+   licence, and a `pom.xml` with the coordinates, the version and the licence.
+2. It runs the Example's program with the jar alone on the class path, from that
+   directory, without `CAVALRY_FFI_LIBRARY`. It fails unless the program prints the
+   Example's line.
+3. A second program prints `Abi.library()`, then what a second call of
+   `Abi.findLibrary()` returns, with `CAVALRY_FFI_LIBRARY` set to the checkout's
+   library. The first must name a copy in a `cavalry-ffi-` directory under the
+   `java.io.tmpdir` it was given, and the second the same path: a process makes one
+   copy. That directory must be gone after the program ends, and no other may be
+   there.
+4. On Linux, where a container's `/dev/shm` is mounted `noexec`, it runs the program
+   with `java.io.tmpdir` there. The program must fail with the error above and leave
+   nothing behind.
+5. Then a control: the same jar built without the library must fail with the error
+   that lists the places tried. A control that passed would mean a library could be
+   reached by another path, and the first run would have proven nothing. With
+   `CAVALRY_FFI_LIBRARY` naming a path that holds no file, it must fail with the error
+   that says so.
+6. With the jar built without the library, and `CAVALRY_FFI_LIBRARY` set to the bare
+   name `libcavalry_ffi.so` (`libcavalry_ffi.dylib` on macOS), the program must print
+   the Example's line twice. First it runs from a directory that holds a copy of the
+   library: a name that is a file in the working directory opens as that file. On
+   Linux the system loader does not look in the working directory, so this run fails
+   if the client hands the name to it. Then it runs from a directory that holds no
+   library, with `LD_LIBRARY_PATH` (`DYLD_LIBRARY_PATH` on macOS) naming the library's
+   directory: a bare name that is no file goes to the system loader, which finds it
+   there. On macOS a `java` that the system restricts, `/usr/bin/java` or a hardened
+   runtime that does not allow the variable, loses `DYLD_LIBRARY_PATH` from its
+   environment. There the second run is not tried, and a line says so.
+
 ## The runtime's side of the boundary
 
 What the foreign function and memory API does per message, and what

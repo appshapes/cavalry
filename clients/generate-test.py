@@ -3780,11 +3780,11 @@ class JvmPackage(unittest.TestCase):
     """The JVM package, `clients/jvm` (clients/jvm/README.md; ADR 0046, card 208)."""
 
     BASE = JVM_BASE
-    FILES = sorted(JVM_BASE + name for name in (
+    FILES = sorted(list(JVM_BASE + name for name in (
         "Abi.java", "CavalryException.java", "Client.java", "ClusterEntryValues.java", "ClusterReplyValues.java",
         "ClusterService.java", "ClusterSession.java", "CommittedLog.java", "EntryHandler.java",
         "FragmentHandler.java", "HandlerException.java", "Header.java", "Image.java", "Publication.java",
-        "Recording.java", "Replay.java", "ReplyHandler.java", "ServiceHandler.java", "Subscription.java"))
+        "Recording.java", "Replay.java", "ReplyHandler.java", "ServiceHandler.java", "Subscription.java")) + ["pom.xml"])
 
     @classmethod
     def setUpClass(cls):
@@ -4116,7 +4116,7 @@ class JvmPackage(unittest.TestCase):
                       files[self.BASE + "ServiceHandler.java"])
         self.assertEqual(sorted(gen_jvm.PER_MESSAGE_JVM), sorted(lint.RULES["jvm"]["functions"]))
         self.assertEqual(sorted(os.path.basename(name) for name in lint.RULES["jvm"]["files"]),
-                         sorted(os.path.basename(name) for name in files))
+                         sorted(os.path.basename(name) for name in files if name.endswith(".java")))
 
     def test_the_images_are_a_refusal_where_the_abi_refuses_them(self):
         """Work item 468. The ABI refuses a subscription's image count, and its image at an
@@ -4207,7 +4207,8 @@ class JvmPackage(unittest.TestCase):
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 with open(path, "w", encoding="utf-8") as f:
                     f.write(content)
-                paths.append(path)
+                if name.endswith(".java"):
+                    paths.append(path)
             compiled = subprocess.run([javac, "--release", "25", "-Xlint:all", "-Werror", "-d", os.path.join(tmp, "classes")]
                                       + paths, capture_output=True, text=True)
             self.assertEqual(compiled.returncode, 0, compiled.stderr)

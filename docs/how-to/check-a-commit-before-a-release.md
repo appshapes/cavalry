@@ -126,7 +126,7 @@ Why the gates are divided so is
   [Read the nightly run of the heavy tests](read-the-nightly-run-of-the-heavy-tests.md)
   says, from step 2. The release waits for the fix.
 - **The Mac has no Docker.** `just package` needs none on macOS: it uses the Mac's
-  own Python 3 and .NET SDK. On Linux it runs in a container
+  own Python 3, .NET SDK and JDK. On Linux it runs in a container
   ([Build a native artefact at the floor](build-a-native-artefact-at-the-floor.md)).
 - **The week's run of the macOS gates is red.** It is no part of this check
   ([ADR 0182](../decisions/0182-run-the-macos-gates-each-week-and-not-at-a-release.md)),

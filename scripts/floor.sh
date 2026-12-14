@@ -76,6 +76,7 @@ if [ "$(uname -s)" = Linux ]; then
     # Append an entry for a new tool and change nothing else here.
     tool_roots=(
         "dotnet:."
+        "java:bin"
     )
     floor_path=""
     for entry in "${tool_roots[@]}"; do
