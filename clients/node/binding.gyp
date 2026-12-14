@@ -12,6 +12,7 @@
           "link_settings": {"libraries": ["-framework CoreFoundation", "-framework Security", "-lresolv"]}
         }],
         ["OS=='linux'", {
+          "ldflags": ["-Wl,--strip-debug"],
           "link_settings": {"libraries": ["-lpthread", "-ldl", "-lm"]}
         }]
       ]

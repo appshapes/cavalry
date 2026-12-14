@@ -1431,6 +1431,12 @@ def write_node(header) -> dict[str, str]:
     }
 
 
+# The addon's build. On macOS it is built for macOS 11, the package's floor (README, "Where
+# it runs"), where node-gyp would take Node's own, 13.5 for Node 24. On Linux the link
+# drops debug information, which the static library's Rust standard library carries and
+# macOS's linker leaves out by itself, and which Rust's own release profile drops
+# (`strip = "debuginfo"`). Without it the Linux addon was 6.9 MB at work item 485's first
+# trial, against 2.5 MB on macOS.
 BINDING_GYP = '''{
   "targets": [
     {
@@ -1445,6 +1451,7 @@ BINDING_GYP = '''{
           "link_settings": {"libraries": ["-framework CoreFoundation", "-framework Security", "-lresolv"]}
         }],
         ["OS=='linux'", {
+          "ldflags": ["-Wl,--strip-debug"],
           "link_settings": {"libraries": ["-lpthread", "-ldl", "-lm"]}
         }]
       ]
