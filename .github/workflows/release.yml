@@ -18,8 +18,9 @@
 #
 # No permission is given at the top. Every action is pinned by commit, with its version
 # in a trailing comment. A tag or an input reaches a step through `env:`, never inside
-# `run:` text. The job `github` keeps that name and no `name:` key: the Pages workflow of
-# work item 370 matches on it.
+# `run:` text. The workflow keeps `name: release`, which the Pages workflow of work item
+# 370 names in its `workflow_run` (a name, not a file), and the job `github` keeps that
+# name and no `name:` key, since that workflow reads the job by it.
 
 name: release
 
