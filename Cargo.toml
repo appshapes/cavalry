@@ -18,7 +18,9 @@ repository = "https://github.com/appshapes/cavalry"
 # true` in its [dependencies], and crates.io gets the exact version, so the nine are
 # always used together at one version (ADR 0192). Bump the version with
 # [workspace.package]'s. A dev-dependency between them stays a path alone, which
-# packaging removes.
+# packaging removes. Only a crate another member takes is listed: no member takes
+# `cavalry` or `cavalry-ffi`, and cargo warns of an entry nobody takes, so each is added
+# here with the first dependency on it.
 [workspace.dependencies]
 cavalry-proto = { path = "crates/cavalry-proto", version = "=0.1.0" }
 cavalry-shm = { path = "crates/cavalry-shm", version = "=0.1.0" }
@@ -27,8 +29,6 @@ cavalry-driver = { path = "crates/cavalry-driver", version = "=0.1.0" }
 cavalry-client = { path = "crates/cavalry-client", version = "=0.1.0" }
 cavalry-raft = { path = "crates/cavalry-raft", version = "=0.1.0" }
 cavalry-control = { path = "crates/cavalry-control", version = "=0.1.0" }
-cavalry-ffi = { path = "crates/cavalry-ffi", version = "=0.1.0" }
-cavalry = { path = "crates/cavalry", version = "=0.1.0" }
 
 # `unsafe` is permitted in cavalry-shm and cavalry-ffi only (CLAUDE.md, "Unsafe").
 # Every other crate inherits this table with `[lints] workspace = true`; those two

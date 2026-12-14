@@ -83,8 +83,9 @@ The order in the second line is the order the release publishes them in.
 - **`the dependency on <crate> requires ...`.** A crate takes a family crate by path,
   or with a version other than the exact one. Take it as `<crate> = { workspace =
   true }`: the root `Cargo.toml`'s `[workspace.dependencies]` gives the path and
-  `=0.1.0`. A dev-dependency between the nine stays a path alone, which packaging
-  removes.
+  `=0.1.0`. That table lists only the crates a member takes, so the first dependency on
+  `cavalry` or `cavalry-ffi` adds its line there, in the shape of the others. A
+  dev-dependency between the nine stays a path alone, which packaging removes.
 - **`` `cargo publish --workspace --dry-run` exited ... ``.** cargo refused a crate.
   Its own output, printed above the line, names the crate and why. A crate that does
   not build from its packaged files usually reads a file outside its own directory,
