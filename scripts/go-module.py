@@ -17,7 +17,9 @@ Subcommands:
 - `commit <release> <directory> [--partial]`: makes the tag's commit and prints its id.
   Its one parent is the release's commit. It adds `lib/<goos>_<goarch>/libcavalry_ffi.a`
   for each platform and replaces `library_<goos>_<goarch>.h`, the guard that stops a
-  build on master, with a header that names the library and its SHA-256. It refuses any
+  build on master, with a header that names the library and its SHA-256. It adds the
+  release's `THIRD-PARTY-NOTICES.txt` as `clients/go/THIRD-PARTY-NOTICES.txt`, the
+  notices of the crates the libraries are built from (ADR 0195). It refuses any
   change outside `clients/go/`. The commit message names the release's commit and each
   file's SHA-256. Without `--partial` every platform's library must be there; with it,
   at least one (the trial's, which builds one platform).
@@ -73,6 +75,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CLIENT = "clients/go"
 MODULE = "github.com/appshapes/cavalry/clients/go"
 LIBRARY = "libcavalry_ffi.a"
+# The licence notices of the crates the library is built from, at the repository's root,
+# which the tag's commit carries under clients/go/ beside the libraries (ADR 0195).
+NOTICES = "THIRD-PARTY-NOTICES.txt"
 HELP = "see clients/go/README.md#the-module"
 # The platforms a release's tag holds a library for, as Go names them, and the uname
 # names of the machine that builds each (clients/generate_go.py's PLATFORMS).
@@ -192,7 +197,8 @@ def message(release, libraries, partial):
     lines = [f"clients/go v{version(release)}: the Cavalry library for each platform (ADR 0193)", "",
              f"Built from commit {release} of github.com/appshapes/cavalry by scripts/go-module.py,",
              f"for the module's tag {tag_name(release)}. This commit changes clients/go/ alone: it adds the",
-             "static library for each platform and replaces each platform's guard header.", ""]
+             "static library for each platform, replaces each platform's guard header, and adds the",
+             f"release's {NOTICES}, the notices of the crates the libraries are built from.", ""]
     for name, data in libraries.items():
         lines.append(f"{CLIENT}/lib/{name}/{LIBRARY}: {len(data)} bytes, SHA-256 {sha256(data)}")
     if partial:
@@ -275,6 +281,10 @@ def commit(release, directory, partial=False):
         if "#error" not in held:
             fail(f"{release}'s {CLIENT}/library_{name}.h is not master's guard: the commit given is already a "
                  f"release's commit, or its clients/go was not generated; give the release's commit on master")
+    notices = run(["git", "cat-file", "blob", f"{release}:{NOTICES}"], f"git cat-file of {NOTICES}", check=False)
+    if notices.returncode != 0:
+        fail(f"{release} holds no {NOTICES} at the repository's root, and the module's commit carries it as "
+             f"{CLIENT}/{NOTICES} (ADR 0195): `python3 scripts/notices.py` writes it; {HELP}")
     with tempfile.TemporaryDirectory(prefix="cavalry-go-module-index-") as work:
         env = dict(os.environ, GIT_INDEX_FILE=os.path.join(work, "index"))
         git("read-tree", release, env=env)
@@ -283,6 +293,8 @@ def commit(release, directory, partial=False):
             git("update-index", "--add", "--cacheinfo", f"100644,{blob},{CLIENT}/lib/{name}/{LIBRARY}", env=env)
             header = git("hash-object", "-w", "--stdin", data=guard(name, data, release).encode())
             git("update-index", "--add", "--cacheinfo", f"100644,{header},{CLIENT}/library_{name}.h", env=env)
+        carried = git("hash-object", "-w", "--stdin", data=notices.stdout)
+        git("update-index", "--add", "--cacheinfo", f"100644,{carried},{CLIENT}/{NOTICES}", env=env)
         tree = git("write-tree", env=env)
     paths = git("diff-tree", "-r", "--no-renames", "--name-only", release, tree).splitlines()
     outside = changed_outside(paths)
@@ -385,8 +397,9 @@ def verify(made, repository, partial=False):
     """Checks the shape of a release's commit, which nothing pushed may lack: one parent,
     the release's commit; changes under clients/go/ alone; every platform's library, each
     within the bound and free of bitcode, and each platform's header naming that
-    library's SHA-256 in the place of master's guard; and, unless `partial`, no trial's
-    commit. Gives the release's commit, the platforms held and the tag."""
+    library's SHA-256 in the place of master's guard; the release's THIRD-PARTY-NOTICES.txt
+    under clients/go/, byte for byte; and, unless `partial`, no trial's commit. Gives the
+    release's commit, the platforms held and the tag."""
     parents = git("rev-list", "--parents", "-n", "1", made, repository=repository).split()[1:]
     if len(parents) != 1:
         fail(f"{made} has {len(parents)} parents; the tag's commit has the release's commit as its one parent")
@@ -412,6 +425,13 @@ def verify(made, repository, partial=False):
         if "#error" in header or sha256(data) not in header:
             fail(f"{made}'s {CLIENT}/library_{name}.h does not name its library's SHA-256 in the place of master's "
                  f"guard")
+    base = ["git", f"--git-dir={repository}"] if repository else ["git"]
+    carried = run(base + ["cat-file", "blob", f"{made}:{CLIENT}/{NOTICES}"], f"git cat-file of {NOTICES}",
+                  check=False)
+    root = run(base + ["cat-file", "blob", f"{release}:{NOTICES}"], f"git cat-file of {NOTICES}", check=False)
+    if carried.returncode != 0 or root.returncode != 0 or carried.stdout != root.stdout:
+        fail(f"{made} does not carry its release's {NOTICES} as {CLIENT}/{NOTICES}, byte for byte: the module's "
+             f"tag carries the notices of the crates its libraries are built from (ADR 0195); {HELP}")
     return release, held, tag_name(release, repository)
 
 

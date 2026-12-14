@@ -18,9 +18,10 @@ the check does not move with the toolchain or with Node's headers: Rust's standa
 library, which every artefact links, and Node.js's N-API headers, whose `NAPI_MODULE`
 macro puts Node's registration code in the Node client's addon.
 
-The Python, Node, .NET and Java packages carry the file, and each package's script fails
-when its package lacks it (ADR 0195, "The licence notices"). The Go module and the
-binaries' archive take it with work items 486 and 489. The Python client holds a copy,
+The Python, Node, .NET and Java packages carry the file, and so does the Go module's
+release tag, as `clients/go/THIRD-PARTY-NOTICES.txt` beside the libraries; each
+package's script fails when its package lacks it (ADR 0195, "The licence notices"). The
+binaries' archive takes it with work item 489. The Python client holds a copy,
 `clients/python/THIRD-PARTY-NOTICES.txt`, which `clients/generate.py python` writes from
 this one.
 

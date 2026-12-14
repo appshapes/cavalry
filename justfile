@@ -260,8 +260,8 @@ lint: fmt-check clippy lint-workspace lint-counters lint-config lint-header lint
 
 # THIRD-PARTY-NOTICES.txt holds the notice of every crate the native library and the
 # driver's binary are built from on each shipped target, and the Python, Node, .NET and
-# Java packages carry it (ADR 0195): the script rebuilds it from `cargo metadata
-# --locked` and compares.
+# Java packages and the Go module's release tag carry it (ADR 0195): the script rebuilds
+# it from `cargo metadata --locked` and compares.
 lint-notices:
     python3 scripts/notices.py --check
 
