@@ -181,11 +181,18 @@ def library(directory):
     else:
         env["MACOSX_DEPLOYMENT_TARGET"] = MACOS_TARGET
         strip = ["strip", "-S"]
-    run(["cargo", "build", "--release", "--locked", "-p", "cavalry-ffi", "--lib"], "cargo build of cavalry-ffi",
-        env=env)
+    # One codegen unit per crate, in a target directory of its own. With several, LLVM
+    # gives a crate's local symbols that two units share a `.llvm.<number>` suffix, and
+    # Apple's strip drops the suffix, so the stripped library holds the same name twice
+    # and does not link (work item 486). The release profile is otherwise the
+    # workspace's own.
     metadata = json.loads(run(["cargo", "metadata", "--format-version", "1", "--no-deps", "--locked"],
                               "cargo metadata").stdout)
-    built = os.path.join(metadata["target_directory"], "release", LIBRARY)
+    target = os.path.join(metadata["target_directory"], "go-module")
+    env.update(CARGO_PROFILE_RELEASE_CODEGEN_UNITS="1", CARGO_TARGET_DIR=target)
+    run(["cargo", "build", "--release", "--locked", "-p", "cavalry-ffi", "--lib"], "cargo build of cavalry-ffi",
+        env=env)
+    built = os.path.join(target, "release", LIBRARY)
     out = os.path.join(directory, name)
     os.makedirs(out, exist_ok=True)
     path = os.path.join(out, LIBRARY)
