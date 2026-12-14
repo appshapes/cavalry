@@ -908,8 +908,10 @@ fn read_recording(client: &mut Cavalry, recording_id: i64) -> Option<Vec<Vec<u8>
         );
         // A poll that fails ends the read, and the replay is stopped as at the
         // deadline: the driver plays it to nobody otherwise, for as long as the
-        // module's client lives.
-        let Ok(read) = polled else {
+        // module's client lives. An image the driver refused is not a failure of
+        // the read: it names no session, and may be another replay's on the stream
+        // (ADR 0190).
+        let Ok(read) = crate::module::passed_over(polled) else {
             let _ = replay.stop(client);
             return None;
         };

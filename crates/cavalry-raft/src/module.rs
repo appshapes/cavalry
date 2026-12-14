@@ -139,8 +139,10 @@ const ON_A_NEW_LOG_DIRECTORY: &str = "start the member on a new log directory: i
 /// like a partition, and the protocol's own timeouts report it, election and connect.
 /// The driver counted the refusal, `driver.registry_full`. A member stopped by a
 /// cluster client that connected while its driver was full would be the leader taken
-/// down by that client.
-fn passed_over<T: Default>(polled: Result<T, Fault>) -> Result<T, Fault> {
+/// down by that client. A snapshot's load passes it over too: a replay whose own
+/// image the driver refused has no subscriber, the driver ends it after 5 s, and the
+/// load ends as for any replay that ended unread.
+pub(crate) fn passed_over<T: Default>(polled: Result<T, Fault>) -> Result<T, Fault> {
     match polled {
         Err(Fault::ImageRefused { .. }) => Ok(T::default()),
         other => other,
@@ -4116,3 +4118,37 @@ impl core::fmt::Debug for ConsensusModule {
 
 #[cfg(test)]
 mod tests;
+
+/// The rule for a refused image, apart from `tests`, whose tests start members and
+/// run only with the heavy tests (heavy-tests.txt): this one starts nothing.
+#[cfg(test)]
+mod refusal_tests {
+    use super::*;
+
+    /// An image the driver refused is passed over as a poll that read nothing, and every
+    /// other fault still stops the member (ADR 0190).
+    #[test]
+    fn a_refused_image_is_passed_over_and_every_other_fault_is_not() {
+        let refused = Fault::ImageRefused {
+            error_code: 10,
+            count: 3,
+        };
+        assert!(matches!(passed_over::<usize>(Err(refused)), Ok(0)));
+        assert!(matches!(
+            passed_over::<(usize, usize, u64)>(Err(refused)),
+            Ok((0, 0, 0))
+        ));
+        assert!(matches!(passed_over(Ok(7usize)), Ok(7)));
+        for fault in [
+            Fault::Image {
+                session_id: 4,
+                position: 0,
+                reason: Fault::GONE,
+            },
+            Fault::ImagesFull { session_id: 4 },
+            Fault::Closed,
+        ] {
+            assert_eq!(passed_over::<usize>(Err(fault)), Err(fault));
+        }
+    }
+}
