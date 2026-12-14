@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of scripts/binaries.py (work item 489; ADR 0196): the target read from a
-binary's header, the release file's entries, its bytes for the same inputs, its .sha256, and
-each refusal of `check` before it runs anything. `just package` runs `check` on the real
+binary's header, the release file's entries, its bytes for the same inputs, its .sha256, its
+README's command lines, and each refusal of `check` before it runs anything. `just package` runs `check` on the real
 binary, with the driver; these tests run none.
 
 Run by `just test` through `test-scripts`. Python 3.9 standard library (ADR 0003).
@@ -138,6 +138,20 @@ class Pack(unittest.TestCase):
     def test_the_release_file_needs_the_notices(self):
         os.remove(os.path.join(self.files, B.NOTICES))
         self.assertIn(B.NOTICES, refused(self.make, "a"))
+
+
+class Readme(unittest.TestCase):
+    def test_no_command_line_of_the_readme_has_anything_after_its_command(self):
+        # Interactive zsh, macOS's default shell, runs with interactivecomments off: a
+        # `#` after a command is an argument, and a `;` after it runs the rest:
+        # `./cavalry doctor  # explains ...; exit 0` would close the reader's shell.
+        for triple in B.TARGETS:
+            text = B.readme("0.1.0", triple)
+            commands = [line for line in text.splitlines() if line.startswith("    ")]
+            self.assertEqual([line.strip() for line in commands],
+                             ["./cavalry run &", "./cavalry doctor", "./cavalry --help"])
+            for line in commands:
+                self.assertNotIn("#", line, f"the README's command line {line!r} has a comment after its command")
 
 
 class Usage(unittest.TestCase):

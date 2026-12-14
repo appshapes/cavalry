@@ -117,15 +117,31 @@ def name(version, triple):
 
 def readme(version, triple):
     """The release file's README.md: what the files are, how to run the driver, and
-    where to read on. Plain text that reads as Markdown."""
+    where to read on. Plain text that reads as Markdown.
+
+    A command line, indented four spaces, holds the command and nothing after it, as
+    the repository README's path without Rust does: interactive zsh, macOS's default
+    shell, runs with `interactivecomments` off, so a `#` after a command is one more
+    argument, and a `;` in the words after it ends the command and runs the rest.
+    binaries-test.py holds every command line to this."""
     return f"""# cavalry {version} for {triple}
 
 The driver of Cavalry, a brokerless message transport with a durable log: one per host.
 Every client, in any language, connects to it through shared memory.
 
-    ./cavalry run &       # start the driver; `kill -TERM $!` (SIGTERM) stops it
-    ./cavalry doctor      # explains the driver from its counters; exit 0
-    ./cavalry --help      # every command
+Start the driver in the background. From the same shell, `kill -TERM $!` stops it with
+SIGTERM:
+
+    ./cavalry run &
+
+`cavalry doctor` explains the driver from its counters. It exits 0 while the driver
+runs and no check fails, and 1 when a check failed:
+
+    ./cavalry doctor
+
+Every command and its flags:
+
+    ./cavalry --help
 
 A client of {version} works with this driver of {version}. The clients and their packages:
 https://github.com/appshapes/cavalry/tree/v{version}/clients
