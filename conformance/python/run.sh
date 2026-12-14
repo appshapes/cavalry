@@ -2,7 +2,10 @@
 # Builds the driver and cavalry-ffi's shared library in release, starts a driver on a
 # directory of its own, runs conformance/python/quickstart.py through clients/python with
 # the runner's Python 3, then clients/python/README.md's example through
-# conformance/python/readme.py; then starts three cluster members on the loopback, each a
+# conformance/python/readme.py; then conformance/python/version.py, the version round,
+# beside a driver of its own whose counters file says another version
+# (conformance/version-round.sh; ADR 0194); then starts three cluster members on the
+# loopback, each a
 # `cavalry run` in a member's role, and runs conformance/python/committed_log.py beside
 # one of them, member 1 unless it joined late (conformance/log-member.sh), the client's
 # committed log against a cluster (spec/c-abi.md, version 2; ADR 0070), and then
@@ -80,6 +83,13 @@ PYTHONPATH=clients/python python3 conformance/python/quickstart.py
 # line the README says the reader will see (conformance/python/readme.py).
 echo "conformance/python: run clients/python/README.md's example"
 python3 conformance/python/readme.py
+
+# The version round (conformance/version-round.sh; ADR 0194): a client meets a driver it
+# cannot work with as an error. A driver of the round's own, whose counters file is
+# written to version 0 and then to one above its own; the client is refused each time,
+# with CAVALRY_ERR_COUNTERS and the core's words for the older side.
+. conformance/version-round.sh
+version_round python python3 conformance/python/version.py || exit 1
 
 # The committed log: three members of one cluster, each with five loopback ports, its own
 # driver directory and its own log directory, started together as

@@ -17,8 +17,10 @@ client sends or receives goes through one `extern "C"` call on the caller's thre
 the ABI's page promises (ADR 0046's boundary; ADR 0051). The package has no dependency:
 `ctypes` is in Python's standard library, and both CI runners carry Python 3 already.
 
-The package loads the library at its first use, `cavalry.Client()` or
-`cavalry.version()`, and calls `cavalry_abi_version()` before any other function. A
+The package loads the library at its first use, `cavalry.Client()`,
+`cavalry.library()`, `cavalry.version()` or `cavalry.abi_version()`, and calls
+`cavalry_abi_version()` before any other function. A process keeps the first library
+that loads. A
 library of another ABI version than the header the package was generated from raises
 `cavalry.CavalryError` with code `CAVALRY_ERR_ABI_VERSION` and both numbers. In a
 checkout, load the library built from the same checkout, or run `just
@@ -27,6 +29,16 @@ reader rejects"). An installed package loads its own library before it reads
 `CAVALRY_FFI_LIBRARY`, so there the remedy is to build the package again after the
 library and install that one. Where the package looks for the library, and how the
 package a user installs carries one, is "The package" below.
+
+**Which driver it works with.** A client is supported with the driver of its own
+release: for 0.1.0, the driver of 0.1.0 (`spec/client-protocol.md`, "Which driver a
+client works with"; ADR 0194). Against a driver whose counters file is of another
+version, `cavalry.Client()` raises `cavalry.CavalryError` from `cavalry_init`, with
+code `CAVALRY_ERR_COUNTERS`, before it sends a command; the message gives both
+versions, says which of the two is the older build, and says to stop the driver and
+every client of it and start them from one build, the driver first.
+`conformance/python/version.py` shows the refusal for a driver of an older build and
+for one of a newer build.
 
 ### The committed log
 
@@ -658,7 +670,11 @@ it was built with, whatever the environment it runs in says: a variable left in 
 shell cannot give it another one. The package from a checkout holds no library, so
 there the variable decides, and then the checkout's build. To run an installed
 package over another library, pass the path to the first client the program makes,
-`cavalry.Client(library_path=...)`.
+`cavalry.Client(library_path=...)`, before any `cavalry.library()`, `cavalry.version()`
+or `cavalry.abi_version()`. A process keeps the first library that loads, at the first
+of these calls that succeeds, and a path passed after that is not read. A library
+refused for its ABI version is not kept, so the next of these calls searches again
+and reads the path it is given.
 
 When none of the three is a file, `find_library` raises `cavalry.CavalryError` whose
 message names every path it tried, in this order, and what to do: install the package

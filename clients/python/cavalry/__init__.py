@@ -169,9 +169,10 @@ _library = None
 
 
 def library(path=None):
-    """The loaded ABI, loaded once per process. A library whose ABI version is not this
-    package's is refused here, before any other function, with `CavalryError`, code
-    `CAVALRY_ERR_ABI_VERSION` (`_abi.load`)."""
+    """The loaded ABI. A process keeps the first library that loads, and `path` is read
+    only until then. A library whose ABI version is not this package's is refused here,
+    before any other function, with `CavalryError`, code `CAVALRY_ERR_ABI_VERSION`
+    (`_abi.load`), and is not kept, so the next call searches again."""
     global _library
     if _library is None:
         _library = _abi.load(path or find_library())

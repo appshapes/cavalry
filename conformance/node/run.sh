@@ -3,7 +3,10 @@
 # addon against them with npm's own node-gyp (`npm run build` in clients/node, nothing
 # from the registry), starts a driver on a directory of its own, runs
 # conformance/node/quickstart.js through clients/node with the runner's Node, then
-# clients/node/README.md's example through conformance/node/readme.js; then starts three
+# clients/node/README.md's example through conformance/node/readme.js; then
+# conformance/node/version.js, the version round, beside a driver of its own whose
+# counters file says another version (conformance/version-round.sh; ADR 0194); then starts
+# three
 # cluster members on the loopback, each a `cavalry run` in a member's role, and runs
 # conformance/node/committed_log.js beside one of them, member 1 unless it joined late
 # (conformance/log-member.sh), the client's committed log against a cluster
@@ -64,6 +67,13 @@ node --expose-gc conformance/node/quickstart.js
 # line the README says the reader will see (conformance/node/readme.js).
 echo "conformance/node: run clients/node/README.md's example"
 node conformance/node/readme.js
+
+# The version round (conformance/version-round.sh; ADR 0194): a client meets a driver it
+# cannot work with as an error. A driver of the round's own, whose counters file is
+# written to version 0 and then to one above its own; the client is refused each time,
+# with CAVALRY_ERR_COUNTERS and the core's words for the older side.
+. conformance/version-round.sh
+version_round node node conformance/node/version.js || exit 1
 
 # The committed log: three members of one cluster, each with five loopback ports, its own
 # driver directory and its own log directory, started together as

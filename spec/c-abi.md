@@ -678,6 +678,13 @@ with the version its bindings were generated from, and calls `cavalry_abi_versio
 when it loads the library, before any other function, so that a mismatch fails at load
 time.
 
+The ABI's version is between a program and the library, and says nothing of the
+driver. Which driver a client works with is the client protocol's
+(`spec/client-protocol.md`, "Which driver a client works with"; ADR 0194): the client
+reads the versions of the driver's files when it attaches, and `cavalry_init` refuses
+a driver whose files are of another version with −1 and the thread's error,
+`CAVALRY_ERR_COUNTERS` (109) for the counters file, with the core's message.
+
 Version 1 adds `cavalry_add_destination` and `cavalry_remove_destination` to "adds and
 commands" and moves `CAVALRY_ABI_VERSION` to 1 (ADR 0057); every declaration of
 version 0 is unchanged. Nothing is released (ADR 0003), so no built program meets the
