@@ -18,7 +18,8 @@ Steps, each a check that fails the gate:
    ships with, so nothing is downloaded, and linked with target/release's static
    library. Its platform is read from its own ELF or Mach-O header
    (`scripts/package-dotnet.py`), and must be the one Node names. On Linux, it must
-   need no glibc newer than 2.28 (`scripts/glibc-floor.py`).
+   need no glibc newer than 2.28 (`scripts/glibc-floor.py`); on macOS, it must load on
+   macOS 11 (`otool -l`).
 2. The package is packed by `npm pack` from a copy of clients/node's committed files,
    the repository's LICENSE and `prebuilds/<platform>-<arch>/cavalry_addon.node`. The
    tarball holds exactly those, and its manifest is the committed one: the ruled name,
@@ -57,6 +58,8 @@ ADDON = "cavalry_addon.node"
 BUILT = os.path.join(CLIENT, "build", "Release", ADDON)
 HELP = "see clients/node/README.md#the-package"
 STEP_SECONDS = 300
+# The oldest macOS the package's addon loads on (README, "Where it runs").
+MACOS_FLOOR = (11, 0)
 # The files of clients/node that the package holds, as package.json's `files` names them,
 # and the two npm adds of itself.
 COMMITTED = ("package.json", "index.js", "index.d.ts", "README.md")
@@ -138,10 +141,26 @@ def check_manifest(manifest, version):
     return findings
 
 
+def minos(listing):
+    """The oldest macOS a Mach-O file loads on, from `otool -l`'s LC_BUILD_VERSION, as a
+    tuple; None when the listing names none."""
+    found = re.search(r"^\s*minos (\d+)\.(\d+)", listing, flags=re.M)
+    return (int(found.group(1)), int(found.group(2))) if found else None
+
+
 def at_the_floor():
     """On Linux, the addon must need no glibc newer than the floor, 2.28, which the README
     promises for the package (ADR 0178): read as scripts/package-jvm.py reads the library,
-    with objdump and scripts/glibc-floor.py."""
+    with objdump and scripts/glibc-floor.py. On macOS, it must load on macOS 11, which the
+    README's table promises and binding.gyp's MACOSX_DEPLOYMENT_TARGET asks for: node-gyp
+    takes Node's own, 13.5 for Node 24, when nothing says otherwise."""
+    if sys.platform == "darwin":
+        oldest = minos(run(["otool", "-l", BUILT], "otool's reading of the addon's load commands"))
+        if oldest is None or oldest > MACOS_FLOOR:
+            fail(f"{BUILT} loads on macOS {'.'.join(map(str, oldest)) if oldest else '(no minos found)'} and later, "
+                 f"and the package promises macOS {MACOS_FLOOR[0]}: keep MACOSX_DEPLOYMENT_TARGET at 11.0 in "
+                 f"clients/generate_node.py's binding.gyp; {HELP}")
+        return
     if not sys.platform.startswith("linux"):
         return
     if shutil.which("objdump") is None:

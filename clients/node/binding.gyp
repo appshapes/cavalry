@@ -8,7 +8,7 @@
       "cflags": ["-std=c11", "-Wall", "-Wextra"],
       "conditions": [
         ["OS=='mac'", {
-          "xcode_settings": {"OTHER_CFLAGS": ["-std=c11", "-Wall", "-Wextra"]},
+          "xcode_settings": {"OTHER_CFLAGS": ["-std=c11", "-Wall", "-Wextra"], "MACOSX_DEPLOYMENT_TARGET": "11.0"},
           "link_settings": {"libraries": ["-framework CoreFoundation", "-framework Security", "-lresolv"]}
         }],
         ["OS=='linux'", {

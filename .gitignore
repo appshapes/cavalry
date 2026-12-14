@@ -22,9 +22,12 @@ CLAUDE.*.md
 .brigade
 __pycache__/
 
-# The Node client's addon and npm's files, built by `npm install` in clients/node
-# (clients/node/README.md); the generated sources beside them are committed.
+# The Node client's addon and npm's files, built by `npm run build` in clients/node
+# (clients/node/README.md); the generated sources beside them are committed. The
+# package's prebuilds/ is put together outside clients/node (scripts/package-node.py)
+# and ignored here, so a stray one, which index.js would load first, is never committed.
 /clients/node/build/
+/clients/node/prebuilds/
 /clients/node/node_modules/
 /clients/node/package-lock.json
 

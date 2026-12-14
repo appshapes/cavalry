@@ -76,6 +76,17 @@ class Example(unittest.TestCase):
             package.example(text)
 
 
+class Minos(unittest.TestCase):
+    def test_the_build_versions_minos_is_read(self):
+        listing = "Load command 9\n      cmd LC_BUILD_VERSION\n  cmdsize 32\n platform 1\n    minos 11.0\n      sdk 26.0\n"
+        self.assertEqual(package.minos(listing), (11, 0))
+        self.assertEqual(package.minos(listing.replace("11.0", "13.5")), (13, 5))
+        self.assertGreater(package.minos(listing.replace("11.0", "13.5")), package.MACOS_FLOOR)
+
+    def test_a_listing_with_no_minos_gives_none(self):
+        self.assertIsNone(package.minos("Load command 0\n      cmd LC_SEGMENT_64\n"))
+
+
 class Members(unittest.TestCase):
     def test_the_tarball_holds_the_addon_and_the_committed_files(self):
         self.assertEqual(package.members_wanted("linux-x64"), {

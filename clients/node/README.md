@@ -908,9 +908,15 @@ glibc is the C library of most Linux systems, and `ldd --version` prints a syste
 2.28 is the floor of every native file of Cavalry
 ([ADR 0178](../../docs/decisions/0178-build-every-native-artefact-for-glibc-2-28-in-an-image-of-it-and-run-it-there.md)):
 RHEL 8, Debian 10, Ubuntu 20.04 and every later release of the three have it or a
-newer one. The client needs Node 20 or later, which the package's `engines` says. Its
-`os` and `cpu` fields name the systems above, so npm refuses to install it anywhere
-else, with npm's own message.
+newer one. The addon for macOS is built for macOS 11, and `just package` checks that. The
+client needs Node 20 or later, which the package's `engines` says. Its `os` field names
+Linux and macOS and its `cpu` field x86-64 and Arm, so npm refuses to install it on any
+other system or processor, with npm's own message. npm reads the two fields apart, so
+Linux on Arm and macOS on Intel install it: there `require` fails with the client's
+error, `cavalry: no addon for linux-arm64` or `darwin-x64`. A Linux whose C library is
+not glibc, musl on Alpine for one, installs it too, and the addon will not load there.
+npm's `libc` field would refuse musl, but npm reads no C library on macOS and would
+refuse macOS with it, so the package does not set it.
 
 One package holds every platform's addon, as the .NET client's package and the JVM
 client's jar hold every platform's library. The other way, one package for each
