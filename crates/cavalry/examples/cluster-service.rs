@@ -182,7 +182,7 @@ fn run(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
                      a segment file of the recording could not be read or a frame in it \
                      failed a check; {again}; run `cavalry doctor`, which names a damaged \
                      recording; see \
-                     docs/how-to/read-the-committed-log.md#when-it-does-not-work",
+                     https://appshapes.github.io/cavalry/0.1.0/how-to/read-the-committed-log.html#when-it-does-not-work",
                     log.member_id(),
                     log.recording_id()
                 )
@@ -201,7 +201,7 @@ fn run(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
                      the member's live one and the member's commit position stayed below \
                      its end. Run `cavalry doctor` on the member's directory to see \
                      which, and start this program again with --from {} once the member \
-                     runs; see docs/how-to/read-the-committed-log.md#when-it-does-not-work",
+                     runs; see https://appshapes.github.io/cavalry/0.1.0/how-to/read-the-committed-log.html#when-it-does-not-work",
                     log.member_id(),
                     log.recording_id(),
                     log.position()
@@ -242,7 +242,7 @@ fn run(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
                     "the read of member {}'s recording {} stopped on a fault: {what}; this \
                      program read every entry below position {next} and none from it on; \
                      start it again with --from {next}; see \
-                     docs/how-to/read-the-committed-log.md#when-it-does-not-work",
+                     https://appshapes.github.io/cavalry/0.1.0/how-to/read-the-committed-log.html#when-it-does-not-work",
                     log.member_id(),
                     log.recording_id()
                 )

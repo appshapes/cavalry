@@ -56,7 +56,7 @@ struct Args {
 
 const USAGE: &str = "usage: adder-client [--dir <driver directory>] [--members <members \
                      string>] [--response <host:port>] <number>...; see \
-                     docs/tutorials/run-a-cluster.md";
+                     https://appshapes.github.io/cavalry/0.1.0/tutorials/run-a-cluster.html";
 
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut dir = None;

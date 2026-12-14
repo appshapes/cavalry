@@ -24,7 +24,7 @@ use cavalry_shm::counters::generated::{
 use cavalry_shm::counters::{CounterId, CountersReader};
 
 /// Where the command and what it reports are explained.
-const DOC: &str = "docs/how-to/ask-for-a-snapshot.md#when-it-does-not-work";
+const DOC: &str = cavalry_proto::doc_url!("how-to/ask-for-a-snapshot", "when-it-does-not-work");
 
 /// `cluster.role` of a member that leads, and `cluster.election_state` of one whose
 /// election has closed (`spec/cluster.md`, "Counters").

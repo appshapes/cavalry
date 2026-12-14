@@ -30,7 +30,18 @@ use cavalry::{
 
 mod snapshot;
 
-const USAGE: &str = "usage: cavalry <command> [--dir <path>] [--log-dir <path>]
+/// The sections of the book the command's messages name (ADR 0197).
+const DOC_REPLAY: &str =
+    cavalry_proto::doc_url!("how-to/replay-a-recording", "when-it-does-not-work");
+const DOC_RUN_A_CLUSTER: &str =
+    cavalry_proto::doc_url!("how-to/run-a-cluster", "when-it-does-not-work");
+const DOC_LOG_DIR: &str = cavalry_proto::doc_url!("reference/config", "logdir");
+const DOC_ROLES: &str = cavalry_proto::doc_url!("reference/cluster", "roles-and-the-election");
+const DOC_COUNTERS: &str = cavalry_proto::doc_url!("reference/counters");
+const DOC_EVENTS: &str = cavalry_proto::doc_url!("reference/client-protocol", "events");
+
+const USAGE: &str = concat!(
+    "usage: cavalry <command> [--dir <path>] [--log-dir <path>]
 
   run                      start a driver; Ctrl-C or SIGTERM stops it; with
                            CAVALRY_CLUSTER_MEMBERS and CAVALRY_CLUSTER_MEMBER_ID set,
@@ -78,16 +89,23 @@ const USAGE: &str = "usage: cavalry <command> [--dir <path>] [--log-dir <path>]
 
   --dir <path>      the driver directory, for every command; the default is
                     /dev/shm/cavalry-<user> on Linux and <tmp>/cavalry-<user> elsewhere
-                    (docs/reference/client-protocol.md#the-driver-directory)
+                    (",
+    cavalry_proto::doc_url!("reference/client-protocol", "the-driver-directory"),
+    ")
   --log-dir <path>  the log directory, for run, doctor and replay; the default is
                     $XDG_DATA_HOME/cavalry/log, else ~/.local/share/cavalry/log, and
-                    /var/lib/cavalry/log as root (docs/reference/config.md#logdir)
+                    /var/lib/cavalry/log as root (",
+    cavalry_proto::doc_url!("reference/config", "logdir"),
+    ")
 
 Every configuration key is read from its environment variable, CAVALRY_DIR,
 CAVALRY_LOG_DIR, CAVALRY_CONDUCTOR_IDLE_STRATEGY, CAVALRY_CLUSTER_MEMBERS and
 CAVALRY_CLUSTER_MEMBER_ID in this version; a flag wins over its variable
-(docs/reference/config.md). The command console is not built yet; see
-crates/cavalry/README.md.";
+(",
+    cavalry_proto::doc_url!("reference/config"),
+    "). The command console is not built yet; see
+crates/cavalry/README.md."
+);
 
 /// The channel `replay` plays to unless `--channel` names another.
 const IPC_CHANNEL: &str = "cavalry:ipc";
@@ -346,13 +364,12 @@ fn parse(args: impl Iterator<Item = String>) -> Invocation {
                     .is_some_and(|channel| channel != IPC_CHANNEL)
                     && stream_id.is_none() =>
             {
-                Invocation::Wrong(
+                Invocation::Wrong(format!(
                     "replay --channel with a channel other than cavalry:ipc needs --stream <id>: \
                      the subscriber on that channel's endpoint reads the stream it chose, and \
                      the command cannot pick one of its own; see \
-                     docs/how-to/replay-a-recording.md#when-it-does-not-work"
-                        .to_string(),
-                )
+                     {DOC_REPLAY}"
+                ))
             }
             (Some(recording_id), Some(from)) => Invocation::Replay(
                 flags,
@@ -702,12 +719,12 @@ enum Stop {
 fn panic_line_at_join(told: Option<&Stop>) -> Option<&'static str> {
     match told {
         Some(Stop::MemberPanicked(_)) => None,
-        Some(Stop::Signal | Stop::Member(_)) | None => Some(
+        Some(Stop::Signal | Stop::Member(_)) | None => Some(concat!(
             "cavalry run: the cluster member's thread panicked as the member stopped, which \
              is a bug in Cavalry: the panic's message is above; report it with that \
-             message; the driver closes all the same; see \
-             docs/how-to/run-a-cluster.md#when-it-does-not-work",
-        ),
+             message; the driver closes all the same; see ",
+            cavalry_proto::doc_url!("how-to/run-a-cluster", "when-it-does-not-work"),
+        )),
     }
 }
 
@@ -725,27 +742,27 @@ fn run(config: &Config) -> ExitCode {
         (Some(members), Some(id)) => Some((members.as_str(), id)),
         (members, _) => {
             // A member id of -1, its default, is read as unset (`Config::from_vars`).
-            // The anchor is the missing key's, as doctor's finding for the same case.
-            let (set, unset, missing, anchor) = if members.is_some() {
+            // The section is the missing key's, as doctor's finding for the same case.
+            let (set, unset, missing, doc) = if members.is_some() {
                 (
                     "CAVALRY_CLUSTER_MEMBERS",
                     "CAVALRY_CLUSTER_MEMBER_ID",
                     "is unset or -1, no member",
-                    "clustermemberid",
+                    cavalry_proto::doc_url!("reference/config", "clustermemberid"),
                 )
             } else {
                 (
                     "CAVALRY_CLUSTER_MEMBER_ID",
                     "CAVALRY_CLUSTER_MEMBERS",
                     "is not",
-                    "clustermembers",
+                    cavalry_proto::doc_url!("reference/config", "clustermembers"),
                 )
             };
             eprintln!(
                 "cavalry run: {set} is set and {unset} {missing}, so the driver did not \
                  start: a cluster member needs both, the cluster's members string and this \
                  host's id in it; set {unset}, or unset {set} for a driver in no cluster; \
-                 `cavalry doctor` checks both; see docs/reference/config.md#{anchor}"
+                 `cavalry doctor` checks both; see {doc}"
             );
             return ExitCode::FAILURE;
         }
@@ -767,7 +784,7 @@ fn run(config: &Config) -> ExitCode {
         eprintln!(
             "cavalry run: no log directory: HOME and XDG_DATA_HOME are unset and the driver \
              does not run as root, so log.dir has no default; set CAVALRY_LOG_DIR or \
-             --log-dir to a directory on a disk; see docs/reference/config.md#logdir"
+             --log-dir to a directory on a disk; see {DOC_LOG_DIR}"
         );
         return ExitCode::FAILURE;
     };
@@ -867,7 +884,7 @@ fn refuse_member(dir: &Path) {
             "cavalry run: the counter run.member_refused could not be written, so `cavalry \
              doctor` will not say that the member's start failed: {error}; the line above \
              says why the start failed and what to do, as \
-             docs/how-to/run-a-cluster.md#when-it-does-not-work explains"
+             {DOC_RUN_A_CLUSTER} explains"
         );
     }
 }
@@ -929,12 +946,11 @@ struct StopOnPanic(std::sync::mpsc::Sender<Stop>);
 impl Drop for StopOnPanic {
     fn drop(&mut self) {
         if std::thread::panicking() {
-            let _ = self.0.send(Stop::MemberPanicked(
+            let _ = self.0.send(Stop::MemberPanicked(format!(
                 "its thread panicked, which is a bug in Cavalry: the panic's message is \
                  above; report it with that message, then start `cavalry run` again with the \
-                 same directories; see docs/how-to/run-a-cluster.md#when-it-does-not-work"
-                    .to_string(),
-            ));
+                 same directories; see {DOC_RUN_A_CLUSTER}"
+            )));
         }
     }
 }
@@ -958,9 +974,9 @@ fn start_member(
     // counters by, and doctor's note, which explains the member from them.
     eprintln!(
         "cavalry run: cluster member {id} started: it follows or leads as \
-         docs/reference/cluster.md#roles-and-the-election says; its role and its election \
+         {DOC_ROLES} says; its role and its election \
          state are the counters labelled `cluster.role {id}` and `cluster.election_state \
-         {id}` in {}, as docs/reference/counters.md describes them, and `cavalry doctor` \
+         {id}` in {}, as {DOC_COUNTERS} describes them, and `cavalry doctor` \
          explains the member from them in its `cluster-member` note",
         dir.join("counters").display()
     );
@@ -1232,13 +1248,12 @@ fn replay_range(request: &ReplayRequest, log_dir: Option<&Path>) -> Result<(i64,
         );
     }
     if request.from == Point::Start && request.to.is_some() {
-        return Err(
+        return Err(format!(
             "--from start takes no --to: the length to --to is counted from the start \
                     position, which only the driver knows; pass --from <position> instead; a \
                     position the recording does not hold is refused with error 23, whose message \
-                    names the start; see docs/how-to/replay-a-recording.md#when-it-does-not-work"
-                .to_string(),
-        );
+                    names the start; see {DOC_REPLAY}"
+        ));
     }
     let resolve = |point: Point, what: &str| -> Result<i64, String> {
         match point {
@@ -1440,7 +1455,7 @@ fn unread(joined: bool, read_to: i64, end: i64) -> String {
              were not printed; an ended replay's log stays for its subscribers for the \
              publication linger, 5 s, and stdout held this command up for longer; read \
              faster, or run the command again with --from {read_to}; see \
-             docs/how-to/replay-a-recording.md#when-it-does-not-work"
+             {DOC_REPLAY}"
         )
     } else {
         format!(
@@ -1448,7 +1463,7 @@ fn unread(joined: bool, read_to: i64, end: i64) -> String {
              at position {end} and the driver had announced no image of it, so positions \
              {read_to} to {end}, {bytes} bytes, were not printed; run `cavalry doctor`, \
              then the command again with --from {read_to}; see \
-             docs/how-to/replay-a-recording.md#when-it-does-not-work"
+             {DOC_REPLAY}"
         )
     }
 }
@@ -1539,7 +1554,7 @@ fn not_connected_on(channel: &str, stream_id: i32, start: i64, end: i64) -> Stri
          replay connect timeout, 5 s: {what}; `cavalry doctor` on this host names \
          replay.not_connected, and on the receiving host udp-subscription-no-image while \
          its subscription waits for the replay's setup frame; see \
-         docs/how-to/replay-a-recording.md#when-it-does-not-work"
+         {DOC_REPLAY}"
     )
 }
 
@@ -1568,7 +1583,7 @@ fn closed_before_the_end(
          closed, so where it ended is unknown here; what reached the subscriber is whole up \
          to the position its image reports; run `cavalry doctor` on this host, start the \
          driver if it went, then run the command again with --from at that position; see \
-         docs/how-to/replay-a-recording.md#when-it-does-not-work",
+         {DOC_REPLAY}",
         ClientError::Closed(why),
         replay.replay_session_id(),
         request.recording_id,
@@ -1582,7 +1597,7 @@ fn failed_at(end: i64) -> String {
     format!(
         "the replay failed at position {end}: a segment file could not be read or a frame \
          failed a check; `cavalry doctor` names the recording (replay.failed); see \
-         docs/reference/client-protocol.md#events"
+         {DOC_EVENTS}"
     )
 }
 
@@ -1929,7 +1944,7 @@ mod tests {
             );
             assert!(refused.contains("error 23"), "{refused}");
             assert!(
-                refused.contains("docs/how-to/replay-a-recording.md"),
+                refused.contains(cavalry_proto::doc_url!("how-to/replay-a-recording")),
                 "{refused}"
             );
         }
@@ -2229,7 +2244,10 @@ mod tests {
                 // Every error message names the docs anchor that explains it (CLAUDE.md,
                 // Documentation): the how-to's entry for this line.
                 assert!(
-                    error.ends_with("; see docs/how-to/run-a-cluster.md#when-it-does-not-work"),
+                    error.ends_with(concat!(
+                        "; see ",
+                        cavalry_proto::doc_url!("how-to/run-a-cluster", "when-it-does-not-work")
+                    )),
                     "{error}"
                 );
             }
@@ -2332,7 +2350,10 @@ mod tests {
         assert!(line.contains("panicked as the member stopped"), "{line}");
         assert!(line.contains("report it with that message"), "{line}");
         assert!(
-            line.ends_with("; see docs/how-to/run-a-cluster.md#when-it-does-not-work"),
+            line.ends_with(concat!(
+                "; see ",
+                cavalry_proto::doc_url!("how-to/run-a-cluster", "when-it-does-not-work")
+            )),
             "{line}"
         );
 
@@ -2504,7 +2525,10 @@ mod tests {
         assert!(never.contains("`cavalry doctor`"), "{never}");
         for message in [went, never] {
             assert!(
-                message.ends_with("see docs/how-to/replay-a-recording.md#when-it-does-not-work"),
+                message.ends_with(concat!(
+                    "see ",
+                    cavalry_proto::doc_url!("how-to/replay-a-recording", "when-it-does-not-work")
+                )),
                 "{message}"
             );
         }
