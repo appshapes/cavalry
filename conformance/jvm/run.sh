@@ -2,8 +2,10 @@
 # Builds the driver and cavalry-ffi's shared library in release, compiles the JVM client
 # with the runner's javac (Java 25 or later, every lint a warning and every warning an
 # error: no build tool, no dependency), then conformance/jvm's Quickstart, Readme,
-# CommittedLogRound, ClusterRound, SnapshotRound and ClosedRound, starts a driver on a directory of its own, runs Quickstart through
+# CommittedLogRound, ClusterRound, SnapshotRound, ClosedRound and VersionRound, starts a driver on a directory of its own, runs Quickstart through
 # clients/jvm with the runner's java, then clients/jvm/README.md's example through Readme;
+# then VersionRound, the version round, beside a driver of its own whose counters file says
+# another version (conformance/version-round.sh; ADR 0194);
 # then starts three cluster members on the loopback, each a `cavalry run` in a member's
 # role, and runs CommittedLogRound beside one of them, member 1 unless it joined late
 # (conformance/log-member.sh), the client's committed log against a cluster
@@ -57,7 +59,8 @@ rm -rf clients/jvm/build/classes conformance/jvm/build
 javac --release 25 -Xlint:all -Werror -d clients/jvm/build/classes clients/jvm/src/com/appshapes/cavalry/*.java
 javac --release 25 -Xlint:all -Werror -cp clients/jvm/build/classes -d conformance/jvm/build \
     conformance/jvm/Quickstart.java conformance/jvm/Readme.java conformance/jvm/CommittedLogRound.java \
-    conformance/jvm/ClusterRound.java conformance/jvm/SnapshotRound.java conformance/jvm/ClosedRound.java
+    conformance/jvm/ClusterRound.java conformance/jvm/SnapshotRound.java conformance/jvm/ClosedRound.java \
+    conformance/jvm/VersionRound.java
 
 echo "conformance/jvm: cavalry run, in the background, on $CAVALRY_DIR"
 target/release/cavalry run &
@@ -78,6 +81,13 @@ java --enable-native-access=ALL-UNNAMED -cp clients/jvm/build/classes:conformanc
 # line the README says the reader will see (conformance/jvm/Readme.java).
 echo "conformance/jvm: run clients/jvm/README.md's example"
 java -cp conformance/jvm/build Readme
+
+# The version round (conformance/version-round.sh; ADR 0194): a client meets a driver it
+# cannot work with as an error. A driver of the round's own, whose counters file is
+# written to version 0 and then to one above its own; the client is refused each time,
+# with CAVALRY_ERR_COUNTERS and the core's words for the older side.
+. conformance/version-round.sh
+version_round jvm java --enable-native-access=ALL-UNNAMED -cp clients/jvm/build/classes:conformance/jvm/build VersionRound || exit 1
 
 # The committed log: three members of one cluster, each with five loopback ports, its own
 # driver directory and its own log directory, started together as

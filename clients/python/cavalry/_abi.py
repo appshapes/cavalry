@@ -505,8 +505,12 @@ def load(path):
                            f"(clients/python/README.md#the-package): a package's own library is loaded "
                            f"before CAVALRY_FFI_LIBRARY is read. In a checkout, build the library again, or "
                            f"regenerate the client from the library's header with `python3 "
-                           f"clients/generate.py python`. The first `Client(library_path=...)` of a process "
-                           f"loads the library you name, whatever the search finds; see "
+                           f"clients/generate.py python`. A process keeps the first library it loads, at "
+                           f"the first of `cavalry.Client()`, `cavalry.library()`, `cavalry.version()` or "
+                           f"`cavalry.abi_version()` that succeeds, and a path passed after that is not "
+                           f"read. This refusal kept nothing, so the next of these calls searches again, "
+                           f"and `Client(library_path=...)` loads the library you name, whatever the "
+                           f"search finds; see "
                            f"docs/reference/c-abi.md#versions-and-what-a-reader-rejects")
     held = ctypes.PyDLL(path)
     for name, (restype, argtypes) in FUNCTIONS.items():
