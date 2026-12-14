@@ -89,8 +89,14 @@ The `extern "C"` ABI and its cbindgen header. Data plane, and the other crate wh
 - Carries every non-Rust client's messages: a claim, a commit, an offer and a poll
   cross this boundary per message, a cluster session's and a cluster service's
   among them, which is why it is on the data plane.
-- Is the one surface frozen between releases. Rust-to-Rust integration goes through
-  crates with semver; everything else goes through this ABI.
+- Keeps its version, 8, through 0.1.x, as every page of `spec/` keeps its own
+  (ADR 0195). A 0.1.x release moves the version of no `spec/` page, so of no wire
+  format, shared-memory layout or on-disk format, nor the C ABI's. It breaks no
+  public API of the `cavalry` crate or of a client. The nine crates and the five
+  clients of a 0.1.x release are released together, at one version. A change that
+  moves one of those versions, or breaks one of those APIs, is released as 0.2.0,
+  with its upgrade rule in its own ADR. Rust-to-Rust integration goes through the
+  `cavalry` crate, with semver; everything else goes through this ABI.
 - Builds three ways: `cdylib`, the shared library the generated clients load,
   `staticlib`, which `conformance/c/` links, and `rlib`, which the bench and this
   README's example call. The `harness` module is the bench's way in: the
