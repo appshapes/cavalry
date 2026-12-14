@@ -493,7 +493,9 @@ pub struct CommittedLog {
 /// until its image joins or the log ends (ADR 0190). Every change a poll makes to
 /// these three before the image joins is one of the methods below, and so is the
 /// join itself, so that the rule is in one place. A log that has ended before its
-/// image joined never joins it: [`join`](Self::join). After the join no refusal is
+/// image joined never joins it, [`join`](Self::join), and a log whose image is gone
+/// reports no fault of its own after its end, [`own_fault`](Self::own_fault), so that
+/// its later polls return 0. After the join no refusal is
 /// held, and a poll's read sets `gone` when the image goes and keeps the first own
 /// fault, as it did before ADR 0190.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -519,12 +521,25 @@ struct Ending {
 }
 
 impl Ending {
-    /// The log's own fault: the first is kept, the image is gone, and the log, ended,
-    /// holds no refusal.
-    fn own_fault(&mut self, fault: Fault) {
+    /// The log's own fault, which the poll reports: it is kept, the image is gone, and
+    /// the log, ended, holds no refusal.
+    ///
+    /// A log whose image is gone has ended, and takes no fault of its own after that
+    /// end: `None`, and nothing changes, so that the poll returns 0 and `faulted` stays
+    /// the fault a poll returned, or `None`. The hold's limit is the one end before the
+    /// join after which an image of the log's session can still be announced, as
+    /// [`join`](Self::join) says. That image can then fail to join: the subscription
+    /// is full, its log cannot be read, or it has gone before the client's conductor
+    /// read its announcement. Reported, it would be a second fault from a log that
+    /// reports one at most, after the poll that ended it (ADR 0190).
+    fn own_fault(&mut self, fault: Fault) -> Option<Fault> {
+        if self.gone {
+            return None;
+        }
         self.faulted.get_or_insert(fault);
         self.gone = true;
         self.refused = None;
+        Some(fault)
     }
 
     /// A refusal the subscription's poll returned while the image had not joined:
@@ -772,9 +787,10 @@ impl CommittedLog {
         {
             Ok(_) => true,
             Err(Fault::Closed) => return Err(Fault::Closed),
+            // A log that has ended reports none: it has no image to read, and its poll
+            // returns 0 (`Ending::own_fault`).
             Err(fault) if self.is_own(&fault) => {
-                self.ending.own_fault(fault);
-                return Err(fault);
+                return self.ending.own_fault(fault).map_or(Ok(None), Err);
             }
             // A refusal before the image has joined is held, for this log's or another
             // session's image; one after the join is another session's (ADR 0190). The
@@ -924,8 +940,8 @@ impl CommittedLog {
     /// holds a refusal is ended so 5 s after the open too, by the first such poll,
     /// when its replay has not ended: another reader's subscription on the stream can
     /// hold an image of the replay, which then has a subscriber and plays on. The
-    /// replay's image may still join the log's subscription after that end; this
-    /// handle never reads it, and later polls return 0.
+    /// replay's image may still be announced to the log's subscription after that end;
+    /// this handle never reads it, reports no fault of it, and later polls return 0.
     pub fn is_ended(&self) -> bool {
         self.ending.faulted.is_some()
             || self.ending.gone
@@ -1491,7 +1507,7 @@ mod tests {
         let own = Fault::ImagesFull { session_id: 7 };
         let mut ending = Ending::default();
         ending.hold(10, 1);
-        ending.own_fault(own);
+        assert_eq!(ending.own_fault(own), Some(own));
         assert_eq!(
             (ending.gone, ending.faulted, ending.refused),
             (true, Some(own), None)
@@ -1501,13 +1517,66 @@ mod tests {
         assert_eq!(ending.unjoined(true, || true), None);
         assert_eq!(ending.unjoined(false, || true), None);
         assert_eq!(ending.faulted, Some(own));
-        // A second own fault keeps the first.
-        ending.own_fault(Fault::Image {
+        // A second own fault is not reported, and the first is kept.
+        assert_eq!(
+            ending.own_fault(Fault::Image {
+                session_id: 7,
+                position: -1,
+                reason: Fault::GONE,
+            }),
+            None
+        );
+        assert_eq!(ending.faulted, Some(own));
+    }
+
+    /// The three faults of the log's own session that the subscription's poll can
+    /// return as its image is announced: the subscription is full, the image's log
+    /// cannot be read, or the image had gone before the conductor read its
+    /// announcement.
+    const LATE: [Fault; 3] = [
+        Fault::ImagesFull { session_id: 7 },
+        Fault::Image {
+            session_id: 7,
+            position: 0,
+            reason: "bad",
+        },
+        Fault::Image {
             session_id: 7,
             position: -1,
             reason: Fault::GONE,
-        });
-        assert_eq!(ending.faulted, Some(own));
+        },
+    ];
+
+    /// A log that has ended reports no fault of its own after that end, however its
+    /// image fails to join later: one fault at most, and later polls return 0
+    /// (ADR 0190).
+    #[test]
+    fn a_log_that_has_ended_reports_no_later_fault_of_its_own() {
+        for late in LATE {
+            // At the hold's limit, the replay playing on: its image is announced
+            // later, and fails to join.
+            let mut ending = Ending::default();
+            ending.hold(10, 1);
+            assert_eq!(ending.unjoined(false, || true), Some(REFUSED));
+            assert_eq!(
+                ending.own_fault(late),
+                None,
+                "a log ended at the hold's limit reported a second fault"
+            );
+            assert_eq!(
+                (ending.gone, ending.faulted, ending.refused),
+                (true, Some(REFUSED), None)
+            );
+            // At the replay's end, with no fault: the reports read at the end stay
+            // as they were.
+            let mut ending = Ending::default();
+            assert_eq!(ending.unjoined(true, not_read), None);
+            assert_eq!(ending.own_fault(late), None);
+            assert_eq!(
+                ending.faulted, None,
+                "a log ended with no fault kept one after its end"
+            );
+        }
     }
 
     /// The positions of the replay's image, for the joins below.
@@ -1551,7 +1620,7 @@ mod tests {
         let own = Fault::ImagesFull { session_id: 7 };
         let mut ending = Ending::default();
         ending.hold(10, 1);
-        ending.own_fault(own);
+        assert_eq!(ending.own_fault(own), Some(own));
         assert_eq!(
             ending.join(|| Some(IMAGE)),
             None,

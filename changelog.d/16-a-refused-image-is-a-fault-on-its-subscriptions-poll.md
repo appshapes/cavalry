@@ -12,7 +12,8 @@
   log ends on a refusal only when its replay's image has still not joined at the
   replay's end or 5 s after the log was opened. It used to end at that moment with no
   fault, or, when another reader on the driver kept its replay playing, never. Its
-  polls after that end return 0, even when the replay's image arrives later. A
+  polls after that end return 0, even when the replay's image arrives later or fails
+  to join. A
   cluster session's connect fails with the fault where it waited for its timeout.
   `spec/client-protocol.md` and `spec/log-buffer.md` now say which event evicts a
   client: a subscriber position out of its bound removes the client and sends `client
