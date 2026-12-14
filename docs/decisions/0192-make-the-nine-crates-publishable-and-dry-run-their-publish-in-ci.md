@@ -91,7 +91,7 @@ older cargo, saying so. The workspace's `rust-version` stays 1.89.
 `cargo publish --workspace --dry-run` on this branch, cargo 1.99, macOS arm64:
 - all nine packaged and verified in 21 s;
 - packaged sizes 424.6 KiB to 2.0 MiB, compressed 104.2 KiB to 455.4 KiB, all under
-  crates.io's 10 MB;
+  crates.io's 10 MiB;
 - the upload order: `cavalry-proto`, `cavalry-log`, `cavalry-shm`, `cavalry-client`,
   `cavalry-driver`, `cavalry-control`, `cavalry-ffi`, `cavalry-raft`, `cavalry`;
 - no warning but four yanked versions in `Cargo.lock` (`serde`, `serde_core`,
@@ -105,7 +105,7 @@ The documentation of the nine for `x86_64-unknown-linux-gnu`, from the same Mac 
 
 - A crate that crates.io would refuse fails `just package`, on Linux for every pull
   request: a missing description or licence, more than five keywords or a malformed
-  one, an unknown category, a packaged crate over 10 MB, or a dependency on a family
+  one, an unknown category, a packaged crate over 10 MiB, or a dependency on a family
   crate without the exact version.
 - A dependency between the nine is added in `[workspace.dependencies]` once, and taken
   with `workspace = true`; the version is bumped there with `[workspace.package]`'s.
