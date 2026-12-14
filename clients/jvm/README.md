@@ -596,6 +596,15 @@ and `pom.xml`, Maven's description of it, at
 the coordinates, the version, which is the workspace's, the licence Apache-2.0, and
 no dependency.
 
+A release's jar holds the library of both platforms the table above names. Each library
+is built on its own platform. `python3 scripts/package-jvm.py gather <natives>
+<directory>` writes that jar from a directory holding each platform's library under
+`<rid>/`, and refuses a directory without both. `python3 scripts/package-jvm.py check
+<jar>`, with a driver running, runs the example above against the jar on the platform
+it runs on, and then the same jar without its libraries, which must fail. The release
+runs `check` on each platform before it publishes the jar
+([ADR 0198](../../docs/decisions/0198-release-from-a-tag-through-one-approval-and-read-every-registry-before-each-publish.md)).
+
 ### Where the library is found
 
 `Abi.findLibrary` looks in three places, in order, and loads the first library it

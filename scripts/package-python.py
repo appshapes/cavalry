@@ -25,10 +25,16 @@ It makes a directory outside the checkout and in it:
    the paths it tried. If it passed, a library would be reachable from the environment
    by some other path, and step 2 would have proven nothing.
 
+`wheel <directory>` is step 1 alone, and keeps the wheel there: the release's build job
+runs it on each platform. `check <wheel>` is steps 2 and 3 on a wheel built elsewhere,
+on the platform this runs on: the release runs it on each platform on the wheel it will
+publish (ADR 0198).
+
 It exits 1 at the first step that does not hold, with what the step printed. Python 3.9
 standard library only (ADR 0003).
 """
 
+import hashlib
 import importlib.util
 import os
 import platform
@@ -175,101 +181,139 @@ def run_example(python, directory, program):
              f"{shown(timeout.stdout)}")
 
 
+def build(work):
+    """Step 1: the wheel, built by pip through the package's backend and checked; its path."""
+    # 1. Build, through the package's manifest and its backend. The library is named
+    # to the backend, not found by it: a pip before 21.3 builds from a copy of
+    # clients/python, from which the checkout's target/ cannot be reached.
+    python = environment(os.path.join(work, "builder"))
+    wheels = os.path.join(work, "wheel")
+    run([python, "-m", "pip", "wheel", "--no-deps", "--no-index", "--wheel-dir", wheels,
+         os.path.join(ROOT, "clients", "python")], "the wheel's build",
+        env=dict(os.environ, CAVALRY_FFI_LIBRARY=LIBRARY), cwd=work)
+    built = os.listdir(wheels)
+    name = re.fullmatch(r"cavalry_client-\d+\.\d+\.\d+-py3-none-(\w+)\.whl", built[0]) if len(built) == 1 else None
+    if name is None:
+        fail(f"the build wrote {built}, not one wheel named cavalry_client-<version>-py3-none-<platform>.whl")
+    wheel = os.path.join(wheels, built[0])
+    second = expected_platform()
+    if name.group(1) != second:
+        fail(f"the wheel's platform tag is {name.group(1)}, and {'otool' if sys.platform == 'darwin' else 'objdump'} "
+             f"reads {second} from the library; one of the two readings is wrong, and a wrong tag installs "
+             f"the package where its library cannot load; {HELP}")
+    with zipfile.ZipFile(wheel) as archive, open(LIBRARY, "rb") as library:
+        member = "cavalry/libcavalry_ffi" + SUFFIX
+        if member not in archive.namelist() or archive.read(member) != library.read():
+            fail(f"{built[0]} does not hold {member} with the bytes of {LIBRARY}; it holds {archive.namelist()}")
+        # The notices of the code the library is built from, the repository's own (ADR 0195).
+        notices = f"cavalry_client-{name.group(0).split('-')[1]}.dist-info/THIRD-PARTY-NOTICES.txt"
+        with open(os.path.join(ROOT, "THIRD-PARTY-NOTICES.txt"), "rb") as held:
+            if notices not in archive.namelist() or archive.read(notices) != held.read():
+                fail(f"{built[0]} does not hold {notices} with the bytes of the repository's "
+                     f"THIRD-PARTY-NOTICES.txt (ADR 0195); run `python3 scripts/notices.py` and "
+                     f"`python3 clients/generate.py python`; {HELP}")
+    # The README's other way to build, the backend run as a program from the checkout's
+    # root, which finds the checkout's library by itself: the same wheel, byte for byte.
+    program_wheels = os.path.join(work, "wheel-by-program")
+    run([sys.executable, os.path.join("clients", "python", "cavalry_package.py"), program_wheels],
+        "the wheel's build by the backend run as a program", cwd=ROOT,
+        env={name: value for name, value in os.environ.items() if name != "CAVALRY_FFI_LIBRARY"})
+    by_program = os.path.join(program_wheels, built[0])
+    if os.listdir(program_wheels) != built:
+        fail(f"the backend run as a program wrote {os.listdir(program_wheels)}, and pip wrote {built}")
+    with open(wheel, "rb") as one, open(by_program, "rb") as two:
+        if one.read() != two.read():
+            fail(f"`python3 clients/python/cavalry_package.py <directory>` and pip wrote wheels named "
+                 f"{built[0]} that differ, and the README says the two builds are the same bytes; {HELP}")
+    print(f"package: python: built {built[0]}, {os.path.getsize(wheel)} bytes, with {member} inside, the "
+          f"library cargo built, and the repository's THIRD-PARTY-NOTICES.txt; the backend run as a program "
+          f"writes the same bytes")
+
+    return wheel
+
+
+def check(wheel, work, program, expected):
+    """Steps 2 and 3 of the gate, on a wheel built here or by the release's build job on
+    this platform: installed into a new environment, the README's example run, the
+    library loaded the package's own, and the control, the same wheel without its
+    library. The example runs against the driver CAVALRY_DIR names."""
+    # 2. Install, and run the README's example as written.
+    python = environment(os.path.join(work, "installed"))
+    run([python, "-m", "pip", "install", "--no-deps", "--no-index", wheel], "the wheel's install", cwd=work)
+    result = run_example(python, work, program)
+    if result.returncode != 0:
+        fail(f"the README's example exited {result.returncode} against the installed package; it printed "
+             f"{result.stdout!r} and {result.stderr!r}")
+    if expected not in result.stdout.splitlines():
+        fail(f"the README's example printed {result.stdout!r} against the installed package, not the line "
+             f"the README says the reader will see, {expected!r}")
+    names = {name: value for name, value in os.environ.items()
+             if name not in ("PYTHONPATH", "PYTHONHOME", "CAVALRY_FFI_LIBRARY")}
+    loaded = run([python, "-c", "import cavalry; print(cavalry.find_library())"],
+                 "the installed client's search for its library", cwd=work, env=names).strip()
+    if not os.path.realpath(loaded).startswith(os.path.join(work, "installed") + os.sep):
+        fail(f"the installed client loads {loaded}, which is not inside its environment, "
+             f"{os.path.join(work, 'installed')}: the package's own library must come first; {HELP}")
+    print(f"package: python: installed into a new environment outside the checkout; the README's example "
+          f"printed `{expected}`; the library is the package's, {os.path.relpath(loaded, work)}")
+
+    # 3. The control: no library in the package, so no library anywhere the client looks.
+    control = environment(os.path.join(work, "control"))
+    run([control, "-m", "pip", "install", "--no-deps", "--no-index",
+         without_library(wheel, os.path.join(work, "without-library"))],
+        "the install of the wheel without its library", cwd=work)
+    result = run_example(control, work, program)
+    if result.returncode == 0:
+        fail(f"the README's example passed against a package with no library inside, so it found one by "
+             f"another path and this environment is not a clean one; it printed {result.stdout!r}")
+    said = result.stderr.strip().splitlines()[-1] if result.stderr.strip() else ""
+    for part in ("was not found", os.path.join("site-packages", "cavalry", "libcavalry_ffi" + SUFFIX),
+                 "clients/python/README.md#the-package"):
+        if part not in said:
+            fail(f"against a package with no library inside, the example failed without the client's error "
+                 f"that lists what it tried: {part!r} is not in its last line, {said!r}")
+    print("package: python: the same wheel without its library fails as it must, with the client's error "
+          "that lists the paths it tried")
+
+
+def outside(work):
+    work = os.path.realpath(work)
+    if os.path.commonpath([work, os.path.realpath(ROOT)]) == os.path.realpath(ROOT):
+        fail(f"the temporary directory, {work}, is inside the checkout, where the client's search for a "
+             f"checkout's library would find one; set TMPDIR to a directory outside it and run this again")
+    return work
+
+
 def main():
+    arguments = sys.argv[1:]
+    if len(arguments) == 2 and arguments[0] == "check":
+        if not os.environ.get("CAVALRY_DIR"):
+            fail(f"CAVALRY_DIR is not set: the example runs against a running driver; {HELP}")
+        program, expected = readme().example()
+        with tempfile.TemporaryDirectory(prefix="cavalry-package-") as work:
+            check(os.path.abspath(arguments[1]), outside(work), program, expected)
+        return 0
+    if arguments and not (len(arguments) == 2 and arguments[0] == "wheel"):
+        fail("usage: python3 scripts/package-python.py [wheel <directory> | check <wheel>]")
     if not os.path.isfile(LIBRARY):
         fail(f"{LIBRARY} does not exist; build it with `cargo build --release -p cavalry-ffi --lib`, which "
              f"scripts/package.sh does before it calls this; {HELP}")
+    if arguments:
+        with tempfile.TemporaryDirectory(prefix="cavalry-package-") as work:
+            wheel = build(outside(work))
+            os.makedirs(arguments[1], exist_ok=True)
+            kept = os.path.join(arguments[1], os.path.basename(wheel))
+            shutil.copyfile(wheel, kept)
+        with open(kept, "rb") as f:
+            print(f"package: python: kept {kept}, {os.path.getsize(kept)} bytes; SHA-256 "
+                  f"{hashlib.sha256(f.read()).hexdigest()}")
+        return 0
     program, expected = readme().example()
     with tempfile.TemporaryDirectory(prefix="cavalry-package-") as work:
-        work = os.path.realpath(work)
-        if os.path.commonpath([work, os.path.realpath(ROOT)]) == os.path.realpath(ROOT):
-            fail(f"the temporary directory, {work}, is inside the checkout, where the client's search for a "
-                 f"checkout's library would find one; set TMPDIR to a directory outside it and run this again")
-
-        # 1. Build, through the package's manifest and its backend. The library is named
-        # to the backend, not found by it: a pip before 21.3 builds from a copy of
-        # clients/python, from which the checkout's target/ cannot be reached.
-        python = environment(os.path.join(work, "installed"))
-        wheels = os.path.join(work, "wheel")
-        run([python, "-m", "pip", "wheel", "--no-deps", "--no-index", "--wheel-dir", wheels,
-             os.path.join(ROOT, "clients", "python")], "the wheel's build",
-            env=dict(os.environ, CAVALRY_FFI_LIBRARY=LIBRARY), cwd=work)
-        built = os.listdir(wheels)
-        name = re.fullmatch(r"cavalry_client-\d+\.\d+\.\d+-py3-none-(\w+)\.whl", built[0]) if len(built) == 1 else None
-        if name is None:
-            fail(f"the build wrote {built}, not one wheel named cavalry_client-<version>-py3-none-<platform>.whl")
-        wheel = os.path.join(wheels, built[0])
-        second = expected_platform()
-        if name.group(1) != second:
-            fail(f"the wheel's platform tag is {name.group(1)}, and {'otool' if sys.platform == 'darwin' else 'objdump'} "
-                 f"reads {second} from the library; one of the two readings is wrong, and a wrong tag installs "
-                 f"the package where its library cannot load; {HELP}")
-        with zipfile.ZipFile(wheel) as archive, open(LIBRARY, "rb") as library:
-            member = "cavalry/libcavalry_ffi" + SUFFIX
-            if member not in archive.namelist() or archive.read(member) != library.read():
-                fail(f"{built[0]} does not hold {member} with the bytes of {LIBRARY}; it holds {archive.namelist()}")
-            # The notices of the code the library is built from, the repository's own (ADR 0195).
-            notices = f"cavalry_client-{name.group(0).split('-')[1]}.dist-info/THIRD-PARTY-NOTICES.txt"
-            with open(os.path.join(ROOT, "THIRD-PARTY-NOTICES.txt"), "rb") as held:
-                if notices not in archive.namelist() or archive.read(notices) != held.read():
-                    fail(f"{built[0]} does not hold {notices} with the bytes of the repository's "
-                         f"THIRD-PARTY-NOTICES.txt (ADR 0195); run `python3 scripts/notices.py` and "
-                         f"`python3 clients/generate.py python`; {HELP}")
-        # The README's other way to build, the backend run as a program from the checkout's
-        # root, which finds the checkout's library by itself: the same wheel, byte for byte.
-        program_wheels = os.path.join(work, "wheel-by-program")
-        run([sys.executable, os.path.join("clients", "python", "cavalry_package.py"), program_wheels],
-            "the wheel's build by the backend run as a program", cwd=ROOT,
-            env={name: value for name, value in os.environ.items() if name != "CAVALRY_FFI_LIBRARY"})
-        by_program = os.path.join(program_wheels, built[0])
-        if os.listdir(program_wheels) != built:
-            fail(f"the backend run as a program wrote {os.listdir(program_wheels)}, and pip wrote {built}")
-        with open(wheel, "rb") as one, open(by_program, "rb") as two:
-            if one.read() != two.read():
-                fail(f"`python3 clients/python/cavalry_package.py <directory>` and pip wrote wheels named "
-                     f"{built[0]} that differ, and the README says the two builds are the same bytes; {HELP}")
-        print(f"package: python: built {built[0]}, {os.path.getsize(wheel)} bytes, with {member} inside, the "
-              f"library cargo built, and the repository's THIRD-PARTY-NOTICES.txt; the backend run as a program "
-              f"writes the same bytes")
-
-        # 2. Install, and run the README's example as written.
-        run([python, "-m", "pip", "install", "--no-deps", "--no-index", wheel], "the wheel's install", cwd=work)
-        result = run_example(python, work, program)
-        if result.returncode != 0:
-            fail(f"the README's example exited {result.returncode} against the installed package; it printed "
-                 f"{result.stdout!r} and {result.stderr!r}")
-        if expected not in result.stdout.splitlines():
-            fail(f"the README's example printed {result.stdout!r} against the installed package, not the line "
-                 f"the README says the reader will see, {expected!r}")
-        names = {name: value for name, value in os.environ.items()
-                 if name not in ("PYTHONPATH", "PYTHONHOME", "CAVALRY_FFI_LIBRARY")}
-        loaded = run([python, "-c", "import cavalry; print(cavalry.find_library())"],
-                     "the installed client's search for its library", cwd=work, env=names).strip()
-        if not os.path.realpath(loaded).startswith(os.path.join(work, "installed") + os.sep):
-            fail(f"the installed client loads {loaded}, which is not inside its environment, "
-                 f"{os.path.join(work, 'installed')}: the package's own library must come first; {HELP}")
-        print(f"package: python: installed into a new environment outside the checkout; the README's example "
-              f"printed `{expected}`; the library is the package's, {os.path.relpath(loaded, work)}")
-
-        # 3. The control: no library in the package, so no library anywhere the client looks.
-        control = environment(os.path.join(work, "control"))
-        run([control, "-m", "pip", "install", "--no-deps", "--no-index",
-             without_library(wheel, os.path.join(work, "without-library"))],
-            "the install of the wheel without its library", cwd=work)
-        result = run_example(control, work, program)
-        if result.returncode == 0:
-            fail(f"the README's example passed against a package with no library inside, so it found one by "
-                 f"another path and this environment is not a clean one; it printed {result.stdout!r}")
-        said = result.stderr.strip().splitlines()[-1] if result.stderr.strip() else ""
-        for part in ("was not found", os.path.join("site-packages", "cavalry", "libcavalry_ffi" + SUFFIX),
-                     "clients/python/README.md#the-package"):
-            if part not in said:
-                fail(f"against a package with no library inside, the example failed without the client's error "
-                     f"that lists what it tried: {part!r} is not in its last line, {said!r}")
-        print("package: python: the same wheel without its library fails as it must, with the client's error "
-              "that lists the paths it tried")
+        work = outside(work)
+        wheel = build(work)
+        check(wheel, work, program, expected)
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

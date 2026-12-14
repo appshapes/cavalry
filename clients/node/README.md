@@ -960,6 +960,16 @@ and the addon put at
 what it holds. The package's version is the workspace's, the version every client is
 released at. Its licence is Apache-2.0.
 
+A release's package holds the addon of both platforms the table above names, each
+built on its own platform. `python3 scripts/package-node.py gather <natives>
+<directory>` packs it from a directory holding each platform's addon under `<rid>/`,
+the runtime identifier `linux-x64` or `osx-arm64`, and puts each under the name Node
+gives that platform: `prebuilds/linux-x64/` and `prebuilds/darwin-arm64/`. `python3
+scripts/package-node.py check <tarball>`, with a driver running, installs the tarball
+as above and runs the Example on the platform it runs on, and then the same tarball
+without its addons, which must fail. The release runs `check` on each platform before
+it publishes the package ([ADR 0198](../../docs/decisions/0198-release-from-a-tag-through-one-approval-and-read-every-registry-before-each-publish.md)).
+
 ### Where the addon is found
 
 `index.js` loads the first addon it finds, in this order:

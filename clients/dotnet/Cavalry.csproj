@@ -5,8 +5,10 @@
      "The package"; ADR 0166): `dotnet pack` with CavalryNativeLibrary, the path of a built
      libcavalry_ffi, and CavalryRid, the runtime identifier that library is for, puts the
      library at runtimes/<rid>/native/, the directory the runtime searches by itself.
-     scripts/package-dotnet.py names both. Packed without them, the package holds no
-     library, which is the gate's control. CavalryNotices, the path of the repository's
+     CavalryNatives, a natives directory (scripts/natives.py) that holds the library of
+     each platform under <rid>/, puts each at runtimes/<rid>/native/: the release packs
+     both platforms' that way (ADR 0198). Packed with neither, the package holds no
+     library. CavalryNotices, the path of the repository's
      THIRD-PARTY-NOTICES.txt, puts it at the package's root, and the pack refuses to run
      without it (ADR 0195). -->
 <Project Sdk="Microsoft.NET.Sdk">
@@ -41,6 +43,10 @@
 
   <ItemGroup Condition="'$(CavalryNativeLibrary)' != ''">
     <None Include="$(CavalryNativeLibrary)" Pack="true" PackagePath="runtimes/$(CavalryRid)/native/" Visible="false" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(CavalryNatives)' != ''">
+    <None Include="$(CavalryNatives)/**/libcavalry_ffi.*" Pack="true" PackagePath="runtimes/%(RecursiveDir)native/%(Filename)%(Extension)" Visible="false" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(CavalryNotices)' != ''">

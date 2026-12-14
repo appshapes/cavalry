@@ -258,4 +258,5 @@ under `docs/` is listed here; `just lint-docs` fails on one that is not.
 - [0173. State that a member id runs on one host and one log directory at a time](decisions/0173-state-that-a-member-id-runs-on-one-host-and-one-log-directory-at-a-time.md)
 - [0194. State which driver a client works with, and show its refusal in every client](decisions/0194-state-which-driver-a-client-works-with-and-show-its-refusal-in-every-client.md)
 - [0195. Freeze 0.1.0's surfaces, state what 0.1.x promises, and carry the linked crates' notices](decisions/0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md)
+- [0198. Release from a tag through one approval, and read every registry before each publish](decisions/0198-release-from-a-tag-through-one-approval-and-read-every-registry-before-each-publish.md)
 - [0193. Hold the Go module's static libraries in its release tag's commit alone](decisions/0193-hold-the-go-modules-static-libraries-in-its-release-tags-commit.md)

@@ -595,10 +595,21 @@ refuses the first without the second. `CavalryNotices` names the repository's
 the package carries at its root
 ([ADR 0195](../../docs/decisions/0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md)),
 and the pack refuses to run without it. Packed without `CavalryNativeLibrary` and
-`CavalryRid`, the package holds no library, and a program that adds it fails with the
-error below. The package's version is the workspace's, the version every client is
+`CavalryRid`, or `CavalryNatives` below, the package holds no library, and a program
+that adds it fails with the error below. The package's version is the workspace's, the version every client is
 released at. Its licence is
 Apache-2.0, given as an SPDX expression, and it carries this page as its README.
+
+A release's package holds the library of both platforms the table above names, each
+built on its own platform. `CavalryNatives` names a directory holding each platform's
+library under `<rid>/`, such as `linux-x64/libcavalry_ffi.so` and
+`osx-arm64/libcavalry_ffi.dylib`, and puts each at `runtimes/<rid>/native/`. `python3
+scripts/package-dotnet.py gather <natives> <directory>` packs that way, and refuses a
+directory without both. `python3 scripts/package-dotnet.py check <nupkg>`, with a
+driver running, restores the package into a new project and runs the example on the
+platform it runs on, and then the same package without its libraries, which must
+fail. The release runs `check` on each platform before it publishes the package
+([ADR 0198](../../docs/decisions/0198-release-from-a-tag-through-one-approval-and-read-every-registry-before-each-publish.md)).
 
 ### Where the library is found
 

@@ -8,8 +8,8 @@ on `master`.
 The package holds the addon of each platform under `prebuilds/<platform>-<arch>/`, and
 `index.js` loads the one for the platform it runs on. The addon links `cavalry-ffi`'s
 static library, so it is the one native file. Nothing runs at install: no `node-gyp`, no
-compiler, no download. This script packs the runner's own platform. The release
-assembles both platforms' files into the one tarball.
+compiler, no download. The gate packs the runner's own platform. The release packs both
+platforms' addons into the one tarball with `gather` (ADR 0198).
 
 Steps, each a check that fails the gate:
 
@@ -36,7 +36,13 @@ Steps, each a check that fails the gate:
    README's anchor. If it passed, an addon would be reachable by some other path, and
    step 3 would have proven nothing.
 
-Usage: python3 scripts/package-node.py. Nothing is published, and nothing comes from a
+`check <tarball>` is steps 3 and 4 on a tarball packed elsewhere, on the platform this runs
+on: the release runs it on each platform on the tarball `gather <natives> <directory>`
+packed from a natives directory of both platforms' addons (`scripts/natives.py`). The
+control is the tarball itself with its addons taken out.
+
+Usage: python3 scripts/package-node.py [gather <natives> <directory> | check <tarball>].
+Nothing is published, and nothing comes from a
 registry. Python 3.9 standard library and the runner's Node and npm (ADR 0003).
 """
 
@@ -116,12 +122,11 @@ def example(text):
     return body.replace('require("./clients/node")', f'require("{NAME}")'), line.group(1)
 
 
-def members_wanted(platform, prebuilt=True):
-    """What the tarball must hold, under npm's `package/`."""
+def members_wanted(platforms):
+    """What the tarball must hold, under npm's `package/`, with the addon of each of
+    `platforms`, as Node names them."""
     wanted = {f"package/{name}" for name in COMMITTED} | {f"package/{name}" for name in CARRIED}
-    if prebuilt:
-        wanted.add(f"package/prebuilds/{platform}/{ADDON}")
-    return wanted
+    return wanted | {f"package/prebuilds/{platform}/{ADDON}" for platform in platforms}
 
 
 def check_manifest(manifest, version):
@@ -200,8 +205,9 @@ def node_headers():
     return prefix if os.path.isfile(os.path.join(prefix, "include", "node", "node_api.h")) else None
 
 
-def pack(work, stage, platform, prebuilt, version, env):
-    """A tarball packed by npm from the committed files, with the addon or without."""
+def pack(work, stage, addons, version, env):
+    """A tarball packed by npm from the committed files, with each addon of `addons`,
+    {rid: path}, under `prebuilds/` as Node names its platform."""
     os.makedirs(stage)
     for name in COMMITTED:
         shutil.copy2(os.path.join(CLIENT, name), stage)
@@ -210,9 +216,9 @@ def pack(work, stage, platform, prebuilt, version, env):
             fail(f"{name} is not at the repository's root, and the package carries it; "
                  f"{'`python3 scripts/notices.py` writes it (ADR 0195)' if name != 'LICENSE' else 'restore it from git'}")
         shutil.copy2(os.path.join(ROOT, name), stage)
-    if prebuilt:
-        os.makedirs(os.path.join(stage, "prebuilds", platform))
-        shutil.copy2(BUILT, os.path.join(stage, "prebuilds", platform, ADDON))
+    for rid, addon in addons.items():
+        os.makedirs(os.path.join(stage, "prebuilds", NODE_PLATFORM[rid]))
+        shutil.copy2(addon, os.path.join(stage, "prebuilds", NODE_PLATFORM[rid], ADDON))
     out = os.path.join(work, "packed-" + os.path.basename(stage))
     os.makedirs(out)
     run(["npm", "pack", "--pack-destination", out, "--loglevel=warn"], "npm pack", cwd=stage, env=env)
@@ -223,13 +229,30 @@ def pack(work, stage, platform, prebuilt, version, env):
     with tarfile.open(tarball) as archive:
         names = {m.name for m in archive.getmembers() if m.isfile()}
         manifest = json.load(archive.extractfile("package/package.json"))
-    wanted = members_wanted(platform, prebuilt)
+    wanted = members_wanted(NODE_PLATFORM[rid] for rid in addons)
     if names != wanted:
         fail(f"{os.path.basename(tarball)} holds {sorted(names)}; it must hold {sorted(wanted)} and nothing else")
     findings = check_manifest(manifest, version)
     if findings:
         fail(f"the packed package.json: {'; '.join(findings)}; {HELP}")
+    with tarfile.open(tarball) as archive:
+        for rid, addon in addons.items():
+            with open(addon, "rb") as f:
+                if archive.extractfile(f"package/prebuilds/{NODE_PLATFORM[rid]}/{ADDON}").read() != f.read():
+                    fail(f"{os.path.basename(tarball)}'s prebuilds/{NODE_PLATFORM[rid]}/{ADDON} is not {addon}")
     return tarball
+
+
+def without_prebuilds(tarball, directory):
+    """A copy of the tarball under the same name with every addon taken out: the control's
+    package, made from the package itself."""
+    os.makedirs(directory)
+    copy = os.path.join(directory, os.path.basename(tarball))
+    with tarfile.open(tarball) as source, tarfile.open(copy, "w:gz") as target:
+        for member in source.getmembers():
+            if not member.name.startswith("package/prebuilds/"):
+                target.addfile(member, source.extractfile(member) if member.isfile() else None)
+    return copy
 
 
 def install(work, project, tarball, env):
@@ -245,26 +268,113 @@ def install(work, project, tarball, env):
         fail(f"npm recorded an install script for {NAME}: nothing is to run at install; {HELP}")
 
 
-def main():
-    if len(sys.argv) != 1:
-        fail("usage: python3 scripts/package-node.py")
+def check(tarball, work, env, program, expected):
+    """Steps 3 and 4 of the gate, on a tarball packed here or by the release's `gather`,
+    on the platform this runs on: installed into a new project as a user installs it, the
+    README's example run, the addon loaded the package's own, and the control, the same
+    tarball without its addons. The example runs against the driver CAVALRY_DIR names."""
+    platform = run(["node", "-p", "process.platform + '-' + process.arch"], "node's platform").strip()
+    with tarfile.open(tarball) as archive:
+        if f"package/prebuilds/{platform}/{ADDON}" not in archive.getnames():
+            fail(f"{os.path.basename(tarball)} holds no prebuilds/{platform}/{ADDON}, the addon of the platform this "
+                 f"runs on; it holds {sorted(archive.getnames())}")
+
+    # 3. Installed as a user installs it, and the README's example run.
+    project = os.path.join(work, "project")
+    install(work, project, tarball, env)
+    with open(os.path.join(project, "example.js"), "w", encoding="utf-8") as f:
+        f.write(program)
+    result = subprocess.run(["node", "example.js"], cwd=project, env=env, capture_output=True, text=True,
+                            timeout=STEP_SECONDS)
+    if result.returncode != 0 or result.stdout.strip() != expected:
+        fail(f"the README's example with the installed package exited {result.returncode} and printed "
+             f"{result.stdout!r} and {result.stderr!r}, not {expected!r}")
+    loaded = run(["node", "-e", f'require("{NAME}"); console.log(Object.keys(require.cache)'
+                  f'.filter((k) => k.endsWith(".node")).join("\\n"))'], "the check of the addon loaded",
+                 cwd=project, env=env).split()
+    own = os.path.join(project, "node_modules", *NAME.split("/"), "prebuilds", platform, ADDON)
+    if [os.path.realpath(p) for p in loaded] != [os.path.realpath(own)]:
+        fail(f"Node loaded {loaded}, not the package's own addon, {own}")
+    print(f"package: node: installed into a new project outside the checkout from the tarball alone, with no "
+          f"install script; the README's example printed `{expected}`; the addon is the package's own, "
+          f"prebuilds/{platform}")
+
+    # 4. The control: the package with its addons taken out.
+    control = without_prebuilds(tarball, os.path.join(work, "control"))
+    bare = os.path.join(work, "bare")
+    install(work, bare, control, env)
+    with open(os.path.join(bare, "example.js"), "w", encoding="utf-8") as f:
+        f.write(program)
+    result = subprocess.run(["node", "example.js"], cwd=bare, env=env, capture_output=True, text=True,
+                            timeout=STEP_SECONDS)
+    for part in (f"cavalry: no addon for {platform}. Tried, in order:", "prebuilds", "build",
+                 "clients/node/README.md#the-package"):
+        if result.returncode == 0 or part not in result.stderr:
+            fail(f"the package without its prebuilds did not fail with the client's error: {part!r} is not in "
+                 f"{result.stderr!r} (exit {result.returncode})")
+    print("package: node: the same package without its prebuilds fails as it must, with the client's error that "
+          "lists the places it tried")
+
+
+def version_of_workspace():
+    with open(os.path.join(ROOT, "Cargo.toml"), encoding="utf-8") as f:
+        return module("generate_python_package", "clients", "generate_python_package.py").workspace_version(f.read())
+
+
+def tools():
     for tool in ("node", "npm"):
         if shutil.which(tool) is None:
             fail(f"{tool} is not on the path: install Node 20 or later, whose npm comes with it, and run this again; "
                  f"{HELP}")
-    if not os.environ.get("CAVALRY_DIR"):
-        fail(f"CAVALRY_DIR is not set: the example runs against the driver that scripts/package.sh starts; {HELP}")
     print(f"package: node: Node {run(['node', '--version'], 'node --version').strip()} and npm "
           f"{run(['npm', '--version'], 'npm --version').strip()}, {os.path.realpath(shutil.which('node'))}")
-    with open(os.path.join(ROOT, "Cargo.toml"), encoding="utf-8") as f:
-        version = module("generate_python_package", "clients", "generate_python_package.py").workspace_version(f.read())
+
+
+def outside(work):
+    work = os.path.realpath(work)
+    if os.path.commonpath([work, os.path.realpath(ROOT)]) == os.path.realpath(ROOT):
+        fail(f"the temporary directory, {work}, is inside the checkout, where the client's search for a "
+             f"checkout's addon would find one; set TMPDIR to a directory outside it and run this again")
+    return work
+
+
+def main():
+    arguments = sys.argv[1:]
+    natives = module("natives", "scripts", "natives.py")
+    if len(arguments) == 3 and arguments[0] == "gather":
+        tools()
+        try:
+            addons = natives.read(arguments[1], "addon", release=True)
+        except natives.NativesError as error:
+            fail(f"{error}; {HELP}")
+        with tempfile.TemporaryDirectory(prefix="cavalry-package-node-") as work:
+            work = outside(work)
+            tarball = pack(work, os.path.join(work, "stage"), addons, version_of_workspace(), environment(work))
+            os.makedirs(arguments[2], exist_ok=True)
+            gathered = os.path.join(arguments[2], os.path.basename(tarball))
+            shutil.copyfile(tarball, gathered)
+        print(f"package: node: gathered {gathered}, {os.path.getsize(gathered)} bytes, with the addon of "
+              f"{', '.join(NODE_PLATFORM[rid] for rid in natives.RELEASE)}; SHA-256 {natives.digest(gathered)}")
+        return 0
+    if len(arguments) == 2 and arguments[0] == "check":
+        tools()
+        if not os.environ.get("CAVALRY_DIR"):
+            fail(f"CAVALRY_DIR is not set: the example runs against a running driver; {HELP}")
+        program, expected = example(readme())
+        with tempfile.TemporaryDirectory(prefix="cavalry-package-node-") as work:
+            work = outside(work)
+            check(os.path.abspath(arguments[1]), work, environment(work), program, expected)
+        return 0
+    if arguments:
+        fail("usage: python3 scripts/package-node.py [gather <natives> <directory> | check <tarball>]")
+    tools()
+    if not os.environ.get("CAVALRY_DIR"):
+        fail(f"CAVALRY_DIR is not set: the example runs against the driver that scripts/package.sh starts; {HELP}")
+    version = version_of_workspace()
     program, expected = example(readme())
 
     with tempfile.TemporaryDirectory(prefix="cavalry-package-node-") as work:
-        work = os.path.realpath(work)
-        if os.path.commonpath([work, os.path.realpath(ROOT)]) == os.path.realpath(ROOT):
-            fail(f"the temporary directory, {work}, is inside the checkout, where the client's search for a "
-                 f"checkout's addon would find one; set TMPDIR to a directory outside it and run this again")
+        work = outside(work)
         env = environment(work)
 
         # 1. The addon, built against the library cargo built.
@@ -287,48 +397,14 @@ def main():
               f"node-gyp against {'the headers Node ships with' if headers else 'headers node-gyp fetched'}")
 
         # 2. The package.
-        tarball = pack(work, os.path.join(work, "stage"), platform, True, version, env)
+        tarball = pack(work, os.path.join(work, "stage"), {rid: BUILT}, version, env)
         print(f"package: node: packed {os.path.basename(tarball)}, {os.path.getsize(tarball)} bytes, with "
               f"prebuilds/{platform}/{ADDON} inside, and the repository's LICENSE and THIRD-PARTY-NOTICES.txt; its "
               f"manifest is the committed one, {NAME} {version}, with no install script")
 
-        # 3. Installed as a user installs it, and the README's example run.
-        project = os.path.join(work, "project")
-        install(work, project, tarball, env)
-        with open(os.path.join(project, "example.js"), "w", encoding="utf-8") as f:
-            f.write(program)
-        result = subprocess.run(["node", "example.js"], cwd=project, env=env, capture_output=True, text=True,
-                                timeout=STEP_SECONDS)
-        if result.returncode != 0 or result.stdout.strip() != expected:
-            fail(f"the README's example with the installed package exited {result.returncode} and printed "
-                 f"{result.stdout!r} and {result.stderr!r}, not {expected!r}")
-        loaded = run(["node", "-e", f'require("{NAME}"); console.log(Object.keys(require.cache)'
-                      f'.filter((k) => k.endsWith(".node")).join("\\n"))'], "the check of the addon loaded",
-                     cwd=project, env=env).split()
-        own = os.path.join(project, "node_modules", *NAME.split("/"), "prebuilds", platform, ADDON)
-        if [os.path.realpath(p) for p in loaded] != [os.path.realpath(own)]:
-            fail(f"Node loaded {loaded}, not the package's own addon, {own}")
-        print(f"package: node: installed into a new project outside the checkout from the tarball alone, with no "
-              f"install script; the README's example printed `{expected}`; the addon is the package's own, "
-              f"prebuilds/{platform}")
-
-        # 4. The control: the package without its prebuilds.
-        control = pack(work, os.path.join(work, "control"), platform, False, version, env)
-        bare = os.path.join(work, "bare")
-        install(work, bare, control, env)
-        with open(os.path.join(bare, "example.js"), "w", encoding="utf-8") as f:
-            f.write(program)
-        result = subprocess.run(["node", "example.js"], cwd=bare, env=env, capture_output=True, text=True,
-                                timeout=STEP_SECONDS)
-        for part in (f"cavalry: no addon for {platform}. Tried, in order:", "prebuilds", "build",
-                     "clients/node/README.md#the-package"):
-            if result.returncode == 0 or part not in result.stderr:
-                fail(f"the package without its prebuilds did not fail with the client's error: {part!r} is not in "
-                     f"{result.stderr!r} (exit {result.returncode})")
-        print("package: node: the same package without its prebuilds fails as it must, with the client's error that "
-              "lists the places it tried")
+        # 3 and 4. What `check` runs.
+        check(tarball, work, env, program, expected)
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())
