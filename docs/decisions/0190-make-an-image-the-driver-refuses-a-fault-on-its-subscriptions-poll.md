@@ -108,11 +108,12 @@ refusal, so it reports one fault at most.
 
 The 5 s is the driver's replay connect timeout. A replay whose image was refused for
 the log's subscription usually has no subscriber, and the driver ends it after that
-time. But another reader on the same driver, a second service or a member's own
-replay on stream 104, has a subscription that may hold an image of the replay. The
-replay then has a subscriber, follows the member's live recording, and never ends.
-The limit on the hold ends the log in that case too. Either way such a log ends about
-5 s after it was opened. A service, or a consensus module, then opens the log again
+time. But another subscription on the log's stream on the same driver, such as a
+second service's on stream 104, may hold an image of the replay. The replay then has
+a subscriber, follows the member's live recording, and never ends. The limit on the
+hold ends the log in that case too. Either way such a log ends at the replay's end or
+5 s after it was opened, whichever comes first. A service, or a consensus module,
+then opens the log again
 where it stopped, as it does after any fault, and so at the driver's pace. Before
 this decision, the same log ended at the same moment with no fault, or, when another
 reader kept its replay playing, never ended. A log that ended at the refusal would
@@ -124,8 +125,10 @@ member. A refused image there is a cluster session that never connects, or a pee
 member does not hear. Each looks like a partition, and the protocol's own timeouts
 report it. The two loads of a snapshot pass a refusal over too: a member's in
 `cavalry-raft` and a service's in `cavalry-client`. The refusal may be another
-replay's on the stream. A replay whose own image was refused ends unread after 5 s,
-which each load already handles as it did before this decision.
+replay's on the stream. When the load's own replay image was refused, the load ends by
+its own timer and stops the replay, as it did before this decision: a member's after
+5 s from its start, a service's after 5 s with no message. The driver may not end that
+replay itself, since another subscription on the stream can hold an image of it.
 
 Both pages now state eviction as the driver does it. A subscriber position outside its
 bound adds one to `log_buffer.rejected_position`. The driver then removes the client
@@ -160,11 +163,11 @@ and the driver closes the publication at its consumer position.
   reports a refusal before it applies the queued image events, so a refusal of
   another session's image could end a log whose own image was already queued.
 - **End the hold only at the replay's end, and state the case where it never ends.**
-  This was the form the second review read. A replay that another reader's
-  subscription holds an image of plays on, so the log would hold the refusal and never
-  end: the silence that issue 16 is about, for the committed log. The limit costs one
-  read of the monotonic clock per poll, and only while the log holds a refusal and its
-  image has not joined, when no entry can be delivered.
+  This was the form the third review read, and found wanting. A replay that another
+  reader's subscription holds an image of plays on, so the log would hold the refusal
+  and never end: the silence that issue 16 is about, for the committed log. The limit
+  costs one read of the monotonic clock per poll, and only while the log holds a
+  refusal and its image has not joined, when no entry can be delivered.
 - **Stop the consensus module's member on a refusal**, as it stops on any other fault.
   A cluster client that connected to a leader whose driver was full would then stop
   the leader.
@@ -230,7 +233,9 @@ subscription is refused its own replay's image and the other's, a count of 2.
 - Log B is not polled until the driver has counted both replays' ends in
   `replay.not_connected`, so its refusals and its replay's end both arrive first. Its
   first poll returns 0, and the log is not ended and has no fault. Its second poll
-  returns the refusal.
+  returns the refusal. B was opened more than 5 s before it, so the hold's limit and
+  the replay's end both end it there; the unit tests below hold the replay's end
+  alone.
 - A publication then added on the stream is refused for both subscriptions. Over
   100 ms of polls neither log reports it, and each keeps its first fault.
 
