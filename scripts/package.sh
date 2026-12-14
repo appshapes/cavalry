@@ -157,11 +157,16 @@ fi
 # THIRD-PARTY-NOTICES.txt and a README, and its .sha256 beside it in target/package/.
 # `scripts/binaries.py check` unpacks it outside the checkout as a download, checks the
 # floor (glibc 2.28, or macOS 11), and runs the unpacked binary as a driver of its own,
-# beside this one, until `doctor` says it runs and it stops on SIGTERM. The release's
-# Linux binary is for x86-64: the floor's container started from a Mac on Apple silicon
-# is Linux on arm64, and there alone the release file is left out.
-if [ "$(uname -s)" = Linux ] && [ "$(uname -m)" != x86_64 ]; then
-    echo "package: the driver's release file is left out: this is Linux on $(uname -m), and the release's Linux binary is for x86-64; just package builds it on Linux on x86-64 and on macOS"
+# beside this one, until `doctor` says it runs and it stops on SIGTERM. The release has
+# a file for Linux on x86-64 and for macOS on Apple silicon alone. Elsewhere, such as in
+# the floor's container started from a Mac on Apple silicon, which is Linux on arm64, or
+# on an Intel Mac, the release file is left out with a line.
+case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64 | Darwin-arm64) release_file=yes ;;
+    *) release_file="" ;;
+esac
+if [ -z "$release_file" ]; then
+    echo "package: the driver's release file is left out: this is $(uname -s) on $(uname -m), and the release has a file for Linux on x86-64 and for macOS on Apple silicon alone"
 else
     echo "package: the driver's binary, as its release file"
     packed=$(python3 scripts/binaries.py pack target/release/cavalry target/package)

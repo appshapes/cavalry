@@ -90,16 +90,20 @@ package: no checkout, no `cargo`. It needs Python 3.9 or later with its `venv` m
 which Debian and Ubuntu install as the package `python3-venv`. On Linux it needs x86-64
 and glibc 2.28 or later, and on macOS, Apple silicon and macOS 11 or later. `v` is the
 release to install. Set `t` to `x86_64-unknown-linux-gnu` on Linux or
-`aarch64-apple-darwin` on macOS. The third line checks the download against its SHA-256
-with `sha256sum`, or with `shasum` on a system that lacks `sha256sum`:
+`aarch64-apple-darwin` on macOS. The block downloads the release file and its SHA-256,
+and checks the one against the other with `sha256sum`, or with `shasum` on a system that
+lacks `sha256sum`. It unpacks the file into `cavalry-$v-$t/`, which holds `cavalry`,
+`LICENSE`, `THIRD-PARTY-NOTICES.txt` and a `README.md`, starts the driver in the
+background, installs the Python client into an environment of its own, runs its
+program, asks `cavalry doctor` about the driver, which exits 0, and stops the driver:
 
 ```sh
 v=0.1.0 t=x86_64-unknown-linux-gnu
 curl -fLO https://github.com/appshapes/cavalry/releases/download/v$v/cavalry-$v-$t.tar.gz
 curl -fLO https://github.com/appshapes/cavalry/releases/download/v$v/cavalry-$v-$t.tar.gz.sha256
 if command -v sha256sum >/dev/null; then sha256sum -c cavalry-$v-$t.tar.gz.sha256; else shasum -a 256 -c cavalry-$v-$t.tar.gz.sha256; fi
-tar -xzf cavalry-$v-$t.tar.gz                       # cavalry, LICENSE, THIRD-PARTY-NOTICES.txt, README.md
-cavalry-$v-$t/cavalry run &                         # one driver per host, for every client
+tar -xzf cavalry-$v-$t.tar.gz
+cavalry-$v-$t/cavalry run &
 python3 -m venv cavalry-venv && cavalry-venv/bin/python -m pip install cavalry-client==$v
 cavalry-venv/bin/python - <<'PY'
 import cavalry
@@ -126,8 +130,8 @@ with cavalry.Client() as client:                              # the driver at CA
     assert received == list(range(1000)), "every message once, in order"
     print(f"{len(received)} messages over cavalry:ipc, position {publication.position()}")
 PY
-cavalry-$v-$t/cavalry doctor                        # exit 0
-kill -TERM $!                                       # stops the driver
+cavalry-$v-$t/cavalry doctor
+kill -TERM $!
 ```
 
 The check prints the file's name and `OK`, and the program prints `1000 messages over

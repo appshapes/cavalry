@@ -82,8 +82,9 @@ binaries: cavalry-0.1.0-aarch64-apple-darwin.tar.gz: its SHA-256 matches its .sh
 binaries: the unpacked cavalry ran as a driver: `cavalry doctor` said it was running and `0 failed, 0 warnings`; it exited 0 on SIGTERM, and `doctor` then exited 1
 ```
 
-On Linux the first line ends with the floor's check instead: `needs glibc 2.28 at
-most, and the floor is 2.28`. `doctor` may report warnings there, such as a small
+On Linux the first line carries the floor's check instead of the macOS version:
+`glibc-floor: <unpacked>/... needs glibc 2.28 at most, and the floor is 2.28; it loads
+...`. `doctor` may report warnings there, such as a small
 `/dev/shm` on a runner; a warning does not fail the check.
 
 The same binary packs to the same bytes: run step 2 twice and compare the two files
@@ -115,6 +116,11 @@ Every message begins with `binaries:` and ends with this page's path.
 - **`... holds [...] in cavalry-.../, not [...]`, `...'s cavalry is not executable`,
   or `... is named for ..., and its cavalry is built for ...`.** The file was made or
   changed by something other than `pack`, or renamed. Pack it again.
+- **`the release file's .sha256, ..., cannot be read`.** The `.sha256` is not beside
+  the release file. Keep the two together: download both, or pack again.
+- **`... is not a gzip-compressed tar file`** or **`...'s name does not end in
+  .tar.gz`.** The path is not a release file, or the download is cut short. Download
+  it again, or pack again.
 - **`... .sha256 reads ...`.** The sum file does not match the file, or names another
   file. Pack again: the two are written together, and a file copied or renamed
   without its sum fails here.
@@ -122,8 +128,9 @@ Every message begins with `binaries:` and ends with this page's path.
   it alone`.** The file holds a link, another directory, or a path that leaves its
   directory. `scripts/binaries.py pack` never writes such a file: make it again with
   `pack`.
-- **`` `objdump` did not run ``** or **`` `otool -l ...` did not run ``.** The
-  check reads the binary's floor with them. Install `binutils` on Linux, or Apple's
+- **`` `objdump` did not run ``**, **`` `objdump -p ...` exited ... ``** or
+  **`` `otool -l ...` did not run ``.** The check reads the binary's floor with them,
+  and the message says what the tool printed. Install `binutils` on Linux, or Apple's
   command line tools on a Mac, `xcode-select --install`.
 - **`... needs glibc 2.34: it asks for ...`.** The binary was linked on a newer
   system than the floor. Build it at the floor, as
@@ -134,6 +141,9 @@ Every message begins with `binaries:` and ends with this page's path.
 - **`` `cavalry --help` from the release file exited ... ``** or **`the driver
   exited ... at its start`.** The binary does not run here. The message shows what
   it printed.
+- **`` `cavalry ...` did not finish in 10 s ``.** `--help` or `doctor` hung. That
+  is a bug in the binary, and it blocks the release; run the same command by hand on
+  the unpacked binary to see where it waits.
 - **`` `cavalry doctor` did not say the driver is running within 10 s ``.** The
   unpacked driver did not start, or did not create its directory. The message shows
   what `doctor` printed; run the unpacked binary with `run` by hand to see why.

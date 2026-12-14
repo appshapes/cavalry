@@ -19,16 +19,17 @@ export CAVALRY_DIR="${base%/}/cavalry-quickstart-$$"
 export XDG_DATA_HOME="${CAVALRY_DIR}-data"
 # The path without Rust starts its own driver, on a directory of its own.
 without="${CAVALRY_DIR}-without-rust"
-stubs="${CAVALRY_DIR}-no-rust-tools"
+stubs=""
 downloads=""
-rm -rf "$CAVALRY_DIR" "$XDG_DATA_HOME" "$without" "$without-data" "$stubs"
+rm -rf "$CAVALRY_DIR" "$XDG_DATA_HOME" "$without" "$without-data"
 cleanup() {
     if [ -n "${driver_pid:-}" ] && kill -0 "$driver_pid" 2>/dev/null; then
         kill -TERM "$driver_pid" 2>/dev/null || true
         wait "$driver_pid" 2>/dev/null || true
     fi
-    rm -rf "$CAVALRY_DIR" "$XDG_DATA_HOME" "$without" "$without-data" "$stubs"
+    rm -rf "$CAVALRY_DIR" "$XDG_DATA_HOME" "$without" "$without-data"
     if [ -n "$downloads" ]; then rm -rf "$downloads"; fi
+    if [ -n "$stubs" ]; then rm -rf "$stubs"; fi
 }
 trap cleanup EXIT
 
@@ -140,8 +141,10 @@ READER
     done
 
     # The stubs: each says it is not installed and exits 127, as the shell does for a
-    # command it cannot find.
-    mkdir -p "$stubs"
+    # command it cannot find. They live under TMPDIR and not beside the driver's
+    # directory, which is on /dev/shm on Linux: where that is mounted noexec, the shell
+    # would pass over a stub and run the real tool.
+    stubs=$(mktemp -d "${TMPDIR:-/tmp}/cavalry-quickstart-no-rust-XXXXXX")
     for tool in cargo rustc rustup; do
         printf '#!/bin/sh\necho "%s: not installed on the path without Rust (a stub of scripts/quickstart.sh)" >&2\nexit 127\n' \
             "$tool" > "$stubs/$tool"
@@ -150,6 +153,10 @@ READER
     (
         cd "$downloads"
         export PATH="$stubs:$PATH" CAVALRY_DIR="$without" XDG_DATA_HOME="$without-data"
+        for tool in cargo rustc rustup; do
+            [ "$(command -v "$tool")" = "$stubs/$tool" ] || {
+                echo "quickstart: the PATH finds $(command -v "$tool") for $tool, not the stub in $stubs" >&2; exit 1; }
+        done
         step "8. without Rust: check and unpack the release file, start its driver"
         if command -v sha256sum >/dev/null; then sha256sum -c "cavalry-$v-$t.tar.gz.sha256"; else shasum -a 256 -c "cavalry-$v-$t.tar.gz.sha256"; fi
         tar -xzf "cavalry-$v-$t.tar.gz"
@@ -167,14 +174,15 @@ READER
         step "9. without Rust: the Python client in an environment of its own, and its program"
         # The stand-in for `pip install cavalry-client==$v`: the same name and version,
         # from the wheel above and no index.
-        python3 -m venv cavalry-venv && cavalry-venv/bin/python -m pip install --quiet --no-index "$wheel"
+        python3 -m venv cavalry-venv
+        cavalry-venv/bin/python -m pip install --quiet --no-index "$wheel"
         printed=$(cavalry-venv/bin/python - <<<"$program")
         printf '%s\n' "$printed"
         grep -qx '1000 messages over cavalry:ipc, position 64000' <<<"$printed" || {
             echo "quickstart: the Python program did not print the README's line" >&2; exit 1; }
         step "10. without Rust: cavalry doctor, then stop the driver"
-        report=$("cavalry-$v-$t/cavalry" doctor)
-        grep -q '0 failed' <<<"$report" || { printf '%s\n' "$report"; echo "quickstart: doctor reported a failure" >&2; exit 1; }
+        report=$("cavalry-$v-$t/cavalry" doctor 2>&1 || true)
+        grep -q ' 0 failed' <<<"$report" || { printf '%s\n' "$report"; echo "quickstart: doctor reported a failure" >&2; exit 1; }
         tail -1 <<<"$report"
         kill -TERM "$driver_pid"
         wait "$driver_pid"

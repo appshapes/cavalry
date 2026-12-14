@@ -200,7 +200,7 @@ def members(path):
         with tarfile.open(path, "r:gz") as tar:
             entries = tar.getmembers()
     except (OSError, tarfile.TarError) as error:
-        fail(f"{path} is not a gzip-compressed tar archive: {error}")
+        fail(f"{path} is not a gzip-compressed tar file: {error}")
     base = os.path.basename(path)
     if not base.endswith(".tar.gz"):
         fail(f"{path}'s name does not end in .tar.gz")
@@ -225,10 +225,16 @@ def members(path):
 def minos(binary):
     """The oldest macOS a Mach-O file loads on, from `otool -l`."""
     try:
-        listing = subprocess.run(["otool", "-l", binary], capture_output=True, text=True, timeout=60).stdout
+        result = subprocess.run(["otool", "-l", binary], capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired) as error:
-        fail(f"`otool -l {binary}` did not run: {error}; it comes with Apple's command line tools, "
+        result = None
+        problem = str(error)
+    else:
+        problem = f"it exited {result.returncode} and printed {result.stderr.strip()[:200]!r}"
+    if result is None or result.returncode != 0:
+        fail(f"`otool -l {binary}` did not run: {problem}; it comes with Apple's command line tools, "
              f"`xcode-select --install`")
+    listing = result.stdout
     found = re.search(r"^\s*minos (\d+)\.(\d+)", listing, flags=re.M)
     return (int(found.group(1)), int(found.group(2))) if found else None
 
