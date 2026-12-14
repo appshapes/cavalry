@@ -140,7 +140,7 @@ fn run(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
             Ok(entries) => entries,
             // The fault of the log's own image, the replay's: the handle is ended, and
             // keeps the fault, which is read below after the other two reports.
-            Err(Fault::Image { .. } | Fault::ImagesFull { .. }) => 0,
+            Err(Fault::Image { .. } | Fault::ImagesFull { .. } | Fault::ImageRefused { .. }) => 0,
             Err(fault) => {
                 // A closed client says why: the driver went, or it timed this client
                 // out, or the client could not keep up with the driver's events.
