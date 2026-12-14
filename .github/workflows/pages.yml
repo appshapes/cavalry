@@ -15,15 +15,22 @@
 # `github-pages`, whose rule for branches and tags is matched against the run's
 # GITHUB_REF; a run of `workflow_run` and a dispatch at master carry master's ref.
 #
-#   - After a run of `release` that succeeded for a tag `v<version>`: that run
-#     published the Release and its book file. A tag with `-preflight` in its name is
-#     that workflow's rehearsal of a release, which publishes no book, so it starts
-#     nothing here.
-#   - By hand, to deploy the site again; with `preview`, a ref whose book is built now
-#     and added under preview/, which the root page names as no release:
+#   - After a run of `release` for a tag `v<version>` completes, when its job `github`
+#     succeeded: that job published the Release and its book file. The run's later
+#     job, `verify`, reads the registries once the release is out, and what it finds
+#     does not hold back the book (ADR 0198). The job `released` reads the run's jobs.
+#     A tag with `-preflight` in its name is that workflow's rehearsal of a release,
+#     which publishes no book, so it starts nothing here.
+#   - By hand, with no input, as soon as a release's job `github` is green, since the
+#     run completes only after `verify`'s waits; or to deploy the site again. With
+#     `preview`, a ref whose book is built now and added under preview/, which the
+#     root page names as no release:
 #
 #       gh workflow run pages.yml
 #       gh workflow run pages.yml -f preview=<branch or commit>
+#
+# The site is made from the published Releases alone, so a run after another with the
+# same Releases deploys the same files, and changes nothing; runs go one at a time.
 #
 # Its last job reads one page and one section of the newest version's book at its URL,
 # and fails when either does not answer within 20 reads 15 s apart. Nothing is served
@@ -51,18 +58,46 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  site:
+  released:
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-       startsWith(github.event.workflow_run.head_branch, 'v') &&
-       !contains(github.event.workflow_run.head_branch, '-preflight'))
+      github.event_name == 'workflow_run' &&
+      startsWith(github.event.workflow_run.head_branch, 'v') &&
+      !contains(github.event.workflow_run.head_branch, '-preflight')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      published: ${{ steps.read.outputs.published }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read whether the run's job github published the Release
+        id: read
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: python3 scripts/pages.py published "$RUN_ID" >> "$GITHUB_OUTPUT"
+  site:
+    needs: released
+    # `released` is skipped for a dispatch, and `!cancelled()` lets this job run then.
+    if: >-
+      !cancelled() &&
+      (github.event_name == 'workflow_dispatch' ||
+       needs.released.outputs.published == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # No token in .git/config, where the preview's preprocessors, below, could
+          # read it: `gh` takes its token from GH_TOKEN alone.
+          persist-credentials: false
       - name: Gather every release's book file
         env:
           GH_TOKEN: ${{ github.token }}
@@ -100,8 +135,11 @@ jobs:
         with:
           path: target/pages/site
 
+  # A job's own `if` is spelled out after `site`: with `released` skipped, as for a
+  # dispatch, the default `success()` would skip every job after it too.
   deploy:
     needs: site
+    if: ${{ !cancelled() && needs.site.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -116,11 +154,14 @@ jobs:
 
   check:
     needs: deploy
+    if: ${{ !cancelled() && needs.deploy.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Read one section of the newest book at its URL
         run: python3 scripts/pages.py check

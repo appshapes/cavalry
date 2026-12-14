@@ -113,6 +113,69 @@ class Check(unittest.TestCase):
             self.assertEqual(pages.check(None, tries=1, wait=0), pages.BOOK)
 
 
+
+class Gather(unittest.TestCase):
+    """`gather` with `gh` replaced: a release with no book file is left out, and any
+    other failure of a download stops the deploy, which would lose that version's book."""
+
+    def run_gather(self, download_err: str) -> list[str]:
+        def gh(args, **_):
+            if args[1:3] == ["release", "list"]:
+                return mock.Mock(returncode=0, stdout='[{"tagName":"v0.1.0","isDraft":false},'
+                                                      '{"tagName":"v0.2.0","isDraft":true}]')
+            return mock.Mock(returncode=1 if download_err else 0, stderr=download_err)
+        with mock.patch.object(pages.subprocess, "run", side_effect=gh) as run:
+            got = pages.gather(Path(tempfile.mkdtemp()) / "books")
+        self.assertEqual(run.call_count, 2)  # the list, and v0.1.0's download: no draft's
+        return got
+
+    def test_a_release_with_its_book_file_is_gathered(self):
+        self.assertEqual(self.run_gather(""), ["v0.1.0"])
+
+    def test_a_release_with_no_book_file_is_left_out(self):
+        self.assertEqual(self.run_gather("no assets match the file pattern"), [])
+        self.assertEqual(self.run_gather("no assets to download"), [])
+
+    def test_any_other_failure_of_a_download_stops_the_deploy(self):
+        with self.assertRaisesRegex(pages.Fail, "gh release download v0.1.0 failed: HTTP 502"):
+            self.run_gather("HTTP 502: Bad Gateway")
+
+
+
+class Published(unittest.TestCase):
+    """`published` with `gh` replaced: the run published its Release when its job
+    `github` succeeded, whatever `verify` found (ADR 0198)."""
+
+    def run_published(self, jobs: str, returncode: int = 0) -> bool:
+        out = mock.Mock(returncode=returncode, stdout=jobs, stderr="HTTP 502" if returncode else "")
+        with mock.patch.object(pages.subprocess, "run", return_value=out) as run, \
+                mock.patch.object(sys, "stderr", io.StringIO()):
+            got = pages.published("42")
+        self.assertIn("repos/{owner}/{repo}/actions/runs/42/jobs", run.call_args[0][0])
+        return got
+
+    def test_a_run_whose_github_job_succeeded_published_whatever_verify_found(self):
+        self.assertTrue(self.run_published("build\tsuccess\npublish\tsuccess\ngithub\tsuccess\n"
+                                           "verify (linux)\tfailure\n"))
+
+    def test_a_run_whose_github_job_did_not_succeed_published_nothing(self):
+        self.assertFalse(self.run_published("build\tsuccess\ngithub\tfailure\n"))
+        self.assertFalse(self.run_published("build\tfailure\ngithub\tskipped\n"))
+        self.assertFalse(self.run_published("build\tsuccess\n"))
+
+    def test_jobs_that_cannot_be_read_fail_the_job(self):
+        with self.assertRaisesRegex(pages.Fail, "could not read the jobs of run 42: HTTP 502"):
+            self.run_published("", returncode=1)
+
+    def test_it_prints_a_line_for_github_output(self):
+        for jobs, line in (("github\tsuccess\n", "published=true"), ("github\tfailure\n", "published=false")):
+            with mock.patch.object(pages.subprocess, "run", return_value=mock.Mock(returncode=0, stdout=jobs)), \
+                    mock.patch.object(sys, "stderr", io.StringIO()), \
+                    mock.patch.object(sys, "stdout", io.StringIO()) as out:
+                self.assertEqual(pages.main(["pages.py", "published", "42"]), 0)
+            self.assertEqual(out.getvalue(), line + "\n")
+
+
 WORKFLOW = HERE.parent / ".github" / "workflows" / "pages.yml"
 
 
@@ -139,13 +202,31 @@ class Workflow(unittest.TestCase):
         self.assertIn("workflows: [release]", on)
         self.assertIn("types: [completed]", on)
 
-    def test_the_site_is_made_for_a_release_that_succeeded_and_never_for_a_preflight(self):
-        site = job(self.code, "site")
-        for condition in ("github.event.workflow_run.conclusion == 'success'",
+    def test_the_site_is_made_when_the_runs_github_job_published_and_never_for_a_preflight(self):
+        released = job(self.code, "released")
+        for condition in ("github.event_name == 'workflow_run'",
                           "startsWith(github.event.workflow_run.head_branch, 'v')",
-                          "!contains(github.event.workflow_run.head_branch, '-preflight')",
-                          "github.event_name == 'workflow_dispatch'"):
+                          "!contains(github.event.workflow_run.head_branch, '-preflight')"):
+            self.assertIn(condition, released)
+        self.assertIn('python3 scripts/pages.py published "$RUN_ID" >> "$GITHUB_OUTPUT"', released)
+        self.assertIn("actions: read", released)
+        # Not the whole run's conclusion: `verify` may fail after the release is out.
+        self.assertNotIn("workflow_run.conclusion", self.code)
+        site = job(self.code, "site")
+        self.assertIn("needs: released", site)
+        for condition in ("!cancelled()", "github.event_name == 'workflow_dispatch'",
+                          "needs.released.outputs.published == 'true'"):
             self.assertIn(condition, site)
+
+    def test_a_job_after_site_names_its_own_condition(self):
+        self.assertIn("if: ${{ !cancelled() && needs.site.result == 'success' }}", job(self.code, "deploy"))
+        self.assertIn("if: ${{ !cancelled() && needs.deploy.result == 'success' }}", job(self.code, "check"))
+
+    def test_no_checkout_leaves_its_token_on_disk(self):
+        checkouts = re.findall(r"uses: actions/checkout@.*\n((?:\s{8,}.*\n)*)", self.code)
+        self.assertEqual(len(checkouts), 4)
+        for after in checkouts:
+            self.assertIn("persist-credentials: false", after)
 
     def test_only_the_deploy_job_may_write_pages_and_it_deploys_through_the_environment(self):
         self.assertRegex(self.code, r"(?m)^permissions: \{\}$")
@@ -153,7 +234,7 @@ class Workflow(unittest.TestCase):
         self.assertIn("pages: write", deploy)
         self.assertIn("id-token: write", deploy)
         self.assertIn("name: github-pages", deploy)
-        for other in ("site", "check"):
+        for other in ("released", "site", "check"):
             self.assertNotIn("pages: write", job(self.code, other))
             self.assertNotIn("id-token", job(self.code, other))
 

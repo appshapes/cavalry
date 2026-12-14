@@ -58,6 +58,17 @@ class Paths(unittest.TestCase):
             self.assertIn("crates/c/src/lib.rs:1 names docs/reference/udp.md as a path", found[0])
             self.assertIn('doc_url!("reference/udp", "<section>")', found[0])
 
+    def test_a_path_in_an_example_is_a_finding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "crates" / "c" / "examples" / "e.rs",
+                  'fn main() { eprintln!("see docs/how-to/run-the-driver.md#x"); }\n')
+            with mock.patch.object(lint_docs, "ROOT", Path(tmp)), \
+                    mock.patch.object(lint_docs, "message_sources", return_value=[]), \
+                    mock.patch.object(lint_docs, "findings", []) as found:
+                lint_docs.check_paths()
+            self.assertEqual(len(found), 1, found)
+            self.assertIn("crates/c/examples/e.rs:1 names docs/how-to/run-the-driver.md", found[0])
+
 
 class Decisions(unittest.TestCase):
     def test_a_decisions_urls_are_not_read_since_it_is_not_edited(self):
@@ -152,6 +163,20 @@ class Urls(unittest.TestCase):
         self.assertEqual(len(found), 2, found)
         self.assertIn("lib.rs:3 names reference/udp#the-sendr, which is no id of that page", found[0])
         self.assertIn("lib.rs:4 joins a section to DOC at run time", found[1])
+
+    def test_a_section_joined_to_a_constant_that_names_one_already_is_a_finding(self):
+        found = self.run_check(
+            'const DOC: &str = cavalry_proto::doc_url!("reference/udp", "the-sender");\n'
+            'fn a() { format!("see {DOC}#whats-new-in-11"); }\n')
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("lib.rs:2 joins a section to DOC, which names a section already", found[0])
+
+    def test_a_section_joined_in_concat_is_checked(self):
+        self.assertEqual(self.run_check(
+            'const A: &str = concat!(doc_url!("reference/udp"), "#the-sender");\n'), [])
+        found = self.run_check('const A: &str = concat!(doc_url!("reference/udp"), "#the-sendr");\n')
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("lib.rs:1 names reference/udp#the-sendr, which is no id of that page", found[0])
 
     def test_an_id_that_is_no_heading_is_no_section(self):
         write(self.book / "reference" / "udp.html", '<h2 id="the-sender">x</h2><div id="mdbook-menu-bar"></div>')

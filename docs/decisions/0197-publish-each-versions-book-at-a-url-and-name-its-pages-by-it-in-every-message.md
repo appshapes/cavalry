@@ -12,8 +12,9 @@ explains it (`CLAUDE.md`, Documentation; `spec/client-protocol.md`, "Events": an
 message ends "with the page and section that explains it"). Today it names them as a
 path in a checkout, `see docs/reference/client-protocol.md#the-driver-directory`.
 On `master` at 97c8366, 247 lines of Rust in the nine crates name a page that way:
-172 under `src/`, 16 of them generated from `counters.toml` and `config.toml`, and 69
-under `tests/`. They name 86 sections of 24 pages. The reader of 0.1.0 installs a
+172 under `src/`, 16 of them generated from `counters.toml` and `config.toml`, 69
+under `tests/` and 6 under `examples/`. They name 86 places in 24 pages: 70 sections,
+and 16 pages named whole. The reader of 0.1.0 installs a
 package (ADR 0195) and has no checkout, so the path names a file they do not have.
 
 The book that holds those pages is built by `just docs` into `target/book`, with
@@ -21,9 +22,9 @@ mdBook 0.5.4 (ADR 0006), and published nowhere. A path also says nothing of the
 version: a message of 0.1.0 read beside the book of a later version can name a
 section that moved or changed.
 
-Where the book is published is the owner's decision, `d-20261214-5de0f0`. This ADR
-is written for the answer that decision recommends, GitHub Pages at the repository's
-own address, `https://appshapes.github.io/cavalry`. Pages deploys from a workflow
+Where the book is published is the owner's decision, `d-20261214-5de0f0`. He ruled on
+2026-12-14: "Default address, a worker enables Pages", GitHub Pages at the
+repository's own address, `https://appshapes.github.io/cavalry` (work item 370). Pages deploys from a workflow
 through an environment, `github-pages`, whose rule for branches and tags "is matched
 against the `GITHUB_REF` of the workflow run" (GitHub's documentation, "Deployments
 and environments"). GitHub does not document the rule it gives that environment by
@@ -49,12 +50,19 @@ unpacks each into `<version>/`, and deploys the whole site to GitHub Pages.
 root page lists the versions and sends the reader to the newest. The workflow runs
 at `master`, never at a tag:
 
-- on `workflow_run` of `release`, work item 491's workflow, when that run succeeded
-  for a tag `v<version>`. A tag with `-preflight` in its name is that workflow's
-  rehearsal of a release, which publishes no book, and starts nothing here;
-- on `workflow_dispatch`, which a person starts to deploy the site again. With a
-  ref, it adds that ref's book, built then, under `preview/`, which the root page
-  names as no release.
+- on `workflow_run` of `release`, work item 491's workflow, when its run for a tag
+  `v<version>` completes and its job `github`, which publishes the Release (ADR
+  0198), succeeded. The run's later job, `verify`, reads the registries once the
+  release is out, and what it finds does not hold back the book. A tag with
+  `-preflight` in its name is that workflow's rehearsal of a release, which
+  publishes no book, and starts nothing here;
+- on `workflow_dispatch`, which a person starts with no input as soon as a release's
+  job `github` is green, since the run completes only after `verify`'s waits, or to
+  deploy the site again. With a ref, it adds that ref's book, built then, under
+  `preview/`, which the root page names as no release.
+
+The site is made from the published Releases alone, so a run after another with the
+same Releases deploys the same files and changes nothing. Runs go one at a time.
 
 After the deploy the workflow reads one page and one section of the newest version's
 book at its URL, and fails when either does not answer.
@@ -67,16 +75,16 @@ in a crate of version 0.1.0. It is a `concat!` of literals and
 message that formats it does no work that it did not do before. A page alone is
 `doc_url!("reference/c-abi")`, and `doc_url!()` is the book of the version.
 `cavalry_proto::BOOK` is the address under which every version's book is, and a test
-holds it equal to the macro's. Each of the 247 lines takes one of three forms:
+holds it equal to the macro's. A message takes one of three forms:
 
-- The crates' code names `doc_url!`. `gen-counters.py` and `gen-config.py` turn a path
+- The crates' code names `doc_url!`: the 241 lines under `src/` and `tests/`. `gen-counters.py` and `gen-config.py` turn a path
   in the text of a counter or a key into it. `counters.toml` and `config.toml` keep
   their paths, which the reference pages show as links.
-- The generated clients write the URL out, at the workspace's version, the one every
-  client is released at. A template writes `@BOOK@`, and its writer makes it the
+- The generated clients, whose messages were paths too, write the URL out, at the
+  workspace's version, the one every client is released at. A template writes `@BOOK@`, and its writer makes it the
   book's address and version (`clients/book.py`), as it fills its other marks.
 - An example of `crates/*/examples`, which a reader copies into a program of their
-  own, writes the URL out too. There `doc_url!` would name the version of the
+  own, writes the URL out too: the 6 lines there. There `doc_url!` would name the version of the
   reader's own program.
 
 A test's own failure message, and the bench harness's messages, keep their paths:
@@ -85,8 +93,8 @@ their reader runs them in a checkout, where the path opens at their commit.
 **Two gates hold the form.** `just docs` builds the book, then reads every
 `doc_url!` under `crates/*/src`, generated files included, and every URL of the book
 written out in a page, a README, a client or an example. It fails when the page is
-not in the built book, the section is not one of that page's `id`s as mdBook wrote
-it, a section is joined to a page's constant at run time, a URL is longer than the
+not in the built book, the section is not the id mdBook gave one of that page's
+headings, a section is joined to a page's constant at run time, a URL is longer than the
 122 bytes the C ABI keeps whole at a message's end, or a URL written out names a
 version other than the tree's (`scripts/lint-docs.py urls`). The same check reads
 every link of the built book, as a reader clicks it, and fails on one that names no
@@ -106,7 +114,7 @@ outside it, `../../README.md#without-rust` or `../../spec/udp.md`, resolves in a
 checkout and on GitHub, and is a 404 in a published book. The preprocessor
 `scripts/book-links.py` rewrites each such link, as mdBook builds the book, to
 `https://github.com/appshapes/cavalry/blob/<ref>/<path>`, the ref being `v<version>`
-for a release's book and `master` for any other. The pages in the repository keep
+for a release's book, the preview's ref for a preview, and `master` for any other. The pages in the repository keep
 their relative links.
 
 A reference page that is a spec page, `\{{#include ../../spec/<page>.md}}` alone, holds
@@ -120,8 +128,8 @@ second time as the book's root, `index.html`, with the links it has in its own
 directory. With the tutorial first, eight of its links, written from `tutorials/`,
 named no page at the root, which is the page each version's address shows. The first
 chapter is `docs/README.md`, at the root of `docs/`: the title, one line on what
-Cavalry is and one page of each kind, with no step, command or code
-(`.claude/rules/docs.md`).
+Cavalry is, the page to start at for each kind and the list of the decisions, with
+no step, command or code (`.claude/rules/docs.md`).
 
 ## Alternatives considered
 
@@ -150,11 +158,14 @@ Cavalry is and one page of each kind, with no step, command or code
 
 ## Evidence
 
-- The built book's links. Before the spec rule, the four `../docs/glossary.md` of
-  the spec pages, three in the durable log and one in the cluster protocol, built to
-  `reference/../docs/glossary.html`, which the book does not hold. With the rule, the
-  new check read 10,208 links with the tutorial first, and found the tutorial's eight
-  at the root that named nothing. With the first page: 10,205 links, none dead.
+- The built book's links, read by the new check in three builds of this change's
+  tree, each a copy of it in which one thing differs. With the tutorial first and
+  without the spec rule: 10,278 links, 16 of them dead. Four were the spec pages'
+  `../docs/glossary.md`, three in the durable log and one in the cluster protocol,
+  which the book wrote from `reference/`, and four their copies in the page that
+  prints the whole book. Eight were the tutorial's, at the root. With the spec rule:
+  10,278 links, the tutorial's eight dead. With the first page as well: 10,275
+  links, none dead.
 - The counts in Context are of `master` at 97c8366, by a script over every `.rs`
   file of `crates/` that skips comment lines.
 - A `doc_url!` nested in `concat!` compiles and gives one literal: rustc 1.99,
@@ -163,8 +174,8 @@ Cavalry is and one page of each kind, with no step, command or code
 - A message's tail survives the C ABI's buffer of 512 bytes, which keeps a long
   message's tail from `; see ` (`crates/cavalry-ffi/src/error.rs`, `BUFFER`); its
   tests run on the URLs.
-- The book of 0.1.0, built by `just book-file` from this change's tree: a file of
-  6,375,063 bytes, 23 MB unpacked, whose 404 page names `/cavalry/0.1.0/` and whose
+- The book of 0.1.0, built by `scripts/book-file.py` from this change's tree: a file
+  of 6,445,368 bytes, 292 files of 24,322,204 bytes unpacked, whose 404 page names `/cavalry/0.1.0/` and whose
   links out of `docs/` name `v0.1.0`. `scripts/pages.py site` made a site of it with
   its root page and `0.1.0/reference/client-protocol.html#the-driver-directory`.
 - GitHub's documentation, read on 2026-12-14: "Using custom workflows with GitHub
@@ -180,12 +191,13 @@ Cavalry is and one page of each kind, with no step, command or code
   book, so a released message never loses its section. On `master`, `just docs`
   fails until every `doc_url!` names the new id.
 - Each release adds a book file of about 6 MB to its GitHub Release, and the site
-  about 23 MB. GitHub limits a Pages site to 1 GB, about 40 versions at this size.
+  about 24 MB. GitHub limits a Pages site to 1 GB, about 40 versions at this size.
   `scripts/pages.py` has no bound of its own: past 1 GB the deploy fails, and every
   book stays in its release.
-- Nothing is published before the owner enables Pages for the repository. Until then
-  `pages.yml` fails at its deploy, and the messages name a URL that does not answer.
-  This change lands after that decision.
+- Nothing is published before Pages is enabled for the repository, with GitHub
+  Actions as its source, which the owner's ruling gives a worker to do once this
+  change lands. Until then `pages.yml` fails at its deploy, and the messages name a
+  URL that does not answer.
 - Revisit when the book moves to another address, or the site nears 1 GB, which is
   when the site must hold fewer versions than every release. The
   address is `BOOK` and the macro's literal in `cavalry-proto`, and the release files

@@ -12,8 +12,10 @@ settings of its own: its links out of docs/ name the release's tag, `v<version>`
 `/cavalry/<version>/`, where Pages serves it, so that its 404 page finds its files.
 The file unpacks to `cavalry-book-<version>/`, the book's own files, in the order of
 their names and with no owner, so that two builds of one tree hold the same names.
-The release's workflow uploads it to the GitHub Release, and
-`.github/workflows/pages.yml` puts every release's book on the site.
+It goes on the GitHub Release: work item 491's workflow `release` will upload it, and
+until then the person who publishes the release does, with `gh release upload`
+(docs/how-to/publish-the-book.md, step 1). `.github/workflows/pages.yml` puts every
+release's book on the site.
 
 Standard library only, like scripts/lint-docs.py (ADR 0003).
 """

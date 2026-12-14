@@ -37,18 +37,23 @@ what makes its messages' links answer
    `release`, which work item 491 builds, will write and upload the file by itself;
    until it does, this step is how a release gets its book.
 
-2. Deploy the site. After a run of the workflow `release` that succeeded for a tag
-   `v<version>`, `.github/workflows/pages.yml` runs by itself. A tag with
-   `-preflight` in its name is that workflow's rehearsal of a release, and starts no
-   deploy. Find the run:
+2. Deploy the site. When a run of the workflow `release` for a tag `v<version>`
+   completes, and its job `github` succeeded, `.github/workflows/pages.yml` runs by
+   itself. That job published the Release; the run's later job, `verify`, does not
+   hold back the book. A tag with `-preflight` in its name is that workflow's
+   rehearsal of a release, and starts no deploy. The run completes only after
+   `verify`'s waits on the registries, so start the deploy by hand as soon as the job
+   `github` is green: `gh workflow run pages.yml`. The run that follows by itself
+   deploys the same files again. Find the runs:
 
    ```sh
    gh run list --workflow pages.yml --limit 3
    ```
 
-   You will see a run whose event is `workflow_run`. Its three jobs are `site`,
-   `deploy` and `check`. After a book file you uploaded in step 1, or to deploy the
-   site again, run it by hand, at `master`:
+   You will see a run whose event is `workflow_dispatch` or `workflow_run`. Its jobs
+   are `site`, `deploy` and `check`, after `released` for a `workflow_run`, which
+   reads whether the job `github` succeeded. After a book file you uploaded in step
+   1, or to deploy the site again, run it by hand, at `master`:
 
    ```sh
    gh workflow run pages.yml
@@ -107,7 +112,11 @@ what makes its messages' links answer
 - **The `site` job prints `pages: release v<version> has no book file`.** That
   release's book was not uploaded, so the site has no book of it. Upload it as step 1
   says, then run `gh workflow run pages.yml`.
-
+- **The `site` job fails with `gh release download v<version> failed`.** GitHub did not
+  answer the download, and a site made without that book would take it off the site.
+  Nothing was deployed. Run `gh workflow run pages.yml` again once
+  [GitHub's status page](https://www.githubstatus.com) shows Actions and the API
+  working.
 - **The `check` job fails with `did not answer ... in 20 reads 15 s apart`.** The
   deploy did not take. Read the `deploy` job's log, and the repository's Pages
   settings.
@@ -115,6 +124,19 @@ what makes its messages' links answer
   <id>`.** A message names a section by an id that mdBook does not give that heading.
   Name the id mdBook wrote in the message's `doc_url!`. A heading that changed its
   words changed its id, so every message that names it changes with it.
+- **`just docs` fails with `urls: ... joins a section to DOC at run time` or `...
+  which names a section already`.** A message puts a section after a page's constant
+  that no check can read, or after a constant that holds a section already. Name the
+  page and the section in one `cavalry_proto::doc_url!("<kind>/<page>", "<section>")`.
+- **`just docs` fails with `urls: ... bytes: the C ABI keeps a message's section whole
+  up to 122 bytes of URL`.** A C caller reads a message through a buffer of 511 bytes,
+  which keeps the end of a long message only up to that length
+  ([C ABI, "The message"](../reference/c-abi.md#the-message)). Name a section whose id
+  is shorter.
+- **`just docs` fails with `urls: the built book's ... which is no file of the book` or
+  `... whose page has no id`.** A link of the built book is dead. The finding names the built
+  page and the link. Fix the link in the page's source, `docs/<page>.md`, or in the
+  `spec/` page it includes.
 - **`just lint-docs` fails with `paths: ... names docs/<kind>/<page>.md as a path`.**
   A message names its page as a path in a checkout. Name it by its URL:
   `cavalry_proto::doc_url!("<kind>/<page>", "<section>")`.

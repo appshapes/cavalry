@@ -17,16 +17,22 @@ Checks:
           lists exists, so the book has no orphan and no hole
   links   every relative link in docs/, README.md and crates/*/README.md resolves to a
           file or directory, and every anchor names a heading in its target
-  paths   no string in the Rust of crates/*/src, generated files included, nor in a
-          client's code or its generator, names a page as a path,
-          `docs/<kind>/<page>.md`: a message names its page by its URL in the book of
-          its version, `cavalry_proto::doc_url!` in Rust (ADR 0197)
+  paths   no string in the Rust of crates/*/src, generated files included, nor in an
+          example of crates/*/examples, a client's code or its generator, names a page
+          as a path, `docs/<kind>/<page>.md`: a message names its page by its URL in
+          the book of its version, `cavalry_proto::doc_url!` in Rust (ADR 0197)
   urls    every `doc_url!` in the Rust of crates/*/src, and every URL of the book
-          written out in docs/, a README or a client's code, names a page of the built
-          book and, after its `#`, an `id` that mdBook wrote in that page, not one that
-          `canon` alone would match; and a URL written out names the workspace's
-          version, the one `doc_url!` puts in a message of this tree. A decision's URLs
-          are not read: an Accepted ADR is not edited (ADR 0197)
+          written out in docs/, a README, a client's code or an example, names a page
+          of the built book and, after its `#`, the id mdBook gave one of that page's
+          headings, not one that `canon` alone would match. A section joined to a
+          page's constant, `{DOC}#<section>`, or to a page's `doc_url!` in a `concat!`,
+          is read the same way; one chosen at run time, or joined to a constant that
+          names a section already, is a finding. A URL is at most 122 bytes, the most
+          the C ABI keeps whole at a message's end (spec/c-abi.md), and a URL written
+          out names the workspace's version, the one `doc_url!` puts in a message of
+          this tree. A decision's URLs are not read: an Accepted ADR is not edited.
+          Then every link of the built book, each page read as a reader clicks it,
+          names a file of the book and an id of that page (ADR 0197)
   adrs    every file in docs/decisions/ is NNNN-title.md with a matching "# NNNN." title
           and a Status of Accepted, Superseded by NNNN or Rejected; numbers are
           unique. A file is never Proposed: a decision that waits is a work item on
@@ -100,9 +106,13 @@ DOC_PATH = re.compile(r"(?<![\w./])docs/(?:reference|how-to|tutorials|explanatio
 DOC_URL = re.compile(r'doc_url!\(\s*"([^"]*)"\s*(?:,\s*"([^"]*)"\s*)?,?\s*\)')
 # A version begins with a digit: `<version>` in a page is a placeholder, not a URL.
 BOOK_URL = re.compile(re.escape(BOOK) + r"(\d[^/\s\"'`]*)/([a-z0-9/-]+)\.html(?:#([A-Za-z0-9_-]+))?")
-# A page's constant and a section a message joins to one (ADR 0197).
-PAGE_CONST = re.compile(r'const ([A-Z][A-Z0-9_]*): &str =\s*[\w:$]*doc_url!\(\s*"([^"]*)"\s*,?\s*\)')
+# A constant of the book, `const DOC: &str = doc_url!("<page>"[, "<section>"]);`, and
+# a section a message joins to one, `{DOC}#<section>`, or to a page's `doc_url!` in a
+# `concat!` (ADR 0197).
+DOC_CONST = re.compile(r'const ([A-Z][A-Z0-9_]*): &str =\s*[\w:$]*doc_url!\(\s*"([^"]*)"\s*'
+                       r'(?:,\s*"([^"]*)"\s*)?,?\s*\)')
 JOINED = re.compile(r"\{([A-Z][A-Z0-9_]*)\}#([A-Za-z0-9_-]*)")
+CONCAT_JOINED = re.compile(r'doc_url!\(\s*"([^"]*)"\s*,?\s*\)\s*,\s*"#([A-Za-z0-9_-]+)')
 CLIENT_CODE = (".py", ".js", ".ts", ".cs", ".java", ".go")
 CLIENT_SKIP = re.compile(r"(^|/)(build|bin|obj|node_modules|tests?|example|examples)/|[-_]test\.")
 
@@ -240,7 +250,9 @@ def code_lines(path: Path):
 
 def check_paths() -> int:
     n = 0
-    for src in message_sources():
+    # An example of crates/*/examples too, which a reader copies into a program of
+    # their own: its messages write the URL out (ADR 0197).
+    for src in message_sources() + sorted((ROOT / "crates").glob("*/examples/**/*.rs")):
         n += 1
         for number, line in code_lines(src):
             for m in DOC_PATH.finditer(line):
@@ -302,22 +314,34 @@ def check_urls(book: Path) -> int:
         # message joins to its section, `see {DOC}#strings`: by the file's own, else by
         # the crate's when every one of that name names one page.
         pages: dict[str, dict[Path, str]] = {}
+        sections: dict[Path, set[str]] = {}
         for src, text in texts.items():
-            for m in PAGE_CONST.finditer(text):
-                pages.setdefault(m.group(1), {})[src] = m.group(2)
+            for m in DOC_CONST.finditer(text):
+                if m.group(3) is None:
+                    pages.setdefault(m.group(1), {})[src] = m.group(2)
+                else:
+                    sections.setdefault(src, set()).add(m.group(1))
         for src, text in texts.items():
             # The whole file, comments too, since rustfmt can break a call over lines.
             for m in DOC_URL.finditer(text):
                 n += 1
                 number = text.count("\n", 0, m.start()) + 1
                 check_url(book, f"{rel(src)}:{number}", m.group(1), m.group(2))
+            for m in CONCAT_JOINED.finditer(text):
+                n += 1
+                check_url(book, f"{rel(src)}:{text.count(chr(10), 0, m.start()) + 1}",
+                          m.group(1), m.group(2))
             for m in JOINED.finditer(text):
                 n += 1
                 where = f"{rel(src)}:{text.count(chr(10), 0, m.start()) + 1}"
                 named = pages.get(m.group(1), {})
                 page = named.get(src) or (next(iter(named.values()))
                                           if len(set(named.values())) == 1 else None)
-                if page is None:
+                if m.group(1) in sections.get(src, set()):
+                    find(f"urls: {where} joins a section to {m.group(1)}, which names a "
+                         f"section already; name one section with "
+                         f"cavalry_proto::doc_url!(\"<page>\", \"<section>\")")
+                elif page is None:
                     find(f"urls: {where} joins a section to {m.group(1)}, which names no one "
                          f"page of the book here; write its URL with "
                          f"cavalry_proto::doc_url!(\"<page>\", \"<section>\")")

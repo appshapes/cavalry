@@ -2,9 +2,14 @@
 """pages: the site `.github/workflows/pages.yml` deploys to GitHub Pages, every release's
 book under its version (ADR 0197).
 
+    pages.py published <run-id>
+        print `published=true` when that run of the workflow `release` published its
+        Release, which its job `github` did if it succeeded, whatever its later jobs
+        found (ADR 0198), and `published=false` otherwise: a line for $GITHUB_OUTPUT
     pages.py gather <books-dir>
         download the book file of every published release, `cavalry-book-<version>.tar.gz`,
-        with `gh release download`; a release without one is named and passed over
+        with `gh release download`; a release without one is named and passed over, and
+        any other failure of a download stops the deploy
     pages.py site <books-dir> <site-dir> [--preview <built-book-dir> <ref>]
         unpack each book file into <site-dir>/<version>/, add a built book under
         <site-dir>/preview/, and write the root page, which lists the versions newest
@@ -15,7 +20,8 @@ book under its version (ADR 0197).
         the root page
 
 The site's address is `BOOK` in crates/cavalry-proto/src/lib.rs, the address every
-message names a section under.
+message names a section under. The site is made from the published Releases alone, so
+two runs with the same Releases deploy the same files: a second deploy changes nothing.
 
 Standard library only, like scripts/lint-docs.py (ADR 0003).
 """
@@ -134,6 +140,12 @@ def site(books_dir: Path, site_dir: Path, preview: tuple[Path, str] | None) -> l
     return versions
 
 
+# What `gh release download` says of a release that holds no file of the pattern
+# (cli/cli, pkg/cmd/release/download/download.go, at v2.96.0): one with other files,
+# and one with none. Any other failure stops the deploy.
+NO_BOOK = ("no assets match the file pattern", "no assets to download")
+
+
 def gather(books_dir: Path) -> list[str]:
     listed = subprocess.run(["gh", "release", "list", "--limit", "1000", "--json", "tagName,isDraft"],
                             capture_output=True, text=True)
@@ -148,11 +160,39 @@ def gather(books_dir: Path) -> list[str]:
         p = subprocess.run(["gh", "release", "download", tag, "--pattern", "cavalry-book-*.tar.gz",
                             "--dir", str(books_dir)], capture_output=True, text=True)
         if p.returncode != 0:
+            if not any(m in p.stderr for m in NO_BOOK):
+                raise Fail(f"gh release download {tag} failed: {p.stderr.strip()}; run the "
+                           f"workflow again once GitHub answers, since a site deployed now "
+                           f"would lose that version's book")
             print(f"pages: release {tag} has no book file, so the site has no book of it: "
                   f"{p.stderr.strip()}")
             continue
         got.append(tag)
     return got
+
+
+# The job of the workflow `release` that publishes the GitHub Release, with its book
+# file (ADR 0198). Its later job, `verify`, reads the registries after the release is
+# out, and what it finds does not hold back the book.
+PUBLISHING_JOB = "github"
+
+
+def published(run_id: str) -> bool:
+    """Whether the run of `release` published its Release: its `github` job succeeded,
+    in the run's latest attempt, whatever its other jobs did."""
+    p = subprocess.run(["gh", "api", "--paginate", f"repos/{{owner}}/{{repo}}/actions/runs/{run_id}/jobs",
+                        "--jq", ".jobs[] | [.name, .conclusion // \"\"] | @tsv"],
+                       capture_output=True, text=True)
+    if p.returncode != 0:
+        raise Fail(f"could not read the jobs of run {run_id}: {p.stderr.strip()}")
+    jobs = dict(line.split("\t", 1) for line in p.stdout.splitlines() if "\t" in line)
+    if PUBLISHING_JOB not in jobs:
+        print(f"pages: run {run_id} has no job {PUBLISHING_JOB}, so it published no Release; "
+              f"its jobs: {', '.join(sorted(jobs)) or 'none'}", file=sys.stderr)
+        return False
+    print(f"pages: run {run_id}'s job {PUBLISHING_JOB} concluded {jobs[PUBLISHING_JOB] or 'nothing'}",
+          file=sys.stderr)
+    return jobs[PUBLISHING_JOB] == "success"
 
 
 def answer(url: str) -> str | None:
@@ -192,11 +232,15 @@ def main(argv: list[str]) -> int:
             versions = site(Path(argv[2]), Path(argv[3]), preview)
             print(f"pages: the site in {argv[3]} holds the book of {', '.join(versions) or 'no release'}"
                   + (f" and a preview at {preview[1]}" if preview else ""))
+        elif len(argv) == 3 and argv[1] == "published":
+            # A line for $GITHUB_OUTPUT.
+            print(f"published={'true' if published(argv[2]) else 'false'}")
         elif argv[1:2] == ["check"] and len(argv) in (2, 3):
             print(f"pages: {check(argv[2] if len(argv) == 3 else None)} answers")
         else:
-            sys.stderr.write("usage: pages.py gather <books-dir> | site <books-dir> <site-dir> "
-                             "[--preview <built-book-dir> <ref>] | check [<version>]\n")
+            sys.stderr.write("usage: pages.py published <run-id> | gather <books-dir> | "
+                             "site <books-dir> <site-dir> [--preview <built-book-dir> <ref>] | "
+                             "check [<version>]\n")
             return 2
     except Fail as e:
         print(f"pages: {e}", file=sys.stderr)

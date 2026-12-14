@@ -383,8 +383,10 @@ docs:
 # The book of this tree's version as one file for its release,
 # target/package/cavalry-book-<version>.tar.gz, which unpacks to cavalry-book-<version>/
 # (ADR 0197). Its links out of docs/ name the release's tag, and its site address is
-# the one Pages serves the version at. The release's workflow uploads it to the GitHub
-# Release; .github/workflows/pages.yml puts every release's book on the site.
+# the one Pages serves the version at. It goes on the GitHub Release: work item 491's
+# workflow `release` will upload it, and until then the person who publishes the
+# release does, with `gh release upload` (docs/how-to/publish-the-book.md, step 1).
+# .github/workflows/pages.yml puts every release's book on the site.
 book-file:
     python3 scripts/book-file.py
 
