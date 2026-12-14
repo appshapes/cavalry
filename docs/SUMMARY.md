@@ -42,6 +42,7 @@ under `docs/` is listed here; `just lint-docs` fails on one that is not.
 - [Check a commit before a release](how-to/check-a-commit-before-a-release.md)
 - [Find a wait that does not return](how-to/find-a-wait-that-does-not-return.md)
 - [Build a native artefact at the floor](how-to/build-a-native-artefact-at-the-floor.md)
+- [Check that the crates would publish](how-to/check-that-the-crates-would-publish.md)
 
 # Reference
 
@@ -251,3 +252,4 @@ under `docs/` is listed here; `just lint-docs` fails on one that is not.
 - [0185. Have doctor say when the driver directory or its memory limit has no room for a log](decisions/0185-have-doctor-say-when-the-driver-directory-or-its-memory-limit-has-no-room-for-a-log.md)
 - [0188. Start a driver only in an empty directory or a driver's, and remove only a driver's names](decisions/0188-start-a-driver-only-in-an-empty-directory-or-a-drivers.md)
 - [0191. Refuse a log directory a driver's start would remove, and know a driver's directories by what they hold](decisions/0191-refuse-a-log-directory-a-drivers-start-would-remove.md)
+- [0192. Make the nine crates publishable, pin the family to one exact version, and dry-run their publish in CI](decisions/0192-make-the-nine-crates-publishable-and-dry-run-their-publish-in-ci.md)

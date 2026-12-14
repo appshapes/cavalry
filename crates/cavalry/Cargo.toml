@@ -6,29 +6,35 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-# crates.io holds a 0.0.0 placeholder for this name (ADR 0002). Nothing is releasable
-# until the first release (ADR 0003).
-publish = false
+documentation = "https://docs.rs/cavalry"
+readme = "README.md"
+keywords = ["messaging", "ipc", "udp", "low-latency", "raft"]
+categories = ["network-programming", "concurrency"]
+# Published to crates.io alone, where a 0.0.0 placeholder has held the name since
+# 2026-10-10 (ADR 0002); `scripts/publish-dry-run.py` dry-runs the publish of the nine in
+# `just package`, and checks what crates.io refuses (ADR 0192). No `authors`: no person's
+# name is in a manifest.
+publish = ["crates-io"]
 
 [dependencies]
 # The client API, re-exported: `cargo add cavalry` gives `Cavalry`, `Publication` and
 # `Subscription` (ADR 0002; ADR 0021).
-cavalry-client = { path = "../cavalry-client" }
+cavalry-client = { workspace = true }
 # The embeddable driver, re-exported: `cargo add cavalry` gives it (ADR 0002).
-cavalry-driver = { path = "../cavalry-driver" }
+cavalry-driver = { workspace = true }
 # The time index lookup, re-exported as `cavalry::index`: what resolves an instant to
 # a position for `cavalry replay --from <instant>` and for a program (ADR 0030).
-cavalry-log = { path = "../cavalry-log" }
+cavalry-log = { workspace = true }
 # The consensus module of a cluster member, re-exported as `cavalry::cluster`: what
 # `cavalry run` starts beside the driver when the cluster's keys are set (ADR 0063).
-cavalry-raft = { path = "../cavalry-raft" }
+cavalry-raft = { workspace = true }
 # `cavalry doctor`, control plane, behind `cli`.
-cavalry-control = { path = "../cavalry-control", optional = true }
+cavalry-control = { workspace = true, optional = true }
 # `cavalry snapshot` finds a member's counters by their ids in `counters.toml` and
 # writes the control toggle's key and value as `spec/cluster.md` gives them, named once
 # in these two crates (ADR 0147). Behind `cli`: the library build needs neither.
-cavalry-shm = { path = "../cavalry-shm", optional = true }
-cavalry-proto = { path = "../cavalry-proto", optional = true }
+cavalry-shm = { workspace = true, optional = true }
+cavalry-proto = { workspace = true, optional = true }
 # `cavalry run` stops on SIGINT, SIGTERM and SIGHUP: the handler std does not have.
 # Behind `cli`, on the control plane, never on the data plane.
 ctrlc = { version = "3.5.2", features = ["termination"], optional = true }
@@ -61,5 +67,10 @@ workspace = true
 
 # Read by `just lint`. A data-plane crate gets the lock, async and dependency rules
 # from CLAUDE.md, "Data plane", and every dependency it takes must be listed here.
+# docs.rs builds the documentation for the two platforms of 0.1.0 alone (ADR 0192);
+# `scripts/publish-dry-run.py` builds it the same way.
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"]
+
 [package.metadata.cavalry]
 data_plane = false

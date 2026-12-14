@@ -1,6 +1,11 @@
 # cavalry-proto
 
-Wire types, zero-copy frames and version negotiation. Data plane.
+Cavalry's wire types as zero-copy frames: the data frame, the UDP control frames, the
+client and cluster protocols, and channel URIs. Every frame and every cluster message
+carries a version in its header, and a reader drops one of a version it does not know: no
+version is negotiated ([ADR
+0136](../../docs/decisions/0136-run-the-versions-of-one-major-as-one-cluster-and-upgrade-from-the-last-tree-of-the-version-before.md)).
+Data plane.
 
 ## What this does
 

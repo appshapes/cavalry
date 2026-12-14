@@ -6,9 +6,15 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-# crates.io holds a 0.0.0 placeholder for this name (ADR 0002). Nothing is releasable
-# until the first release (ADR 0003).
-publish = false
+documentation = "https://docs.rs/cavalry-ffi"
+readme = "README.md"
+keywords = ["ffi", "c-abi", "messaging", "cbindgen", "cavalry"]
+categories = ["api-bindings", "network-programming"]
+# Published to crates.io alone, where a 0.0.0 placeholder has held the name since
+# 2026-10-10 (ADR 0002); `scripts/publish-dry-run.py` dry-runs the publish of the nine in
+# `just package`, and checks what crates.io refuses (ADR 0192). No `authors`: no person's
+# name is in a manifest.
+publish = ["crates-io"]
 
 # The shared library the generated clients load, the static library the C runner links,
 # and the rlib the bench and the doctest call (spec/c-abi.md; ADR 0051).
@@ -17,9 +23,9 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
 # The one Rust core the ABI exposes: the client API as it stands (ADR 0051).
-cavalry-client = { path = "../cavalry-client" }
+cavalry-client = { workspace = true }
 # The data frame header the fragment handler is given, and the replay stop reasons.
-cavalry-proto = { path = "../cavalry-proto" }
+cavalry-proto = { workspace = true }
 
 [dev-dependencies]
 # The tests and the README's doctest run a driver in the process (ADR 0007).
@@ -45,6 +51,11 @@ non_camel_case_types = "allow"
 # Read by `just lint`. A data-plane crate gets the lock, async and dependency rules
 # from CLAUDE.md, "Data plane", and every dependency it takes must be listed here.
 # cbindgen is a tool `just lint` runs, not a dependency (ADR 0051).
+# docs.rs builds the documentation for the two platforms of 0.1.0 alone (ADR 0192);
+# `scripts/publish-dry-run.py` builds it the same way.
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"]
+
 [package.metadata.cavalry]
 data_plane = true
 allowed-dependencies = []
