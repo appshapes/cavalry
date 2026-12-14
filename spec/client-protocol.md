@@ -167,11 +167,12 @@ carries, and a start must still take the directory that a client breaking this p
 leaves. The starter reads
 the names and types of these entries alone. It opens and follows nothing in them, and
 it stops reading at the first entry that is not a driver's. It does not count them.
-A client makes its lock file before its first command and does not remove it, so
-`clients/` holds a file for every client that attached since the driver started,
-those the client registry refused among them. A log buffer whose removal failed
-stays. So no registry bounds what these directories hold, and a bound would refuse a
-directory a driver left. A name alone is not a mark, and neither is a `pid`: a
+A client makes its lock file just before its first command, and the driver removes it
+once the client has closed or been timed out and the driver has taken its lock ("The
+records a client writes"). A client the client registry refused is never registered,
+so its file stays until the next start, as does the file of a client killed before
+its first command. A log buffer whose removal failed stays too. So no registry bounds
+what these directories hold, and a bound would refuse a directory a driver left. A name alone is not a mark, and neither is a `pid`: a
 person's directory can hold `images/`, `clients/` or `publications/`, and a `pid` of
 another program's, and a table-named entry that holds anything a driver does not make
 there is a person's.
