@@ -1,4 +1,4 @@
-# @cavalry/client, the Node client
+# @appshapes/cavalry, the Node client
 
 ## What this does
 
@@ -16,15 +16,17 @@ session with a cluster; a `ClusterService` is a cluster's service beside a membe
 handed each committed entry and answering the sessions (all three below). Every message the client sends or
 receives goes through one `extern "C"` call on the caller's thread, as the ABI's page
 promises (ADR 0046's boundary; ADR 0051). The package has no runtime dependency: N-API
-is part of Node, and `npm install` in `clients/node` builds the addon with the
-`node-gyp` that ships inside `npm`, so nothing comes from the registry.
+is part of Node. In a checkout, `npm run build` in `clients/node` builds the addon with
+the `node-gyp` that ships inside `npm`, so nothing comes from the registry; the package,
+`@appshapes/cavalry`, carries the addon already built ("The package", below).
 
 The addon is the card's choice over a foreign-function package (`koffi`, `ffi-napi`):
 a package would be a third-party native module the client depends on, and its
 call-back builds more objects per fragment than N-API's own call does; `napi-rs` over
 the Rust crates is not an option, since it would go round the header (ADR 0046,
-Alternatives). The cost of the choice is a C compiler at install, which `node-gyp`
-needs and both CI runners and the ten-minute path's machines have.
+Alternatives). The cost of the choice is a C compiler wherever the addon is built,
+which `node-gyp` needs and both CI runners and the ten-minute path's machines have. A
+user of the package needs none: the package holds the addon built for each platform.
 
 ### The committed log
 
@@ -529,7 +531,7 @@ the library from the same checkout, and the addon's build), as
 ```sh
 cargo build --release -p cavalry --bin cavalry   # the driver
 cargo build --release -p cavalry-ffi --lib       # libcavalry_ffi.a, which the addon links
-(cd clients/node && npm install)                 # the addon, build/Release/cavalry_addon.node
+(cd clients/node && npm run build)               # the addon, build/Release/cavalry_addon.node
 target/release/cavalry run &                     # one driver per host
 node - <<'JS'
 const cavalry = require("./clients/node");
@@ -882,6 +884,108 @@ There it checks that every way a service's entry does not get through its handle
 makes one call that aborts it, that an entry handed over after it in the same poll
 makes no N-API call and is aborted unseen, and what each kind of value a handler
 returns does.
+
+## The package
+
+A program adds the client as an npm package named `@appshapes/cavalry`. It holds the
+client's own code, `index.js` and `index.d.ts`, and the addon built for each platform,
+under `prebuilds/<platform>-<arch>/cavalry_addon.node`. The addon links `cavalry-ffi`'s
+static library, so it is the package's one native file: there is no shared library to
+find beside it. Nothing runs at install: no `node-gyp`, no compiler, no download. So a
+program that uses the package needs no checkout, no Rust toolchain and no C compiler.
+The package does not hold the driver: `cavalry run` still comes from a checkout. No
+package is published yet: the release publishes one to npm (work item 491), and until
+then a package is built from a checkout.
+
+### Where it runs
+
+| System | Node's name for it | The oldest it runs on |
+| --- | --- | --- |
+| Linux on x86-64 | `linux-x64` | glibc 2.28 |
+| macOS on Apple silicon | `darwin-arm64` | macOS 11 |
+
+glibc is the C library of most Linux systems, and `ldd --version` prints a system's.
+2.28 is the floor of every native file of Cavalry
+([ADR 0178](../../docs/decisions/0178-build-every-native-artefact-for-glibc-2-28-in-an-image-of-it-and-run-it-there.md)):
+RHEL 8, Debian 10, Ubuntu 20.04 and every later release of the three have it or a
+newer one. The client needs Node 20 or later, which the package's `engines` says. Its
+`os` and `cpu` fields name the systems above, so npm refuses to install it anywhere
+else, with npm's own message.
+
+One package holds every platform's addon, as the .NET client's package and the JVM
+client's jar hold every platform's library. The other way, one package for each
+platform that a main package names as optional dependencies, saves a user the other
+platform's addon, about 2.5 MB. It costs an npm name for each platform, each published
+and kept at the main package's version.
+
+### How it is built
+
+Run the commands from the checkout's root:
+
+```sh
+cargo build --release -p cavalry-ffi --lib       # libcavalry_ffi.a, which the addon links
+(cd clients/node && npm run build)               # the addon, build/Release/cavalry_addon.node
+```
+
+Then a package is a copy of `package.json`, `index.js`, `index.d.ts` and this README,
+with the repository's `LICENSE`, and the addon put at
+`prebuilds/$(node -p "process.platform + '-' + process.arch")/cavalry_addon.node`;
+`npm pack` in that copy writes `appshapes-cavalry-0.1.0.tgz`. Its `files` field names
+what it holds. The package's version is the workspace's, the version every client is
+released at. Its licence is Apache-2.0.
+
+### Where the addon is found
+
+`index.js` loads the first addon it finds, in this order:
+
+1. `prebuilds/<platform>-<arch>/cavalry_addon.node` beside it, for the platform Node
+   runs on: the package's own.
+2. `build/Release/cavalry_addon.node` beside it: a checkout's, which `npm run build`
+   makes, and which is how the Example loads the addon.
+
+The package comes first so that a program that added it loads the addon it was built
+with, as
+[ADR 0166](../../docs/decisions/0166-carry-the-native-library-inside-a-clients-package-and-look-for-it-there-first.md)
+asks of every client. There is no `CAVALRY_FFI_LIBRARY` here: the library is inside the
+addon. When no place holds an addon, the error says `cavalry: no addon for
+<platform>-<arch>` and names every path it tried, in order, and what to do. An addon
+that is there and will not load, built for another Node or another system, gives
+Node's own reason.
+
+### How it is installed, and how that is checked
+
+npm installs a package from a tarball, with no registry. In a new project outside
+the checkout, replace the path with the checkout's:
+
+```sh
+npm init -y && npm install /path/to/appshapes-cavalry-0.1.0.tgz
+```
+
+The Example's program, with `require("./clients/node")` made
+`require("@appshapes/cavalry")`, then runs in that project with `node`, against a
+driver started with `cavalry run`, and prints the same line.
+
+`just package` does all of this with a driver of its own (`scripts/package.sh`,
+`scripts/package-node.py`), after the JVM client's jar. CI runs it on Linux for every
+pull request and every commit on `master`, and on macOS each week at `master`'s head,
+and at no other time
+([ADR 0182](../../docs/decisions/0182-run-the-macos-gates-each-week-and-not-at-a-release.md)).
+Before a release, a Mac runs it in `just pre-release`
+([Check a commit before a release](../../docs/how-to/check-a-commit-before-a-release.md)).
+On Linux it runs in the floor's container, glibc 2.28, with the runner's own Node
+mounted there (`scripts/floor.sh`, its tool roots), and checks that the addon needs no
+newer glibc. The script builds the addon against the headers Node ships with, so
+nothing is downloaded, and reads its platform from its own header. It packs the
+package with `npm pack`, checks that the tarball holds exactly the files above and
+that its manifest has no install script, installs it into a new project with
+`npm install --offline` and a cache of its own, runs the Example's program there, and
+checks that the addon Node loaded is the package's own. Then it packs the same package
+without its prebuilds and checks that the program fails with the error above. That
+control shows the first run proved something: if it passed, an addon would be
+reachable some other way.
+
+The script packs the platform it runs on. The release builds the addon on each
+platform and puts both into one tarball (work item 491).
 
 ## What to read next
 

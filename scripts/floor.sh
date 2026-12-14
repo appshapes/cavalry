@@ -71,12 +71,14 @@ if [ "$(uname -s)" = Linux ]; then
     # root>`: the root is where the host's program, its links followed, sits, less that
     # directory, `.` for none. A tool root works at the floor only when its programs run on
     # the container's glibc, 2.28: .NET's own builds do (work item 483, the .NET SDK 10
-    # on the floor's image), and a tool built on the host's newer glibc would not. A
+    # on the floor's image), and so do Node's own since Node 18 (work item 485), and a
+    # tool built on the host's newer glibc would not. A
     # program the host does not have is left out, and the gate that needs it says so.
     # Append an entry for a new tool and change nothing else here.
     tool_roots=(
         "dotnet:."
         "java:bin"
+        "node:bin"
     )
     floor_path=""
     for entry in "${tool_roots[@]}"; do
