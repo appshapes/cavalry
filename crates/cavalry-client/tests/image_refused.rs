@@ -13,7 +13,7 @@
 //! subscriptions are a filler's, a client that writes its commands to the ring and reads
 //! no event: a client maps every image of its own, and 2,048 mappings of 192 MiB took the
 //! client 14 s to make and 16 s to drop on a laptop, where this way the test takes
-//! about a second.
+//! 0.25 s.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
