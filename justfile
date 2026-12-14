@@ -137,6 +137,7 @@ test-scripts:
     python3 scripts/go-module-test.py
     python3 scripts/notices-test.py
     python3 scripts/binaries-test.py
+    python3 scripts/release-test.py
     python3 scripts/book-links-test.py
     python3 scripts/pages-test.py
     python3 scripts/lint-docs-urls-test.py
