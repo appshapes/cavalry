@@ -62,7 +62,7 @@ An ended log delivered every committed entry it may read only when three things 
   image was gone before this client read it, `CAVALRY_ERR_FAULT_IMAGES_FULL` when
   the image could not join, and `CAVALRY_ERR_FAULT_IMAGE_REFUSED`, with session 0,
   when the driver refused an image of the log's subscription and the log then
-  ended, 5 s after the open, with its image never joined: the refused image may have
+  ended, at the replay's end or 5 s after the open, with its image never joined: the refused image may have
   been that one. No entry from the fault on was delivered.
 
 Read the three reports once `log.is_ended` is true. The driver withdraws a replay that
