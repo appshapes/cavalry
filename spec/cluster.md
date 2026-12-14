@@ -1833,8 +1833,8 @@ snapshot of its volume, is its log again either. Nor does an address that names 
 member id in the members string ever reach a run of it on a log directory it has
 left, or on an older copy of one. This is the operator's rule in this version. No
 member checks it, and no member tells two runs of one member id apart: what either
-run sends is read as the member id's. No counter names a breach of it, as the last
-paragraph below says (ADR 0173; ADR 0187, condition 6).
+run sends is read as the member id's. No counter names the breach that loses an
+entry, as the last paragraph below says (ADR 0173; ADR 0187, condition 6).
 
 What a host can do with a member id is decided by its endpoints' binds. A member
 binds an endpoint of its line of the members string at the address that its own
@@ -1851,9 +1851,11 @@ use. A module whose driver was replaced runs on for up to 10 s beside the next
 driver's member of its member id, and the rule's one log directory is what holds
 that case ("The log's recordings"). A host that does not hold an address cannot bind
 it, whether the endpoint names another host by an address literal or by a host name
-that resolves to another host's address, unless the host lets a socket bind an
-address it does not hold: Linux's `net.ipv4.ip_nonlocal_bind`, or `IP_FREEBIND`, which
-hosts that share an address that moves between them often set. Two hosts can both
+that resolves to another host's address, unless the host lets every socket bind an
+address it does not hold: Linux's `net.ipv4.ip_nonlocal_bind`, or
+`net.ipv6.ip_nonlocal_bind` for an IPv6 address, which hosts that share an address
+that moves between them often set. The driver sets no option of its own that does
+so. Two hosts can both
 start the member id when each can bind the address its endpoints resolve to there: a
 host name that each host resolves to itself, through a hosts file or split DNS, an
 address that moves from one host to the other, or a host that binds an address it
@@ -1887,10 +1889,12 @@ loss above, whether the two runs overlap or not. The run that kept its log holds
 vote floor, so it asks no floor answer, and the run on the new log directory is
 answered with its own session. `cluster.floor_answers_ignored`, whose `cavalry
 doctor` finding names two hosts that run as one member as a cause, rises only on a
-run that holds a vote floor and reads floor answers to another session: two runs that
-each started on a new log directory, with the address moving between them, or an
-earlier run's answers that reach a run started again (ADR 0163). A count of 0 proves
-nothing. The one file that a member writes by its name in its driver's directory
+run that holds a vote floor, for each floor answer it reads that is not to its
+present run, from the leader and for the term it follows ("The floor answer"; ADR
+0163). Answers to another run of its member id are among them, as when two runs that
+each started on a new log directory share the address, and so are an earlier run's
+answers that reach a run started again and a late answer of an earlier leader. A
+count of 0 proves nothing. The one file that a member writes by its name in its driver's directory
 rests on this rule as well ("The log's recordings"). A check of the rule follows this
 version (ADR 0187).
 

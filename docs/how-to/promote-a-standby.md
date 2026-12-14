@@ -184,9 +184,9 @@ the new one. The leader they elect can lack an entry that the others committed
 (`spec/cluster.md`, "Changing a standby's mark", rules 1 and 2). No counter
 counts it.
 
-The lost member must not run in another case too: if you start the lost voter's
+The lost member must not run in another case too. If you start the lost voter's
 member id on another host instead of these changes, as [Run a cluster of three
-members](run-a-cluster.md#prerequisites) allows for a member whose host is gone. Its
+members](run-a-cluster.md#prerequisites) allows for a member whose host is gone, its
 old host must not run it again, then or later, on the log directory it has there. One member id runs on one host and one log directory at a
 time, and two runs of it, at once or one after the other, can lose a committed entry
 ([`spec/cluster.md`, "A member's start"](../reference/cluster.md#roles-and-the-election);

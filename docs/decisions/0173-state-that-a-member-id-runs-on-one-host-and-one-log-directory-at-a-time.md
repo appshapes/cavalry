@@ -22,9 +22,10 @@ found, on 2026-11-25, that this can lose an entry the cluster committed. Pull re
   bind at the start ends the start with the driver's error code 4. So on one host a
   member id runs once beside a driver that holds its endpoints. A host that does not
   hold the address cannot bind it, by an address literal or by a host name that
-  resolves to another host, unless the host lets a socket bind an address it does
-  not hold: Linux's `net.ipv4.ip_nonlocal_bind` or `IP_FREEBIND`, which hosts that
-  share a moving address often set (`member_id_hosts.rs` names the case). Two hosts
+  resolves to another host, unless the host lets every socket bind an address it
+  does not hold: Linux's `net.ipv4.ip_nonlocal_bind`, or `net.ipv6.ip_nonlocal_bind`
+  for an IPv6 address, which hosts that share a moving address often set
+  (`member_id_hosts.rs` names the first). The driver sets no such option of its own. Two hosts
   can both start the member id when each can bind the address there: a host name
   that each resolves to itself, through a hosts file or split DNS, an address that
   moves from one host to the other, or a host that binds an address it does not
@@ -46,8 +47,9 @@ found, on 2026-11-25, that this can lose an entry the cluster committed. Pull re
   copy of a member's log directory, from a backup, reaches the same root.
 - **No counter names it.** `cluster.floor_answers_ignored`, whose `cavalry doctor`
   finding names two hosts that run as one member as a cause, rises only on a run
-  that holds a vote floor and reads floor answers to another session
-  (`consensus.rs`, `take_floor_answer`). In the loss, the run that kept its log
+  that holds a vote floor, for each floor answer it reads that is not to its present
+  run, from the leader and for the term it follows (`consensus.rs`,
+  `take_floor_answer`). In the loss, the run that kept its log
   holds no floor and asks no answer, and the run on the new log directory is
   answered with its own session. So the counter stays 0, whether the two runs
   overlap or not.
@@ -159,8 +161,10 @@ changes.
 - **The counter:** `take_floor_answer` in `crates/cavalry-raft/src/consensus.rs`
   returns uncounted on a member with no vote floor, and only a member with a floor
   asks for an answer (`send_append_position_flagged`).
-- **The gates passed on a Mac** at the branch's head: `just lint`, `just test` with
-  the heavy tests, `just docs`, and `just lint-docs` over CI's range.
+- **The gates passed on a Mac.** `just lint`, `just test` with the heavy tests,
+  `just docs`, and `just lint-docs` over CI's range passed at 946f3fc, whose code is
+  the head's. `just lint`, `just docs` and `just lint-docs` passed again at the head,
+  whose change after 946f3fc is text alone.
 
 ## Consequences
 
@@ -171,8 +175,8 @@ changes.
   round, to a cluster that keeps the entry, and it fails without the check.
 - Nothing is added to maintain beyond the test and the text.
 - A cluster can still lose an entry when an operator breaks the rule, and no
-  counter names it. `cluster.floor_answers_ignored` rises only where a run that
-  holds a vote floor reads answers to another session.
+  counter names it. `cluster.floor_answers_ignored` rises only on a run that holds a
+  vote floor, for answers not to its present run.
 - Revisit when the check of work item 470 is built after the beta: it supersedes
   this decision's "the operator's rule" with a refusal, and moves the page's version.
 
