@@ -61,8 +61,9 @@ at `master`, never at a tag:
   deploy the site again. With a ref, it adds that ref's book, built then, under
   `preview/`, which the root page names as no release.
 
-The site is made from the published Releases alone, so a run after another with the
-same Releases deploys the same files and changes nothing. Runs go one at a time.
+A run without `preview` makes the site from the published Releases alone, so two such
+runs with the same Releases deploy the same files, and the second changes nothing. A
+preview stays until the next run without one. Runs go one at a time.
 
 After the deploy the workflow reads one page and one section of the newest version's
 book at its URL, and fails when either does not answer.
@@ -77,15 +78,18 @@ message that formats it does no work that it did not do before. A page alone is
 `cavalry_proto::BOOK` is the address under which every version's book is, and a test
 holds it equal to the macro's. A message takes one of three forms:
 
-- The crates' code names `doc_url!`: the 241 lines under `src/` and `tests/`. `gen-counters.py` and `gen-config.py` turn a path
-  in the text of a counter or a key into it. `counters.toml` and `config.toml` keep
+- The crates' code names `doc_url!`: the 172 lines under `src/`, and 65 of the 69
+  under `tests/`. The other four are a test's own failure message, which keeps its
+  path (below). `gen-counters.py` and `gen-config.py` turn a path in the text of a
+  counter or a key into it. `counters.toml` and `config.toml` keep
   their paths, which the reference pages show as links.
 - The generated clients, whose messages were paths too, write the URL out, at the
-  workspace's version, the one every client is released at. A template writes `@BOOK@`, and its writer makes it the
-  book's address and version (`clients/book.py`), as it fills its other marks.
+  workspace's version, the one every client is released at. A template writes
+  `@BOOK@`, and its writer makes it the book's address and version
+  (`clients/book.py`), as it fills its other marks.
 - An example of `crates/*/examples`, which a reader copies into a program of their
-  own, writes the URL out too: the 6 lines there. There `doc_url!` would name the version of the
-  reader's own program.
+  own, writes the URL out too: the 6 lines there. There `doc_url!` would name the
+  version of the reader's own program.
 
 A test's own failure message, and the bench harness's messages, keep their paths:
 their reader runs them in a checkout, where the path opens at their commit.
@@ -94,13 +98,14 @@ their reader runs them in a checkout, where the path opens at their commit.
 `doc_url!` under `crates/*/src`, generated files included, and every URL of the book
 written out in a page, a README, a client or an example. It fails when the page is
 not in the built book, the section is not the id mdBook gave one of that page's
-headings, a section is joined to a page's constant at run time, a URL is longer than the
-122 bytes the C ABI keeps whole at a message's end, or a URL written out names a
-version other than the tree's (`scripts/lint-docs.py urls`). The same check reads
-every link of the built book, as a reader clicks it, and fails on one that names no
-file of the book or no id of its page. `just lint-docs` fails on a string in the Rust under
-`crates/*/src`, or in a client's code or its generator, that names a page as a path,
-`docs/<kind>/<page>.md`. A new version makes the URLs written out stale, and the
+headings, a section is joined to a page's constant at run time or to a constant that
+names a section already, a URL is longer than the 122 bytes the C ABI keeps whole at
+a message's end, or a URL written out names a version other than the tree's
+(`scripts/lint-docs.py urls`). The same check reads every link of the built book, as
+a reader clicks it, and fails on one that names no file of the book or no id of its
+page. `just lint-docs` fails on a string in the Rust under `crates/*/src` or
+`crates/*/examples`, or in a client's code or its generator, that names a page as a
+path, `docs/<kind>/<page>.md`. A new version makes the URLs written out stale, and the
 version's change writes them again. A decision's URLs are not read: an Accepted
 decision is not edited, and its URLs name the version it was written at.
 
@@ -207,7 +212,8 @@ no step, command or code (`.claude/rules/docs.md`).
 
 - Work item 370, part 2; the owner's decision `d-20261214-5de0f0`.
 - ADR 0006, the book; ADR 0165, the decisions' pages; ADR 0195, the packages of 0.1.0;
-  ADR 0196, the release files; work item 491, the workflow `release`.
+  ADR 0196, the release files; work item 491, the workflow `release`, and ADR 0198,
+  its job `github`, which publishes the Release.
 - `spec/client-protocol.md`, "Events", error message.
 - `crates/cavalry-proto/src/lib.rs`, `doc_url!` and `BOOK`; `clients/book.py`;
   `scripts/lint-docs.py`, `paths` and `urls`; `scripts/book-file.py`, `just

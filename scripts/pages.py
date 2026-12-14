@@ -20,8 +20,9 @@ book under its version (ADR 0197).
         the root page
 
 The site's address is `BOOK` in crates/cavalry-proto/src/lib.rs, the address every
-message names a section under. The site is made from the published Releases alone, so
-two runs with the same Releases deploy the same files: a second deploy changes nothing.
+message names a section under. A run without a preview makes the site from the
+published Releases alone, so two such runs with the same Releases deploy the same
+files, and the second changes nothing. A preview stays until the next run without one.
 
 Standard library only, like scripts/lint-docs.py (ADR 0003).
 """
@@ -150,7 +151,8 @@ def gather(books_dir: Path) -> list[str]:
     listed = subprocess.run(["gh", "release", "list", "--limit", "1000", "--json", "tagName,isDraft"],
                             capture_output=True, text=True)
     if listed.returncode != 0:
-        raise Fail(f"gh release list failed: {listed.stderr.strip()}")
+        raise Fail(f"gh release list failed: {listed.stderr.strip()}; nothing was deployed: "
+                   f"once GitHub answers, run `gh workflow run pages.yml`")
     books_dir.mkdir(parents=True, exist_ok=True)
     got = []
     for release in json.loads(listed.stdout):
@@ -161,9 +163,11 @@ def gather(books_dir: Path) -> list[str]:
                             "--dir", str(books_dir)], capture_output=True, text=True)
         if p.returncode != 0:
             if not any(m in p.stderr for m in NO_BOOK):
-                raise Fail(f"gh release download {tag} failed: {p.stderr.strip()}; run the "
-                           f"workflow again once GitHub answers, since a site deployed now "
-                           f"would lose that version's book")
+                raise Fail(f"gh release download {tag} failed: {p.stderr.strip()}; nothing was "
+                           f"deployed, since a site made now would lose that version's book. "
+                           f"Once GitHub answers, run `gh workflow run pages.yml`. If gh says "
+                           f"the release has no file of the pattern in words other than "
+                           f"NO_BOOK's in scripts/pages.py, add them there")
             print(f"pages: release {tag} has no book file, so the site has no book of it: "
                   f"{p.stderr.strip()}")
             continue
@@ -173,7 +177,10 @@ def gather(books_dir: Path) -> list[str]:
 
 # The job of the workflow `release` that publishes the GitHub Release, with its book
 # file (ADR 0198). Its later job, `verify`, reads the registries after the release is
-# out, and what it finds does not hold back the book.
+# out, and what it finds does not hold back the book. The jobs API names a job by its
+# `name:`, or by its key when it has none, so that job keeps the name `github`: a run
+# that lists no job of that name fails `published`, since the name has drifted. A job
+# skipped because a job it needs failed is still listed, as skipped.
 PUBLISHING_JOB = "github"
 
 
@@ -184,12 +191,16 @@ def published(run_id: str) -> bool:
                         "--jq", ".jobs[] | [.name, .conclusion // \"\"] | @tsv"],
                        capture_output=True, text=True)
     if p.returncode != 0:
-        raise Fail(f"could not read the jobs of run {run_id}: {p.stderr.strip()}")
+        raise Fail(f"could not read the jobs of run {run_id}: {p.stderr.strip()}; nothing was "
+                   f"deployed: once GitHub answers, re-run this run's failed jobs, or start the "
+                   f"deploy with `gh workflow run pages.yml`")
     jobs = dict(line.split("\t", 1) for line in p.stdout.splitlines() if "\t" in line)
     if PUBLISHING_JOB not in jobs:
-        print(f"pages: run {run_id} has no job {PUBLISHING_JOB}, so it published no Release; "
-              f"its jobs: {', '.join(sorted(jobs)) or 'none'}", file=sys.stderr)
-        return False
+        raise Fail(f"run {run_id} of `release` lists no job named {PUBLISHING_JOB}, which "
+                   f"publishes the Release (ADR 0198); its jobs: "
+                   f"{', '.join(sorted(jobs)) or 'none'}. Nothing was deployed. If that job "
+                   f"was renamed, name it again in PUBLISHING_JOB in scripts/pages.py, then "
+                   f"start the deploy with `gh workflow run pages.yml`")
     print(f"pages: run {run_id}'s job {PUBLISHING_JOB} concluded {jobs[PUBLISHING_JOB] or 'nothing'}",
           file=sys.stderr)
     return jobs[PUBLISHING_JOB] == "success"

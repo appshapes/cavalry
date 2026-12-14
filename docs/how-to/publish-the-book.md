@@ -38,9 +38,9 @@ what makes its messages' links answer
    until it does, this step is how a release gets its book.
 
 2. Deploy the site. When a run of the workflow `release` for a tag `v<version>`
-   completes, and its job `github` succeeded, `.github/workflows/pages.yml` runs by
-   itself. That job published the Release; the run's later job, `verify`, does not
-   hold back the book. A tag with `-preflight` in its name is that workflow's
+   completes, `.github/workflows/pages.yml` runs by itself, and deploys when that
+   run's job `github` succeeded. That job published the Release; the run's later job,
+   `verify`, does not hold back the book. A tag with `-preflight` in its name is that workflow's
    rehearsal of a release, and starts no deploy. The run completes only after
    `verify`'s waits on the registries, so start the deploy by hand as soon as the job
    `github` is green: `gh workflow run pages.yml`. The run that follows by itself
@@ -112,11 +112,21 @@ what makes its messages' links answer
 - **The `site` job prints `pages: release v<version> has no book file`.** That
   release's book was not uploaded, so the site has no book of it. Upload it as step 1
   says, then run `gh workflow run pages.yml`.
-- **The `site` job fails with `gh release download v<version> failed`.** GitHub did not
-  answer the download, and a site made without that book would take it off the site.
-  Nothing was deployed. Run `gh workflow run pages.yml` again once
+- **The `site` job fails with `gh release download v<version> failed`.** Nothing was
+  deployed, since a site made without that book would take it off the site. Most
+  often GitHub did not answer the download: run `gh workflow run pages.yml` again once
   [GitHub's status page](https://www.githubstatus.com) shows Actions and the API
-  working.
+  working. If the message says the release has no file of the pattern, in words other
+  than the two of `NO_BOOK` in `scripts/pages.py`, a newer `gh` reworded them: add its
+  words to `NO_BOOK`.
+- **The `released` job fails with `could not read the jobs of run`.** GitHub did not
+  answer, and nothing was deployed. Once it does, re-run the run's failed jobs, or
+  run `gh workflow run pages.yml`.
+- **The `released` job fails with `lists no job named github`.** The workflow
+  `release` no longer has a job of that name, so nothing here can tell whether the
+  Release was published. Find the job that publishes it in
+  `.github/workflows/release.yml`, set `PUBLISHING_JOB` in `scripts/pages.py` to its
+  name, and run `gh workflow run pages.yml`.
 - **The `check` job fails with `did not answer ... in 20 reads 15 s apart`.** The
   deploy did not take. Read the `deploy` job's log, and the repository's Pages
   settings.
@@ -125,12 +135,14 @@ what makes its messages' links answer
   Name the id mdBook wrote in the message's `doc_url!`. A heading that changed its
   words changed its id, so every message that names it changes with it.
 - **`just docs` fails with `urls: ... joins a section to DOC at run time` or `...
-  which names a section already`.** A message puts a section after a page's constant
-  that no check can read, or after a constant that holds a section already. Name the
+  which names a section already`.** A message puts a section chosen at run time, which
+  no check can read, after a page's constant, or puts a section after a constant that
+  holds one already. Name the
   page and the section in one `cavalry_proto::doc_url!("<kind>/<page>", "<section>")`.
 - **`just docs` fails with `urls: ... bytes: the C ABI keeps a message's section whole
-  up to 122 bytes of URL`.** A C caller reads a message through a buffer of 511 bytes,
-  which keeps the end of a long message only up to that length
+  up to 122 bytes of URL`.** A C caller reads a message through a buffer of 512
+  bytes, at most 511 of message, which keeps the end of a long message only up to that
+  length
   ([C ABI, "The message"](../reference/c-abi.md#the-message)). Name a section whose id
   is shorter.
 - **`just docs` fails with `urls: the built book's ... which is no file of the book` or

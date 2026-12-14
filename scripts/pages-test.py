@@ -161,7 +161,10 @@ class Published(unittest.TestCase):
     def test_a_run_whose_github_job_did_not_succeed_published_nothing(self):
         self.assertFalse(self.run_published("build\tsuccess\ngithub\tfailure\n"))
         self.assertFalse(self.run_published("build\tfailure\ngithub\tskipped\n"))
-        self.assertFalse(self.run_published("build\tsuccess\n"))
+
+    def test_a_run_that_lists_no_github_job_fails_since_the_name_drifted(self):
+        with self.assertRaisesRegex(pages.Fail, "lists no job named github, .* its jobs: build, publish"):
+            self.run_published("build\tsuccess\npublish\tsuccess\n")
 
     def test_jobs_that_cannot_be_read_fail_the_job(self):
         with self.assertRaisesRegex(pages.Fail, "could not read the jobs of run 42: HTTP 502"):

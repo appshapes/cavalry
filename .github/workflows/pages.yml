@@ -29,8 +29,9 @@
 #       gh workflow run pages.yml
 #       gh workflow run pages.yml -f preview=<branch or commit>
 #
-# The site is made from the published Releases alone, so a run after another with the
-# same Releases deploys the same files, and changes nothing; runs go one at a time.
+# A run without `preview` makes the site from the published Releases alone, so two such
+# runs with the same Releases deploy the same files, and the second changes nothing. A
+# preview stays until the next run without one. Runs go one at a time.
 #
 # Its last job reads one page and one section of the newest version's book at its URL,
 # and fails when either does not answer within 20 reads 15 s apart. Nothing is served
