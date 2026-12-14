@@ -131,6 +131,7 @@ test-scripts:
     python3 conformance/committed-log-round-test.py
     python3 scripts/publish-dry-run-test.py
     python3 scripts/package-node-test.py
+    python3 scripts/go-module-test.py
 
 # Latency and throughput harness (CLAUDE.md, gate 2; ADR 0015): HdrHistogram p50, p99,
 # p99.99 and max of claim and commit, of publish to delivery, and of the slot-padding
@@ -232,13 +233,16 @@ quickstart:
 
 # The clients' packages, each built with the native library inside and installed as a
 # user installs it (work item 469, the first part of the release's dry run, work item
-# 369; ADR 0166). Today the Python client's: build the driver and the shared library,
-# start a driver on a directory of its own, build the wheel through the package's own
-# backend, install it into a new environment outside the checkout, run the client
-# README's example there, and fail unless it prints the line the README promises with
-# the library the package holds; then the control, the same wheel without its library,
-# which must fail. Nothing is published, and only the last step, the nine crates' publish
-# dry run (ADR 0192), reads a package index, crates.io's. What CI runs on Linux and macOS. clients/python/README.md, "The package", is the page.
+# 369; ADR 0166). For each of the five clients, scripts/package.sh builds the driver and
+# the shared library, starts a driver on a directory of its own, builds the client's
+# package with the library inside, installs it outside the checkout as a user installs
+# it, runs the client README's example there, and fails unless it prints the line the
+# README promises with the library the package holds; then the control, the same
+# package without its library, which must fail. For the Go module, the package is a
+# release's tagged commit of the module made on HEAD and never pushed to origin (ADR
+# 0193). Nothing is published, and only the last step, the nine crates' publish dry run
+# (ADR 0192), reads a package index, crates.io's. What CI runs on Linux and macOS. Each
+# client's README, "The package" ("The module" for Go), is the page.
 # On Linux all of it runs at the floor, in a container of glibc 2.28 that
 # scripts/floor.sh starts, so it needs Docker there: the driver and the library are
 # linked against that glibc, scripts/glibc-floor.py fails either that needs a newer
@@ -275,7 +279,8 @@ lint-header:
 # functions hold no lock, no await and no raise (clients/README.md; ADR 0046): the
 # generator regenerates each package in memory and compares it with the committed files,
 # then clients/lint.py reads the generated code for the language's forms of each, in the
-# per-message functions and in the package's functions they call.
+# per-message functions and in the package's functions they call. Last, master holds no
+# binary under clients/go/lib/, which a release's tagged commit alone holds (ADR 0193).
 lint-clients:
     python3 clients/generate.py python --check
     python3 clients/generate.py node --check
@@ -283,6 +288,7 @@ lint-clients:
     python3 clients/generate.py jvm --check
     python3 clients/generate.py dotnet --check
     python3 clients/lint.py
+    python3 scripts/go-module.py lint
 
 # Regenerate every client's package from the committed header (clients/README.md): what
 # to run after a change to the header or to clients/generate.py, then commit the result.

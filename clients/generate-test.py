@@ -3201,7 +3201,9 @@ int main(void) {
 class GoPackage(unittest.TestCase):
     """The Go module, `clients/go` (clients/go/README.md; ADR 0046, card 207)."""
 
-    FILES = ["cavalry.go", "cavalry_test.go", "go.mod", "shim.c", "shim.h", "trampoline.go"]
+    FILES = ["cavalry.go", "cavalry.h", "cavalry_test.go", "go.mod", "library_darwin_arm64.h",
+             "library_linux_amd64.h", "link_checkout.go", "link_darwin_arm64.go", "link_linux_amd64.go",
+             "link_other.go", "shim.c", "shim.h", "trampoline.go"]
 
     @classmethod
     def setUpClass(cls):
@@ -3212,6 +3214,84 @@ class GoPackage(unittest.TestCase):
     def committed(self, name):
         with open(os.path.join(gen.ROOT, "clients", "go", name), encoding="utf-8") as f:
             return f.read()
+
+    def test_the_module_names_no_path_outside_itself(self):
+        # Go fetches the module's directory alone (ADR 0193): the header is its own copy,
+        # and only the checkout's link file names target/release.
+        files = gen_go.write_go(self.header)
+        self.assertEqual(files["cavalry.h"], self.text)
+        for name, text in files.items():
+            if name != "link_checkout.go":
+                self.assertNotIn("../..", text, name)
+        self.assertIn("${SRCDIR}/../../target/release/libcavalry_ffi.a", files["link_checkout.go"])
+        self.assertTrue(files["link_checkout.go"].startswith("//go:build cavalry_checkout\n"))
+
+    def test_each_platform_links_its_library_through_its_guard(self):
+        files = gen_go.write_go(self.header)
+        for platform, constraint, system in (("linux_amd64", "linux && !android && amd64", "-lpthread -ldl -lm"),
+                                             ("darwin_arm64", "darwin && !ios && arm64",
+                                              "-framework CoreFoundation -framework Security")):
+            link = files[f"link_{platform}.go"]
+            self.assertTrue(link.startswith(f"//go:build !cavalry_checkout && {constraint}\n"), link[:80])
+            # The library first, then the system libraries it needs, on the next line:
+            # GNU ld with --as-needed drops a shared library no object before it needs.
+            self.assertIn(f"#cgo LDFLAGS: ${{SRCDIR}}/lib/{platform}/libcavalry_ffi.a\n#cgo LDFLAGS: {system}\n",
+                          link)
+            self.assertIn(f'#include "library_{platform}.h"', link)
+            guard = files[f"library_{platform}.h"]
+            self.assertIn("#error", guard)
+            self.assertIn(f"holds no Cavalry library for {platform.replace('_', '/')}", guard)
+            self.assertIn("-tags cavalry_checkout", guard)
+            self.assertIn("clients/go/README.md#the-module", guard)
+        other = files["link_other.go"]
+        self.assertTrue(other.startswith("//go:build !cavalry_checkout && !(linux && !android && amd64) && "
+                                         "!(darwin && !ios && arm64)\n"), other[:120])
+        self.assertIn("#error", other)
+        self.assertIn("clients/go/README.md#the-module", other)
+
+    def test_the_link_files_alone_name_the_system_libraries_after_the_library(self):
+        """go/build collects a package's `#cgo LDFLAGS` file by file in name order, and
+        cavalry.go sorts before link_*.go: a system library named there came before the
+        library on the link line, and GNU ld with --as-needed, Ubuntu's default, left out
+        libdl, whose `dlsym` the library calls before glibc 2.34 (work item 486's review)."""
+        files = gen_go.write_go(self.header)
+        for name, text in files.items():
+            if not name.startswith("link_"):
+                self.assertNotIn("LDFLAGS", text, name)
+        self.assertNotIn("LDFLAGS", files["link_other.go"])
+        self.assertIn("#cgo LDFLAGS: ${SRCDIR}/../../target/release/libcavalry_ffi.a\n"
+                      "#cgo linux LDFLAGS: -lpthread -ldl -lm\n"
+                      "#cgo darwin LDFLAGS: -framework CoreFoundation -framework Security\n",
+                      files["link_checkout.go"])
+        self.assertEqual(gen_go.SYSTEM_LIBRARIES, {"linux": "-lpthread -ldl -lm",
+                                                   "darwin": "-framework CoreFoundation -framework Security"})
+
+    def test_go_collects_the_library_before_the_system_libraries_when_go_is_on_the_path(self):
+        """The link line's order as Go itself collects it from the committed module, for
+        each platform a release holds a library for, with and without the checkout's
+        tag. `go list` reads the files and runs no compiler. Without `go`, the check is
+        CI's."""
+        if shutil.which("go") is None:
+            print("generate-test: no go on the path; the link line's order is checked in CI")
+            return
+        for goos, goarch, system in (("linux", "amd64", "-ldl"), ("darwin", "arm64", "CoreFoundation")):
+            for tags, library in (("", f"/lib/{goos}_{goarch}/libcavalry_ffi.a"),
+                                  ("-tags=cavalry_checkout", "/target/release/libcavalry_ffi.a")):
+                env = dict(os.environ, GOOS=goos, GOARCH=goarch, CGO_ENABLED="1", GOFLAGS=tags, GOWORK="off",
+                           GOTOOLCHAIN="local")
+                listed = subprocess.run(["go", "list", "-json=CgoLDFLAGS", "."],
+                                        cwd=os.path.join(gen.ROOT, "clients", "go"), env=env, capture_output=True,
+                                        text=True)
+                self.assertEqual(listed.returncode, 0, listed.stderr)
+                flags = json.loads(listed.stdout).get("CgoLDFLAGS", [])
+                where = f"{goos}/{goarch} {tags or 'with no tag'}: {flags}"
+                at = [i for i, flag in enumerate(flags) if flag.endswith("libcavalry_ffi.a")]
+                self.assertEqual(len(at), 1, where)
+                self.assertTrue(flags[at[0]].endswith(library), where)
+                self.assertIn(system, flags, where)
+                self.assertLess(at[0], flags.index(system), where)
+                self.assertLess(at[0], min(i for i, flag in enumerate(flags) if flag.startswith(("-l", "-framework"))),
+                                where)
 
     def test_the_committed_module_is_what_the_header_gives(self):
         files = gen_go.write_go(self.header)
@@ -3735,7 +3815,8 @@ class GoPackage(unittest.TestCase):
     def test_the_generated_go_is_gofmts_and_vets_clean_when_go_is_on_the_path(self):
         """gofmt's layout is the generator's own, so the committed files never need a
         formatter; `go vet` compiles the module's cgo against the header, which needs the
-        C compiler and no library. Without `go`, as on a machine that builds no client,
+        C compiler and no library, with the checkout's link (`-tags cavalry_checkout`, ADR
+        0193): without it the module's guard stops the build, as it must on master. Without `go`, as on a machine that builds no client,
         the check is CI's (`just conformance`)."""
         if shutil.which("go") is None or shutil.which("gofmt") is None:
             print("generate-test: no go on the path; gofmt and vet are checked in CI")
@@ -3746,7 +3827,7 @@ class GoPackage(unittest.TestCase):
                     f.write(content)
             listed = subprocess.run(["gofmt", "-l", tmp], capture_output=True, text=True, check=True).stdout
             self.assertEqual(listed.strip(), "", listed)
-        vet = subprocess.run(["go", "vet", "./..."], cwd=os.path.join(gen.ROOT, "clients", "go"), capture_output=True, text=True)
+        vet = subprocess.run(["go", "vet", "-tags", "cavalry_checkout", "./..."], cwd=os.path.join(gen.ROOT, "clients", "go"), capture_output=True, text=True)
         self.assertEqual(vet.returncode, 0, vet.stderr)
 
     def test_check_fails_on_a_module_that_differs_and_says_what_to_do(self):
