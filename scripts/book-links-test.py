@@ -27,7 +27,7 @@ class Outward(unittest.TestCase):
             book_links.outward("../../README.md#without-rust", "how-to/install-cavalry.md", "v0.1.0"),
             f"{GITHUB}/blob/v0.1.0/README.md#without-rust")
         self.assertEqual(
-            book_links.outward("../../spec/udp.md", "reference/udp.md", "master"),
+            book_links.outward("../../spec/udp.md", "how-to/run-the-driver.md", "master"),
             f"{GITHUB}/blob/master/spec/udp.md")
 
     def test_a_directory_is_githubs_tree(self):
@@ -38,6 +38,22 @@ class Outward(unittest.TestCase):
         for target in ("run-the-driver.md#when-it-does-not-work", "../reference/c-abi.md",
                        "#steps", "https://example.com/a", "mailto:a@example.com", "/abs", ""):
             self.assertEqual(book_links.outward(target, "how-to/x.md", "master"), target, target)
+
+    def test_a_spec_pages_links_are_read_from_spec(self):
+        # docs/reference/durable-log.md is `{{#include ../../spec/durable-log.md}}` alone.
+        chapter = "reference/durable-log.md"
+        self.assertEqual(book_links.spec_page(chapter), "spec/durable-log.md")
+        self.assertEqual(book_links.outward("../docs/glossary.md", chapter, "master"), "../glossary.md")
+        self.assertEqual(book_links.outward("../docs/decisions/0024-lay-out-the-durable-log.md#x", chapter,
+                                            "master"), "../decisions/0024-lay-out-the-durable-log.md#x")
+        self.assertEqual(book_links.outward("frame.md#the-header", chapter, "master"), "frame.md#the-header")
+        self.assertEqual(book_links.outward("vectors/client-protocol.py", chapter, "v0.1.0"),
+                         f"{GITHUB}/blob/v0.1.0/spec/vectors/client-protocol.py")
+        self.assertEqual(book_links.outward("../README.md", chapter, "master"), f"{GITHUB}/blob/master/README.md")
+
+    def test_a_page_that_is_not_one_include_of_a_spec_page_is_no_spec_page(self):
+        self.assertIsNone(book_links.spec_page("how-to/run-the-driver.md"))
+        self.assertIsNone(book_links.spec_page("reference/no-such-page.md"))
 
     def test_a_link_above_the_repository_is_left(self):
         self.assertEqual(book_links.outward("../../../elsewhere.md", "how-to/x.md", "master"),

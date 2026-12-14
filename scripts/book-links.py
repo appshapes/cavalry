@@ -16,6 +16,12 @@ A link inside docs/, an absolute URL, and a link in code are left as they are. I
 runs after mdBook's `links` preprocessor, so a page that a reference page includes
 with `{{#include}}` is read with the page that includes it.
 
+A reference page that is a spec page, `{{#include ../../spec/<page>.md}}` and nothing
+else, holds links written from spec/, as `../docs/glossary.md`, which mdBook would
+read from the reference page's directory. Its links are read from spec/: one into
+docs/ is written from the reference page's directory, and one to a spec page that the
+book holds as a reference page goes to that page.
+
     book-links.py supports <renderer>   mdBook's question before it; always yes
     book-links.py                       [context, book] on stdin, the book on stdout
 
@@ -45,14 +51,41 @@ def book_ref() -> str:
     return os.environ.get("CAVALRY_BOOK_REF") or "master"
 
 
+INCLUDED = re.compile(r"\s*\{\{#include \.\./\.\./spec/([\w.-]+\.md)\}\}\s*")
+
+
+def spec_page(chapter: str, root: str = ROOT) -> str | None:
+    """The spec page a chapter is, when its source is that page's `{{#include}}` alone."""
+    try:
+        with open(os.path.join(root, SRC, chapter), encoding="utf-8") as f:
+            m = INCLUDED.fullmatch(f.read())
+    except OSError:
+        return None
+    return f"spec/{m.group(1)}" if m else None
+
+
+def held(spec: str, root: str = ROOT) -> str | None:
+    """The reference page under docs/ that is the spec page `spec`, if the book has one."""
+    page = f"{SRC}/reference/{posixpath.basename(spec)}"
+    return page if spec_page(page[len(SRC) + 1:], root) == spec else None
+
+
 def outward(target: str, chapter: str, ref: str, root: str = ROOT) -> str:
     """The link `target` of the chapter at `chapter` (a path under docs/), as the book
-    should hold it: a GitHub URL when it leaves docs/, else unchanged."""
+    should hold it: a GitHub URL when it leaves docs/, else unchanged; read from spec/
+    when the chapter is a spec page."""
     if not target or target.startswith(("#", "/", "<")) or SCHEME.match(target):
         return target
     path, hash_, anchor = target.partition("#")
-    resolved = posixpath.normpath(posixpath.join(SRC, posixpath.dirname(chapter), path))
-    if resolved == SRC or resolved.startswith(SRC + "/") or resolved.startswith("../"):
+    here = posixpath.dirname(posixpath.join(SRC, chapter))
+    spec = spec_page(chapter, root)
+    base = posixpath.dirname(spec) if spec else here
+    resolved = posixpath.normpath(posixpath.join(base, path))
+    if spec and resolved.startswith("spec/") and held(resolved, root):
+        resolved = held(resolved, root)
+    if resolved == SRC or resolved.startswith(SRC + "/"):
+        return target if not spec else posixpath.relpath(resolved, here) + hash_ + anchor
+    if resolved.startswith("../"):
         return target
     kind = "tree" if os.path.isdir(os.path.join(root, resolved)) else "blob"
     return f"{REPOSITORY}/{kind}/{ref}/{resolved}{hash_}{anchor}"

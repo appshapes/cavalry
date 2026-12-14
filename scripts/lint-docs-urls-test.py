@@ -74,6 +74,29 @@ class Decisions(unittest.TestCase):
         self.assertEqual(found, [])
 
 
+class BuiltLinks(unittest.TestCase):
+    def test_every_link_of_the_built_book_names_a_file_of_it_and_an_id_of_that_page(self):
+        book = Path(tempfile.mkdtemp()) / "book"
+        write(book / "glossary.html", '<h1 id="glossary">Glossary</h1>')
+        write(book / "css" / "a.css", "")
+        write(book / "tutorials" / "t.html",
+              '<link href="../css/a.css"><a href="../glossary.html#glossary">ok</a>'
+              '<a href="#here">ok</a><h2 id="here"></h2><a href="https://example.com/x">out</a>'
+              '<a href="../glossary.html#gone">anchor</a>')
+        write(book / "index.html", '<a href="../glossary.html">one level too high</a><a href="glossary.html">ok</a>')
+        write(book / "404.html", '<base href="/"><a href="/">root</a><a href="/glossary.html">root page</a>')
+        write(book.parent / "outside.html", "")
+        write(book / "escape.html", '<a href="../outside.html">leaves the book</a>')
+        with mock.patch.object(lint_docs, "findings", []) as found:
+            n = lint_docs.check_built_links(book)
+        self.assertEqual(n, 10)
+        self.assertEqual(sorted(found), [
+            "urls: the built book's escape.html links ../outside.html, which is no file of the book",
+            "urls: the built book's index.html links ../glossary.html, which is no file of the book",
+            "urls: the built book's tutorials/t.html links ../glossary.html#gone, whose page has no id gone",
+        ])
+
+
 class Urls(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())

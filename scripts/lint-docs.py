@@ -64,12 +64,14 @@ Standard library only, like scripts/lint-workspace.py (ADR 0003).
 from __future__ import annotations
 
 import functools
+import html
 import importlib.util
 import json
 import os
 import re
 import subprocess
 import sys
+import urllib.parse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -345,6 +347,47 @@ def check_urls(book: Path) -> int:
     return n
 
 
+HREF = re.compile(r'\bhref="([^"]*)"')
+ID = re.compile(r'\bid="([^"]+)"')
+
+
+@functools.cache
+def page_ids(page: Path) -> frozenset[str]:
+    return frozenset(ID.findall(page.read_text(encoding="utf-8")))
+
+
+def check_built_links(book: Path) -> int:
+    """Every link of the built book, as a reader clicks it: a relative `href` names a
+    file of the book, and its anchor an id of that page. The pages are checked in
+    docs/ by `links`, but mdBook reads a link from the page it builds, so a link that
+    resolves in a checkout can name no page in the book, as a spec page's did when a
+    reference page included it (ADR 0197)."""
+    root = book.resolve()
+    n = 0
+    for page in sorted(root.rglob("*.html")):
+        for m in HREF.finditer(page.read_text(encoding="utf-8")):
+            href = html.unescape(m.group(1))
+            if not href or href.startswith("//") or re.match(r"[a-z][a-z0-9+.-]*:", href):
+                continue
+            n += 1
+            path, _, anchor = href.partition("#")
+            target = page
+            if path.split("?")[0]:
+                # A link from the site's root, as 404.html's, is read from the book's:
+                # `just docs` builds the book at the root, and `just book-file` at its
+                # version's address, which is that book's root on the site.
+                start = root if path.startswith("/") else page.parent
+                target = (start / urllib.parse.unquote(path.split("?")[0]).lstrip("/")).resolve()
+                if target.is_dir():
+                    target = target / "index.html"
+            where = f"{page.relative_to(root)} links {href}"
+            if root not in target.parents or not target.is_file():
+                find(f"urls: the built book's {where}, which is no file of the book")
+            elif anchor and target.suffix == ".html" and urllib.parse.unquote(anchor) not in page_ids(target):
+                find(f"urls: the built book's {where}, whose page has no id {anchor}")
+    return n
+
+
 # ---- adrs -------------------------------------------------------------------------
 
 def adr_status(text: str) -> str | None:
@@ -600,7 +643,8 @@ def main(argv: list[str]) -> int:
         sys.exit("usage: lint-docs.py [all|links|urls <book>]")
     if mode == "urls":
         urls = check_urls(Path(argv[2]))
-        summary = f"{urls} URLs of the book"
+        built = check_built_links(Path(argv[2]))
+        summary = f"{urls} URLs of the book, {built} links in it"
         for f in findings:
             print(f"lint-docs: {f}")
         print(f"lint-docs: {summary}, " + (f"{len(findings)} finding(s)" if findings else "ok"))
