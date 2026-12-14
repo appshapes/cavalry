@@ -43,6 +43,8 @@ under `docs/` is listed here; `just lint-docs` fails on one that is not.
 - [Find a wait that does not return](how-to/find-a-wait-that-does-not-return.md)
 - [Build a native artefact at the floor](how-to/build-a-native-artefact-at-the-floor.md)
 - [Check that the crates would publish](how-to/check-that-the-crates-would-publish.md)
+- [Install Cavalry](how-to/install-cavalry.md)
+- [Report a problem](how-to/report-a-problem.md)
 
 # Reference
 
