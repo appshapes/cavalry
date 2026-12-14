@@ -113,6 +113,8 @@ def checked(dotnet, path, kind, rid):
 
     if head[:4] == b"\x7fELF":
         kept, wanted = struct.unpack_from("<H", head, 16)[0], ELF_TYPES[kind]
+    elif len(head) < 16:
+        raise NativesError(f"{path} is a Mach-O file cut short before its file type")
     else:
         kept, wanted = struct.unpack_from("<I", head, 12)[0], MACHO_TYPES[kind]
     if kept != wanted:

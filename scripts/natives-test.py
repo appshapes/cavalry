@@ -79,6 +79,8 @@ class Read(unittest.TestCase):
             "an addon of another platform, read for the library": (
                 {"linux-x64/libcavalry_ffi.so": ELF_X64, "linux-x64/cavalry_addon.node": MACHO_ARM64_BUNDLE},
                 "cavalry_addon.node's header says osx-arm64"),
+            "a Mach-O file cut short before its file type": ({"osx-arm64/libcavalry_ffi.dylib": MACHO_ARM64[:12]},
+                                                             "cut short before its file type"),
             "a directory under the library's name": ({"linux-x64/libcavalry_ffi.so/x": b"x"}, "not a regular file"),
         }
         for said, (files, part) in faults.items():

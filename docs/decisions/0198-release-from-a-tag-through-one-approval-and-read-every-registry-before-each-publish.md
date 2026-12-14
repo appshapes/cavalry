@@ -98,7 +98,9 @@ environment, never inside `run:` text.
    `contents: read` to check out the scripts that read the registries; it can write
    nothing to the repository. It compiles nothing:
    - crates go up by `cargo publish --no-verify`, since the build job verified them at
-     the same commit;
+     the same commit. `cargo publish` packs a crate from the job's own checkout and
+     cannot upload a file made elsewhere, so the job packs each crate first with `cargo
+     package` and stops unless its SHA-256 is the one the build job kept for it;
    - npm publishes the packed file with scripts ignored;
    - the jar, its pom and its sources and javadoc jars are signed here, not built here.
 
@@ -133,17 +135,27 @@ So a failed run is run again with "Re-run failed jobs", which keeps the built
 artefacts. A second attempt of `publish` asks for the owner's approval again.
 
 **No published file is compared against a rebuild of it.** A build is not always
-byte-for-byte the same. The Linux Go library came out at 5,923,858 bytes with three
-SHA-256s, from three builds of the same sources: master's run 49313869632 and trial
-runs 49314625009 and 49312799439. So every file the release publishes is made once, by
-the build and gather jobs. That includes the Go tag's commit, which is tried on both
-platforms and carried to the job that pushes it. A second attempt compares the
-registry's files against what the first attempt made, never against a second run's
-build. A run of every job from the start builds other bytes, so it stops at the first
-name that already holds files. That is the safe way to fail. A check inside one build,
-such as the Python gate's two builds of the wheel in one job, is no such comparison.
+byte-for-byte the same. The Linux Go library came out at 5,923,858 bytes with two
+SHA-256s from two builds of the same sources and lock file: master's run 49313869632 at
+006d2c8b, and trial run 49314625009 at 203dbd9b, whose `Cargo.lock` and `crates/` are
+006d2c8b's. So every file the release publishes is made once, by the build and gather
+jobs, and carried to the job that publishes it. That includes the Go tag's commit, which
+is tried on both platforms. A second attempt compares the registry's files against what
+the first attempt made, never against a second run's build. A run of every job from the
+start builds other bytes, so it stops at the first name that already holds files. That
+is the safe way to fail. A check inside one build, such as the Python gate's two builds
+of the wheel in one job, is no such comparison.
 
-**A release that cannot be finished.** A `v<version>` tag is never moved or deleted. A
+The nine crates are the one exception, because `cargo publish` packs from a checkout. A
+crate is source, not a build: `cargo package` compiles nothing, and writes the same
+modification time, owner and order for every file, so one commit packs to the same
+bytes. The publish job packs each crate at the tag's commit and compares it with the
+SHA-256 the build job kept, before it reads the registry. A difference stops the release
+before that crate goes up.
+
+**A release that cannot be finished.** A `v<version>` tag is never moved or deleted, nor
+pushed again, even when its run published nothing; the owner confirmed it on work item
+491 on 2026-12-14. A
 fault that needs a new commit is released as the next patch version, under all fifteen
 names. What reached a registry under the unfinished version is marked where that
 registry allows it: yanked, deprecated or unlisted. The preflight exists so that this
@@ -192,7 +204,8 @@ On a MacBook Pro (Apple silicon), macOS 26:
   the code `gather` packs both platforms' with. The Python gate builds its wheel from
   `target/release`, one wheel for each platform as before. The .NET gate packs both
   ways, the README's `CavalryNativeLibrary` and the release's `CavalryNatives`, and finds
-  the same library at the same place, and packed with neither, it holds no library.
+  the same library at the same place. Packed with none of `CavalryNativeLibrary`,
+  `CavalryRid` and `CavalryNatives`, the package holds no library.
 - `gather` packed the jar, the NuGet package and the npm tarball from a natives directory
   of this Mac's library and addon, plus Linux stand-ins with an x86-64 ELF header. The
   jar holds `native/linux-x64/` and `native/osx-arm64/`. The NuGet package holds
@@ -201,16 +214,21 @@ On a MacBook Pro (Apple silicon), macOS 26:
 - `check` then passed on each of the three and on the kept wheel. Each README's example
   printed `1000 messages over cavalry:ipc, position 64000`. Each control failed with
   its client's error.
+- `cargo package` of `cavalry-proto` and `cavalry-shm` twice, once from a new clone whose
+  sources had other modification times, gave the same SHA-256 for each crate.
 - The first `CavalryNatives` item put the library at
   `runtimes/osx-arm64/native/osx-arm64/`, because NuGet appends a wildcard's directory to
   a `PackagePath` that ends in `/`. The package path now names the file.
 
-On GitHub's runners, trial run 49326663052 (ubuntu-24.04, and macos-15 with Xcode 16.4):
+On GitHub's runners, trial run 49333593408 (ubuntu-24.04, and macos-15 with Xcode 16.4),
+on a commit whose tree is this branch's at 7122698a with the trial's workflow added:
 - Each platform's build job ran `just package`, then collected its natives, kept its
-  wheel and its release file.
-- The gather job packed the jar (804,593 bytes), the NuGet package (814,697 bytes) and
-  the npm tarball (1,903,430 bytes) from both platforms' files. It refused a natives
-  directory of one platform.
+  wheel and its release file. Each .NET gate packed with none of the three properties
+  and found no library.
+- The gather job read the four real files of both platforms, each of its kind and its
+  platform, and packed the jar (804,593 bytes), the NuGet package (814,703 bytes) and
+  the npm tarball (1,903,427 bytes) from them. It refused a natives directory of one
+  platform.
 - On each platform, the check job verified the release file's SHA-256, started its
   driver, and ran the `check` of all four packages: each example printed its line, and
   each control failed with its client's error.
