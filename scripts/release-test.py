@@ -826,6 +826,10 @@ class Portal(Release):
         self.assertIn(b'name="bundle"', body)
         with self.assertRaises(release.ReleaseError):
             release.maven_upload(bundle, "cavalry", request=Requests(), environ={})
+        # The Portal answers an upload with 201 alone.
+        with self.assertRaises(release.ReleaseError):
+            release.maven_upload(bundle, "cavalry", request=Requests((200, b"28570f16-da32-4c14-bd2e-c1acc0782365")),
+                                 environ=PORTAL_ENV)
         for answer in (b"", b"\n", b"two words", b"\xff\xfe", b'{"id": "x"}'):
             with self.subTest(answer=answer), self.assertRaises(release.ReleaseError) as refused:
                 release.maven_upload(bundle, "cavalry", request=Requests((201, answer)), environ=PORTAL_ENV)
@@ -878,6 +882,10 @@ class Portal(Release):
         self.assertEqual([sent[0] for sent in requests.sent], ["POST", "DELETE"])
         with self.assertRaises(release.ReleaseError):
             release.maven_act("d", "POST", request=requests, environ=PORTAL_ENV)
+        # The Portal answers 204 alone: another 2xx is not the answer it documents.
+        for method in ("POST", "DELETE"):
+            with self.subTest(method=method), self.assertRaises(release.ReleaseError):
+                release.maven_act("d", method, request=Requests((200, b"")), environ=PORTAL_ENV)
 
 
 if __name__ == "__main__":

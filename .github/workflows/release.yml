@@ -215,6 +215,13 @@ jobs:
           # (ADR 0197; docs/how-to/publish-the-book.md).
           python3 scripts/book-file.py release/release
           python3 scripts/release.py manifest release "$VERSION" manifest.json
+      # ADR 0198 compares nuget.org's package with this one by entries, since nuget.org
+      # signs what it takes: sign a copy here with a certificate of this run and require
+      # `.signature.p7s` to be the one entry signing adds, on every run, the dry run too.
+      - name: the NuGet package, signed as nuget.org signs it, holds the same entries
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: python3 scripts/release.py nuget-signed "release/nuget/AppShapes.Cavalry.$VERSION.nupkg"
       - name: what each registry holds now
         # On a dry run this only informs; on a tag, step 0 reads again and stops.
         env:
@@ -262,20 +269,23 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 10.0.x
+      # Into a directory of its own, never over the checkout: an entry of the artefact
+      # would replace the file at its path, scripts/release.py or .git/config among them,
+      # and gather, which made it, runs code this job must not (ADR 0198).
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release
-          path: .
+          path: artefacts
       - name: check each file the release would publish, on this platform, against its driver
         env:
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
           set -euo pipefail
-          git fetch go.bundle refs/release/go:refs/release/go
+          git fetch artefacts/go.bundle refs/release/go:refs/release/go
           mkdir unpacked
           case "$(uname -s)" in Linux) target=x86_64-unknown-linux-gnu ;; *) target=aarch64-apple-darwin ;; esac
-          (cd release/release && if command -v sha256sum >/dev/null; then sha256sum -c "cavalry-$VERSION-$target.tar.gz.sha256"; else shasum -a 256 -c "cavalry-$VERSION-$target.tar.gz.sha256"; fi)
-          tar -xzf "release/release/cavalry-$VERSION-$target.tar.gz" -C unpacked
+          (cd artefacts/release/release && if command -v sha256sum >/dev/null; then sha256sum -c "cavalry-$VERSION-$target.tar.gz.sha256"; else shasum -a 256 -c "cavalry-$VERSION-$target.tar.gz.sha256"; fi)
+          tar -xzf "artefacts/release/release/cavalry-$VERSION-$target.tar.gz" -C unpacked
           driver_bin=$(ls -d unpacked/cavalry-*/cavalry)
           if [ -d /dev/shm ]; then base=/dev/shm; else base="${RUNNER_TEMP}"; fi
           export CAVALRY_DIR="$base/cavalry-check-$$"
@@ -284,17 +294,17 @@ jobs:
           driver=$!
           for _ in $(seq 1 100); do "$driver_bin" doctor >/dev/null 2>&1 && break; sleep 0.1; done
           "$driver_bin" doctor
-          case "$(uname -s)" in Linux) wheel=release/wheels/*manylinux*.whl ;; *) wheel=release/wheels/*macosx*.whl ;; esac
+          case "$(uname -s)" in Linux) wheel=artefacts/release/wheels/*manylinux*.whl ;; *) wheel=artefacts/release/wheels/*macosx*.whl ;; esac
           python3 scripts/package-python.py check $wheel
-          python3 scripts/package-dotnet.py check "release/nuget/AppShapes.Cavalry.$VERSION.nupkg"
-          python3 scripts/package-jvm.py check "release/maven/cavalry-$VERSION.jar"
-          python3 scripts/package-node.py check "release/npm/appshapes-cavalry-$VERSION.tgz"
+          python3 scripts/package-dotnet.py check "artefacts/release/nuget/AppShapes.Cavalry.$VERSION.nupkg"
+          python3 scripts/package-jvm.py check "artefacts/release/maven/cavalry-$VERSION.jar"
+          python3 scripts/package-node.py check "artefacts/release/npm/appshapes-cavalry-$VERSION.tgz"
           kill -TERM "$driver"
           wait "$driver"
           # The Go module: `go get` links the library on the user's machine, so on Linux the
           # example is linked and run at the floor, glibc 2.28, in scripts/floor.sh's
           # container, with a driver of its own there, as `just package` runs it (ADR 0178).
-          commit=$(cat release/go/commit)
+          commit=$(cat artefacts/release/go/commit)
           if [ "$(uname -s)" = Linux ]; then
             scripts/floor.sh bash -c '
               set -euo pipefail
@@ -329,10 +339,13 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      # Into a directory of its own, never over the checkout: an entry of the artefact
+      # would replace the file at its path, scripts/release.py or .git/config among them,
+      # and gather, which made it, runs code this job must not (ADR 0198).
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release
-          path: .
+          path: artefacts
       # The tools, with no other action (ADR 0198: this job's actions are the checkout, the
       # download of the build and gather jobs' files, and the registries' own sign-in and
       # upload actions): the runner's rustup
@@ -374,9 +387,9 @@ jobs:
           CHECK
           python3 scripts/release.py prove pypi
           python3 scripts/release.py prove npm
-          python3 scripts/release.py crates manifest.json
-          python3 scripts/release.py read manifest.json
-          maven=$(python3 scripts/release.py read manifest.json maven:com.appshapes:cavalry | awk '{print $2}')
+          python3 scripts/release.py crates artefacts/manifest.json
+          python3 scripts/release.py read artefacts/manifest.json
+          maven=$(python3 scripts/release.py read artefacts/manifest.json maven:com.appshapes:cavalry | awk '{print $2}')
           echo "maven=$maven" >> "$GITHUB_OUTPUT"
       # Once Maven Central serves the release's files, the read says `skip`, and no bundle
       # is made again. A re-run before then uploads a new bundle: a deployment an earlier
@@ -395,12 +408,12 @@ jobs:
           export GNUPGHOME="$RUNNER_TEMP/gnupg"
           mkdir -m 700 "$GNUPGHOME"
           printf '%s\n' "$MAVEN_GPG_PRIVATE_KEY" | gpg --batch --import
-          for file in release/maven/*; do
+          for file in artefacts/release/maven/*; do
             case "$file" in *.asc) continue ;; esac
             printf '%s' "$MAVEN_GPG_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 \
               --armor --detach-sign --output "$file.asc" "$file"
           done
-          python3 scripts/release.py maven-bundle manifest.json maven-bundle.zip
+          python3 scripts/release.py maven-bundle artefacts/manifest.json maven-bundle.zip
           deployment=$(python3 scripts/release.py maven-upload maven-bundle.zip)
           echo "$deployment" > maven-deployment.txt
           echo "release: Maven Central's deployment $deployment"
@@ -428,7 +441,7 @@ jobs:
           set -euo pipefail
           for crate in cavalry-proto cavalry-log cavalry-shm cavalry-client cavalry-driver cavalry-control \
                        cavalry-ffi cavalry-raft cavalry; do
-            verdict=$(python3 scripts/release.py read manifest.json "crates.io:$crate" | awk '{print $2}')
+            verdict=$(python3 scripts/release.py read artefacts/manifest.json "crates.io:$crate" | awk '{print $2}')
             if [ "$verdict" = publish ]; then
               cargo publish --no-verify --locked -p "$crate"
             fi
@@ -437,12 +450,12 @@ jobs:
         if: needs.plan.outputs.kind == 'release'
         run: |
           set -euo pipefail
-          verdict=$(python3 scripts/release.py read manifest.json pypi:cavalry-client | awk '{print $2}')
+          verdict=$(python3 scripts/release.py read artefacts/manifest.json pypi:cavalry-client | awk '{print $2}')
           echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
       - if: needs.plan.outputs.kind == 'release' && steps.pypi.outputs.verdict == 'publish'
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
-          packages-dir: release/wheels/
+          packages-dir: artefacts/release/wheels/
           # A wheel already up is skipped by name: the read above found its bytes the same.
           skip-existing: true
       - name: npm
@@ -451,9 +464,9 @@ jobs:
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
           set -euo pipefail
-          verdict=$(python3 scripts/release.py read manifest.json npm:@appshapes/cavalry | awk '{print $2}')
+          verdict=$(python3 scripts/release.py read artefacts/manifest.json npm:@appshapes/cavalry | awk '{print $2}')
           if [ "$verdict" = publish ]; then
-            npm publish "release/npm/appshapes-cavalry-$VERSION.tgz" --ignore-scripts --access public
+            npm publish "artefacts/release/npm/appshapes-cavalry-$VERSION.tgz" --ignore-scripts --access public
           fi
       - id: nuget
         if: needs.plan.outputs.kind == 'release'
@@ -467,9 +480,9 @@ jobs:
           NUGET_API_KEY: ${{ steps.nuget.outputs.NUGET_API_KEY }}
         run: |
           set -euo pipefail
-          verdict=$(python3 scripts/release.py read manifest.json nuget:AppShapes.Cavalry | awk '{print $2}')
+          verdict=$(python3 scripts/release.py read artefacts/manifest.json nuget:AppShapes.Cavalry | awk '{print $2}')
           if [ "$verdict" = publish ]; then
-            dotnet nuget push "release/nuget/AppShapes.Cavalry.$VERSION.nupkg" --api-key "$NUGET_API_KEY" \
+            dotnet nuget push "artefacts/release/nuget/AppShapes.Cavalry.$VERSION.nupkg" --api-key "$NUGET_API_KEY" \
               --source https://api.nuget.org/v3/index.json
           fi
       - name: Maven Central
@@ -479,7 +492,7 @@ jobs:
           MAVEN_CENTRAL_TOKEN_PASSWORD: ${{ secrets.MAVEN_CENTRAL_TOKEN_PASSWORD }}
         run: |
           set -euo pipefail
-          verdict=$(python3 scripts/release.py read manifest.json maven:com.appshapes:cavalry | awk '{print $2}')
+          verdict=$(python3 scripts/release.py read artefacts/manifest.json maven:com.appshapes:cavalry | awk '{print $2}')
           if [ "$verdict" = publish ]; then
             deployment=$(cat maven-deployment.txt)
             python3 scripts/release.py maven-publish "$deployment"
@@ -497,10 +510,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      # Into a directory of its own, never over the checkout: an entry of the artefact
+      # would replace the file at its path, scripts/release.py or .git/config among them,
+      # and gather, which made it, runs code this job must not (ADR 0198).
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release
-          path: .
+          path: artefacts
       - name: the Release, as a draft, read back, then published
         env:
           GH_TOKEN: ${{ github.token }}
@@ -509,31 +525,31 @@ jobs:
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
           set -euo pipefail
-          verdict=$(python3 scripts/release.py read manifest.json github:release | awk '{print $2}')
+          verdict=$(python3 scripts/release.py read artefacts/manifest.json github:release | awk '{print $2}')
           if [ "$verdict" = publish ]; then
             if ! gh release view "v$VERSION" >/dev/null 2>&1; then
               gh release create "v$VERSION" --draft --verify-tag --title "Cavalry $VERSION" \
                 --notes "Cavalry $VERSION. What changed is in CHANGELOG.md; how to install it is docs/how-to/install-cavalry.md."
             fi
             held=$(gh release view "v$VERSION" --json assets --jq '.assets[].name')
-            for file in release/release/*; do
+            for file in artefacts/release/release/*; do
               if ! grep -qxF "$(basename "$file")" <<< "$held"; then
                 gh release upload "v$VERSION" "$file"
               fi
             done
-            python3 scripts/release.py release-ready manifest.json
+            python3 scripts/release.py release-ready artefacts/manifest.json
             gh release edit "v$VERSION" --draft=false
           fi
-          python3 scripts/release.py read manifest.json github:release
+          python3 scripts/release.py read artefacts/manifest.json github:release
       - name: the Go module's tag, last
         env:
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
           set -euo pipefail
-          git fetch go.bundle refs/release/go:refs/release/go
-          verdict=$(python3 scripts/release.py read manifest.json go:github.com/appshapes/cavalry/clients/go | awk '{print $2}')
+          git fetch artefacts/go.bundle refs/release/go:refs/release/go
+          verdict=$(python3 scripts/release.py read artefacts/manifest.json go:github.com/appshapes/cavalry/clients/go | awk '{print $2}')
           if [ "$verdict" = publish ]; then
-            commit=$(cat release/go/commit)
+            commit=$(cat artefacts/release/go/commit)
             # The read above found no such tag on origin and nothing at the proxy. The
             # check jobs ran go-module.py check, the commit's shape and the module's
             # example, on both platforms at this commit; this step pushes it alone.
@@ -574,10 +590,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: ${{ needs.plan.outputs.rust }}
+      # Into a directory of its own, never over the checkout: an entry of the artefact
+      # would replace the file at its path, scripts/release.py or .git/config among them,
+      # and gather, which made it, runs code this job must not (ADR 0198).
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release
-          path: .
+          path: artefacts
       - name: each registry serves what this release made
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -586,7 +605,7 @@ jobs:
           # A registry may take minutes to serve what it accepted: read again every
           # minute, for at most 45 minutes, until every name is the same.
           for attempt in $(seq 1 45); do
-            if python3 scripts/release.py read manifest.json > read.txt 2>&1 && ! grep -q '^release: publish' read.txt; then
+            if python3 scripts/release.py read artefacts/manifest.json > read.txt 2>&1 && ! grep -q '^release: publish' read.txt; then
               cat read.txt
               exit 0
             fi

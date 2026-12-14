@@ -5,8 +5,9 @@
 # (`cavalry_proto::doc_url!`). The site's root lists the versions and sends a reader to
 # the newest. Each release's book was built once, at its release, by `just book-file`,
 # and is held by its GitHub Release as `cavalry-book-<version>.tar.gz`: the workflow
-# `release` uploads it (work item 491), or until that workflow does, the person who
-# publishes the release (docs/how-to/publish-the-book.md). This workflow
+# `release` writes it in its gather job and uploads it with the release's other files
+# (ADR 0198), and for a release without one a person does
+# (docs/how-to/publish-the-book.md, step 1). This workflow
 # builds no release's book again. It gathers every release's file, unpacks each under
 # its version and deploys the whole site, since a deploy replaces what Pages served
 # (scripts/pages.py).
