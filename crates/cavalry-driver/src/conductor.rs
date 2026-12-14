@@ -167,9 +167,12 @@ pub(crate) struct DirLock {
 /// driver of an earlier version, which holds no lock and is told by the command
 /// ring's heartbeat as before. Before either, a directory that is not empty and is not
 /// known to be a driver's is refused, `not-driver-directory`, with nothing written
-/// ([`foreign_entries`]; ADR 0188). The entry that holds `log_dir`, the starter's own
-/// log directory, when that is inside `dir` as the two paths are given and its name is
-/// not one of the table's, is not counted:
+/// ([`foreign_entries`]; ADR 0188, ADR 0191). Before anything is made, a log
+/// directory that is `dir` itself, or lies under an entry of `dir` whose name is in the
+/// table, or is reached through such an entry, a link there, is refused,
+/// `log-in-driver-directory`: each start would remove its recordings, or a start cut
+/// short would leave a directory no start takes again ([`log_place`]). The entries the
+/// path to `log_dir` passes through under any other name are not counted:
 /// a crash before `counters` has its magic leaves it beside `pid`, and it may have been
 /// made before the first start. Then the starter writes its own pid and removes every
 /// name a driver or its clients create, for the files it is about to create with
@@ -180,6 +183,29 @@ pub(crate) fn prepare_dir(dir: &Path, log_dir: &Path) -> Result<DirLock, DriverE
         what,
         path: dir.to_path_buf(),
         source,
+    };
+    // Before the first write anywhere, the driver directory's creation among them: the
+    // two paths are compared as the filesystem resolves them, so that `./d` and `d/log`,
+    // or a path through a link, are judged as one, and neither is made to compare them.
+    let log_entries = match log_place(dir, log_dir) {
+        LogPlace::Outside => Vec::new(),
+        LogPlace::Same => {
+            return Err(DriverError::LogInDriverDirectory {
+                dir: dir.to_path_buf(),
+                log_dir: log_dir.to_path_buf(),
+                entry: None,
+            });
+        }
+        LogPlace::Under(entries) => {
+            if let Some(name) = entries.iter().find(|name| is_table_name_in_any_case(name)) {
+                return Err(DriverError::LogInDriverDirectory {
+                    dir: dir.to_path_buf(),
+                    log_dir: log_dir.to_path_buf(),
+                    entry: Some(name.to_string_lossy().into_owned()),
+                });
+            }
+            entries
+        }
     };
     std::fs::create_dir_all(dir).map_err(|source| io("create the directory", source))?;
     let lock = File::open(dir).map_err(|source| io("open the directory to lock it", source))?;
@@ -197,17 +223,9 @@ pub(crate) fn prepare_dir(dir: &Path, log_dir: &Path) -> Result<DirLock, DriverE
             return Err(io("lock the directory", source));
         }
     }
-    // Before the first write: a directory that is not empty and is not known to be a
-    // driver's is refused with nothing changed (ADR 0188).
-    let log_entry =
-        log_dir
-            .strip_prefix(dir)
-            .ok()
-            .and_then(|inside| match inside.components().next() {
-                Some(std::path::Component::Normal(name)) => Some(name),
-                _ => None,
-            });
-    if let Some(foreign) = foreign_entries(dir, log_entry)
+    // Before the first write in it: a directory that is not empty and is not known to
+    // be a driver's is refused with nothing changed (ADR 0188, ADR 0191).
+    if let Some(foreign) = foreign_entries(dir, &log_entries)
         .map_err(|source| io("read the driver's directory", source))?
     {
         return Err(DriverError::NotDriverDirectory {
@@ -294,6 +312,147 @@ pub(crate) fn prepare_dir(dir: &Path, log_dir: &Path) -> Result<DirLock, DriverE
     Ok(DirLock { _dir: lock })
 }
 
+/// Where the starter's log directory lies against its driver directory
+/// ([`log_place`]).
+#[derive(Debug, PartialEq, Eq)]
+enum LogPlace {
+    /// The walk to the log directory passes through no entry of the driver directory:
+    /// the two are apart, or the driver directory is inside the log directory.
+    Outside,
+    /// The log directory is the driver directory.
+    Same,
+    /// The entries of the driver directory that the walk to the log directory steps
+    /// into, in the order it reaches them: the entry it lies under, an entry that is a
+    /// link the walk follows elsewhere, and one it steps out of again by `..`.
+    Under(Vec<std::ffi::OsString>),
+}
+
+/// Where `log_dir` lies against `dir`, by the walk the filesystem takes along each
+/// ([`walk`]), so that two paths to one place are one, and an entry of `dir` that the
+/// path to the log passes through is known whether the log lies under it or a link
+/// there leads elsewhere (ADR 0191).
+fn log_place(dir: &Path, log_dir: &Path) -> LogPlace {
+    let dir = resolved(dir);
+    let (log_dir, mut entries) = walk(log_dir, Some(&dir));
+    if log_dir == dir {
+        return LogPlace::Same;
+    }
+    // The entry the log lies under, by the name the filesystem keeps: the walk collects
+    // each name as the path spells it, which a filesystem that ignores case may keep in
+    // another case.
+    if let Ok(inside) = log_dir.strip_prefix(&dir)
+        && let Some(std::path::Component::Normal(name)) = inside.components().next()
+        && !entries.iter().any(|entry| entry == name)
+    {
+        entries.push(name.to_os_string());
+    }
+    if entries.is_empty() {
+        LogPlace::Outside
+    } else {
+        LogPlace::Under(entries)
+    }
+}
+
+/// `path` as the filesystem resolves it, without making anything ([`walk`]).
+fn resolved(path: &Path) -> PathBuf {
+    walk(path, None).0
+}
+
+/// The most links a walk follows, as Linux's own path resolution does.
+const MAX_LINKS: usize = 40;
+
+/// One step of a path in a walk ([`walk`]).
+enum Step {
+    /// To the root.
+    Root,
+    /// `..`: to the directory above.
+    Up,
+    /// Into the entry of this name.
+    Name(std::ffi::OsString),
+}
+
+/// The steps of `path`, a `.` dropped.
+fn steps_of(path: &Path) -> Vec<Step> {
+    use std::path::Component;
+    path.components()
+        .filter_map(|component| match component {
+            Component::RootDir | Component::Prefix(_) => Some(Step::Root),
+            Component::CurDir => None,
+            Component::ParentDir => Some(Step::Up),
+            Component::Normal(name) => Some(Step::Name(name.to_os_string())),
+        })
+        .collect()
+}
+
+/// The walk the filesystem takes along `path`, without making anything: where it ends,
+/// and every entry of `dir`, a path this walk gave, that it steps into, by its name as
+/// the path or a link's target spells it, one it steps out of again by `..` among
+/// them: a start that removes such an entry changes where the path leads. A relative
+/// path is read from the current directory. Each step
+/// into an entry that exists takes the entry's name as the filesystem keeps it; a link
+/// is followed by reading its target, a relative one from the link's directory, at
+/// most [`MAX_LINKS`] of them, so a link whose target is not there yet is followed too;
+/// a `..` takes the walk to the directory above where it stands, the target of a link
+/// it followed among them; and an entry that is not there is taken by its name. Past
+/// [`MAX_LINKS`], a link is taken by its name: the system refuses such a path itself,
+/// so the log cannot open through it. A path whose walk cannot start, as when the
+/// current directory cannot be read, is taken as it is given.
+fn walk(path: &Path, dir: Option<&Path>) -> (PathBuf, Vec<std::ffi::OsString>) {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        match std::env::current_dir() {
+            Ok(current) => current.join(path),
+            Err(_) => return (path.to_path_buf(), Vec::new()),
+        }
+    };
+    let mut pending = steps_of(&absolute);
+    pending.reverse();
+    let mut current = PathBuf::from("/");
+    let mut entries: Vec<std::ffi::OsString> = Vec::new();
+    let mut links = 0;
+    while let Some(step) = pending.pop() {
+        match step {
+            Step::Root => current = PathBuf::from("/"),
+            Step::Up => {
+                current.pop();
+            }
+            Step::Name(name) => {
+                if Some(current.as_path()) == dir && !entries.contains(&name) {
+                    entries.push(name.clone());
+                }
+                let next = current.join(&name);
+                let link = std::fs::symlink_metadata(&next)
+                    .is_ok_and(|metadata| metadata.file_type().is_symlink());
+                if link && links < MAX_LINKS {
+                    links += 1;
+                    if let Ok(target) = std::fs::read_link(&next) {
+                        let mut target = steps_of(&target);
+                        target.reverse();
+                        pending.extend(target);
+                        continue;
+                    }
+                }
+                current = match std::fs::canonicalize(&next) {
+                    Ok(found) if !link => found,
+                    _ => next,
+                };
+            }
+        }
+    }
+    (current, entries)
+}
+
+/// Whether `name` is one of the table's, `pid` among them, in any case of its ASCII
+/// letters: on a filesystem that ignores case, as macOS's does by default, a log
+/// directory under `Publications/` is under the driver's `publications/` (ADR 0191).
+fn is_table_name_in_any_case(name: &std::ffi::OsStr) -> bool {
+    name.to_str().is_some_and(|name| {
+        let name = name.to_ascii_lowercase();
+        name == PID_FILE_NAME || is_driver_name(name.as_ref())
+    })
+}
+
 /// How many names of a refused directory its error names.
 const FOREIGN_NAMES: usize = 3;
 
@@ -327,6 +486,71 @@ fn is_driver_name(name: &std::ffi::OsStr) -> bool {
                 .unwrap_or(id)
         })
         .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Whether the entry `name` at `path`, a name of the table but `pid` and the three files
+/// with a magic, is what a driver or its clients make by that name (ADR 0191): a
+/// cluster member's `log-recordings-<member id>` is a regular file, and `publications/`,
+/// `images/` and `clients/` are directories that hold only regular files a driver or
+/// its clients make there ([`is_drivers_file_in`]). Names and types alone are read:
+/// nothing is opened or followed, and the read of a directory stops at its first entry
+/// that is not a driver's. No count of entries makes a directory a stranger's: a client
+/// makes its lock file before its first command and does not remove it, and a log
+/// buffer whose removal failed stays, so no registry bounds what these hold.
+fn is_drivers_entry(path: &Path, name: &std::ffi::OsStr) -> bool {
+    let Some(name) = name.to_str() else {
+        return false;
+    };
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    match name {
+        "publications" | "images" | "clients" => {
+            if !metadata.is_dir() {
+                return false;
+            }
+            let Ok(entries) = std::fs::read_dir(path) else {
+                return false;
+            };
+            for entry in entries {
+                let Ok(entry) = entry else {
+                    return false;
+                };
+                let is_file = entry.file_type().is_ok_and(|kind| kind.is_file());
+                if !is_file || !is_drivers_file_in(name, &entry.file_name()) {
+                    return false;
+                }
+            }
+            true
+        }
+        _ => is_driver_name(name.as_ref()) && metadata.is_file(),
+    }
+}
+
+/// Whether `name` is one a driver or its clients give a file in the table's directory
+/// `directory` (`spec/client-protocol.md`, "The driver directory"): `<id>.logbuffer` in
+/// `publications/` and `images/`, the id a registration id, a publication's, an
+/// image's or a replay session's; and `<client id>.lock` and `<client id>.gone` in
+/// `clients/`. Each id is an i64 in decimal as the driver and its clients write one:
+/// no `+`, no zero before its first other digit, and a `-` only before a number other
+/// than 0. A conforming client's ids are 0 or more, but the driver names a log buffer
+/// by the correlation id a command carries, so a client that breaks the page can make
+/// it name one below 0, and a start must still take the directory that leaves.
+fn is_drivers_file_in(directory: &str, name: &std::ffi::OsStr) -> bool {
+    let Some(name) = name.to_str() else {
+        return false;
+    };
+    let suffixes: &[&str] = match directory {
+        "publications" | "images" => &[log_layout::FILE_SUFFIX],
+        "clients" => &[CLIENT_LOCK_SUFFIX, CLIENT_GONE_SUFFIX],
+        _ => &[],
+    };
+    suffixes.iter().any(|suffix| {
+        name.strip_suffix(suffix).is_some_and(|id| {
+            id.parse::<i64>()
+                .is_ok_and(|parsed| parsed.to_string() == id)
+        })
+    })
 }
 
 /// What the head of a file of a driver's name says of it ([`file_head`]).
@@ -402,14 +626,22 @@ const PID_FILE_LIMIT: u64 = 32;
 
 /// Whether the pid file at `path` is a driver's: a regular file of at most
 /// [`PID_FILE_LIMIT`] bytes that is empty, as a write cut short leaves it, or holds a
-/// pid in decimal. A longer file is not read.
+/// pid in decimal. A longer file is not read, and the read itself stops one byte past
+/// the limit, so a file that grew after its size was read is not a pid file either.
 fn is_pid_file(path: &Path) -> bool {
-    std::fs::symlink_metadata(path)
+    use std::io::Read;
+    if !std::fs::symlink_metadata(path)
         .is_ok_and(|metadata| metadata.is_file() && metadata.len() <= PID_FILE_LIMIT)
-        && std::fs::read_to_string(path).is_ok_and(|text| {
-            let text = text.trim();
-            text.is_empty() || text.parse::<i64>().is_ok()
-        })
+    {
+        return false;
+    }
+    let mut text = String::new();
+    let read =
+        File::open(path).and_then(|file| file.take(PID_FILE_LIMIT + 1).read_to_string(&mut text));
+    read.is_ok_and(|length| length as u64 <= PID_FILE_LIMIT) && {
+        let text = text.trim();
+        text.is_empty() || text.parse::<i64>().is_ok()
+    }
 }
 
 /// What the directory holds when it is not empty and not known to be a driver's, or
@@ -427,15 +659,41 @@ fn is_pid_file(path: &Path) -> bool {
 ///   driver of an earlier version, which writes no `pid`, while it made its first file
 ///   leaves the second.
 ///
-/// A name alone is not a mark: `images/`, `clients/` and `publications/` are names a
-/// person's own directory can have, and each would be removed whole. `log_entry`, the
-/// entry that holds the starter's own log directory, is not counted at all, unless its
-/// name is one of the table's, which the removal would take whole.
+/// An entry of a table name that is not what a driver makes by that name is not a
+/// driver's, a `publications/`, `images/` or `clients/` that holds anything else among
+/// them ([`is_drivers_entry`]), and so the directory is not one either: a person's
+/// `images/` of photos beside a `pid` of another program's is refused (ADR 0191). A
+/// name alone is not a mark. `log_entries`, the entries the walk to the starter's own
+/// log directory passes through, under names that are not the table's, are not counted
+/// at all: the one the log lies under, and a link there that leads to it elsewhere. A
+/// log directory reached through a name of the table is refused before this
+/// ([`log_place`]).
 fn foreign_entries(
     dir: &Path,
-    log_entry: Option<&std::ffi::OsStr>,
+    log_entries: &[std::ffi::OsString],
 ) -> std::io::Result<Option<Foreign>> {
     use cavalry_shm::{broadcast, command_ring, counters};
+    // The first mark, read by path before the walk, so that a driver's directory is
+    // taken without reading its `publications/`, `images/` or `clients/`.
+    let marks = [
+        ("counters", &counters::layout::MAGIC, MagicAt::Start),
+        (
+            "command-ring",
+            &command_ring::layout::MAGIC,
+            MagicAt::Trailer(command_ring::layout::TRAILER_LENGTH as u64),
+        ),
+        (
+            "broadcast-buffer",
+            &broadcast::layout::MAGIC,
+            MagicAt::Trailer(broadcast::layout::TRAILER_LENGTH as u64),
+        ),
+    ];
+    if marks
+        .iter()
+        .any(|(name, magic, at)| file_head(&dir.join(name), magic, *at) == Head::Magic)
+    {
+        return Ok(None);
+    }
     let mut entries = 0;
     // The first names in order of the entries that are not a driver's, and of those that
     // are, each kept to a bound however many the directory holds.
@@ -446,11 +704,14 @@ fn foreign_entries(
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name();
-        // The entry that holds the starter's log directory is passed over, unless its
-        // name is one of the table's, `pid` among them: the removal takes such an entry
-        // whole, so passing over a person's `images/` that holds the log directory would
-        // remove it, and a `pid/` is where the starter writes its pid.
-        if log_entry == Some(name.as_os_str()) && !is_driver_name(&name) && name != PID_FILE_NAME {
+        // The entries the walk to the starter's log directory steps into are passed over,
+        // in any case of their ASCII letters, since the walk spells a name as the path
+        // does: their names are not the table's, or the start was refused before this
+        // ([`log_place`]), and the removal takes only the table's names.
+        if log_entries
+            .iter()
+            .any(|entry| entry.eq_ignore_ascii_case(&name))
+        {
             continue;
         }
         entries += 1;
@@ -479,7 +740,7 @@ fn foreign_entries(
                 marked |= pid;
                 !pid
             }
-            None => !is_driver_name(&name),
+            None => !is_drivers_entry(&path, &name),
         };
         stranger |= not_a_drivers;
         let names = if not_a_drivers {
@@ -8574,9 +8835,11 @@ mod tests {
         match prepare_dir(dir.path(), &dir.path().join("log")) {
             Err(DriverError::NotDriverDirectory { entries, names, .. }) => {
                 assert_eq!(entries, 4);
+                // `images/` holds a photo, which no driver makes there: it is a person's,
+                // with `notes.txt`, and is named among them (ADR 0191).
                 assert_eq!(
                     names,
-                    ["notes.txt", "clients", "images"],
+                    ["images", "notes.txt", "clients"],
                     "a person's first"
                 );
             }
@@ -8615,12 +8878,12 @@ mod tests {
         assert!(dir.path().join("images").join("photo").is_file());
         std::fs::write(dir.path().join("counters"), b"a spreadsheet").expect("writes");
         // The names, as the page gives their order: first the entries that are not a
-        // driver's, the person's `counters` and `notes.txt`; then the rest, the unfinished
-        // `broadcast-buffer` first of `broadcast-buffer`, `clients` and `images`.
+        // driver's, the person's `counters`, `images/` of a photo and `notes.txt`; then
+        // the rest, the unfinished `broadcast-buffer` and the empty `clients/`.
         match prepare_dir(dir.path(), &dir.path().join("log")) {
             Err(DriverError::NotDriverDirectory { entries, names, .. }) => {
                 assert_eq!(entries, 5);
-                assert_eq!(names, ["counters", "notes.txt", "broadcast-buffer"]);
+                assert_eq!(names, ["counters", "images", "notes.txt"]);
             }
             other => panic!("refused as not-driver-directory: {other:?}"),
         }
@@ -8644,39 +8907,94 @@ mod tests {
             }
             other => panic!("refused as not-driver-directory: {other:?}"),
         }
-        // The entry that holds the log directory is not passed over under a name of the
-        // table, which the removal takes whole: a person's `images/` that holds it stays.
-        let images = TestDir::new("foreign-log-under-images");
-        std::fs::create_dir_all(images.path().join("images").join("log")).expect("a directory");
-        std::fs::write(images.path().join("images").join("photo"), b"a photo").expect("writes");
-        match prepare_dir(images.path(), &images.path().join("images").join("log")) {
-            Err(DriverError::NotDriverDirectory { entries, names, .. }) => {
-                assert_eq!(entries, 1);
-                assert_eq!(names, ["images"]);
+        // A person's `images/` or `clients/` beside a `pid`, empty or numbered, and
+        // nothing else: the `pid` is no mark when a table-named entry holds what no
+        // driver makes there (ADR 0191).
+        for (name, pid) in [
+            ("foreign-empty-pid", &b""[..]),
+            ("foreign-numbered-pid", b"77\n"),
+        ] {
+            for table in ["images", "clients", "publications"] {
+                let person = TestDir::new(&format!("{name}-{table}"));
+                std::fs::create_dir_all(person.path().join(table)).expect("a directory");
+                std::fs::write(person.path().join(table).join("photo.jpg"), b"a photo")
+                    .expect("writes");
+                std::fs::write(person.path().join(PID_FILE_NAME), pid).expect("writes");
+                match prepare_dir(person.path(), &person.path().join("log")) {
+                    Err(DriverError::NotDriverDirectory { entries, names, .. }) => {
+                        assert_eq!(entries, 2, "{name} {table}");
+                        assert_eq!(
+                            names,
+                            [table, PID_FILE_NAME],
+                            "{name} {table}: theirs first"
+                        );
+                    }
+                    other => panic!("{name} {table}: not-driver-directory: {other:?}"),
+                }
+                assert_eq!(
+                    std::fs::read(person.path().join(table).join("photo.jpg")).expect("stays"),
+                    b"a photo"
+                );
+                assert_eq!(
+                    std::fs::read(person.path().join(PID_FILE_NAME)).expect("stays"),
+                    pid,
+                    "{name} {table}: the pid is theirs"
+                );
+                assert!(!person.path().join("log").exists(), "{name} {table}");
             }
-            other => panic!("refused as not-driver-directory: {other:?}"),
         }
-        assert_eq!(
-            std::fs::read(images.path().join("images").join("photo")).expect("it stays"),
-            b"a photo"
-        );
-        // Nor under the name `pid`, which is in the table: it is counted, and refused as a
-        // `pid` that is no pid file, where passing over it left the starter to fail at
-        // writing its pid.
-        let pid_dir = TestDir::new("foreign-log-under-pid");
-        std::fs::create_dir_all(pid_dir.path().join(PID_FILE_NAME).join("log"))
-            .expect("a directory");
-        match prepare_dir(
-            pid_dir.path(),
-            &pid_dir.path().join(PID_FILE_NAME).join("log"),
-        ) {
-            Err(DriverError::NotDriverDirectory { entries, names, .. }) => {
-                assert_eq!(entries, 1);
-                assert_eq!(names, [PID_FILE_NAME]);
+        // Each table-named entry is held to what a driver makes there, by names and
+        // types: a file of no driver's name, a driver's name in the wrong directory, a
+        // number written with a zero before it, a link or a directory of a driver's
+        // name, and a member's file that is a directory.
+        // What each wrong entry is made as.
+        #[derive(Clone, Copy)]
+        enum Made {
+            File,
+            Link,
+            Directory,
+        }
+        let wrong = [
+            ("publications", "notes.txt", Made::File),
+            ("publications", "7.lock", Made::File),
+            ("clients", "7.logbuffer", Made::File),
+            ("clients", "041.lock", Made::File),
+            ("images", "01.logbuffer", Made::File),
+            ("publications", "+9.logbuffer", Made::File),
+            ("images", "-0.logbuffer", Made::File),
+            ("images", "3.logbuffer", Made::Link),
+            ("clients", "9.gone", Made::Directory),
+            ("log-recordings-2", "", Made::Directory),
+        ];
+        for (table, file, made) in wrong {
+            let person = TestDir::new(&format!("foreign-{table}-{file}"));
+            std::fs::create_dir_all(person.path().join(table)).expect("a directory");
+            let at = person.path().join(table).join(file);
+            match made {
+                _ if file.is_empty() => {}
+                Made::File => std::fs::write(&at, b"").expect("writes"),
+                Made::Link => std::os::unix::fs::symlink("/etc/hosts", &at).expect("a link"),
+                Made::Directory => std::fs::create_dir(&at).expect("a directory"),
             }
-            other => panic!("refused as not-driver-directory: {other:?}"),
+            std::fs::write(person.path().join(PID_FILE_NAME), b"4242\n").expect("writes");
+            assert!(
+                matches!(
+                    prepare_dir(person.path(), &person.path().join("log")),
+                    Err(DriverError::NotDriverDirectory { entries: 2, .. })
+                ),
+                "{table}/{file}"
+            );
+            assert!(
+                person.path().join(table).exists(),
+                "{table}/{file}: it stays"
+            );
+            if !file.is_empty() {
+                assert!(
+                    std::fs::symlink_metadata(person.path().join(table).join(file)).is_ok(),
+                    "{table}/{file}: it stays"
+                );
+            }
         }
-        assert!(pid_dir.path().join(PID_FILE_NAME).join("log").is_dir());
         // An entry is passed over only when it holds the starter's own log directory: a
         // `log/` beside a `pid`, with the log directory elsewhere, is a stranger.
         let other = TestDir::new("foreign-log");
@@ -8687,6 +9005,186 @@ mod tests {
             Err(DriverError::NotDriverDirectory { entries: 2, .. })
         ));
         assert!(other.path().join("log").is_dir());
+    }
+
+    /// A log directory that is the driver directory, or lies under a name of the table in
+    /// it, is refused before anything is made, in either directory (ADR 0191): each start
+    /// would remove its recordings, or a start cut short would leave a directory no start
+    /// takes again. The two paths are judged as the filesystem resolves them: `.` and
+    /// `..`, a relative path, and a link, whether it exists yet or not.
+    #[test]
+    fn a_log_directory_the_drivers_start_would_remove_is_refused_before_anything_is_made() {
+        let base = TestDir::new("log-place");
+        std::fs::create_dir_all(base.path()).expect("the directory");
+        let real = std::fs::canonicalize(base.path()).expect("resolves");
+        let d = real.join("d");
+        let refused =
+            |dir: &Path, log_dir: &Path, entry: Option<&str>| match prepare_dir(dir, log_dir) {
+                Err(DriverError::LogInDriverDirectory {
+                    entry: refused_entry,
+                    ..
+                }) => assert_eq!(
+                    refused_entry.as_deref(),
+                    entry,
+                    "{} in {}",
+                    log_dir.display(),
+                    dir.display()
+                ),
+                other => panic!("{} in {}: {other:?}", log_dir.display(), dir.display()),
+            };
+        // Neither directory is there yet, and neither is made.
+        for (log_dir, entry) in [
+            (d.clone(), None),
+            (base.path().join("d"), None),
+            (d.join("log").join("..").join("."), None),
+            (d.join("publications").join("log"), Some("publications")),
+            (d.join("images"), Some("images")),
+            (d.join("clients").join("a").join("b"), Some("clients")),
+            (d.join(PID_FILE_NAME).join("log"), Some(PID_FILE_NAME)),
+            (
+                d.join("log-recordings-3").join("log"),
+                Some("log-recordings-3"),
+            ),
+            (d.join("Publications").join("log"), Some("Publications")),
+            (d.join("x").join("..").join("images"), Some("images")),
+        ] {
+            refused(&d, &log_dir, entry);
+            assert!(!d.exists(), "{}: nothing is made", log_dir.display());
+        }
+        // A link to the driver directory is the driver directory, and so is a link in
+        // it named `log`; a driver directory given through a link holds what its target
+        // does. The refusal leaves the directory as it was.
+        std::fs::create_dir_all(&d).expect("the directory");
+        let link = real.join("link");
+        std::os::unix::fs::symlink(&d, &link).expect("a link");
+        std::os::unix::fs::symlink(&d, d.join("log")).expect("a link");
+        for (dir, log_dir, entry) in [
+            (d.clone(), link.clone(), None),
+            (d.clone(), d.join("log"), None),
+            (link.clone(), d.join("images").join("log"), Some("images")),
+            (d.clone(), link.join("clients"), Some("clients")),
+        ] {
+            refused(&dir, &log_dir, entry);
+            let names: Vec<_> = std::fs::read_dir(&d)
+                .expect("reads")
+                .map(|entry| entry.expect("an entry").file_name())
+                .collect();
+            assert_eq!(names, ["log"], "{}: nothing is made", log_dir.display());
+        }
+        // A link in the driver directory that leads out of it: under a name of the table
+        // the start would remove the link and make a directory of its name for the log,
+        // so it is refused, the link and what it leads to kept; under another name, the
+        // log kept on another disk, it is passed over, alone or beside a `pid` after a
+        // crash, and the link stays.
+        let away = real.join("away");
+        std::fs::create_dir_all(away.join("log")).expect("the log elsewhere");
+        std::fs::write(away.join("log").join("catalog"), b"recordings").expect("writes");
+        let marked = real.join("marked");
+        std::fs::create_dir_all(&marked).expect("the directory");
+        let mut head = cavalry_shm::counters::layout::MAGIC.to_vec();
+        head.resize(64, 0);
+        std::fs::write(marked.join("counters"), &head).expect("a driver's counters");
+        std::os::unix::fs::symlink(away.join("log"), marked.join("images")).expect("a link");
+        refused(&marked, &marked.join("images"), Some("images"));
+        assert!(
+            std::fs::symlink_metadata(marked.join("images"))
+                .expect("stays")
+                .file_type()
+                .is_symlink()
+        );
+        assert!(away.join("log").join("catalog").is_file());
+        for (name, pid) in [("alone", false), ("beside-a-pid", true)] {
+            let linked = real.join(format!("linked-{name}"));
+            std::fs::create_dir_all(&linked).expect("the directory");
+            std::os::unix::fs::symlink(away.join("log"), linked.join("log")).expect("a link");
+            if pid {
+                std::fs::write(linked.join(PID_FILE_NAME), b"4242\n").expect("writes");
+            }
+            let lock = prepare_dir(&linked, &linked.join("log"))
+                .unwrap_or_else(|error| panic!("{name}: taken: {error}"));
+            drop(lock);
+            assert!(
+                std::fs::symlink_metadata(linked.join("log"))
+                    .expect("stays")
+                    .file_type()
+                    .is_symlink(),
+                "{name}"
+            );
+            assert!(away.join("log").join("catalog").is_file(), "{name}");
+        }
+        // A table-named link the walk steps into and back out of by `..` is judged too:
+        // `images` -> `sub/..` makes `images/log` the driver directory's `log` until
+        // the start removes the link, and then a new directory of the driver's.
+        let climbing = real.join("climbing");
+        std::fs::create_dir_all(climbing.join("sub")).expect("the directory");
+        std::fs::write(climbing.join("counters"), &head).expect("a driver's counters");
+        std::os::unix::fs::symlink("sub/..", climbing.join("images")).expect("a link");
+        refused(
+            &climbing,
+            &climbing.join("images").join("log"),
+            Some("images"),
+        );
+        assert!(
+            std::fs::symlink_metadata(climbing.join("images"))
+                .expect("stays")
+                .file_type()
+                .is_symlink()
+        );
+        // The walk spells a name as the path does, so the entries it passes over match
+        // in any case: `LOG` for a link made as `log`, beside a `pid` after a crash.
+        let spelled = real.join("spelled");
+        std::fs::create_dir_all(&spelled).expect("the directory");
+        std::os::unix::fs::symlink(away.join("log"), spelled.join("log")).expect("a link");
+        std::fs::write(spelled.join(PID_FILE_NAME), b"4242\n").expect("writes");
+        let lock = prepare_dir(&spelled, &spelled.join("LOG")).expect("taken");
+        drop(lock);
+        assert!(spelled.join("log").exists());
+        // A link whose target is not there yet is followed by its target's name: a link
+        // to a driver directory not yet made is that directory.
+        let later = real.join("later");
+        std::os::unix::fs::symlink(&later, real.join("to-later")).expect("a link");
+        refused(&later, &real.join("to-later"), None);
+        assert!(!later.exists(), "nothing is made");
+        // A relative path is read from the current directory, without making anything.
+        let current =
+            std::fs::canonicalize(std::env::current_dir().expect("readable")).expect("resolves");
+        assert_eq!(
+            resolved(Path::new("./cavalry-no-such-x/../cavalry-no-such-d")),
+            current.join("cavalry-no-such-d")
+        );
+        assert_eq!(
+            log_place(
+                Path::new("./cavalry-no-such-d"),
+                Path::new("cavalry-no-such-d/images")
+            ),
+            LogPlace::Under(vec!["images".into()])
+        );
+        assert_eq!(
+            log_place(
+                Path::new("./cavalry-no-such-d"),
+                Path::new("cavalry-no-such-d")
+            ),
+            LogPlace::Same
+        );
+        assert_eq!(
+            log_place(
+                Path::new("cavalry-no-such-d"),
+                Path::new("cavalry-no-such-d/log")
+            ),
+            LogPlace::Under(vec!["log".into()])
+        );
+        assert_eq!(
+            log_place(
+                Path::new("./cavalry-no-such-d"),
+                Path::new("cavalry-no-such-d/log")
+            ),
+            LogPlace::Under(vec!["log".into()]),
+            "`./d` against `d/log`"
+        );
+        // The driver directory inside the log directory, or beside it, is outside.
+        assert_eq!(log_place(&d.join("driver"), &d), LogPlace::Outside);
+        assert_eq!(log_place(&d, &real.join("d-log")), LogPlace::Outside);
+        assert!(!current.join("cavalry-no-such-d").exists());
     }
 
     /// Every state a start, a stop or a crash leaves is a driver's directory, and a
@@ -8713,6 +9211,7 @@ mod tests {
                 "counters",
                 "command-ring",
                 "broadcast-buffer",
+                "publications",
                 "clients",
                 "images",
             ] {
@@ -8791,17 +9290,43 @@ mod tests {
             file[at..at + 8].copy_from_slice(magic);
             file
         };
-        // The log directory under a name of the table, beside a `pid`: the entry is
-        // counted, as a driver's name, and the `pid` marks the directory.
-        {
-            let dir = TestDir::new("state-pid-and-the-log-under-a-table-name");
-            std::fs::create_dir_all(dir.path().join("images").join("log")).expect("a directory");
-            std::fs::write(dir.path().join(PID_FILE_NAME), b"4242\n").expect("writes");
-            let lock = prepare_dir(dir.path(), &dir.path().join("images").join("log"))
-                .expect("the pid marks the directory");
-            assert!(!dir.path().join("images").exists(), "removed with its name");
-            drop(lock);
-        }
+        // A crash with the driver's directories holding what a driver and its clients
+        // make there, or part of it, as a crash in the removal leaves them: log buffers of
+        // publications, of replays, whose ids are a replay session's, and of images; the
+        // lock files of clients that run, of clients that have gone, and of clients the
+        // registry refused, which no driver removes until it starts. No count makes such
+        // a directory a stranger's (ADR 0191): `clients/` holds more files than the
+        // clients' registry has places.
+        take("state-crash-with-the-drivers-directories-full", &|dir| {
+            std::fs::write(dir.join(PID_FILE_NAME), b"4242\n").expect("writes");
+            for (table, files) in [
+                (
+                    "publications",
+                    &["1.logbuffer", "0.logbuffer", "-9.logbuffer"][..],
+                ),
+                ("images", &["0.logbuffer", "40.logbuffer"]),
+                ("clients", &["3.lock", "4.gone", "0.lock"]),
+            ] {
+                std::fs::create_dir_all(dir.join(table)).expect("a directory");
+                for file in files {
+                    std::fs::write(dir.join(table).join(file), b"").expect("writes");
+                }
+            }
+            for client in 0..=spec::MAX_CLIENTS + 1 {
+                std::fs::write(
+                    dir.join("clients").join(format!("{}.lock", client + 100)),
+                    b"",
+                )
+                .expect("writes");
+            }
+            std::fs::write(dir.join("counters"), b"").expect("writes");
+        });
+        take("state-crash-in-the-removal", &|dir| {
+            std::fs::write(dir.join(PID_FILE_NAME), b"4242\n").expect("writes");
+            std::fs::create_dir_all(dir.join("images")).expect("a directory");
+            std::fs::write(dir.join("images").join("5.logbuffer"), b"").expect("writes");
+            std::fs::create_dir_all(dir.join("clients")).expect("a directory");
+        });
         let kept = take("state-earlier-version-and-a-stranger", &|dir| {
             let mut file = counters::layout::MAGIC.to_vec();
             file.resize(64, 0);
