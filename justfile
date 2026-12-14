@@ -133,6 +133,9 @@ test-scripts:
     python3 scripts/package-node-test.py
     python3 scripts/go-module-test.py
     python3 scripts/notices-test.py
+    python3 scripts/book-links-test.py
+    python3 scripts/pages-test.py
+    python3 scripts/lint-docs-urls-test.py
 
 # Latency and throughput harness (CLAUDE.md, gate 2; ADR 0015): HdrHistogram p50, p99,
 # p99.99 and max of claim and commit, of publish to delivery, and of the slot-padding
@@ -356,7 +359,9 @@ lint-config:
 # External links are `just docs-links`, not a gate: a site going down is not a bug in
 # this repository (ADR 0006). The mdbook version named below is the one CI pins in
 # .github/workflows/ci.yml; bump both, and scripts/decisions-index.py reads that
-# version's pages and search index.
+# version's pages and search index. Every message names its section by its URL in the
+# book (ADR 0197), and `lint-docs.py urls` reads each `doc_url!` and each URL written out
+# against the ids mdBook wrote in the built pages.
 docs:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -367,7 +372,16 @@ docs:
     if grep -qE '(^ *|\[)(WARN|ERROR)(\]| )' <<<"$out"; then echo "docs: mdbook warned; warnings are denied" >&2; exit 1; fi
     mdbook test
     python3 scripts/lint-docs.py links
+    python3 scripts/lint-docs.py urls target/book
     python3 scripts/decisions-index.py --check target/book
+
+# The book of this tree's version as one file for its release,
+# target/package/cavalry-book-<version>.tar.gz, which unpacks to cavalry-book-<version>/
+# (ADR 0197). Its links out of docs/ name the release's tag, and its site address is
+# the one Pages serves the version at. The release's workflow uploads it to the GitHub
+# Release; .github/workflows/pages.yml puts every release's book on the site.
+book-file:
+    python3 scripts/book-file.py
 
 # Fail if a public item, counter, config key or spec/ changed without docs, a page is
 # missing from docs/SUMMARY.md, an ADR is malformed, or an accepted ADR was edited. The

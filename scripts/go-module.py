@@ -109,6 +109,11 @@ def say(what):
 
 
 def module(name, *path):
+    """A script of the repository by its path, with its directory on the import path, as
+    when it runs: a writer of clients/ imports its siblings (`book`, ADR 0197)."""
+    directory = os.path.dirname(os.path.join(ROOT, *path))
+    if directory not in sys.path:
+        sys.path.insert(0, directory)
     spec = importlib.util.spec_from_file_location(name, os.path.join(ROOT, *path))
     loaded = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(loaded)

@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
 """lint-docs: the documentation gate CLAUDE.md names for invariant 6 (ADR 0006).
 
-Two modes:
+Three modes:
 
-  lint-docs.py          every check below, including the change check over a diff range
-  lint-docs.py links    the pages, links and ADR checks only; what `just docs` runs
+  lint-docs.py          every check below but urls, including the change check over a
+                        diff range
+  lint-docs.py links    the pages, links, ADR and paths checks only; what `just docs`
+                        runs
+  lint-docs.py urls <book>
+                        the urls check alone, against a book mdBook built in <book>;
+                        what `just docs` runs after it builds the book (ADR 0197)
 
 Checks:
 
@@ -12,6 +17,16 @@ Checks:
           lists exists, so the book has no orphan and no hole
   links   every relative link in docs/, README.md and crates/*/README.md resolves to a
           file or directory, and every anchor names a heading in its target
+  paths   no string in the Rust of crates/*/src, generated files included, nor in a
+          client's code or its generator, names a page as a path,
+          `docs/<kind>/<page>.md`: a message names its page by its URL in the book of
+          its version, `cavalry_proto::doc_url!` in Rust (ADR 0197)
+  urls    every `doc_url!` in the Rust of crates/*/src, and every URL of the book
+          written out in docs/, a README or a client's code, names a page of the built
+          book and, after its `#`, an `id` that mdBook wrote in that page, not one that
+          `canon` alone would match; and a URL written out names the workspace's
+          version, the one `doc_url!` puts in a message of this tree. A decision's URLs
+          are not read: an Accepted ADR is not edited (ADR 0197)
   adrs    every file in docs/decisions/ is NNNN-title.md with a matching "# NNNN." title
           and a Status of Accepted, Superseded by NNNN or Rejected; numbers are
           unique. A file is never Proposed: a decision that waits is a work item on
@@ -74,6 +89,20 @@ LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 REF_DEF = re.compile(r"^\s*\[[^\]]+\]:\s*(\S+)", re.M)
 PUB_LINE = re.compile(r"^[+-]\s*pub\s")
 SCHEME = re.compile(r"^[a-z][a-z0-9+.-]*:")
+
+# The book's address, `BOOK` in crates/cavalry-proto/src/lib.rs, which a test there holds
+# equal to the address `doc_url!` writes (ADR 0197).
+_PROTO = (ROOT / "crates" / "cavalry-proto" / "src" / "lib.rs").read_text(encoding="utf-8")
+BOOK = re.search(r'^pub const BOOK: &str = "([^"]+)";', _PROTO, re.M).group(1)
+DOC_PATH = re.compile(r"(?<![\w./])docs/(?:reference|how-to|tutorials|explanation)/[a-z0-9-]+\.md")
+DOC_URL = re.compile(r'doc_url!\(\s*"([^"]*)"\s*(?:,\s*"([^"]*)"\s*)?,?\s*\)')
+# A version begins with a digit: `<version>` in a page is a placeholder, not a URL.
+BOOK_URL = re.compile(re.escape(BOOK) + r"(\d[^/\s\"'`]*)/([a-z0-9/-]+)\.html(?:#([A-Za-z0-9_-]+))?")
+# A page's constant and a section a message joins to one (ADR 0197).
+PAGE_CONST = re.compile(r'const ([A-Z][A-Z0-9_]*): &str =\s*[\w:$]*doc_url!\(\s*"([^"]*)"\s*,?\s*\)')
+JOINED = re.compile(r"\{([A-Z][A-Z0-9_]*)\}#([A-Za-z0-9_-]*)")
+CLIENT_CODE = (".py", ".js", ".ts", ".cs", ".java", ".go")
+CLIENT_SKIP = re.compile(r"(^|/)(build|bin|obj|node_modules|tests?|example|examples)/|[-_]test\.")
 
 findings: list[str] = []
 
@@ -173,6 +202,146 @@ def check_links() -> int:
                     find(f"links: {rel(src)} links to {target}: an anchor on a non-page")
                 elif canon(anchor) not in headings(dest):
                     find(f"links: {rel(src)} links to {target}: no heading matches #{anchor}")
+    return n
+
+
+# ---- paths and urls ---------------------------------------------------------------
+
+def message_sources() -> list[Path]:
+    """The Rust of every crate's src/, and each client's code and its generator, but
+    their tests and examples: the code that writes a message a reader sees."""
+    out = sorted((ROOT / "crates").glob("*/src/**/*.rs"))
+    for p in sorted((ROOT / "clients").rglob("*")):
+        if p.is_file() and p.suffix in CLIENT_CODE and not CLIENT_SKIP.search(rel(p)):
+            out.append(p)
+    return out
+
+
+def code_lines(path: Path):
+    """Each line of a file with its number, and with a comment cut off: a line that
+    begins as a comment is left out, and a `//` or `#` after an even number of quote
+    marks ends the line's code."""
+    marks = ("//", "#") if path.suffix == ".py" else ("//",)
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        start = line.lstrip()
+        if start.startswith(marks) or start.startswith(("*", "/*")):
+            continue
+        quotes = 0
+        for i, ch in enumerate(line):
+            if ch == '"' and (i == 0 or line[i - 1] != "\\"):
+                quotes += 1
+            elif quotes % 2 == 0 and any(line.startswith(m, i) for m in marks):
+                line = line[:i]
+                break
+        yield number, line
+
+
+def check_paths() -> int:
+    n = 0
+    for src in message_sources():
+        n += 1
+        for number, line in code_lines(src):
+            for m in DOC_PATH.finditer(line):
+                page = m.group(0)[len("docs/"):-len(".md")]
+                find(f"paths: {rel(src)}:{number} names {m.group(0)} as a path; name it by "
+                     f"its URL, cavalry_proto::doc_url!(\"{page}\", \"<section>\") in Rust "
+                     f"(ADR 0197)")
+    return n
+
+
+@functools.cache
+def book_ids(book: Path, page: str) -> set[str] | None:
+    """The ids of a page's headings, the sections a URL may name: mdBook's own ids, of its
+    menus and buttons, are no section."""
+    path = book / f"{page}.html"
+    if not path.is_file():
+        return None
+    return set(re.findall(r'<h[1-6]\b[^>]*\bid="([^"]+)"', path.read_text(encoding="utf-8")))
+
+
+def workspace_version() -> str:
+    text = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
+    m = re.search(r'^\[workspace\.package\][^\[]*?^version\s*=\s*"([^"]+)"', text, re.M | re.S)
+    if not m:
+        sys.exit("lint-docs: no version in Cargo.toml's [workspace.package]")
+    return m.group(1)
+
+
+# The C ABI writes a message longer than its buffer as its head, `...` and its tail from
+# its last `; see `, when that tail is at most 128 bytes (spec/c-abi.md,
+# `cavalry_errmsg`): a URL past 122 bytes would lose its section there.
+URL_MOST = 128 - len("; see ")
+
+
+def check_url(book: Path, where: str, page: str, section: str | None) -> None:
+    url = f"{BOOK}{workspace_version()}/{page}.html" + (f"#{section}" if section else "")
+    if len(url.encode()) > URL_MOST:
+        find(f"urls: {where} names {url}, {len(url.encode())} bytes: the C ABI keeps a "
+             f"message's section whole up to {URL_MOST} bytes of URL (spec/c-abi.md); name "
+             f"a shorter section")
+    ids = book_ids(book, page)
+    if ids is None:
+        find(f"urls: {where} names the page {page}, which the book has no {page}.html for")
+    elif section is not None and section not in ids:
+        near = sorted(i for i in ids if canon(i) == canon(section))
+        hint = f"; mdBook wrote {near[0]}" if near else ""
+        find(f"urls: {where} names {page}#{section}, which is no id of that page{hint}")
+
+
+def check_urls(book: Path) -> int:
+    if not (book / "index.html").is_file():
+        sys.exit(f"lint-docs: urls: no book at {book}; build it with mdbook build first")
+    version = workspace_version()
+    n = 0
+    for crate in sorted((ROOT / "crates").glob("*/src")):
+        files = sorted(crate.glob("**/*.rs"))
+        texts = {src: src.read_text(encoding="utf-8") for src in files}
+        # A page's constant, `const DOC: &str = doc_url!("reference/c-abi");`, which a
+        # message joins to its section, `see {DOC}#strings`: by the file's own, else by
+        # the crate's when every one of that name names one page.
+        pages: dict[str, dict[Path, str]] = {}
+        for src, text in texts.items():
+            for m in PAGE_CONST.finditer(text):
+                pages.setdefault(m.group(1), {})[src] = m.group(2)
+        for src, text in texts.items():
+            # The whole file, comments too, since rustfmt can break a call over lines.
+            for m in DOC_URL.finditer(text):
+                n += 1
+                number = text.count("\n", 0, m.start()) + 1
+                check_url(book, f"{rel(src)}:{number}", m.group(1), m.group(2))
+            for m in JOINED.finditer(text):
+                n += 1
+                where = f"{rel(src)}:{text.count(chr(10), 0, m.start()) + 1}"
+                named = pages.get(m.group(1), {})
+                page = named.get(src) or (next(iter(named.values()))
+                                          if len(set(named.values())) == 1 else None)
+                if page is None:
+                    find(f"urls: {where} joins a section to {m.group(1)}, which names no one "
+                         f"page of the book here; write its URL with "
+                         f"cavalry_proto::doc_url!(\"<page>\", \"<section>\")")
+                elif not m.group(2):
+                    find(f"urls: {where} joins a section to {m.group(1)} at run time, which "
+                         f"no check can read; name each section with "
+                         f"cavalry_proto::doc_url!(\"{page}\", \"<section>\")")
+                else:
+                    check_url(book, where, page, m.group(2))
+    # A URL written out: in a page, a README, a client's code or an example, which a
+    # reader copies into a program of their own, where `doc_url!` would name that
+    # program's version.
+    # A decision is left out: it is not edited once Accepted, and its URLs name the
+    # version it was written at.
+    written = message_sources() + [p for p in link_sources() if DECISIONS not in p.parents]
+    written += sorted((ROOT / "clients").glob("*/README.md"))
+    written += sorted((ROOT / "crates").glob("*/examples/**/*.rs"))
+    for src in written:
+        for number, line in enumerate(src.read_text(encoding="utf-8").splitlines(), 1):
+            for m in BOOK_URL.finditer(line):
+                n += 1
+                where = f"{rel(src)}:{number}"
+                if m.group(1) != version:
+                    find(f"urls: {where} names the book of {m.group(1)}; this tree is "
+                         f"{version}, so write {BOOK}{version}/")
+                check_url(book, where, m.group(2), m.group(3))
     return n
 
 
@@ -427,13 +596,22 @@ def check_change() -> tuple[str, int]:
 
 def main(argv: list[str]) -> int:
     mode = argv[1] if len(argv) > 1 else "all"
-    if mode not in ("all", "links"):
-        sys.exit("usage: lint-docs.py [all|links]")
+    if mode not in ("all", "links", "urls") or (mode == "urls") != (len(argv) == 3):
+        sys.exit("usage: lint-docs.py [all|links|urls <book>]")
+    if mode == "urls":
+        urls = check_urls(Path(argv[2]))
+        summary = f"{urls} URLs of the book"
+        for f in findings:
+            print(f"lint-docs: {f}")
+        print(f"lint-docs: {summary}, " + (f"{len(findings)} finding(s)" if findings else "ok"))
+        return 1 if findings else 0
     pages = check_pages()
     links = check_links()
     adrs = check_adrs()
     counters, keys = check_glossary()
-    summary = f"{pages} pages, {links} links, {adrs} ADRs, {counters} counters, {keys} config keys"
+    sources = check_paths()
+    summary = (f"{pages} pages, {links} links, {adrs} ADRs, {counters} counters, "
+               f"{keys} config keys, {sources} files of messages")
     if mode == "all":
         label, n = check_change()
         summary += f", {n} files changed in {label}"

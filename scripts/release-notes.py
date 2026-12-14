@@ -509,10 +509,18 @@ def cavalry_commands(root):
     path = root / "crates" / "cavalry" / "src" / "main.rs"
     if not path.is_file():
         return set()
-    m = re.search(r'const USAGE: &str = "(.*?)";', path.read_text(encoding="utf-8"), re.S)
-    if not m:
-        return set()
-    return {c.group(1) for c in re.finditer(r"^ {2}([a-z][a-z-]*)(?= |$)", m.group(1), re.M)}
+    text = path.read_text(encoding="utf-8")
+    m = re.search(r'const USAGE: &str = "(.*?)";', text, re.S)
+    if m:
+        usage = m.group(1)
+    else:
+        # A `concat!` of the text's literals and the URLs it names (`doc_url!`, ADR 0197):
+        # the literals that open a line hold the commands; a URL's own literals do not.
+        m = re.search(r"const USAGE: &str = concat!\((.*?)\n\);", text, re.S)
+        if not m:
+            return set()
+        usage = "".join(re.findall(r'^\s*"(.*?)",?$', m.group(1), re.S | re.M))
+    return {c.group(1) for c in re.finditer(r"^ {2}([a-z][a-z-]*)(?= |$)", usage, re.M)}
 
 
 def toml_names(path):
