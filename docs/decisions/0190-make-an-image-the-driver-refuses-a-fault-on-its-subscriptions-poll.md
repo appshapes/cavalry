@@ -125,10 +125,12 @@ member. A refused image there is a cluster session that never connects, or a pee
 member does not hear. Each looks like a partition, and the protocol's own timeouts
 report it. The two loads of a snapshot pass a refusal over too: a member's in
 `cavalry-raft` and a service's in `cavalry-client`. The refusal may be another
-replay's on the stream. When the load's own replay image was refused, the load ends by
-its own timer and stops the replay, as it did before this decision: a member's after
-5 s from its start, a service's after 5 s with no message. The driver may not end that
-replay itself, since another subscription on the stream can hold an image of it.
+replay's on the stream. When the load's own replay image was refused, the load ends
+with nothing read, as it did before this decision: at the replay's end, if the driver
+ends the replay first for want of a subscriber, or else by its own timer, which stops
+the replay, a member's 5 s from its start and a service's after 5 s with no message.
+The driver may not end that replay itself, since another subscription on the stream
+can hold an image of it.
 
 Both pages now state eviction as the driver does it. A subscriber position outside its
 bound adds one to `log_buffer.rejected_position`. The driver then removes the client
