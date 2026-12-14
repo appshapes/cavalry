@@ -34,6 +34,7 @@ package main
 
 import (
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -63,6 +64,40 @@ var codeNames = map[int64]string{
 	cavalry.PublicationNotConnected: "NOT_CONNECTED", cavalry.PublicationBackPressured: "BACK_PRESSURED",
 	cavalry.PublicationAdminAction: "ADMIN_ACTION", cavalry.PublicationClosed: "CLOSED",
 	cavalry.PublicationMaxPositionExceeded: "MAX_POSITION_EXCEEDED", cavalry.PublicationError: "ERROR",
+}
+
+// faultCodes checks the four faults a poll stops on against the codes
+// spec/vectors/c-abi.json gives them: the package maps each, 123, an image the driver
+// could not make, among them (ADR 0190). run.sh runs this from conformance/go.
+func faultCodes() {
+	raw, err := os.ReadFile("../../spec/vectors/c-abi.json")
+	if err != nil {
+		fail("spec/vectors/c-abi.json: %v", err)
+	}
+	var vectors struct {
+		Defines map[string]any `json:"defines"`
+	}
+	if err := json.Unmarshal(raw, &vectors); err != nil {
+		fail("spec/vectors/c-abi.json: %v", err)
+	}
+	codes := []struct {
+		name string
+		code int
+	}{
+		{"CAVALRY_ERR_FAULT_IMAGE", cavalry.ErrFaultImage},
+		{"CAVALRY_ERR_FAULT_IMAGES_FULL", cavalry.ErrFaultImagesFull},
+		{"CAVALRY_ERR_FAULT_CLOSED", cavalry.ErrFaultClosed},
+		{"CAVALRY_ERR_FAULT_IMAGE_REFUSED", cavalry.ErrFaultImageRefused},
+	}
+	given := make([]string, 0, len(codes))
+	for _, c := range codes {
+		want, ok := vectors.Defines[c.name].(float64)
+		if !ok || int(want) != c.code {
+			fail("%s is %d in the package and %v in spec/vectors/c-abi.json", c.name, c.code, vectors.Defines[c.name])
+		}
+		given = append(given, fmt.Sprint(c.code))
+	}
+	say("fault codes: %s, as spec/vectors/c-abi.json gives them", strings.Join(given, ", "))
 }
 
 func fail(format string, args ...any) {
@@ -996,6 +1031,7 @@ func main() {
 	if cavalry.LibraryABIVersion() != version || cavalry.CheckABIVersion(version) != nil {
 		fail("the library's ABI version is %d, the package's %d", cavalry.LibraryABIVersion(), version)
 	}
+	faultCodes()
 
 	client := must(cavalry.NewClient(""))
 	say("client %d on %s, library %s, ABI version %d", client.ClientID(), client.Dir(), cavalry.Version(), cavalry.LibraryABIVersion())

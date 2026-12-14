@@ -49,10 +49,14 @@ import java.lang.management.GarbageCollectorMXBean;
 import java.lang.management.ManagementFactory;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED;
 
@@ -64,6 +68,27 @@ public final class Quickstart {
     static final int STREAM = 1001;
     static final int REPLAY_STREAM = 2001;
     static final long WAIT_NANOS = 10_000_000_000L;
+
+    /** The four faults a poll stops on, as spec/vectors/c-abi.json gives their codes: the
+     * package maps each, 123, an image the driver could not make, among them (ADR 0190).
+     * run.sh runs this from the repository's root. The file is generated with one define to
+     * a line, {@code "NAME": value}, which the pattern reads without a JSON library. */
+    static void faultCodes() throws java.io.IOException {
+        String vectors = Files.readString(Path.of("spec", "vectors", "c-abi.json"));
+        String[] names = {"CAVALRY_ERR_FAULT_IMAGE", "CAVALRY_ERR_FAULT_IMAGES_FULL", "CAVALRY_ERR_FAULT_CLOSED",
+                          "CAVALRY_ERR_FAULT_IMAGE_REFUSED"};
+        int[] codes = {Abi.ERR_FAULT_IMAGE, Abi.ERR_FAULT_IMAGES_FULL, Abi.ERR_FAULT_CLOSED, Abi.ERR_FAULT_IMAGE_REFUSED};
+        List<String> given = new ArrayList<>();
+        for (int i = 0; i < names.length; i++) {
+            Matcher define = Pattern.compile("\"" + names[i] + "\": (-?\\d+),?$", Pattern.MULTILINE).matcher(vectors);
+            if (!define.find()) fail(names[i] + " is not in spec/vectors/c-abi.json");
+            if (Integer.parseInt(define.group(1)) != codes[i]) {
+                fail(names[i] + " is " + codes[i] + " in the package and " + define.group(1) + " in spec/vectors/c-abi.json");
+            }
+            given.add(define.group(1));
+        }
+        say("fault codes: " + String.join(", ", given) + ", as spec/vectors/c-abi.json gives them");
+    }
 
     static void fail(String what) {
         System.err.println("conformance/jvm: " + what);
@@ -772,6 +797,7 @@ public final class Quickstart {
         }
         say("ABI version: a package of version " + (version + 1) + " was refused by checkAbiVersion: " + refusal.getMessage());
         if (Abi.libraryAbiVersion() != version) fail("the library's ABI version is " + Abi.libraryAbiVersion() + ", the package's " + version);
+        faultCodes();
 
         long[] latencies;
         long[] allocated;
