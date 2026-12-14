@@ -286,10 +286,11 @@ its services read what it appends in the same way.
   ([`spec/client-protocol.md`, "Sizes"](../reference/client-protocol.md#sizes)), so
   the others are publications a program added on stream 104. Move those
   publications to another stream id: stream 104 carries the service log. The
-  driver could not make an image of the log's subscription before the replay's
-  image joined, `image-refused` in the message: the member's driver already held
-  its 2,048 images, or its counters file was full, and the refused image may have
-  been the replay's. `cavalry doctor` on the member's directory shows the counter
+  driver could not make an image of the log's subscription, and the replay then
+  ended with its image never joined, `image-refused` in the message: the member's
+  driver already held its 2,048 images, or its counters file was full, and the
+  refused image may have been the replay's. The service waits 5 s for this end,
+  the time the driver gives a replay with no subscriber. `cavalry doctor` on the member's directory shows the counter
   `driver.registry_full` above 0. Remove the subscriptions and publications that
   nobody reads on that driver
   ([`spec/client-protocol.md`, "An image the driver could not make"](../reference/client-protocol.md#an-image-the-driver-could-not-make)).

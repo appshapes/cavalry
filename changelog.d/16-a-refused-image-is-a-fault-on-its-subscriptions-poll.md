@@ -9,7 +9,9 @@
   and the ABI is now version 8. The five clients have the code under their own names,
   and a program built against version 7 is refused at its first call. A cluster's
   consensus module passes a refusal over and does not stop its member. A committed
-  log ends on one only before its replay's image has joined.
+  log ends on a refusal only when its replay then ends with its image never joined,
+  5 s after the log was opened, where it used to end at that moment with no fault. A
+  cluster session's connect fails with the fault where it waited for its timeout.
   `spec/client-protocol.md` and `spec/log-buffer.md` now say which event evicts a
   client: a subscriber position out of its bound removes the client and sends `client
   timeout`

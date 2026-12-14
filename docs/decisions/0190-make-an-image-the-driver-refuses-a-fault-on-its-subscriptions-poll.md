@@ -41,8 +41,10 @@ sentence said that a tail outside its bound evicts the client. It does not: the 
 closes that publication at its consumer position.
 
 The driver sends every `error` through one function, `send_error` in
-`crates/cavalry-driver/src/conductor.rs`, from 100 call sites. Five answer no command,
-and each names a subscription's registration id:
+`crates/cavalry-driver/src/conductor.rs`. The conductor calls it in 77 places. Two of
+those are in `registry_full` and `counters_full`, which the conductor calls in 14 and 9
+more. Of all these, five send an `error` that answers no command, and each names a
+subscription's registration id:
 
 | Function | Cause | Who is told, and how, before this ADR |
 | --- | --- | --- |
@@ -93,14 +95,25 @@ In the C ABI the fault is code 123, `CAVALRY_ERR_FAULT_IMAGE_REFUSED`, beside 12
 `position` of `CAVALRY_NULL_POSITION`. The message gives the count, the latest code,
 what to do next, and the docs anchor. The page moves to version 8.
 
-A committed log takes a refusal as its own fault while its replay's image has not
-joined, since the refused image may be its own. A service then opens the log again
-where it stopped, as it does after any fault. Once the log's image has joined, a
-refusal belongs to another session's image, as a fault of another session does today.
+A committed log holds a refusal that it meets before its replay's image joins. The
+refused image may be the replay's own, or another session's on the stream, and the
+refusal does not say which. When the image joins, the refusal was another session's,
+and the log drops it. When the replay ends with its image never joined, the refusal
+is the log's own fault. One poll returns it, and `faulted` keeps it. A replay with no
+subscriber is ended by the driver after its connect timeout, 5 s. So such a log ends
+5 s after it was opened. A service, or a consensus module, then opens the log again
+where it stopped, as it does after any fault, and so at the driver's pace. Before
+this decision, the same log ended at the same moment with no fault. A log that ended
+at the refusal would instead be opened again in every duty cycle, each time with a
+new subscription and a new replay, on a driver that has no room.
+
 The consensus module of `cavalry-raft` passes a refusal over and does not stop its
 member. A refused image there is a cluster session that never connects, or a peer the
 member does not hear. Each looks like a partition, and the protocol's own timeouts
-report it.
+report it. The two loads of a snapshot pass a refusal over too: a member's in
+`cavalry-raft` and a service's in `cavalry-client`. The refusal may be another
+replay's on the stream. A replay whose own image was refused ends unread after 5 s,
+which each load already handles as it did before this decision.
 
 Both pages now state eviction as the driver does it. A subscriber position outside its
 bound adds one to `log_buffer.rejected_position`. The driver then removes the client
@@ -127,6 +140,13 @@ and the driver closes the publication at its consumer position.
 - **The name `Fault::Refused`.** `Fault::Closed`'s message begins "poll refused", so
   `refused` alone reads as two things. The longer name says what was refused, beside
   `Image` and `ImagesFull`. The C ABI freezes the name at the release (work item 490).
+- **End a committed log at a refusal that comes before its image joins.** This was
+  the first form of this decision, and the review before its merge found two faults.
+  The log ended at its next poll, and its callers open it again at once. So on a full
+  driver they would add a subscription and start a replay in every duty cycle, where
+  the driver's connect timeout had paced them at 5 s (invariant 3). And the poll
+  reports a refusal before it applies the queued image events, so a refusal of
+  another session's image could end a log whose own image was already queued.
 - **Stop the consensus module's member on a refusal**, as it stops on any other fault.
   A cluster client that connected to a leader whose driver was full would then stop
   the leader.
@@ -166,7 +186,8 @@ holds the order of events: an `error` before the subscription's `subscription re
 answers the add, and after it is a refusal, while the add is still pending.
 
 The first form of the test filled the registry through the test's own client, which
-maps every image of its own: 2,048 logs of 192 MiB. It took 30 s to 106 s on a laptop:
+maps every image of its own: 2,048 mappings of logs of 192 MiB. It took 30 s to 106 s
+on a laptop:
 14 s to add the subscriptions and 16 s for the client's close. The same cost falls on
 each language's client, which runs the same Rust client through the C ABI. So the test
 at capacity through the C ABI runs once, in `cavalry-ffi`'s `tests/image_refused.rs`,
@@ -177,8 +198,26 @@ the five clients' conformance runners checks that its package's four fault codes
 those of `spec/vectors/c-abi.json`. No client branches on a fault's code: each passes
 the ABI's code through, so the constant is its whole mapping.
 
+`cavalry-client`'s test
+`a_committed_log_whose_replays_image_is_refused_ends_on_it_when_the_replay_ends`, in
+the same file, holds the committed log's rule. It runs against a driver of its own,
+in about 6 s. A client plays the member: a recording of three entries, the two
+counters a service finds a member by, and the member's file. The registry is filled
+with 683 subscriptions of a filler times 3 publications, one pair past 2,048. The
+service then opens the log, and its replay's image is refused. Every poll for 4 s
+returns 0, and the log is not ended. Then one poll returns `ImageRefused` with a
+count of 1 and code 10, at least 5 s after the open. After it the log is ended,
+`faulted` gives the same fault, and the next poll returns 0. Two stand-ins were each
+run once and then removed:
+- The refusal taken as the log's own at once, before its image joined. The test then
+  failed: the log reported the refusal before its replay ended.
+- No report at the replay's end. The test then failed: the log ended with no fault.
+
 `cavalry-raft`'s unit test `a_refused_image_is_passed_over_and_every_other_fault_is_not`
-holds the consensus module's rule.
+holds the function every one of the module's polls goes through, `passed_over`. It
+does not show that each poll uses the function: a search of `crates/cavalry-raft/src/`
+for its polls does. Each of the module's eight polls, and the snapshot load's,
+answers through it.
 
 ## Consequences
 
@@ -189,6 +228,10 @@ again from version 8's header, and refuse a version 7 library when they load.
 
 The client holds one more word per subscription, and its poll makes one more load,
 which is the cost of the rule.
+
+A cluster session's connect now fails with the fault when the driver refuses the image
+of a member's answer on its response channel. Before, it waited until its timeout. A
+session's poll returns such a refusal once, and the session goes on.
 
 A refusal names no session. If a subscriber must know which publisher it cannot read,
 the driver's `error` needs the session id, a new client protocol version, and a
