@@ -132,6 +132,7 @@ test-scripts:
     python3 scripts/publish-dry-run-test.py
     python3 scripts/package-node-test.py
     python3 scripts/go-module-test.py
+    python3 scripts/notices-test.py
 
 # Latency and throughput harness (CLAUDE.md, gate 2; ADR 0015): HdrHistogram p50, p99,
 # p99.99 and max of claim and commit, of publish to delivery, and of the slot-padding
@@ -252,9 +253,17 @@ package:
     bash scripts/package.sh
 
 # clippy with workspace lints, fmt, the workspace lint, the counters lint and the
-# configuration lint below, the header's and the clients', and the list of the heavy
-# tests above.
-lint: fmt-check clippy lint-workspace lint-counters lint-config lint-header lint-clients lint-tests
+# configuration lint below, the header's, the licence notices' and the clients', and the
+# list of the heavy tests above. The notices come before the clients, whose Python
+# package holds a copy of them, so that a stale file is named where it is written.
+lint: fmt-check clippy lint-workspace lint-counters lint-config lint-header lint-notices lint-clients lint-tests
+
+# THIRD-PARTY-NOTICES.txt holds the notice of every crate the native library and the
+# driver's binary are built from on each shipped target, and the Python, Node, .NET and
+# Java packages and the Go module's release tag carry it (ADR 0195): the script rebuilds
+# it from `cargo metadata --locked` and compares.
+lint-notices:
+    python3 scripts/notices.py --check
 
 # The committed C header is what cbindgen 0.29.4 writes from crates/cavalry-ffi, and
 # nothing else (spec/c-abi.md; ADR 0051): regenerate it to a temporary file and diff.

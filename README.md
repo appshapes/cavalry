@@ -85,3 +85,6 @@ under the temporary directory elsewhere, and `CAVALRY_DIR` moves it
 ## License
 
 Apache-2.0, with no relicensing clause. See [`LICENSE`](LICENSE).
+[`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt) holds the notices of the code
+Cavalry's native library and driver are built from, which the Python, Node, .NET and
+Java packages and the Go module's release tag carry ([ADR 0195](docs/decisions/0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md)).

@@ -1479,7 +1479,7 @@ PACKAGE_JSON = '''{
   "keywords": ["cavalry", "messaging", "ipc", "udp", "low-latency"],
   "main": "index.js",
   "types": "index.d.ts",
-  "files": ["index.js", "index.d.ts", "prebuilds/"],
+  "files": ["index.js", "index.d.ts", "THIRD-PARTY-NOTICES.txt", "prebuilds/"],
   "os": ["linux", "darwin"],
   "cpu": ["x64", "arm64"],
   "engines": {

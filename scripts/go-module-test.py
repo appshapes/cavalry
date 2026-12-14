@@ -135,7 +135,8 @@ class Commit(unittest.TestCase):
         self.assertEqual(git("rev-list", "--parents", "-n", "1", made).split(), [made, self.head])
         changed = sorted(git("diff-tree", "-r", "--name-only", self.head, made).splitlines())
         expected = sorted([f"{go.CLIENT}/lib/{n}/{go.LIBRARY}" for n in go.PLATFORMS]
-                          + [f"{go.CLIENT}/library_{n}.h" for n in go.PLATFORMS])
+                          + [f"{go.CLIENT}/library_{n}.h" for n in go.PLATFORMS]
+                          + [f"{go.CLIENT}/{go.NOTICES}"])
         self.assertEqual(changed, expected)
         for name in go.PLATFORMS:
             blob = subprocess.run(["git", "show", f"{made}:{go.CLIENT}/lib/{name}/{go.LIBRARY}"], cwd=go.ROOT,
@@ -145,6 +146,18 @@ class Commit(unittest.TestCase):
             self.assertNotIn("#error", header)
             self.assertIn(go.sha256(LIBRARY), header)
             self.assertIn(self.head, header)
+
+    def test_the_commit_carries_the_releases_notices_byte_for_byte(self):
+        libraries(self.directory, *go.PLATFORMS)
+        made = self.made(partial=False)
+
+        def show(revision, path):
+            return subprocess.run(["git", "show", f"{revision}:{path}"], cwd=go.ROOT, check=True,
+                                  capture_output=True).stdout
+        carried = show(made, f"{go.CLIENT}/{go.NOTICES}")
+        self.assertEqual(carried, show(self.head, go.NOTICES))
+        self.assertIn(b"THIRD-PARTY NOTICES", carried.upper())
+        self.assertIn(go.NOTICES, git("show", "--no-patch", "--format=%B", made))
 
     def test_the_message_names_the_release_and_each_files_sha_256(self):
         libraries(self.directory, *go.PLATFORMS)
@@ -162,7 +175,8 @@ class Commit(unittest.TestCase):
         made = self.made(partial=True)
         self.assertIn("A trial's commit", git("show", "--no-patch", "--format=%B", made))
         self.assertEqual(git("diff-tree", "-r", "--name-only", self.head, made).splitlines(),
-                         [f"{go.CLIENT}/lib/darwin_arm64/{go.LIBRARY}", f"{go.CLIENT}/library_darwin_arm64.h"])
+                         [f"{go.CLIENT}/{go.NOTICES}", f"{go.CLIENT}/lib/darwin_arm64/{go.LIBRARY}",
+                      f"{go.CLIENT}/library_darwin_arm64.h"])
 
     def test_a_release_without_every_platform_is_refused(self):
         libraries(self.directory, "darwin_arm64")
@@ -241,6 +255,20 @@ class Release(unittest.TestCase):
         tree = self.tree_with(self.made, f"{go.CLIENT}/lib/linux_amd64/{go.LIBRARY}",
                               b"!<arch>\n" + b"x" * go.MOST_BYTES)
         refused(self, lambda: go.verify(self.commit_tree(tree, "HEAD"), self.repository), "over the bound")
+
+    def test_a_commit_without_the_notices_or_with_others_is_refused(self):
+        for data in (b"other notices\n", None):
+            if data is None:
+                env = dict(os.environ, GIT_INDEX_FILE=os.path.join(self.directory, "index"))
+                subprocess.run(["git", "read-tree", self.made], cwd=go.ROOT, env=env, check=True)
+                subprocess.run(["git", "rm", "--cached", "-q", f"{go.CLIENT}/{go.NOTICES}"], cwd=go.ROOT, env=env,
+                               check=True)
+                tree = subprocess.run(["git", "write-tree"], cwd=go.ROOT, env=env, check=True,
+                                      capture_output=True).stdout.decode().strip()
+            else:
+                tree = self.tree_with(self.made, f"{go.CLIENT}/{go.NOTICES}", data)
+            refused(self, lambda: go.verify(self.commit_tree(tree, "HEAD"), self.repository),
+                    f"does not carry its release's {go.NOTICES} as {go.CLIENT}/{go.NOTICES}, byte for byte")
 
     def test_a_trials_commit_is_never_a_releases(self):
         with tempfile.TemporaryDirectory() as one:

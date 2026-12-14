@@ -2,9 +2,11 @@
 
 `write_python_package()` returns the three files that make `clients/python/` a package a
 user installs: `pyproject.toml`, the manifest, `cavalry_package.py`, the build backend
-it names, which writes the wheel with `libcavalry_ffi` inside, and `LICENSE`, a copy of
-the repository's, which the wheel carries: an installer may build from a copy of the
-package's directory alone, where the repository's own is out of reach. `write_python` in
+it names, which writes the wheel with `libcavalry_ffi` inside, `LICENSE`, a copy of
+the repository's, which the wheel carries, and `THIRD-PARTY-NOTICES.txt`, a copy of the
+notices of the crates the library is built from (ADR 0195), which it carries too: an
+installer may build from a copy of the package's directory alone, where the repository's
+own are out of reach. `write_python` in
 `generate.py` adds them to the binding and the client's own code, so `just lint`
 regenerates and compares them as it does every other file of a package
 (clients/README.md). The version is the workspace's, read from the root `Cargo.toml`:
@@ -325,12 +327,13 @@ def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
         with open(os.path.join(HERE, source), "rb") as f:
             entries.append((source, f.read(), 0o644))
     entries.append((f"cavalry/{library_name}", library, 0o755))
-    try:
-        with open(os.path.join(HERE, "LICENSE"), "rb") as f:
-            entries.append((f"{info}/LICENSE", f.read(), 0o644))
-    except FileNotFoundError:
-        raise PackageError(f"{os.path.join(HERE, 'LICENSE')} does not exist, and the wheel carries the licence; "
-                           f"`python3 clients/generate.py python` in a checkout writes it; {HELP}") from None
+    for carried, what in (("LICENSE", "the licence"), ("THIRD-PARTY-NOTICES.txt", "the linked crates' notices")):
+        try:
+            with open(os.path.join(HERE, carried), "rb") as f:
+                entries.append((f"{info}/{carried}", f.read(), 0o644))
+        except FileNotFoundError:
+            raise PackageError(f"{os.path.join(HERE, carried)} does not exist, and the wheel carries {what}; "
+                               f"`python3 clients/generate.py python` in a checkout writes it; {HELP}") from None
     entries.append((f"{info}/METADATA", _metadata().encode(), 0o644))
     entries.append((f"{info}/WHEEL", (f"Wheel-Version: 1.0\nGenerator: cavalry_package {VERSION}\n"
                                       f"Root-Is-Purelib: false\nTag: {tag}\n").encode(), 0o644))
@@ -378,15 +381,22 @@ if __name__ == "__main__":
 
 
 def write_python_package() -> dict[str, str]:
-    """`pyproject.toml` and `cavalry_package.py`, with the workspace's version, and
-    `LICENSE`, the repository's own."""
+    """`pyproject.toml` and `cavalry_package.py`, with the workspace's version,
+    `LICENSE`, the repository's own, and `THIRD-PARTY-NOTICES.txt`, the repository's
+    own (ADR 0195)."""
     with open(os.path.join(ROOT, "Cargo.toml"), encoding="utf-8") as f:
         version = workspace_version(f.read())
     with open(os.path.join(ROOT, "LICENSE"), encoding="utf-8") as f:
         licence = f.read()
+    try:
+        with open(os.path.join(ROOT, "THIRD-PARTY-NOTICES.txt"), encoding="utf-8") as f:
+            notices = f.read()
+    except FileNotFoundError:
+        raise SystemExit("generate: THIRD-PARTY-NOTICES.txt is not at the repository's root, and the Python "
+                         "package carries a copy of it; `python3 scripts/notices.py` writes it (ADR 0195)") from None
     values = {"@NAME@": NAME, "@VERSION@": version, "@SUMMARY@": SUMMARY, "@REQUIRES_PYTHON@": REQUIRES_PYTHON,
               "@LICENSE@": LICENSE, "@REPOSITORY@": REPOSITORY}
-    files = {"LICENSE": licence}
+    files = {"LICENSE": licence, "THIRD-PARTY-NOTICES.txt": notices}
     for name, template in (("pyproject.toml", PYPROJECT), ("cavalry_package.py", BACKEND)):
         for placeholder, value in values.items():
             template = template.replace(placeholder, value)

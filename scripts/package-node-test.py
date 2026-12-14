@@ -34,7 +34,7 @@ class Manifest(unittest.TestCase):
         self.assertEqual(package.check_manifest(COMMITTED, VERSION), [])
 
     def test_its_files_are_the_ones_the_gate_packs(self):
-        self.assertEqual(COMMITTED["files"], ["index.js", "index.d.ts", "prebuilds/"])
+        self.assertEqual(COMMITTED["files"], ["index.js", "index.d.ts", "THIRD-PARTY-NOTICES.txt", "prebuilds/"])
         self.assertEqual(COMMITTED["main"], "index.js")
         self.assertEqual(COMMITTED["os"], ["linux", "darwin"])
         self.assertEqual(COMMITTED["cpu"], ["x64", "arm64"])
@@ -91,7 +91,7 @@ class Members(unittest.TestCase):
     def test_the_tarball_holds_the_addon_and_the_committed_files(self):
         self.assertEqual(package.members_wanted("linux-x64"), {
             "package/package.json", "package/index.js", "package/index.d.ts", "package/README.md",
-            "package/LICENSE", "package/prebuilds/linux-x64/cavalry_addon.node"})
+            "package/LICENSE", "package/THIRD-PARTY-NOTICES.txt", "package/prebuilds/linux-x64/cavalry_addon.node"})
 
     def test_the_control_holds_no_addon(self):
         self.assertFalse(any("prebuilds" in name for name in package.members_wanted("linux-x64", prebuilt=False)))

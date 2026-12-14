@@ -20,7 +20,9 @@ release's commit on `master`, and it changes files under `clients/go/` alone. It
 the libraries above. It also replaces `library_linux_amd64.h` and
 `library_darwin_arm64.h`. On `master` these two headers stop a build with a message
 that names the README. In the tag's commit, each names its library and the library's
-SHA-256 instead.
+SHA-256 instead. Last, it adds `clients/go/THIRD-PARTY-NOTICES.txt`, a copy of the
+repository's own: the licence notices of the crates the libraries are built from
+([ADR 0195](../../../docs/decisions/0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md)).
 
 ## How to know what a library is
 

@@ -41,7 +41,10 @@ its code. The per-message checklist for data-plane code is `.claude/rules/data-p
   neither pushes nor changes the body fails the run by design, loud, which is what a
   person needs then. If you disagree with a blocker,
   fix what you agree with, push, and argue the rest in a pull request comment; never
-  silently skip one.
+  silently skip one. On a Dependabot cargo branch (`dependabot/cargo/...`), a red
+  `lint-notices` is fixed by `python3 scripts/notices.py`, then `python3
+  clients/generate.py python`, and nothing else: the bump moved a crate whose notice
+  the two `THIRD-PARTY-NOTICES.txt` files carry (ADR 0195).
 - **Answer an `@claude` comment.** Do what the comment asks within these rules, on the branch
   of the pull request if it is one, and say what you did in a comment.
 

@@ -634,7 +634,9 @@ github.com/appshapes/cavalry/clients/go at this version holds no Cavalry library
 A release's tag points at a commit made by `scripts/go-module.py` on the release's
 commit, and that commit changes files under `clients/go/` alone. It adds each
 platform's library and replaces each guard with a header that names the library's
-SHA-256. Its commit message names the commit of `master` that the libraries were built
+SHA-256. It adds `THIRD-PARTY-NOTICES.txt`, the licence notices of the crates the
+library is built from, a copy of the repository's own
+([ADR 0195](../../docs/decisions/0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md)). Its commit message names the commit of `master` that the libraries were built
 from, and each library's size and SHA-256; `clients/go/lib/README.md` says how to
 compare them. In a checkout, `-tags cavalry_checkout` takes `link_checkout.go` in the
 place of the per-platform files: it links `target/release/libcavalry_ffi.a`, which

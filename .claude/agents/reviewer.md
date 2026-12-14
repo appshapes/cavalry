@@ -163,6 +163,11 @@ and `--request-changes` in place of `--approve` for findings.
   check that every crate it moves was already a dependency, that a data-plane crate's
   direct dependencies are still exactly its `allowed-dependencies` (ADR 0003, ADR 0009),
   and that nothing else changed; whether the new version builds is CI's to decide. A
+  cargo bump that moves a crate the native library or the driver's binary is built
+  from also changes `THIRD-PARTY-NOTICES.txt` and `clients/python/THIRD-PARTY-NOTICES.txt`,
+  exactly as `python3 scripts/notices.py` and then `python3 clients/generate.py python`
+  write them (ADR 0195): those two files are the one other change it may hold, and CI's
+  `lint-notices` and `lint-clients` decide whether they are right. A
   person's branch may change these paths; judge such a change on its merits against
   `CLAUDE.md` and the ADR it cites.
 - **CI hygiene.** Every job sets `timeout-minutes`; every action is pinned to a full commit
