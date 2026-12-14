@@ -652,6 +652,22 @@ class Prove(unittest.TestCase):
             release.prove("pypi", environ={}, request=Requests())
         self.assertIn("id-token: write", str(refused.exception))
 
+    def test_a_200_of_another_shape_cannot_say_and_is_never_printed(self):
+        # GitHub's token service: a CannotSay, not a traceback, and not its answer.
+        for answer in (b"not json", b"[]", {}, {"value": None}, {"value": ""}, {"token": "secret"}):
+            with self.subTest(github=answer):
+                with self.assertRaises(release.CannotSay) as unread:
+                    release.prove("npm", environ=OIDC, request=Requests((200, answer)))
+                self.assertIn("no OIDC token in `value`", str(unread.exception))
+                self.assertNotIn("secret", str(unread.exception))
+        # The registry's exchange: a refusal, without a 2xx's answer, which may hold a token.
+        for answer in (b"not json", b"[]", {"token": ""}, {"access_token": "secret"}):
+            with self.subTest(registry=answer):
+                with self.assertRaises(release.ReleaseError) as refused:
+                    release.prove("pypi", environ=OIDC, request=Requests((200, {"value": "oidc"}), (200, answer)))
+                self.assertIn("HTTP 200: an answer with no token", str(refused.exception))
+                self.assertNotIn("secret", str(refused.exception))
+
 
 class Portal(Release):
     def sign(self):
@@ -721,6 +737,18 @@ class Portal(Release):
         with self.assertRaises(release.ReleaseError) as refused:
             wait(*[release.CannotSay("POST status gave no answer in 30 seconds: timed out")] * 5, seconds=30)
         self.assertIn("gave no answer in 30 seconds: timed out", str(refused.exception))
+
+    def test_a_status_of_another_shape_cannot_say(self):
+        for answer in (b"not json", b"[]", b"\xff", {"deploymentState": "LOST"}, {}):
+            with self.subTest(answer=answer):
+                with self.assertRaises(release.CannotSay):
+                    release.maven_state("d", request=Requests((200, answer)), environ=PORTAL_ENV)
+        # And the wait goes on through it, and names it at the bound.
+        ticks = iter(range(0, 100, 10))
+        with self.assertRaises(release.ReleaseError) as refused:
+            release.maven_wait("d", "VALIDATED", 20, request=Requests(*[(200, b"<html>")] * 3), environ=PORTAL_ENV,
+                               sleep=lambda s: None, clock=lambda: next(ticks))
+        self.assertIn("no JSON object: b'<html>'", str(refused.exception))
 
     def test_publish_and_drop(self):
         requests = Requests((204, b""), (204, b""), (400, b"not validated"))

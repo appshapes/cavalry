@@ -637,7 +637,17 @@ def send(method, url, headers=None, body=None):
         raise CannotSay(f"{method} {url} gave no answer in {SECONDS} seconds: {error}") from None
 
 
-AUDIENCES = {"pypi": ("pypi", "https://pypi.org/_/oidc/mint-token"),
+def json_object(body):
+    """The JSON object an answer holds, or None when it holds none: not JSON, or JSON of
+    another type."""
+    try:
+        said = json.loads(body)
+    except ValueError:
+        return None
+    return said if isinstance(said, dict) else None
+
+
+AUDIENCES = {"pypi":("pypi", "https://pypi.org/_/oidc/mint-token"),
              "npm": ("npm:registry.npmjs.org",
                      "https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/" + NPM.replace("/", "%2f"))}
 
@@ -654,18 +664,25 @@ def prove(registry, environ=os.environ, request=send):
                            {"Authorization": f"bearer {bearer}"})
     if status != 200:
         raise ReleaseError(f"GitHub gave no OIDC token for the audience {audience}: HTTP {status}")
-    oidc = json.loads(body)["value"]
+    oidc = (json_object(body) or {}).get("value")
+    if not isinstance(oidc, str) or not oidc:
+        # The answer is not printed: it may hold the token under another name.
+        raise CannotSay(f"GitHub's token service answered HTTP 200 with no OIDC token in `value` for the audience "
+                        f"{audience}: re-run the job, and if it answers so again, its answer has changed shape")
     if registry == "pypi":
         status, body = request("POST", url, {"Content-Type": "application/json"},
                                json.dumps({"token": oidc}).encode())
     else:
         status, body = request("POST", url, {"Authorization": f"Bearer {oidc}"})
-    if status not in (200, 201) or not json.loads(body).get("token"):
-        said = body.decode("utf-8", "replace")[:300]
+    granted = json_object(body) if status in (200, 201) else None
+    if not granted or not granted.get("token"):
+        # A refusal's answer is printed, and a 2xx's is not: it may hold a token.
+        said = (body.decode("utf-8", "replace")[:300] if status not in (200, 201)
+                else "an answer with no token in `token`")
         raise ReleaseError(f"{registry} refused this job's sign-in, HTTP {status}: {said}. Its trusted publisher must "
                            f"name this repository, the workflow release.yml and the environment release (work item "
                            f"482)")
-    return json.loads(body).get("expires") or "a token"
+    return granted.get("expires") or "a token"
 
 
 PORTAL = "https://central.sonatype.com/api/v1/publisher"
@@ -727,7 +744,9 @@ def maven_state(deployment, request=send, environ=os.environ):
     if status != 200:
         said = answer.decode("utf-8", "replace")[:300].strip()
         raise CannotSay(f"the Portal gave no state for {deployment}: HTTP {status}" + (f": {said}" if said else ""))
-    said = json.loads(answer)
+    said = json_object(answer)
+    if said is None:
+        raise CannotSay(f"the Portal answered the status of {deployment} with no JSON object: {answer[:200]!r}")
     if said.get("deploymentState") not in STATES:
         raise CannotSay(f"the Portal gave the state {said.get('deploymentState')!r}, which is none of {STATES}")
     return said["deploymentState"], said.get("errors")
