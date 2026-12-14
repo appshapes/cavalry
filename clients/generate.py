@@ -531,7 +531,7 @@ def write_python(header: Header) -> dict[str, str]:
     out.append('                           f"read. This refusal kept nothing, so the next of these calls searches again, "')
     out.append('                           f"and `Client(library_path=...)` loads the library you name, whatever the "')
     out.append('                           f"search finds; see "')
-    out.append('                           f"docs/reference/c-abi.md#versions-and-what-a-reader-rejects")')
+    out.append('                           f"@BOOK@reference/c-abi.html#versions-and-what-a-reader-rejects")')
     out.append("    held = ctypes.PyDLL(path)")
     out.append("    for name, (restype, argtypes) in FUNCTIONS.items():")
     out.append("        function = getattr(held if name in PER_MESSAGE else library, name)")
@@ -539,8 +539,8 @@ def write_python(header: Header) -> dict[str, str]:
     out.append("        function.argtypes = argtypes")
     out.append("        setattr(library, name, function)")
     out.append("    return library")
-    abi = "\n".join(out) + "\n"
-    client = PYTHON_CLIENT.replace("@ABI_VERSION@", defines["CAVALRY_ABI_VERSION"])
+    abi = with_book("\n".join(out) + "\n")
+    client = with_book(PYTHON_CLIENT.replace("@ABI_VERSION@", defines["CAVALRY_ABI_VERSION"]))
     return {"cavalry/_abi.py": abi, "cavalry/__init__.py": client, **write_python_package()}
 
 
@@ -1903,7 +1903,7 @@ class ClusterService:
                     "cavalry_cluster_service_action", _abi.CAVALRY_ERR_CLUSTER_ACTION,
                     f"the entry handler returned {shown}, which is no action: return nothing or cavalry.CONTINUE "
                     f"to take the entry and go on, cavalry.BREAK to take it and end the poll, or cavalry.ABORT to "
-                    f"leave it for the next poll; see docs/reference/c-abi.md#constants")
+                    f"leave it for the next poll; see @BOOK@reference/c-abi.html#constants")
             raise HandlerError(entries, 1, pending, cluster="service")
         return entries
 
@@ -2038,6 +2038,7 @@ def version():
     return library().cavalry_version_full().decode()
 '''
 
+from book import with_book  # noqa: E402
 from generate_dotnet import write_dotnet  # noqa: E402
 from generate_go import write_go  # noqa: E402
 from generate_jvm import write_jvm  # noqa: E402

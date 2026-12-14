@@ -32,10 +32,12 @@ use crate::publication::{Offer, Publication};
 use crate::subscription::{Fault, Subscription};
 
 /// Where every message of this module is explained.
-const DOC: &str = "docs/reference/cluster.md#sessions";
+const DOC: &str = cavalry_proto::doc_url!("reference/cluster", "sessions");
 
 /// Where a service's snapshot is explained.
-const DOC_SNAPSHOTS: &str = "docs/reference/cluster.md#snapshots";
+const DOC_SNAPSHOTS: &str = cavalry_proto::doc_url!("reference/cluster", "snapshots");
+/// The section that says what a service reads of the committed log.
+const DOC_SERVICE: &str = cavalry_proto::doc_url!("reference/cluster", "the-service");
 
 /// How long [`Cavalry::connect_cluster`] goes on trying the members before it gives
 /// up: the leader heartbeat timeout, which is how long a cluster that has lost its
@@ -217,8 +219,7 @@ impl fmt::Display for ClusterError {
                 "cluster service stopped ({reason}): the committed entry at position \
                  {position} is not an entry of this version's cluster protocol; run a \
                  service of the cluster's version, and if it is, `cavalry doctor` on the \
-                 member's driver says whether its recording is damaged; see \
-                 docs/reference/cluster.md#the-service"
+                 member's driver says whether its recording is damaged; see {DOC_SERVICE}"
             ),
             ClusterError::NoSnapshotDue => write!(
                 f,

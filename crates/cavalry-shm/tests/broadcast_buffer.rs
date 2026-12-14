@@ -177,9 +177,10 @@ fn create_then_open_round_trips_and_the_bytes_are_the_specs() {
         "{refused}"
     );
     assert!(
-        refused
-            .to_string()
-            .contains("docs/reference/broadcast-buffer.md#"),
+        refused.to_string().contains(concat!(
+            cavalry_proto::doc_url!("reference/broadcast-buffer"),
+            "#"
+        )),
         "{refused}"
     );
     drop(transmitter);
@@ -192,11 +193,10 @@ fn create_then_open_round_trips_and_the_bytes_are_the_specs() {
         "io",
         "a buffer that exists is not recreated: {again}"
     );
-    assert!(
-        again
-            .to_string()
-            .contains("docs/reference/broadcast-buffer.md#file")
-    );
+    assert!(again.to_string().contains(cavalry_proto::doc_url!(
+        "reference/broadcast-buffer",
+        "file"
+    )));
 }
 
 #[test]
@@ -478,7 +478,10 @@ fn every_error_names_the_page_that_explains_it() {
     for error in errors {
         let text = error.to_string();
         assert!(
-            text.contains("docs/reference/broadcast-buffer.md#"),
+            text.contains(concat!(
+                cavalry_proto::doc_url!("reference/broadcast-buffer"),
+                "#"
+            )),
             "{text}"
         );
         assert!(text.contains(&format!("({})", error.reason())), "{text}");

@@ -22,7 +22,7 @@
 //! // A value the key does not take is refused, and the message says what to do.
 //! let error = Config::from_vars(|_| Some("fast".to_string())).unwrap_err();
 //! assert!(error.to_string().contains("backoff, yield, busy-spin"));
-//! assert!(error.to_string().ends_with("docs/reference/config.md#dir") || error.to_string().contains("docs/reference/config.md#"));
+//! assert!(error.to_string().ends_with(cavalry_proto::doc_url!("reference/config", "dir")) || error.to_string().contains(concat!(cavalry_proto::doc_url!("reference/config"), "#")));
 //! ```
 
 pub mod generated;
@@ -70,7 +70,8 @@ pub struct KeyDef {
     pub why_not_default: &'static str,
     /// The `doctor` check that fires when the key is set wrong.
     pub doctor: &'static str,
-    /// The docs anchor that explains the key: its section of the reference page.
+    /// The section of the reference page that explains the key, by its URL in the book
+    /// of this version (ADR 0197).
     pub anchor: &'static str,
 }
 
@@ -316,7 +317,10 @@ mod tests {
         assert!(text.contains("one of backoff, yield, busy-spin"), "{text}");
         assert!(text.contains("default (backoff)"), "{text}");
         assert!(
-            text.ends_with("docs/reference/config.md#conductoridlestrategy"),
+            text.ends_with(cavalry_proto::doc_url!(
+                "reference/config",
+                "conductoridlestrategy"
+            )),
             "{text}"
         );
     }
@@ -329,7 +333,8 @@ mod tests {
             assert_eq!(key.env, derived, "{}", key.name);
             assert!(!key.why_not_default.is_empty(), "{}", key.name);
             assert!(
-                key.anchor.starts_with("docs/reference/config.md#"),
+                key.anchor
+                    .starts_with(concat!(cavalry_proto::doc_url!("reference/config"), "#")),
                 "{}",
                 key.name
             );
@@ -394,7 +399,10 @@ mod tests {
             );
             assert!(text.contains("default (-1, which is no member)"), "{text}");
             assert!(
-                text.ends_with("docs/reference/config.md#clustermemberid"),
+                text.ends_with(cavalry_proto::doc_url!(
+                    "reference/config",
+                    "clustermemberid"
+                )),
                 "{text}"
             );
         }

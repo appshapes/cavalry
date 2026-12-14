@@ -514,7 +514,10 @@ impl core::fmt::Display for MembersRefused {
                  set the member id to one the string holds"
             ),
         }?;
-        f.write_str("; see docs/reference/cluster.md#what-a-reader-rejects")
+        f.write_str(concat!(
+            "; see ",
+            cavalry_proto::doc_url!("reference/cluster", "what-a-reader-rejects")
+        ))
     }
 }
 
@@ -554,7 +557,8 @@ impl core::fmt::Display for Refused {
         };
         write!(
             f,
-            "offer refused ({reason}): {what}; see docs/reference/cluster.md#roles-and-the-election"
+            "offer refused ({reason}): {what}; see {}",
+            cavalry_proto::doc_url!("reference/cluster", "roles-and-the-election")
         )
     }
 }

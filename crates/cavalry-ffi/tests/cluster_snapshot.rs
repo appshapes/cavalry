@@ -596,8 +596,10 @@ fn a_service_through_the_abi_takes_a_snapshot_its_member_lists_and_starts_from_i
         );
         assert!(
             message.starts_with("cavalry_cluster_service_snapshot refused (no-snapshot-due)")
-                && message
-                    .ends_with("; see docs/reference/c-abi.md#a-services-snapshot-and-its-start"),
+                && message.ends_with(concat!(
+                    "; see ",
+                    cavalry_proto::doc_url!("reference/c-abi", "a-services-snapshot-and-its-start")
+                )),
             "{message}"
         );
         assert_eq!(

@@ -242,7 +242,7 @@ impl TermsError {
 
 impl std::fmt::Display for TermsError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        const DOC: &str = "docs/reference/durable-log.md#terms";
+        const DOC: &str = cavalry_proto::doc_url!("reference/durable-log", "terms");
         // What an operator does with a terms file that cannot be read: the member's
         // votes and the terms of its log are in it, so the member does not start on
         // it, and starts on a new log directory instead, where it withholds its vote

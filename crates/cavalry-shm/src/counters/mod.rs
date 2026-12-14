@@ -209,13 +209,14 @@ pub enum CountersError {
 }
 
 /// The docs anchor the reader's rejections name.
-const DOC_REJECTS: &str = "docs/reference/counters-file.md#what-a-reader-rejects";
+const DOC_REJECTS: &str =
+    cavalry_proto::doc_url!("reference/counters-file", "what-a-reader-rejects");
 /// The docs anchor the record's bounds name.
-const DOC_RECORD: &str = "docs/reference/counters-file.md#metadata-record";
+const DOC_RECORD: &str = cavalry_proto::doc_url!("reference/counters-file", "metadata-record");
 /// The docs anchor a full file names.
-const DOC_FULL: &str = "docs/reference/counters-file.md#when-the-file-is-full";
+const DOC_FULL: &str = cavalry_proto::doc_url!("reference/counters-file", "when-the-file-is-full");
 /// The docs anchor an operating system error names.
-const DOC_FILE: &str = "docs/reference/counters-file.md#file";
+const DOC_FILE: &str = cavalry_proto::doc_url!("reference/counters-file", "file");
 
 impl CountersError {
     /// The reason's name in `spec/counters-file.md`: `too-short`, `not-ready`, `magic`,

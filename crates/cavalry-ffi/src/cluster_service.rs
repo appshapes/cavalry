@@ -526,8 +526,8 @@ pub unsafe extern "C" fn cavalry_cluster_service_reply(
                 format_args!(
                     "cavalry_cluster_service_reply refused (too-long): the reply is {found} \
                      bytes and one frame carries {limit} after the session message header; \
-                     send a reply of at most {limit} bytes, or several; see \
-                     docs/reference/cluster.md#replies"
+                     send a reply of at most {limit} bytes, or several; see {}",
+                    cavalry_proto::doc_url!("reference/cluster", "replies")
                 ),
             );
             CAVALRY_CLUSTER_REPLY_TOO_LONG

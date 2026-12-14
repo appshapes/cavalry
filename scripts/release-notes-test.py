@@ -675,6 +675,24 @@ class Readers(unittest.TestCase):
                 'Every configuration key is read from its environment variable.";\n')
             self.assertEqual(rn.cavalry_commands(root), {"run", "doctor", "record"})
 
+    def test_a_usage_that_names_its_sections_by_url(self):
+        """USAGE as a `concat!` of its literals and the `doc_url!`s of the sections it names
+        (ADR 0197): the commands are read from the literals, and a URL's own are not text."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "crates" / "cavalry" / "src").mkdir(parents=True)
+            (root / "crates" / "cavalry" / "src" / "main.rs").write_text(
+                'const USAGE: &str = concat!(\n'
+                '    "usage: cavalry <command>\n\n'
+                '  run                      start a driver\n'
+                '  --dir <path>      the driver directory (",\n'
+                '    cavalry_proto::doc_url!("reference/client-protocol", "the-driver-directory"),\n'
+                '    ")\n'
+                '  doctor                   explain the driver\n'
+                'Every key is read from its variable."\n'
+                ');\n')
+            self.assertEqual(rn.cavalry_commands(root), {"run", "doctor"})
+
     def test_the_registries(self):
         self.assertIn("dir", rn.toml_names(ROOT / "config.toml"))
         self.assertTrue(rn.toml_names(ROOT / "counters.toml"))

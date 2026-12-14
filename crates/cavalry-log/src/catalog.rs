@@ -14,7 +14,7 @@ use crate::layout::{
     HEADER_LENGTH, LayoutError, MAX_SLOTS, Recording, State, VERSION,
 };
 
-const DOC: &str = "docs/reference/durable-log.md#catalog-header";
+const DOC: &str = cavalry_proto::doc_url!("reference/durable-log", "catalog-header");
 /// How long a reader retries a descriptor whose stop or retained checksum does not
 /// match before it reports `checksum`: the driver may be between the two writes of a
 /// stop, or between a retained group and its checksum during a purge or a migration

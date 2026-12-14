@@ -464,8 +464,17 @@ def enum_at(lines: list[str], start: int, where: str) -> tuple[int, list[str]]:
 
 # ---- rendering --------------------------------------------------------------------
 
+# A page of the book named as a path in a counter's text (ADR 0197).
+DOC_PATH = re.compile(r"(?<![\w./])docs/((?:reference|how-to|tutorials|explanation)/[a-z0-9-]+)\.md"
+                      r"(?:#([a-z0-9-]+))?")
+
+
 def md_cell(text: str) -> str:
-    return text.replace("|", "\\|").replace("\n", " ").strip()
+    """A counter's text as a cell of the reference page, which is in docs/reference/: a
+    page it names as a path is a link to that page."""
+    cell = text.replace("|", "\\|").replace("\n", " ").strip()
+    return DOC_PATH.sub(lambda m: f"[{m.group(0)}](../{m.group(1)}.md"
+                        + (f"#{m.group(2)}" if m.group(2) else "") + ")", cell)
 
 
 def render_page(counters: list[dict], machines: list[dict]) -> str:
@@ -532,6 +541,24 @@ def rust_str(text: str) -> str:
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
 
 
+def rust_text(text: str) -> str:
+    """A counter's text as a Rust expression: a string literal, or, where the text names
+    a page of the book as a path, a `concat!` of literals and `cavalry_proto::doc_url!`,
+    which names the page by its URL in the book of the crate's own version, as every
+    message does (ADR 0197). `cavalry doctor` prints the text to an operator."""
+    parts: list[str] = []
+    last = 0
+    for m in DOC_PATH.finditer(text):
+        parts.append(rust_str(text[last:m.start()]))
+        args = f'"{m.group(1)}"' + (f', "{m.group(2)}"' if m.group(2) else "")
+        parts.append(f"cavalry_proto::doc_url!({args})")
+        last = m.end()
+    if not parts:
+        return rust_str(text)
+    parts.append(rust_str(text[last:]))
+    return "concat!(" + ", ".join(p for p in parts if p != '""') + ")"
+
+
 def render_rust(counters: list[dict]) -> str:
     out = [
         "//! Every counter in `counters.toml`, as constants: one [`CounterId`] per entry and the",
@@ -554,8 +581,8 @@ def render_rust(counters: list[dict]) -> str:
         out.append(f"        name: {rust_str(c['name'])},")
         out.append(f"        kind: Kind::{c['kind'].capitalize()},")
         out.append(f"        scope: Scope::{c['scope'].capitalize()},")
-        out.append(f"        doc: {rust_str(c['doc'])},")
-        out.append(f"        doctor: {rust_str(c['doctor'])},")
+        out.append(f"        doc: {rust_text(c['doc'])},")
+        out.append(f"        doctor: {rust_text(c['doctor'])},")
         out.append("    },")
     out.append("];")
     return rustfmt("\n".join(out) + "\n")

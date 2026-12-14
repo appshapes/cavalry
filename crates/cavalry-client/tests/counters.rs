@@ -192,7 +192,10 @@ fn the_refusals_of_add_counter_carry_their_codes_and_register_nothing() {
     match client.add_counter(DRIVER_REGISTRY_FULL.0, &[], "driver.registry_full") {
         Err(ClientError::Refused { code, message, .. }) => {
             assert_eq!(code, Some(ErrorCode::GenericError), "{message}");
-            assert!(message.contains("docs/reference/counters.md"), "{message}");
+            assert!(
+                message.contains(cavalry_proto::doc_url!("reference/counters")),
+                "{message}"
+            );
         }
         other => panic!("expected code 11, got {other:?}"),
     }

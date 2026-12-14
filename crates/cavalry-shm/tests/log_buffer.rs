@@ -208,9 +208,10 @@ fn back_pressure_and_not_connected_at_the_limit() {
     );
     assert_eq!(too_long.reason(), "too-long");
     assert!(
-        too_long
-            .to_string()
-            .contains("docs/reference/log-buffer.md#"),
+        too_long.to_string().contains(concat!(
+            cavalry_proto::doc_url!("reference/log-buffer"),
+            "#"
+        )),
         "{too_long}"
     );
 }
@@ -1212,7 +1213,10 @@ fn a_reader_rejects_a_bad_file_by_name() {
         let error = open(&dir);
         assert_eq!(error.reason(), name, "{error}");
         assert!(
-            error.to_string().contains("docs/reference/log-buffer.md#"),
+            error.to_string().contains(concat!(
+                cavalry_proto::doc_url!("reference/log-buffer"),
+                "#"
+            )),
             "{error}"
         );
         fs::remove_file(dir.file(CORRELATION)).unwrap();
@@ -1269,7 +1273,7 @@ fn a_reader_rejects_a_bad_file_by_name() {
     assert!(
         error
             .to_string()
-            .contains("docs/reference/log-buffer.md#file"),
+            .contains(cavalry_proto::doc_url!("reference/log-buffer", "file")),
         "{error}"
     );
 }
@@ -1367,7 +1371,10 @@ fn every_error_names_the_page_that_explains_it() {
             message.contains(&format!("({})", error.reason())),
             "{message}"
         );
-        assert!(message.contains("docs/reference/"), "{message}");
+        assert!(
+            message.contains(concat!(cavalry_proto::doc_url!(), "reference/")),
+            "{message}"
+        );
     }
     for error in [
         ClaimError::NotConnected,
@@ -1382,7 +1389,10 @@ fn every_error_names_the_page_that_explains_it() {
             "{message}"
         );
         assert!(
-            message.ends_with("docs/reference/log-buffer.md#claim-commit-and-abort"),
+            message.ends_with(cavalry_proto::doc_url!(
+                "reference/log-buffer",
+                "claim-commit-and-abort"
+            )),
             "{message}"
         );
     }
@@ -1710,7 +1720,12 @@ fn a_replay_writer_refuses_a_frame_that_does_not_match_its_position_or_recording
             LogError::Frame(_) => assert_eq!(*what, "version"),
             other => panic!("{what}: {other}"),
         }
-        assert!(error.to_string().contains("docs/reference/"), "{error}");
+        assert!(
+            error
+                .to_string()
+                .contains(concat!(cavalry_proto::doc_url!(), "reference/")),
+            "{error}"
+        );
         assert_eq!(
             writer.position(),
             64,

@@ -57,6 +57,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import generate as gen  # noqa: E402
+from book import book_root  # noqa: E402
 import generate_dotnet as gen_dotnet  # noqa: E402
 import generate_go as gen_go  # noqa: E402
 import generate_jvm as gen_jvm  # noqa: E402
@@ -316,7 +317,7 @@ class Package(unittest.TestCase):
         self.assertEqual(error.__cause__.code, cavalry.CAVALRY_ERR_CLUSTER_ACTION)
         self.assertIn("the entry handler returned 3, which is no action: return nothing or cavalry.CONTINUE",
                       error.__cause__.message)
-        self.assertTrue(error.__cause__.message.endswith("see docs/reference/c-abi.md#constants"))
+        self.assertTrue(error.__cause__.message.endswith(f"see {book_root()}reference/c-abi.html#constants"))
         self.assertEqual(abi.calls, [3, cavalry.ABORT])
 
         # A handler that returns True, as a call-back that says "handled" does: no
@@ -441,7 +442,7 @@ class Package(unittest.TestCase):
                 return cavalry.CAVALRY_ERR_POLLING
 
             def cavalry_errmsg(self):
-                return b"refused during a poll; see docs/reference/c-abi.md#calls-during-a-claim-or-a-poll"
+                return f"refused during a poll; see {book_root()}reference/c-abi.html#calls-during-a-claim-or-a-poll".encode()
 
         abi = Abi()
         subscription = cavalry.Subscription(abi, 3)
@@ -1006,7 +1007,7 @@ class Package(unittest.TestCase):
                            "clients/python/README.md#the-package", "before CAVALRY_FFI_LIBRARY is read",
                            "`Client(library_path=...)`"):
                 self.assertIn(remedy, raised.exception.message)
-            self.assertIn("docs/reference/c-abi.md#versions-and-what-a-reader-rejects", raised.exception.message)
+            self.assertIn(f"{book_root()}reference/c-abi.html#versions-and-what-a-reader-rejects", raised.exception.message)
         library, held = Library(package), Library(package)
         with mock.patch.object(ctypes, "CDLL", lambda path: library), mock.patch.object(ctypes, "PyDLL", lambda path: held):
             self.assertIs(_abi.load("libcavalry_ffi.so"), library)
@@ -2249,7 +2250,7 @@ class NodePackage(unittest.TestCase):
         self.assertIn('new CavalryError("cavalry_cluster_service_action", constants.CAVALRY_ERR_CLUSTER_ACTION,', no_action)
         self.assertIn("`the entry handler returned ${describe(value)}, which is no action: return nothing or "
                       "cavalry.CONTINUE to take ` +", no_action)
-        self.assertIn("poll; see docs/reference/c-abi.md#constants`);", no_action)
+        self.assertIn(f"poll; see {book_root()}reference/c-abi.html#constants`);", no_action)
         cluster = files["src/addon.c"].split("static napi_value cluster_failure_error(", 1)[1].split("\n}\n", 1)[0]
         self.assertIn("run the client on a Node built", cluster)
         self.assertIn('"the entry at position %lld, of leadership term %lld"', cluster)
@@ -3953,7 +3954,7 @@ class JvmPackage(unittest.TestCase):
         self.assertEqual(len(others), len(self.header.functions) - 1)
         self.assertTrue(all(check < at for at in others), "a function bound before the version check")
         self.assertIn("ERR_ABI_VERSION", block)
-        self.assertIn("docs/reference/c-abi.md#versions-and-what-a-reader-rejects", block)
+        self.assertIn(f"{book_root()}reference/c-abi.html#versions-and-what-a-reader-rejects", block)
         without = gen.parse(self.text.replace("#define CAVALRY_ABI_VERSION ", "#define CAVALRY_ABI_VERSION_GONE "))
         with self.assertRaises(SystemExit) as refused:
             gen_jvm.write_jvm(without)
@@ -4399,7 +4400,7 @@ class DotnetPackage(unittest.TestCase):
         self.assertLess(found, resolver)
         self.assertLess(resolver, check)
         self.assertIn("ERR_ABI_VERSION", code)
-        self.assertIn("docs/reference/c-abi.md#versions-and-what-a-reader-rejects", code)
+        self.assertIn(f"{book_root()}reference/c-abi.html#versions-and-what-a-reader-rejects", code)
         without = gen.parse(self.text.replace("#define CAVALRY_ABI_VERSION ", "#define CAVALRY_ABI_VERSION_GONE "))
         with self.assertRaises(SystemExit) as refused:
             gen_dotnet.write_dotnet(without)

@@ -20,7 +20,7 @@ pub const FRAME_ALIGNMENT: usize = 32;
 pub const VERSION: i8 = 0;
 
 /// The docs anchor every error message names.
-const DOC: &str = "docs/reference/frame.md#what-a-reader-rejects";
+const DOC: &str = crate::doc_url!("reference/frame", "what-a-reader-rejects");
 
 /// The `type` field of a frame header: which frame follows the first eight bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

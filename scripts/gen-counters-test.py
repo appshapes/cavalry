@@ -95,5 +95,38 @@ class Named(unittest.TestCase):
         self.assertGreater(len(doc["counter"]), 100)
 
 
+class PagesOfTheBook(unittest.TestCase):
+    """A counter's text that names a page of the book as a path: a URL in the Rust, which
+    `cavalry doctor` prints, and a link on the reference page (ADR 0197)."""
+
+    def test_a_text_with_no_page_is_one_literal(self):
+        self.assertEqual(gen_counters.rust_text('a "quoted" text'), '"a \\"quoted\\" text"')
+
+    def test_a_page_and_its_section_are_doc_url_between_the_texts_literals(self):
+        self.assertEqual(
+            gen_counters.rust_text("which docs/how-to/run-a-cluster.md#when-it-does-not-work explains."),
+            'concat!("which ", cavalry_proto::doc_url!("how-to/run-a-cluster", '
+            '"when-it-does-not-work"), " explains.")')
+
+    def test_a_page_alone_and_a_page_at_either_end_leave_no_empty_literal(self):
+        self.assertEqual(gen_counters.rust_text("docs/reference/counters.md"),
+                         'concat!(cavalry_proto::doc_url!("reference/counters"))')
+        self.assertEqual(gen_counters.rust_text("see docs/how-to/promote-a-standby.md"),
+                         'concat!("see ", cavalry_proto::doc_url!("how-to/promote-a-standby"))')
+
+    def test_a_path_of_another_tree_is_no_page_of_the_book(self):
+        for text in ("spec/cluster.md, Counters", "../docs/reference/counters.md",
+                     "the file docs/notes.md"):
+            self.assertEqual(gen_counters.rust_text(text), gen_counters.rust_str(text), text)
+
+    def test_the_page_links_the_path_from_docs_reference(self):
+        self.assertEqual(
+            gen_counters.md_cell("see docs/how-to/run-a-cluster.md#when-it-does-not-work | now"),
+            "see [docs/how-to/run-a-cluster.md#when-it-does-not-work]"
+            "(../how-to/run-a-cluster.md#when-it-does-not-work) \\| now")
+        self.assertEqual(gen_counters.md_cell("docs/reference/counters.md, State machines"),
+                         "[docs/reference/counters.md](../reference/counters.md), State machines")
+
+
 if __name__ == "__main__":
     unittest.main()

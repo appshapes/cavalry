@@ -1028,7 +1028,8 @@ fn a_file_of_recordings_holds_1025_entries_and_refuses_one_more() {
             "the file of a cluster member's log's recordings was rejected \
              (recordings-length): {found}; the member writes the file again when it next \
              names a recording, so stop whatever else writes in the driver directory and \
-             open the log again; see docs/reference/cluster.md#the-logs-recordings"
+             open the log again; see {}",
+            cavalry_proto::doc_url!("reference/cluster", "the-logs-recordings")
         )
     );
 }

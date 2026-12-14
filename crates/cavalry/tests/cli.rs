@@ -142,7 +142,9 @@ fn no_command_prints_the_usage_and_exits_2() {
     let output = cavalry().arg("--help").output().expect("runs");
     assert!(output.status.success());
     let text = String::from_utf8_lossy(&output.stdout);
-    assert!(text.contains("CAVALRY_DIR") && text.contains("docs/reference/config.md"));
+    assert!(
+        text.contains("CAVALRY_DIR") && text.contains(cavalry_proto::doc_url!("reference/config"))
+    );
 }
 
 #[test]
@@ -240,7 +242,10 @@ fn a_value_a_key_does_not_take_stops_the_command_before_anything_starts() {
         assert!(
             text.contains("CAVALRY_CONDUCTOR_IDLE_STRATEGY is `spin`")
                 && text.contains("one of backoff, yield, busy-spin")
-                && text.contains("docs/reference/config.md#conductoridlestrategy"),
+                && text.contains(cavalry_proto::doc_url!(
+                    "reference/config",
+                    "conductoridlestrategy"
+                )),
             "{text}"
         );
         assert!(
@@ -466,7 +471,10 @@ fn replay_exits_1_and_names_the_positions_not_printed_when_its_log_goes_first() 
     assert!(
         stderr.contains(&format!("positions {read_to} to {end}"))
             && stderr.contains(&format!("--from {read_to}"))
-            && stderr.contains("docs/how-to/replay-a-recording.md#when-it-does-not-work"),
+            && stderr.contains(cavalry_proto::doc_url!(
+                "how-to/replay-a-recording",
+                "when-it-does-not-work"
+            )),
         "{stderr}"
     );
     client.close().expect("closes");
@@ -569,7 +577,10 @@ fn replay_on_a_udp_channel_exits_1_when_no_subscriber_answers() {
             && stderr.contains("nothing was played")
             && stderr.contains("replay.not_connected")
             && stderr.contains("udp-subscription-no-image")
-            && stderr.contains("docs/how-to/replay-a-recording.md#when-it-does-not-work"),
+            && stderr.contains(cavalry_proto::doc_url!(
+                "how-to/replay-a-recording",
+                "when-it-does-not-work"
+            )),
         "{stderr}"
     );
     drop(socket);
@@ -638,7 +649,10 @@ fn replay_on_a_udp_channel_exits_1_when_the_driver_goes_before_the_replay_ends()
             && stderr.contains("of recording 0 from position 0 on ")
             && stderr.contains("had not ended when the client closed")
             && stderr.contains("`cavalry doctor`")
-            && stderr.contains("docs/how-to/replay-a-recording.md#when-it-does-not-work"),
+            && stderr.contains(cavalry_proto::doc_url!(
+                "how-to/replay-a-recording",
+                "when-it-does-not-work"
+            )),
         "{stderr}"
     );
     // The test's own client closed with the driver too; a driver that is gone cannot be
@@ -1034,7 +1048,10 @@ fn run_with_the_cluster_keys_starts_a_member_and_three_of_them_elect_a_leader() 
             )),
             "{stderr}"
         );
-        assert!(stderr.contains("docs/reference/counters.md"), "{stderr}");
+        assert!(
+            stderr.contains(cavalry_proto::doc_url!("reference/counters")),
+            "{stderr}"
+        );
         // And the command that reads them for the operator, which the test ran above.
         assert!(
             stderr.contains(
@@ -1108,7 +1125,10 @@ fn one_cluster_key_without_the_other_stops_run_and_fails_doctor() {
         "{stderr}"
     );
     assert!(
-        stderr.contains("docs/reference/config.md#clustermembers"),
+        stderr.contains(cavalry_proto::doc_url!(
+            "reference/config",
+            "clustermembers"
+        )),
         "{stderr}"
     );
     assert!(!dir.0.exists(), "nothing was started");
@@ -1184,7 +1204,7 @@ fn a_member_whose_start_is_refused_stops_run_and_doctor_names_it() {
     );
     assert!(
         text.contains("`cavalry run: member refused (`")
-            && text.contains("docs/how-to/run-a-cluster.md")
+            && text.contains(cavalry_proto::doc_url!("how-to/run-a-cluster"))
             && text.contains("start `cavalry run` again"),
         "where the reason is and what to do: {text}"
     );
@@ -1236,7 +1256,10 @@ fn a_member_id_of_minus_one_written_out_is_no_member() {
     );
     // The page it names is the missing key's, as doctor's finding names it.
     assert!(
-        stderr.contains("docs/reference/config.md#clustermemberid"),
+        stderr.contains(cavalry_proto::doc_url!(
+            "reference/config",
+            "clustermemberid"
+        )),
         "{stderr}"
     );
     assert!(!other.0.exists(), "nothing was started");
@@ -1308,9 +1331,10 @@ fn snapshot_asks_the_leader_names_it_beside_a_follower_and_finds_no_member_on_a_
         stderr.starts_with(&format!(
             "cavalry snapshot: member {follower} does not lead, so nothing was asked: member \
              {leader} leads. Run `cavalry snapshot` on member {leader}'s host"
-        )) && stderr
-            .trim_end()
-            .ends_with("; see docs/how-to/ask-for-a-snapshot.md#when-it-does-not-work"),
+        )) && stderr.trim_end().ends_with(concat!(
+            "; see ",
+            cavalry_proto::doc_url!("how-to/ask-for-a-snapshot", "when-it-does-not-work")
+        )),
         "{stderr}"
     );
     for dir in &dirs {

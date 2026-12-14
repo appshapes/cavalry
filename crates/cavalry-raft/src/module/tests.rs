@@ -3366,7 +3366,10 @@ fn a_start_is_refused_when_the_catalog_does_not_hold_the_log_the_record_names() 
             "{text}"
         );
         assert!(
-            text.contains("docs/reference/durable-log.md#log-recordings"),
+            text.contains(cavalry_proto::doc_url!(
+                "reference/durable-log",
+                "log-recordings"
+            )),
             "{text}"
         );
     }
@@ -3402,7 +3405,10 @@ fn a_start_is_refused_on_a_log_the_member_forgot_a_recording_of() {
             "{text}"
         );
         assert!(
-            text.contains("docs/reference/durable-log.md#log-recordings"),
+            text.contains(cavalry_proto::doc_url!(
+                "reference/durable-log",
+                "log-recordings"
+            )),
             "{text}"
         );
         text
@@ -3780,7 +3786,10 @@ fn a_start_is_refused_on_a_log_the_catalog_holds_whole_that_ends_below_its_snaps
             "{text}"
         );
         assert!(
-            text.ends_with("see docs/reference/durable-log.md#log-recordings"),
+            text.ends_with(concat!(
+                "see ",
+                cavalry_proto::doc_url!("reference/durable-log", "log-recordings")
+            )),
             "{text}"
         );
     };
@@ -4349,7 +4358,10 @@ fn a_member_whose_record_holds_a_term_and_no_record_of_its_recordings_is_refused
         "{text}"
     );
     assert!(
-        text.contains("docs/reference/durable-log.md#log-recordings"),
+        text.contains(cavalry_proto::doc_url!(
+            "reference/durable-log",
+            "log-recordings"
+        )),
         "{text}"
     );
     assert!(!record.exists(), "the refusal created a record");
@@ -4421,7 +4433,10 @@ fn a_member_whose_log_has_lost_its_record_of_terms_is_refused() {
         "{text}"
     );
     assert!(
-        text.contains("docs/reference/cluster.md#roles-and-the-election"),
+        text.contains(cavalry_proto::doc_url!(
+            "reference/cluster",
+            "roles-and-the-election"
+        )),
         "{text}"
     );
     // Asked again, it is refused again: the file still holds no term.
@@ -4799,7 +4814,10 @@ fn a_refusal_of_the_leaders_log_says_what_to_do_next_or_has_the_leader_append_ag
         );
         assert!(text.contains(does_next), "{text}");
         assert!(
-            text.ends_with("; see docs/reference/cluster.md#the-log"),
+            text.ends_with(concat!(
+                "; see ",
+                cavalry_proto::doc_url!("reference/cluster", "the-log")
+            )),
             "{text}"
         );
     }

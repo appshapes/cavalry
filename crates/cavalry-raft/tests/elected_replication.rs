@@ -488,9 +488,10 @@ fn an_offer_is_refused_with_no_leader_before_its_election_closes_and_under_back_
     assert_eq!(refused, Refused::NotLeader);
     assert!(
         refused.to_string().contains("offer to the leader")
-            && refused
-                .to_string()
-                .contains("docs/reference/cluster.md#roles-and-the-election"),
+            && refused.to_string().contains(cavalry_proto::doc_url!(
+                "reference/cluster",
+                "roles-and-the-election"
+            )),
         "{refused}"
     );
     let mut safety = Safety::new(&ids);
@@ -512,7 +513,10 @@ fn an_offer_is_refused_with_no_leader_before_its_election_closes_and_under_back_
                 text.contains(
                     "offer again once a quorum of members, the leader among them, has \
                      joined its log"
-                ) && text.contains("docs/reference/cluster.md#roles-and-the-election"),
+                ) && text.contains(cavalry_proto::doc_url!(
+                    "reference/cluster",
+                    "roles-and-the-election"
+                )),
                 "{refused}"
             );
             refused_for_its_election += 1;
@@ -533,7 +537,10 @@ fn an_offer_is_refused_with_no_leader_before_its_election_closes_and_under_back_
     let text = refused.to_string();
     assert!(
         text.contains("offer again")
-            && text.contains("docs/reference/cluster.md#roles-and-the-election"),
+            && text.contains(cavalry_proto::doc_url!(
+                "reference/cluster",
+                "roles-and-the-election"
+            )),
         "{refused}"
     );
     let before = cluster.log(leader);
@@ -700,7 +707,10 @@ fn eight_members_elect_and_replicate_and_a_ninth_is_refused() {
             "{message}"
         );
         assert!(
-            message.ends_with("; see docs/reference/cluster.md#what-a-reader-rejects"),
+            message.ends_with(concat!(
+                "; see ",
+                cavalry_proto::doc_url!("reference/cluster", "what-a-reader-rejects")
+            )),
             "{message}"
         );
     }

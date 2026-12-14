@@ -211,7 +211,13 @@ impl Fault {
 
 impl fmt::Display for Fault {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        const DOC: &str = "docs/reference/log-buffer.md#reading";
+        const DOC: &str = cavalry_proto::doc_url!("reference/log-buffer", "reading");
+        const DOC_LIVENESS: &str =
+            cavalry_proto::doc_url!("reference/client-protocol", "liveness-and-timeouts");
+        const DOC_REFUSED: &str = cavalry_proto::doc_url!(
+            "reference/client-protocol",
+            "an-image-the-driver-could-not-make"
+        );
         let reason = self.reason();
         match self {
             Fault::Image {
@@ -227,8 +233,7 @@ impl fmt::Display for Fault {
                  The driver keeps both for the counter reuse timeout after it announces an \
                  image, so this client's conductor read the announcement later than that: \
                  look for what stopped this process, and if the stream was a replay, start \
-                 it again from the position you hold; see \
-                 docs/reference/client-protocol.md#liveness-and-timeouts"
+                 it again from the position you hold; see {DOC_LIVENESS}"
             ),
             Fault::Image {
                 session_id,
@@ -249,13 +254,14 @@ impl fmt::Display for Fault {
             ),
             Fault::ImageRefused { error_code, count } => write!(
                 f,
+                // Short enough to cross the C ABI whole with its URL: 494 bytes at a count
+                // of 3 and code 10, where the ABI's buffer holds 511 (spec/c-abi.md).
                 "poll stopped ({reason}): the driver could not make {count} of this \
-                 subscription's images since the poll before, the latest refused with error \
-                 code {error_code}; no frame of those publishers reaches this subscription, \
-                 and its other images and the client go on. Code 10 is the driver's images \
-                 registry or counters file at capacity: remove the subscriptions and \
-                 publications nobody reads, then remove this subscription and add it again; \
-                 see docs/reference/client-protocol.md#an-image-the-driver-could-not-make"
+                 subscription's images since the poll before, the latest with error code \
+                 {error_code}; their frames do not reach it, but its other images and the \
+                 client go on. Code 10: the driver's images registry or counters file is \
+                 full; remove the subscriptions and publications nobody reads, then remove \
+                 this subscription and add it again; see {DOC_REFUSED}"
             ),
             Fault::Closed => write!(
                 f,
@@ -984,7 +990,10 @@ mod tests {
             "128 of this subscription's images",
             "error code 10",
             "remove this subscription and add it again",
-            "docs/reference/client-protocol.md#an-image-the-driver-could-not-make",
+            cavalry_proto::doc_url!(
+                "reference/client-protocol",
+                "an-image-the-driver-could-not-make"
+            ),
         ] {
             assert!(message.contains(part), "{part:?} in {message:?}");
         }

@@ -900,7 +900,10 @@ unsafe extern "C" fn on_reply(
             message.starts_with("cavalry_cluster_entry_values refused (wrong-header)")
                 && message.contains("came from cavalry_cluster_session_poll")
                 && message.contains("read it with cavalry_cluster_reply_values;")
-                && message.ends_with("; see docs/reference/c-abi.md#what-a-header-carries"),
+                && message.ends_with(concat!(
+                    "; see ",
+                    cavalry_proto::doc_url!("reference/c-abi", "what-a-header-carries")
+                )),
             "{message}"
         );
         replies.push((
@@ -1202,14 +1205,20 @@ fn a_service_takes_each_entry_answers_its_session_and_holds_its_client_while_it_
             && wrong_header.contains("came from cavalry_cluster_service_poll")
             && wrong_header.contains("read it with cavalry_cluster_entry_values;")
             && !wrong_header.contains("cavalry_header_values")
-            && wrong_header.ends_with("; see docs/reference/c-abi.md#what-a-header-carries"),
+            && wrong_header.ends_with(concat!(
+                "; see ",
+                cavalry_proto::doc_url!("reference/c-abi", "what-a-header-carries")
+            )),
         "{wrong_header}"
     );
     let too_long = &cluster.members[0].served.too_long;
     assert!(
         too_long.contains("1345 bytes")
             && too_long.contains("carries 1344")
-            && too_long.ends_with("; see docs/reference/cluster.md#replies"),
+            && too_long.ends_with(concat!(
+                "; see ",
+                cavalry_proto::doc_url!("reference/cluster", "replies")
+            )),
         "{too_long}"
     );
     // The last action counted: the probe's entry was taken, once.
@@ -1446,7 +1455,11 @@ fn a_service_refuses_what_the_page_says_and_outlives_its_client() {
     let refused = |code: i32, what: &str| {
         assert_eq!(cavalry_errcode(), code, "{what}: {}", errmsg());
         assert!(
-            errmsg().contains("; see docs/reference/c-abi.md#"),
+            errmsg().contains(concat!(
+                "; see ",
+                cavalry_proto::doc_url!("reference/c-abi"),
+                "#"
+            )),
             "{what}: {}",
             errmsg()
         );
@@ -1687,7 +1700,10 @@ fn a_subscriptions_header_carries_no_entrys_values() {
         message.starts_with("cavalry_cluster_entry_values refused (wrong-header)")
             && message.contains("came from cavalry_subscription_poll")
             && message.contains("read it with cavalry_header_values;")
-            && message.ends_with("; see docs/reference/c-abi.md#what-a-header-carries"),
+            && message.ends_with(concat!(
+                "; see ",
+                cavalry_proto::doc_url!("reference/c-abi", "what-a-header-carries")
+            )),
         "{message}"
     );
     driver.close().expect("the driver closes");

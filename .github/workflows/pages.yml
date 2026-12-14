@@ -1,0 +1,169 @@
+# The book of every release on GitHub Pages, each under its version (ADR 0197).
+#
+# https://appshapes.github.io/cavalry/<version>/ is that version's book, and every error
+# message and `cavalry doctor` finding of that version names its section there
+# (`cavalry_proto::doc_url!`). The site's root lists the versions and sends a reader to
+# the newest. Each release's book was built once, at its release, by `just book-file`,
+# and is held by its GitHub Release as `cavalry-book-<version>.tar.gz`: the workflow
+# `release` uploads it (work item 491), or until that workflow does, the person who
+# publishes the release (docs/how-to/publish-the-book.md). This workflow
+# builds no release's book again. It gathers every release's file, unpacks each under
+# its version and deploys the whole site, since a deploy replaces what Pages served
+# (scripts/pages.py).
+#
+# It runs at master, never at a tag. Pages deploys through the environment
+# `github-pages`, whose rule for branches and tags is matched against the run's
+# GITHUB_REF; a run of `workflow_run` and a dispatch at master carry master's ref.
+#
+#   - After a run of `release` for a tag `v<version>` completes, when its job `github`
+#     succeeded: that job published the Release and its book file. The run's later
+#     job, `verify`, reads the registries once the release is out, and what it finds
+#     does not hold back the book (ADR 0198). The job `released` reads the run's jobs.
+#     A tag with `-preflight` in its name is that workflow's rehearsal of a release,
+#     which publishes no book, so it starts nothing here.
+#   - By hand, with no input, as soon as a release's job `github` is green, since the
+#     run completes only after `verify`'s waits; or to deploy the site again. With
+#     `preview`, a ref whose book is built now and added under preview/, which the
+#     root page names as no release:
+#
+#       gh workflow run pages.yml
+#       gh workflow run pages.yml -f preview=<branch or commit>
+#
+# A run without `preview` makes the site from the published Releases alone, so two such
+# runs with the same Releases deploy the same books, and the second changes nothing but
+# the run's id on the root page. A preview stays until the next run without one. Runs go
+# one at a time.
+#
+# Its last job reads one page and one section of the newest version's book at its URL,
+# and fails when either does not answer within 20 reads 15 s apart. Nothing is served
+# before the owner enables Pages for the repository with GitHub Actions as its source:
+# until then the deploy job fails.
+
+name: pages
+
+on:
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      preview:
+        description: A ref whose book is built and added under preview/; empty for none
+        required: false
+        default: ""
+
+permissions: {}
+
+# One deploy at a time, and none cancelled halfway: the next waits for this one.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  released:
+    if: >-
+      github.event_name == 'workflow_run' &&
+      startsWith(github.event.workflow_run.head_branch, 'v') &&
+      !contains(github.event.workflow_run.head_branch, '-preflight')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      published: ${{ steps.read.outputs.published }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read whether the run's job github published the Release
+        id: read
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: python3 scripts/pages.py published "$RUN_ID" >> "$GITHUB_OUTPUT"
+  site:
+    needs: released
+    # `released` is skipped for a dispatch, and `!cancelled()` lets this job run then.
+    if: >-
+      !cancelled() &&
+      (github.event_name == 'workflow_dispatch' ||
+       needs.released.outputs.published == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # No token in .git/config, where the preview's preprocessors, below, could
+          # read it: `gh` takes its token from GH_TOKEN alone.
+          persist-credentials: false
+      - name: Gather every release's book file
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/pages.py gather target/pages/books
+      - name: Check out the preview's ref
+        if: github.event_name == 'workflow_dispatch' && inputs.preview != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.preview }}
+          path: preview-source
+          # The preview's book.toml names the preprocessors its build runs: they run
+          # with no token on disk.
+          persist-credentials: false
+      # mdBook at the version the justfile and ci.yml name (ADR 0006).
+      - if: github.event_name == 'workflow_dispatch' && inputs.preview != ''
+        uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+        with:
+          tool: mdbook@0.5.4
+      - name: Build the preview's book
+        if: github.event_name == 'workflow_dispatch' && inputs.preview != ''
+        env:
+          CAVALRY_BOOK_REF: ${{ inputs.preview }}
+          MDBOOK_OUTPUT__HTML__SITE_URL: /cavalry/preview/
+        run: mdbook build --dest-dir "$GITHUB_WORKSPACE/target/pages/preview" preview-source
+      - name: Make the site
+        env:
+          PREVIEW: ${{ inputs.preview }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ -n "$PREVIEW" ]; then
+            python3 scripts/pages.py site target/pages/books target/pages/site --preview target/pages/preview "$PREVIEW"
+          else
+            python3 scripts/pages.py site target/pages/books target/pages/site
+          fi
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: target/pages/site
+
+  # A job's own `if` is spelled out after `site`: with `released` skipped, as for a
+  # dispatch, the default `success()` would skip every job after it too.
+  deploy:
+    needs: site
+    if: ${{ !cancelled() && needs.site.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  check:
+    needs: deploy
+    if: ${{ !cancelled() && needs.deploy.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read one section of the newest book at its URL
+        run: python3 scripts/pages.py check

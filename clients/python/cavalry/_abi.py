@@ -511,7 +511,7 @@ def load(path):
                            f"read. This refusal kept nothing, so the next of these calls searches again, "
                            f"and `Client(library_path=...)` loads the library you name, whatever the "
                            f"search finds; see "
-                           f"docs/reference/c-abi.md#versions-and-what-a-reader-rejects")
+                           f"https://appshapes.github.io/cavalry/0.1.0/reference/c-abi.html#versions-and-what-a-reader-rejects")
     held = ctypes.PyDLL(path)
     for name, (restype, argtypes) in FUNCTIONS.items():
         function = getattr(held if name in PER_MESSAGE else library, name)

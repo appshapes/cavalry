@@ -426,7 +426,9 @@ def render_rust(keys: list[dict]) -> str:
         out.append(f"    doc: {rust_str(k['doc'])},")
         out.append(f"    why_not_default: {rust_str(k['why_not_default'])},")
         out.append(f"    doctor: {rust_str(k['doctor'])},")
-        out.append(f"    anchor: {rust_str('docs/reference/config.md#' + anchor(k['name']))},")
+        # The section's URL in the book of the crate's version (ADR 0197).
+        out.append(f"    anchor: cavalry_proto::doc_url!(\"reference/config\", "
+                   f"{rust_str(anchor(k['name']))}),")
         out.append("};")
         out.append("")
     out.append("/// Every key of `config.toml`, in the file's order.")

@@ -67,7 +67,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<PathBuf>, Stri
                 return Err(format!(
                     "{other} is not an argument of this program; usage: adder-service \
                      [--dir <the member's driver directory>]; see \
-                     docs/tutorials/run-a-cluster.md"
+                     https://appshapes.github.io/cavalry/0.1.0/tutorials/run-a-cluster.html"
                 ));
             }
         }
@@ -189,7 +189,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     "the driver at {} closed this service's client ({}) with the total at \
                      {total}, read to position {}; the log is on the members that still \
                      run; start this member again, then this program, which reads the log \
-                     from its start; see docs/tutorials/run-a-cluster.md",
+                     from its start; see https://appshapes.github.io/cavalry/0.1.0/tutorials/run-a-cluster.html",
                     client.dir().display(),
                     closed.reason(),
                     service.position()

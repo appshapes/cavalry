@@ -560,7 +560,10 @@ fn a_session_offers_polls_reads_its_replies_values_and_closes() {
             "{message}"
         );
         assert!(
-            message.ends_with("; see docs/reference/c-abi.md#result-codes"),
+            message.ends_with(concat!(
+                "; see ",
+                cavalry_proto::doc_url!("reference/c-abi", "result-codes")
+            )),
             "{message}"
         );
         // A null buffer is refused, but for an empty message.
@@ -804,7 +807,7 @@ fn the_connect_refuses_what_the_page_says_with_the_clusters_codes() {
         );
         assert!(
             errmsg().contains("concurrent session limit")
-                && errmsg().contains("docs/reference/cluster.md#sessions"),
+                && errmsg().contains(cavalry_proto::doc_url!("reference/cluster", "sessions")),
             "{}",
             errmsg()
         );
@@ -898,7 +901,10 @@ fn a_subscriptions_header_carries_no_replys_values() {
             message.starts_with("cavalry_cluster_reply_values refused (wrong-header)")
                 && message.contains("came from cavalry_subscription_poll")
                 && message.contains("read it with cavalry_header_values;")
-                && message.ends_with("; see docs/reference/c-abi.md#what-a-header-carries"),
+                && message.ends_with(concat!(
+                    "; see ",
+                    cavalry_proto::doc_url!("reference/c-abi", "what-a-header-carries")
+                )),
             "{message}"
         );
 

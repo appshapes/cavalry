@@ -1044,7 +1044,10 @@ fn the_members_file_is_read_as_missing_as_anothers_and_as_damaged() {
     let text = unreadable.to_string();
     assert!(
         text.contains("Give the service's user the right to read")
-            && text.contains("docs/how-to/read-the-committed-log.md#when-it-does-not-work"),
+            && text.contains(cavalry_proto::doc_url!(
+                "how-to/read-the-committed-log",
+                "when-it-does-not-work"
+            )),
         "{text}"
     );
     std::fs::remove_dir(member.file()).expect("the directory is removed");

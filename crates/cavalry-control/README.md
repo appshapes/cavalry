@@ -152,7 +152,10 @@ fn main() {
     assert_eq!(first.check, "driver-directory");
     assert_eq!(first.level, Level::Fail);
     assert!(first.message.contains("cavalry run"));
-    assert_eq!(first.doc, "docs/reference/client-protocol.md#the-driver-directory");
+    assert_eq!(
+        first.doc,
+        "https://appshapes.github.io/cavalry/0.1.0/reference/client-protocol.html#the-driver-directory"
+    );
 
     // With a driver running, the same call reports its heartbeat, the command ring's
     // fill, the counters file's fill, every static counter whose doctor text applies,
@@ -165,7 +168,7 @@ Running it prints the report, one line per finding. On macOS:
 
 ```text
 cavalry doctor: /tmp/cavalry-control-readme-4242, checks run: 1
-  FAIL driver-directory       no driver directory at /tmp/cavalry-control-readme-4242; start a driver with `cavalry run`, or point doctor at the directory the driver uses; see docs/reference/client-protocol.md#the-driver-directory
+  FAIL driver-directory       no driver directory at /tmp/cavalry-control-readme-4242; start a driver with `cavalry run`, or point doctor at the directory the driver uses; see https://appshapes.github.io/cavalry/0.1.0/reference/client-protocol.html#the-driver-directory
   1 failed, 0 warnings
 ```
 
