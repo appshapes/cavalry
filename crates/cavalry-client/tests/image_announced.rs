@@ -6,9 +6,9 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use cavalry_client::{Cavalry, Fault, NULL_POSITION, Subscription};
+use cavalry_client::{Cavalry, ClientError, Fault, NULL_POSITION, Subscription};
 use cavalry_driver::{Driver, spec};
-use cavalry_proto::client_protocol::Command;
+use cavalry_proto::client_protocol::{Command, ErrorCode};
 use cavalry_shm::command_ring::CommandRing;
 
 /// A directory of its own per test, removed when the guard drops.
@@ -93,6 +93,36 @@ fn poll_through_gone(
     }
 }
 
+/// Waits until the conductor of `client` has read every event the driver broadcast
+/// before this call, bounded by the client's response timeout: it asks the driver to
+/// stop a recording the catalog does not hold and waits for the refusal, which the
+/// driver broadcasts after those events and the conductor reads after them. Nothing
+/// is made and nothing is left: a refused request is the cheapest answer a client has.
+fn conductor_reads_up_to_here(client: &mut Cavalry, when: std::fmt::Arguments<'_>) {
+    match client.stop_recording(i64::MAX) {
+        Err(ClientError::Refused {
+            code: Some(ErrorCode::UnknownRecording),
+            ..
+        }) => {}
+        other => panic!("{when}: the subscriber's conductor did not read up to here: {other:?}"),
+    }
+}
+
+/// A publication added and removed at once, round after round, with a subscription on
+/// its stream: the subscriber's conductor may read an image's `available image` after
+/// the publication is gone, and the client must stay open (ADR 0078).
+///
+/// Between two rounds the test waits until the subscriber's conductor has read the
+/// round's events ([`conductor_reads_up_to_here`]), so the subscription's image queue,
+/// of 64 events (`IMAGE_QUEUE` in `src/subscription.rs`), holds a round's events or a
+/// few more when the test polls. The race inside a round stays: the publication is removed
+/// before the conductor has read its announcement. What the test no longer exercises
+/// is a conductor held by its host for 32 rounds or more, which then reads more than 64
+/// events between two polls, finds the queue full and closes the client with
+/// `Overrun`. That failed this test about once in twenty runs on GitHub's hosted Linux
+/// runner (work item 572). Whether a client that polls each round should ever be
+/// closed that way, or its conductor should wait instead, is the product's question,
+/// and issue 274 keeps it.
 #[test]
 fn a_publication_added_and_removed_with_nothing_published_leaves_a_subscribers_client_open() {
     let dir = TestDir::new("came-and-went");
@@ -116,6 +146,9 @@ fn a_publication_added_and_removed_with_nothing_published_leaves_a_subscribers_c
             None,
             "round {round}: a peer's add and remove closed the subscriber's client"
         );
+        // The round's events read before the next round adds its own, so that no
+        // backlog of rounds builds behind a conductor its host holds (work item 572).
+        conductor_reads_up_to_here(&mut subscriber, format_args!("round {round}"));
         // A poll each round, as a subscriber polls; none is needed to stay open, which
         // the next test holds.
         poll_through_gone(&mut subscription, &mut asked, format_args!("round {round}"));

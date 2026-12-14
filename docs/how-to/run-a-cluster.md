@@ -52,26 +52,21 @@ committed once a quorum, two of three, has it on disk.
   waits for. Once the stopped member runs again, it leads
   ([ADR 0174](../decisions/0174-have-a-member-that-holds-nothing-vote-only-once-every-voter-has-reported.md)).
   A volume spares the wait.
-- Each member id run on one host at a time. A second run of one member id on the
-  same host is refused, by its driver, or because the endpoints of its entry in the
-  members string are in use. Each member binds those endpoints on its own host, so
-  two hosts can both run one member id when each holds the address that the
-  endpoints name: a host name that each host resolves to itself, through a hosts
-  file or split DNS, or an address that moves from one host to the other. No member
-  checks this in this version. A leader counts the
-  acknowledgements of whichever run its messages reach as that member's, so one run
-  can acknowledge an entry that the other run's log lacks. A leader elected later
-  can then lack an entry that the cluster committed, and the entry is lost (work
-  item 470; its check follows the beta,
-  [ADR 0187](../decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md)).
+- Each member id run on one host, and on one log directory, at a time. No member
+  checks this in this version, and a cluster that breaks the rule can lose an entry
+  it committed. [`spec/cluster.md`, "A member's
+  start"](../reference/cluster.md#roles-and-the-election) states the rule: which
+  forms of endpoint let two hosts run one member id, and how the entry is lost
+  ([ADR 0173](../decisions/0173-state-that-a-member-id-runs-on-one-host-and-one-log-directory-at-a-time.md)).
   To move a member to another host, end its process on the first host, and make sure
   that it has ended, before you start the member on the second host, on the log
   directory it had or on a new one, as the bullet before says. Once it has run on the
-  second host, do not start it on the first host's log directory again: that
-  directory can lack entries the member acknowledged on the second. A count of
+  second host, do not start it on the first host's log directory again, nor on an
+  older copy of a log directory it had, such as a backup: that directory can lack
+  entries the member acknowledged since. No counter names the loss. A count of
   `cluster.floor_answers_ignored` that keeps rising in `cavalry doctor` while
   `cluster.floor_answer` stays −1 can be the sign of two hosts that run as one member
-  id.
+  id, each on a new log directory. A count of 0 proves nothing.
 - Every member on this version of Cavalry. A member of a version in which the member
   with the lowest id was the leader casts no vote, so the two are not one cluster,
   and a log directory that version wrote is refused here. To move a cluster from
