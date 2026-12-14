@@ -164,13 +164,14 @@ no step, command or code (`.claude/rules/docs.md`).
 ## Evidence
 
 - The built book's links, read by the new check in three builds of this change's
-  tree, each a copy of it in which one thing differs. With the tutorial first and
-  without the spec rule: 10,278 links, 16 of them dead. Four were the spec pages'
-  `../docs/glossary.md`, three in the durable log and one in the cluster protocol,
-  which the book wrote from `reference/`, and four their copies in the page that
-  prints the whole book. Eight were the tutorial's, at the root. With the spec rule:
-  10,278 links, the tutorial's eight dead. With the first page as well: 10,275
-  links, none dead.
+  tree at 0d33dcb, each a copy of it in which one thing differs. That commit is one of
+  the pull request of work item 370's part 2, which keeps it after the squash merge. With the tutorial
+  first and without the spec rule: 10,312 links, 16 of them dead. Four were the spec
+  pages' `../docs/glossary.md`, three in the durable log and one in the cluster
+  protocol, which the book wrote from `reference/`, and four their copies in the
+  page that prints the whole book. Eight were the tutorial's, at the root. With the
+  spec rule: 10,312 links, the tutorial's eight dead. With the first page as well:
+  10,309 links, none dead.
 - The counts in Context are of `master` at 97c8366, by a script over every `.rs`
   file of `crates/` that skips comment lines.
 - A `doc_url!` nested in `concat!` compiles and gives one literal: rustc 1.99,
@@ -179,8 +180,8 @@ no step, command or code (`.claude/rules/docs.md`).
 - A message's tail survives the C ABI's buffer of 512 bytes, which keeps a long
   message's tail from `; see ` (`crates/cavalry-ffi/src/error.rs`, `BUFFER`); its
   tests run on the URLs.
-- The book of 0.1.0, built by `scripts/book-file.py` from this change's tree: a file
-  of 6,445,368 bytes, 292 files of 24,322,204 bytes unpacked, whose 404 page names `/cavalry/0.1.0/` and whose
+- The book of 0.1.0, built by `scripts/book-file.py` from this change's tree at
+  0d33dcb: a file of 6,479,516 bytes, 293 files of 24,449,551 bytes unpacked, whose 404 page names `/cavalry/0.1.0/` and whose
   links out of `docs/` name `v0.1.0`. `scripts/pages.py site` made a site of it with
   its root page and `0.1.0/reference/client-protocol.html#the-driver-directory`.
 - GitHub's documentation, read on 2026-12-14: "Using custom workflows with GitHub
