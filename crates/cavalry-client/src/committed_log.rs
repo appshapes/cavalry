@@ -9,6 +9,7 @@
 use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use cavalry_proto::client_protocol::{ErrorCode, FOLLOW_LENGTH, ReplayStopReason};
 use cavalry_proto::cluster::{
@@ -35,6 +36,14 @@ const CHANNEL: &str = "cavalry:ipc";
 /// service's replay on the same driver, whose publication this subscription would
 /// otherwise hold at its own position.
 const DISCARD_LIMIT: usize = 64;
+
+/// How long a log whose image has not joined holds a refusal before it ends on it:
+/// the driver's replay connect timeout, 5 s (`spec/client-protocol.md`, "Liveness and
+/// timeouts"), in which the driver ends a replay that has no subscriber. A replay
+/// whose image was refused for this log's subscription may still have one, another
+/// reader's subscription on the stream, and then never ends: the log ends on the
+/// refusal at this time instead (ADR 0190).
+const REFUSAL_HOLD: Duration = Duration::from_secs(5);
 
 /// The member id at the start of a cluster counter's key, little-endian
 /// (`counters.toml`, `cluster.commit_position`).
@@ -473,23 +482,76 @@ pub struct CommittedLog {
     /// reads begins, which is past [`position`](Self::position) by a padding frame
     /// when one follows the last entry. The open position until the image joins.
     read: i64,
-    /// The image is gone: the driver withdrew it, or it failed a check, or the replay
+    /// Whether the image is gone, the log's own fault, and the refusal it holds.
+    ending: Ending,
+    /// When the driver answered the replay's start: the hold of a refusal is measured
+    /// from it.
+    opened: Instant,
+}
+
+/// How a log ends: whether its image is gone, its own fault, and the refusal it holds
+/// until its image joins or the log ends (ADR 0190). Every change to these three is
+/// one of the methods below, so that the rule is in one place.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Ending {
+    /// The image is gone: the driver withdrew it, or it failed a check, or the log
     /// ended before it joined this subscription. Nothing more arrives through it.
     gone: bool,
     /// The fault of the replay's image, this log's own, from the poll that returned it
-    /// on: the image failed a check, was gone, or could not join, and nothing more is
-    /// delivered. Kept for the life of the handle ([`CommittedLog::faulted`]; ADR 0080).
+    /// on: the image failed a check, was gone, could not join, or may have been
+    /// refused, and nothing more is delivered. Kept for the life of the handle
+    /// ([`CommittedLog::faulted`]; ADR 0080).
     faulted: Option<Fault>,
     /// The images of the log's subscription the driver refused before the replay's
-    /// image joined, merged as the subscription's poll merges them (ADR 0190). The
-    /// refusal names no session, so it may be of the replay's image, or of another
-    /// session's on the stream. It is held, and not reported at once. A replay whose
-    /// image never joins has no subscriber, and the driver ends it after 5 s, the
-    /// replay connect timeout. The refusal is then this log's fault, and the log ends
-    /// on it. That keeps the pace at which a caller opens the log again at the
-    /// driver's 5 s, on a driver that has no room. Once the image joins, the refusal
-    /// was of another session's image, and it is dropped.
+    /// image joined, merged as the subscription's poll merges them. The refusal names
+    /// no session, so it may be of the replay's image, or of another session's on the
+    /// stream. It is held, and not reported at once. Once the image joins, it was of
+    /// another session's image, and it is dropped. When the replay ends with the image
+    /// never joined, or the hold reaches [`REFUSAL_HOLD`] with the image not joined,
+    /// it is the log's own fault, and the log ends on it. That keeps the pace at which
+    /// a caller opens the log again at 5 s on a driver that has no room. A log that has
+    /// ended holds none.
     refused: Option<Fault>,
+}
+
+impl Ending {
+    /// The log's own fault: the first is kept, the image is gone, and the log, ended,
+    /// holds no refusal.
+    fn own_fault(&mut self, fault: Fault) {
+        self.faulted.get_or_insert(fault);
+        self.gone = true;
+        self.refused = None;
+    }
+
+    /// A refusal the subscription's poll returned while the image had not joined:
+    /// held, merged with any held before, unless the log has ended.
+    fn hold(&mut self, error_code: i32, count: u32) {
+        if !self.gone {
+            self.refused = Some(merge_refusals(self.refused, error_code, count));
+        }
+    }
+
+    /// The image joined: every refusal held was of another session's image.
+    fn joined(&mut self) {
+        self.refused = None;
+    }
+
+    /// A poll that applied every event of the driver's found the image not joined.
+    /// The log ends when `replay_ended`, the replay having ended before the poll, or
+    /// when it holds a refusal and `held_past` says the hold has reached
+    /// [`REFUSAL_HOLD`]; `held_past` is called only then. It ends on the refusal, if it
+    /// holds one, which is returned for the poll to report, once.
+    fn unjoined(&mut self, replay_ended: bool, held_past: impl FnOnce() -> bool) -> Option<Fault> {
+        if !replay_ended && !(self.refused.is_some() && held_past()) {
+            return None;
+        }
+        self.gone = true;
+        // No own fault is kept here: `own_fault` drops the refusal, and after the join
+        // `joined` has, so a log reports one fault at most.
+        let fault = self.refused.take()?;
+        self.faulted = Some(fault);
+        Some(fault)
+    }
 }
 
 impl CommittedLog {
@@ -560,6 +622,7 @@ impl CommittedLog {
                 }
                 Err(error) => return Err(error),
             };
+        let opened = Instant::now();
         Ok(Some(Self {
             subscription,
             session_id: replay.session_id(),
@@ -569,9 +632,8 @@ impl CommittedLog {
             bound,
             position,
             read: position,
-            gone: false,
-            faulted: None,
-            refused: None,
+            ending: Ending::default(),
+            opened,
         }))
     }
 
@@ -579,8 +641,8 @@ impl CommittedLog {
     /// Another session's is a fault of another service's replay, not of this log.
     ///
     /// An image the driver refused names no session, so it is never one of these at
-    /// once: [`refused`](Self::refused) holds it until the replay's image joins or the
-    /// replay ends without it (ADR 0190).
+    /// once: [`Ending::refused`] holds it until the replay's image joins or the log
+    /// ends without it (ADR 0190).
     fn is_own(&self, fault: &Fault) -> bool {
         match fault {
             Fault::Image { session_id, .. } | Fault::ImagesFull { session_id } => {
@@ -602,7 +664,10 @@ impl CommittedLog {
     ///
     /// Per poll: two acquire loads and two reads of a counter's record for the bound,
     /// the bounded read, and a scan of at most the subscription's images for the
-    /// image's position after it. Nothing here allocates, locks or makes a system call.
+    /// image's position after it. Nothing here allocates or locks. Before the image
+    /// has joined, while the log holds a refusal (ADR 0190), a poll that has applied
+    /// the driver's events reads the monotonic clock once, the only call that may
+    /// enter the kernel; no entry can be delivered then.
     pub fn poll<F>(&mut self, mut handler: F, fragment_limit: usize) -> Result<usize, Fault>
     where
         F: FnMut(&[u8], &DataFrameHeader, i64),
@@ -689,18 +754,16 @@ impl CommittedLog {
             Ok(_) => true,
             Err(Fault::Closed) => return Err(Fault::Closed),
             Err(fault) if self.is_own(&fault) => {
-                self.faulted.get_or_insert(fault);
-                self.gone = true;
+                self.ending.own_fault(fault);
                 return Err(fault);
             }
             // A refusal before the image has joined is held, for this log's or another
-            // session's image, until the log has ended; one after the join is another
-            // session's (ADR 0190). The
+            // session's image; one after the join is another session's (ADR 0190). The
             // subscription's poll reports it before it applies the events, so these
             // may not have been applied yet.
             Err(Fault::ImageRefused { error_code, count }) => {
-                if self.positions.is_none() && !self.gone {
-                    self.refused = Some(merge_refusals(self.refused, error_code, count));
+                if self.positions.is_none() {
+                    self.ending.hold(error_code, count);
                 }
                 false
             }
@@ -717,23 +780,24 @@ impl CommittedLog {
                     .find(|image| image.session_id() == self.session_id)
                     .map(Image::positions);
                 let Some(positions) = joined else {
-                    if ended_before_join && applied {
-                        self.gone = true;
-                        // The replay ended with no subscriber, after the driver refused
-                        // an image of this log's subscription: that image may have been
-                        // the replay's, and the refusal is this log's fault (ADR 0190).
-                        // Once: a log that has ended holds no refusal after it, so no
-                        // later poll comes here with one.
-                        if let Some(fault) = self.refused.take() {
-                            self.faulted = Some(fault);
+                    // The replay ended with its image never joined, or a refusal has
+                    // been held for the replay connect timeout with the image not
+                    // joined: the refused image may have been the replay's, and the
+                    // refusal is this log's fault (ADR 0190). The clock is read only
+                    // while a refusal is held, when no entry can be delivered.
+                    if applied {
+                        let opened = self.opened;
+                        if let Some(fault) = self
+                            .ending
+                            .unjoined(ended_before_join, || opened.elapsed() >= REFUSAL_HOLD)
+                        {
                             return Err(fault);
                         }
                     }
                     return Ok(None);
                 };
                 self.positions = Some(positions);
-                // Every refusal so far was of another session's image.
-                self.refused = None;
+                self.ending.joined();
                 positions
             }
         };
@@ -753,11 +817,11 @@ impl CommittedLog {
             .find(|image| image.session_id() == self.session_id)
         {
             Some(image) => self.read = image.position(),
-            None => self.gone = true,
+            None => self.ending.gone = true,
         }
         match polled {
             Err(fault) if self.is_own(&fault) => {
-                self.faulted.get_or_insert(fault);
+                self.ending.faulted.get_or_insert(fault);
                 Err(fault)
             }
             // Another session's image, announced since `discard_others` and refused as
@@ -834,10 +898,13 @@ impl CommittedLog {
     /// end alone. That poll finds the replay ended once it has applied every event of
     /// the driver's, so it has taken first any refusal of an image of the log's
     /// subscription, which may have been the replay's, and it reports that refusal as
-    /// the log's fault (ADR 0190). Until such a poll this returns `false`.
+    /// the log's fault (ADR 0190). Until such a poll this returns `false`. A log that
+    /// holds a refusal is ended so 5 s after the open too, by the first such poll,
+    /// when its replay has not ended: another reader's subscription on the stream can
+    /// hold an image of the replay, which then has a subscriber and plays on.
     pub fn is_ended(&self) -> bool {
-        self.faulted.is_some()
-            || self.gone
+        self.ending.faulted.is_some()
+            || self.ending.gone
             || (self.bound.lost && self.read >= self.bound.commit_position)
             || (self.positions.is_some()
                 && self.replay.ended().is_some_and(|(end, _)| self.read >= end))
@@ -863,7 +930,7 @@ impl CommittedLog {
     /// the commit position are not committed yet, and the next handle waits for them
     /// in the same way.
     pub fn withdrawn_at(&self) -> Option<i64> {
-        if !self.gone || self.faulted.is_some() {
+        if !self.ending.gone || self.ending.faulted.is_some() {
             return None;
         }
         // The replay's end is known by the time its image goes: the driver sends
@@ -903,11 +970,12 @@ impl CommittedLog {
     /// of the replay's image failed a check, with the reader's position, or when the
     /// image was [`Fault::GONE`] before this client's conductor read its announcement,
     /// with no position; [`Fault::ImagesFull`] when the image could not join;
-    /// [`Fault::ImageRefused`] when the replay ended before its image joined, after
-    /// the driver refused an image of the log's subscription, which may have been
-    /// that image. A replay with no subscriber is ended by the driver after 5 s, so
-    /// such a log ends 5 s after it was opened, and not at the refusal (ADR 0190).
-    /// `None` for a log whose image has not faulted.
+    /// [`Fault::ImageRefused`] when the driver refused an image of the log's
+    /// subscription, which may have been the replay's, and the replay's image had
+    /// still not joined when the replay ended or 5 s after the open, whichever came
+    /// first. The driver ends a replay with no subscriber after 5 s, so such a log ends
+    /// about 5 s after it was opened, and not at the refusal (ADR 0190). `None` for a
+    /// log whose image has not faulted.
     ///
     /// It is the fault one [`poll`](Self::poll) returned, the first of this log's own
     /// if there were ever a second, kept from that poll on for the life of the handle:
@@ -923,7 +991,7 @@ impl CommittedLog {
     /// is [`Fault::Closed`], which is the client's state and which
     /// [`Cavalry::closed`] reads.
     pub fn faulted(&self) -> Option<Fault> {
-        self.faulted
+        self.ending.faulted
     }
 
     /// The id of the member whose log this is.
@@ -1344,5 +1412,93 @@ mod tests {
             },
             "the count stops at its bound, as the subscription's does"
         );
+    }
+
+    /// The refusal a log whose image has not joined holds, ADR 0190: one held refusal
+    /// for the tests below, and a closure for the hold's time that must not be read.
+    const REFUSED: Fault = Fault::ImageRefused {
+        error_code: 10,
+        count: 1,
+    };
+
+    fn not_read() -> bool {
+        panic!("the clock was read with no refusal held")
+    }
+
+    #[test]
+    fn a_refusal_held_while_the_replay_plays_ends_the_log_at_the_replays_end_or_the_hold_limit() {
+        // Held: no end while the replay plays and the hold is short.
+        let mut ending = Ending::default();
+        ending.hold(10, 1);
+        assert_eq!(ending.unjoined(false, || false), None);
+        assert_eq!((ending.gone, ending.faulted), (false, None));
+        // At the hold's limit, the replay still playing: another reader's image keeps
+        // it connected. The log ends on the refusal, once.
+        assert_eq!(ending.unjoined(false, || true), Some(REFUSED));
+        assert_eq!(
+            (ending.gone, ending.faulted, ending.refused),
+            (true, Some(REFUSED), None)
+        );
+        assert_eq!(ending.unjoined(true, || true), None, "reported once");
+        // At the replay's end, the clock unread.
+        let mut ending = Ending::default();
+        ending.hold(10, 1);
+        assert_eq!(ending.unjoined(true, not_read), Some(REFUSED));
+        assert_eq!(ending.faulted, Some(REFUSED));
+    }
+
+    #[test]
+    fn a_log_whose_replay_ended_with_no_refusal_ends_with_no_fault_and_holds_none_after() {
+        let mut ending = Ending::default();
+        // No refusal: the clock is not read, and the log goes on until the replay ends.
+        assert_eq!(ending.unjoined(false, not_read), None);
+        assert!(!ending.gone);
+        assert_eq!(ending.unjoined(true, not_read), None);
+        assert_eq!((ending.gone, ending.faulted), (true, None));
+        // A refusal after the end, of another session's image, is not held.
+        ending.hold(10, 1);
+        assert_eq!(ending.refused, None);
+        assert_eq!(ending.unjoined(true, || true), None);
+        assert_eq!(ending.faulted, None);
+    }
+
+    #[test]
+    fn the_logs_own_fault_drops_a_refusal_held_before_it_so_one_fault_is_reported() {
+        let own = Fault::ImagesFull { session_id: 7 };
+        let mut ending = Ending::default();
+        ending.hold(10, 1);
+        ending.own_fault(own);
+        assert_eq!(
+            (ending.gone, ending.faulted, ending.refused),
+            (true, Some(own), None)
+        );
+        // The replay's end and the hold's limit after it report nothing, and the
+        // fault kept is the first.
+        assert_eq!(ending.unjoined(true, || true), None);
+        assert_eq!(ending.unjoined(false, || true), None);
+        assert_eq!(ending.faulted, Some(own));
+        // A second own fault keeps the first.
+        ending.own_fault(Fault::Image {
+            session_id: 7,
+            position: -1,
+            reason: Fault::GONE,
+        });
+        assert_eq!(ending.faulted, Some(own));
+    }
+
+    #[test]
+    fn a_join_drops_every_refusal_held_before_it() {
+        let mut ending = Ending::default();
+        ending.hold(10, 2);
+        ending.hold(10, 1);
+        assert_eq!(
+            ending.refused,
+            Some(Fault::ImageRefused {
+                error_code: 10,
+                count: 3
+            })
+        );
+        ending.joined();
+        assert_eq!(ending, Ending::default());
     }
 }
