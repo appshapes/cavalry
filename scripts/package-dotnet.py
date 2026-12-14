@@ -9,7 +9,8 @@ It makes a directory outside the checkout and in it:
    copy of `clients/dotnet` without its build output and its example, with the library
    `cargo` built under `runtimes/<rid>/native/`. The runtime identifier is read from the
    library itself, its ELF or Mach-O header, never from the machine that packs it. The
-   package must hold that library byte for byte, the client's assembly, and the README,
+   package must hold that library byte for byte, the client's assembly, the README, and
+   the repository's THIRD-PARTY-NOTICES.txt byte for byte (ADR 0195),
    and its manifest must give the name, the workspace's version and the licence as an
    SPDX expression. A `nuget.config` that clears every source sits above the copy and
    the projects below, so nothing comes from a package registry, and the packages the
@@ -54,6 +55,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SUFFIX = ".dylib" if sys.platform == "darwin" else ".so"
 LIBRARY = os.path.join(ROOT, "target", "release", "libcavalry_ffi" + SUFFIX)
 CLIENT = os.path.join(ROOT, "clients", "dotnet")
+# The notices of the code the library is built from, which the package carries at its
+# root (ADR 0195; scripts/notices.py writes it).
+NOTICES = os.path.join(ROOT, "THIRD-PARTY-NOTICES.txt")
 PACKAGE_ID = "AppShapes.Cavalry"
 HELP = "see clients/dotnet/README.md#the-package"
 STEP_SECONDS = 300
@@ -167,7 +171,8 @@ def pack(work, name, library, rid):
     shutil.copytree(CLIENT, copy, ignore=shutil.ignore_patterns("bin", "obj", "example"))
     write(os.path.join(work, name, "nuget.config"), sources(None))
     feed = os.path.join(work, name, "feed")
-    arguments = ["dotnet", "pack", os.path.join(copy, "Cavalry.csproj"), "-c", "Release", "-o", feed]
+    arguments = ["dotnet", "pack", os.path.join(copy, "Cavalry.csproj"), "-c", "Release", "-o", feed,
+                 f"-p:CavalryNotices={NOTICES}"]
     if library:
         arguments += [f"-p:CavalryNativeLibrary={library}", f"-p:CavalryRid={rid}"]
     run(arguments, f"the pack {'with' if library else 'without'} the library",
@@ -243,6 +248,9 @@ def main():
     if not os.environ.get("CAVALRY_DIR"):
         fail(f"CAVALRY_DIR is not set: the example runs against the driver that scripts/package.sh starts, and "
              f"this script is run by it; {HELP}")
+    if not os.path.isfile(NOTICES):
+        fail(f"{NOTICES} does not exist, and the package carries it (ADR 0195); `python3 scripts/notices.py` "
+             f"writes it; {HELP}")
     with open(LIBRARY, "rb") as f:
         library = f.read()
     try:
@@ -269,13 +277,18 @@ def main():
             for needed in ("lib/net10.0/Cavalry.dll", "README.md", f"{PACKAGE_ID}.nuspec"):
                 if needed not in names:
                     fail(f"{os.path.basename(package)} does not hold {needed}; it holds {names}")
+            with open(NOTICES, "rb") as f:
+                if "THIRD-PARTY-NOTICES.txt" not in names or archive.read("THIRD-PARTY-NOTICES.txt") != f.read():
+                    fail(f"{os.path.basename(package)} does not hold THIRD-PARTY-NOTICES.txt with the bytes of "
+                         f"{NOTICES} (ADR 0195); it holds {names}")
             nuspec = archive.read(f"{PACKAGE_ID}.nuspec").decode("utf-8")
         for part in (f"<id>{PACKAGE_ID}</id>", f"<version>{version()}</version>",
                      '<license type="expression">Apache-2.0</license>', "<readme>README.md</readme>"):
             if part not in nuspec:
                 fail(f"the package's manifest does not say {part}; it is\n{nuspec}")
         print(f"package: dotnet: packed {os.path.basename(package)}, {os.path.getsize(package)} bytes, with "
-              f"{member} inside, the library cargo built, for the runtime identifier its header names")
+              f"{member} inside, the library cargo built, for the runtime identifier its header names, and the "
+              f"repository's THIRD-PARTY-NOTICES.txt at its root")
 
         # 2. A new project outside the checkout, restored from the folder, and the README's example.
         packages = os.path.join(work, "installed", "packages")

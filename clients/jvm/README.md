@@ -589,7 +589,10 @@ warning and every warning an error. It puts the library `cargo` built under
 `com/appshapes/cavalry/native/<rid>/`, with the RID read from the library's own
 header, never from the machine that builds. Then the JDK's `jar` writes the jar, with
 no build tool and nothing from a repository. The jar also carries the repository's
-licence, `META-INF/LICENSE`, and `pom.xml`, Maven's description of it, at
+licence, `META-INF/LICENSE`, its notices of the crates the library is built from,
+`META-INF/THIRD-PARTY-NOTICES.txt`
+([ADR 0195](../../docs/decisions/0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md)),
+and `pom.xml`, Maven's description of it, at
 `META-INF/maven/com.appshapes/cavalry/`. The generator writes `clients/jvm/pom.xml`:
 the coordinates, the version, which is the workspace's, the licence Apache-2.0, and
 no dependency.
@@ -677,7 +680,8 @@ its tool roots). The steps:
 
 1. It builds the jar as above, in a directory outside the checkout. It fails unless the
    jar holds the library `cargo` built byte for byte, the client's classes, the
-   licence, and a `pom.xml` with the coordinates, the version and the licence.
+   licence, the repository's notices byte for byte, and a `pom.xml` with the
+   coordinates, the version and the licence.
 2. It runs the Example's program with the jar alone on the class path, from that
    directory, without `CAVALRY_FFI_LIBRARY`. It fails unless the program prints the
    Example's line.

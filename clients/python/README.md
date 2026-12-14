@@ -610,8 +610,12 @@ python3 -m pip wheel --no-deps --no-index --wheel-dir target/package clients/pyt
 The first way needs Python alone. The second needs pip, which a Python of Debian or
 Ubuntu has only with the package `python3-pip`.
 
-Both files are generated, like the rest of the package, and so is `LICENSE` beside
-them, a copy of the repository's, which the wheel carries. The backend uses Python's
+Both files are generated, like the rest of the package, and so are `LICENSE` and
+`THIRD-PARTY-NOTICES.txt` beside them, copies of the repository's, which the wheel
+carries in its `.dist-info` directory. The second holds the notices of the crates the
+library is built from
+([ADR 0195](../../docs/decisions/0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md)),
+and a wheel is not built without either. The backend uses Python's
 standard library alone: the build installs nothing and asks no package index for
 anything. Everything the wheel holds but the library is in `clients/python`. The
 library it puts in the wheel is the file at `CAVALRY_FFI_LIBRARY` when that is set,
@@ -713,7 +717,8 @@ a newer one, and the install and the example below run on glibc 2.28 with the
 image's Python 3.12.
 It builds the wheel
 through pip and again with the backend run as a program, and fails unless the two are
-the same bytes. It checks that the wheel holds the library `cargo` built under the tag
+the same bytes. It checks that the wheel holds the repository's
+`THIRD-PARTY-NOTICES.txt` byte for byte, and the library `cargo` built under the tag
 that a second reader gives it, `objdump` on Linux, read by `scripts/glibc-floor.py`,
 and `otool` on macOS, and on Linux
 that the library loads no library but glibc's own and `libgcc_s`, which is what a

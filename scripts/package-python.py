@@ -11,9 +11,10 @@ It makes a directory outside the checkout and in it:
    byte, under the platform tag a second reader gives it: `objdump` for the glibc an ELF
    library needs, read by `scripts/glibc-floor.py` and never below the floor, glibc 2.28
    (ADR 0178), and `otool` for the least macOS of a Mach-O one. An ELF library must load
-   no library but those every glibc system has, which is what its tag promises. The backend run as
-   a program, the README's first way to build, must write the same wheel, byte for
-   byte.
+   no library but those every glibc system has, which is what its tag promises. The
+   wheel must also hold the repository's THIRD-PARTY-NOTICES.txt, byte for byte (ADR
+   0195). The backend run as a program, the README's first way to build, must write the
+   same wheel, byte for byte.
 2. The wheel installed into that environment, and the README's example run with the
    environment's Python: from a directory outside the checkout, with no `PYTHONPATH`
    and no `CAVALRY_FFI_LIBRARY`, so the client can find the library in one place alone,
@@ -207,6 +208,13 @@ def main():
             member = "cavalry/libcavalry_ffi" + SUFFIX
             if member not in archive.namelist() or archive.read(member) != library.read():
                 fail(f"{built[0]} does not hold {member} with the bytes of {LIBRARY}; it holds {archive.namelist()}")
+            # The notices of the code the library is built from, the repository's own (ADR 0195).
+            notices = f"cavalry_client-{name.group(0).split('-')[1]}.dist-info/THIRD-PARTY-NOTICES.txt"
+            with open(os.path.join(ROOT, "THIRD-PARTY-NOTICES.txt"), "rb") as held:
+                if notices not in archive.namelist() or archive.read(notices) != held.read():
+                    fail(f"{built[0]} does not hold {notices} with the bytes of the repository's "
+                         f"THIRD-PARTY-NOTICES.txt (ADR 0195); run `python3 scripts/notices.py` and "
+                         f"`python3 clients/generate.py python`; {HELP}")
         # The README's other way to build, the backend run as a program from the checkout's
         # root, which finds the checkout's library by itself: the same wheel, byte for byte.
         program_wheels = os.path.join(work, "wheel-by-program")
@@ -221,7 +229,8 @@ def main():
                 fail(f"`python3 clients/python/cavalry_package.py <directory>` and pip wrote wheels named "
                      f"{built[0]} that differ, and the README says the two builds are the same bytes; {HELP}")
         print(f"package: python: built {built[0]}, {os.path.getsize(wheel)} bytes, with {member} inside, the "
-              f"library cargo built; the backend run as a program writes the same bytes")
+              f"library cargo built, and the repository's THIRD-PARTY-NOTICES.txt; the backend run as a program "
+              f"writes the same bytes")
 
         # 2. Install, and run the README's example as written.
         run([python, "-m", "pip", "install", "--no-deps", "--no-index", wheel], "the wheel's install", cwd=work)

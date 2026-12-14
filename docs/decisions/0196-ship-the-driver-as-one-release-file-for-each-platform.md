@@ -83,10 +83,12 @@ nothing.
 ## Evidence
 
 - **Sizes.** On macOS on Apple silicon the binary is 3,169,360 bytes and its release
-  file 1,146,941 bytes. On Linux at the floor, built on GitHub's hosted runner, the
-  binary is 3,685,360 bytes and its release file 1,254,652 bytes. A full `strip`
-  would make the macOS binary 2,753,328 bytes and the Linux binary 3,130,016. `pack` refuses a binary over 12 MiB:
-  one that big holds what it should not, such as the debug information.
+  file 1,151,507 bytes. On Linux at the floor, built on GitHub's hosted runner, the
+  binary is 3,685,360 bytes and its release file 1,254,652 bytes, with a notices file of
+  70 bytes in the place of the real one, which adds about 4.6 KB compressed, as it did
+  on macOS. A full `strip` would make the macOS binary 2,753,328 bytes and the Linux
+  binary 3,130,016. `pack` refuses a binary over 12 MiB: one that big holds what it
+  should not, such as the debug information.
 - **The floor and the control.** `check` read the Linux binary as needing glibc 2.28
   at most. A binary built on the runner's own glibc, 2.39, was refused with the
   functions that need it, which is the control. On macOS, `otool -l` reads `minos
