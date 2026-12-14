@@ -209,7 +209,7 @@ jobs:
       - name: what each registry holds now
         # On a dry run this only informs; on a tag, step 0 reads again and stops.
         env:
-          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           python3 scripts/release.py read manifest.json || echo "release: a name above stops the release"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -353,7 +353,7 @@ jobs:
       - name: step 0, the sign-ins this script proves, the crates and the fifteen names
         id: step-0
         env:
-          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           python3 - "$(npm --version)" <<'CHECK'
@@ -514,6 +514,8 @@ jobs:
       - name: the Release, as a draft, read back, then published
         env:
           GH_TOKEN: ${{ github.token }}
+          # gh reads GH_TOKEN; scripts/release.py reads GITHUB_TOKEN, which sees a draft.
+          GITHUB_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
           set -euo pipefail
@@ -588,7 +590,7 @@ jobs:
           path: .
       - name: each registry serves what this release made
         env:
-          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           # A registry may take minutes to serve what it accepted: read again every

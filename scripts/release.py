@@ -32,7 +32,7 @@ Subcommands:
   line for each: `publish`, `skip` or `stop`, with what was found. Exits 0 when no name
   stops, and 1 when one does.
 - `release-ready <manifest.json>`: exits 0 when the Release at the tag, read with the
-  github job's token (`GH_TOKEN`), which a draft needs, holds every asset of the
+  github job's token (`GITHUB_TOKEN`), which a draft needs, holds every asset of the
   manifest with its bytes and nothing else. The github job asks it between the
   draft's upload and its publish.
 - `crates <manifest.json>`: packs the nine crates at this checkout with `cargo package
@@ -62,7 +62,8 @@ Subcommands:
   alone. Every deployment dropped, now or before, is appended to `<record>`, which the
   attempt keeps for the next.
 
-How each place is read, with no sign-in (the reads need none):
+How each place is read. No read needs a sign-in; GitHub's alone sends a token when the
+environment holds one, since without one it cannot see a draft:
 
 - crates.io: its sparse index, `https://index.crates.io/<a>/<b>/<crate>`, one JSON line
   for each version, whose `cksum` is the SHA-256 of the `.crate` crates.io received.
@@ -76,13 +77,29 @@ How each place is read, with no sign-in (the reads need none):
   package is compared entry by entry, without that one.
 - Maven Central: `https://repo1.maven.org/maven2/com/appshapes/cavalry/<version>/`, each
   file's bytes.
-- GitHub: the Release at the tag, by the API, each asset by its `digest` or its bytes;
-  and the Go module's tag, by the Go proxy's `.info`, whose `Origin.Hash` is the tag's
+- GitHub: the Release at the tag, found by its `tag_name` in the API's list of
+  Releases, `https://api.github.com/repos/appshapes/cavalry/releases`, and each asset
+  by its `digest` or its bytes. The API's endpoint for one tag serves a published
+  Release alone, and the list shows a draft only to a token that can push to the
+  repository: the `github` job's, which holds `contents: write`, and not the `publish`
+  job's `contents: read` (ADR 0198). So the read sends `GITHUB_TOKEN`, when the
+  environment holds it, as an `Authorization` header to api.github.com and to no other
+  host, not even through a redirect. A token also raises GitHub's bound on reads from
+  60 an hour for each address, past which GitHub answers 403 and the release stops. A
+  read that finds no Release at the tag says it found no published one, or none its
+  token can see, and never that the repository has none.
+- Go: the module's tag, by the Go proxy's `.info`, whose `Origin.Hash` is the tag's
   commit, and by `git ls-remote`.
 
-Every read has a bound: 30 seconds for each request, and three tries, five seconds
-apart, for an answer of 5xx or none. A registry that still does not answer cannot say,
-and stops the release. Python 3.9 standard library only (ADR 0003).
+Every read has a bound: three tries, five seconds apart, for an answer of 5xx or none,
+and 30 seconds for each wait on the network within a try, to connect or for the next
+bytes. That bounds each wait, not a whole answer that keeps arriving slowly, nor
+`crates`'s `cargo package`: the job that runs this bounds the whole with its
+`timeout-minutes`. A registry that still does not answer cannot say,
+and stops the release. So does one that answers 200 without a field the read needs, or
+with that field `null` or of another type: the Go proxy's `.info` without a commit in
+`Origin.Hash`, npm's document or NuGet's index without `versions`. A missing field is
+never read as "nothing held". Python 3.9 standard library only (ADR 0003).
 """
 
 import base64
@@ -126,6 +143,9 @@ TAG = re.compile(r"v(\d+\.\d+\.\d+)(?:-preflight\.(\d+))?")
 SECONDS = 30
 TRIES = 3
 PAUSE = 5
+# The list of Releases is read a page at a time, to a bound of pages.
+RELEASES_PAGE = 100
+RELEASES_PAGES = 10
 
 
 class ReleaseError(Exception):
@@ -191,10 +211,15 @@ def tag(text, on_master):
     return ("preflight" if match.group(2) else "release"), version
 
 
-def head_on_master():
+def head_on_master(cwd=ROOT):
     """Whether this checkout's HEAD is an ancestor of origin/master, which the workflow
-    fetches before it asks."""
-    return subprocess.run(["git", "merge-base", "--is-ancestor", "HEAD", "origin/master"], cwd=ROOT,
+    fetches before it asks; a ReleaseError when the checkout holds no origin/master."""
+    held = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "origin/master^{commit}"], cwd=cwd,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    if not held:
+        raise ReleaseError("this checkout holds no origin/master, so whether the tag's commit is on master is "
+                           "unknown: run `git fetch origin master` first, as release.yml does")
+    return subprocess.run(["git", "merge-base", "--is-ancestor", "HEAD", "origin/master"], cwd=cwd,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
 
 
@@ -256,22 +281,32 @@ def manifest(directory, version):
 
 # Reading the registries.
 
+def github_token():
+    """The token release.yml gives the read in GITHUB_TOKEN, or None."""
+    return os.environ.get("GITHUB_TOKEN") or None
+
+
 def fetch(url, accept=None):
     """(status, body) of a GET, within the bound; 404 and 410 are answers. A CannotSay
-    when no answer came, or only 5xx ones."""
+    when no answer came, or only 5xx ones. A request to api.github.com carries
+    GITHUB_TOKEN when the environment holds it, and a request to any other host does
+    not."""
     headers = {"User-Agent": AGENT}
     if accept:
         headers["Accept"] = accept
-    token = os.environ.get("GH_TOKEN")
-    if token and url.startswith("https://api.github.com/"):
-        # A draft Release is seen only with a token of the repository: the github job's.
-        headers["Authorization"] = f"Bearer {token}"
+    where = urllib.parse.urlsplit(url)
+    token = github_token() if (where.scheme, where.hostname) == ("https", "api.github.com") else None
     last = None
     for attempt in range(TRIES):
         if attempt:
             time.sleep(PAUSE)
+        request = urllib.request.Request(url, headers=headers)
+        if token:
+            # Unredirected: urllib carries the other headers to the host a redirect
+            # names, and this one stays with api.github.com.
+            request.add_unredirected_header("Authorization", f"Bearer {token}")
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=SECONDS) as answer:
+            with urllib.request.urlopen(request, timeout=SECONDS) as answer:
                 return answer.status, answer.read()
         except urllib.error.HTTPError as error:
             if error.code < 500:
@@ -303,11 +338,12 @@ def read_crate(get, crate, version, files):
         return "publish", "crates.io has no such crate"
     want = next(iter(files.values()))
     for line in body.decode("utf-8").splitlines():
+        # Indexed, not defaulted: a line without `vers` or `cksum` cannot say.
         entry = json.loads(line)
-        if entry.get("vers") == version:
-            if entry.get("cksum") == want:
+        if entry["vers"] == version:
+            if entry["cksum"] == want:
                 return "skip", f"crates.io holds {version} with the same SHA-256"
-            return "stop", f"crates.io holds {version} with SHA-256 {entry.get('cksum')}, and this release's is {want}"
+            return "stop", f"crates.io holds {version} with SHA-256 {entry['cksum']}, and this release's is {want}"
     return "publish", f"crates.io holds no {version}"
 
 
@@ -332,13 +368,14 @@ def read_npm(get, version, files):
     status, body = get(url, "application/json")
     if not found(status, url):
         return "publish", "npm has no such package"
-    entry = json.loads(body).get("versions", {}).get(version)
-    if entry is None:
+    # Indexed, not defaulted: a document without `versions` cannot say what npm holds.
+    listed = json.loads(body)["versions"]
+    if not isinstance(listed, dict):
+        raise CannotSay(f"{url} answered with `versions` that is not an object")
+    if version not in listed:
         return "publish", f"npm holds no {version}"
-    path = next(iter(files))
-    with open(path_in(files, path), "rb") as f:
-        ours = "sha512-" + base64.b64encode(hashlib.sha512(f.read()).digest()).decode("ascii")
-    held = entry.get("dist", {}).get("integrity")
+    ours = "sha512-" + base64.b64encode(hashlib.sha512(manifest_file(files)).digest()).decode("ascii")
+    held = listed[version]["dist"]["integrity"]
     if held == ours:
         return "skip", f"npm holds {version} with the same SHA-512"
     return "stop", f"npm holds {version} with integrity {held}, and this release's is {ours}"
@@ -354,15 +391,19 @@ def read_nuget(get, version, files):
     lower = NUGET.lower()
     url = f"https://api.nuget.org/v3-flatcontainer/{lower}/index.json"
     status, body = get(url)
-    if not found(status, url) or version not in json.loads(body).get("versions", []):
+    if not found(status, url):
+        return "publish", "nuget.org has no such package"
+    # Indexed, not defaulted: an index without `versions` cannot say what nuget.org holds.
+    listed = json.loads(body)["versions"]
+    if not isinstance(listed, list):
+        raise CannotSay(f"{url} answered with `versions` that is not a list")
+    if version not in listed:
         return "publish", f"nuget.org holds no {version}"
     url = f"https://api.nuget.org/v3-flatcontainer/{lower}/{version}/{lower}.{version}.nupkg"
     status, body = get(url)
     if not found(status, url):
         raise CannotSay(f"nuget.org lists {version} and serves no package at {url}")
-    path = next(iter(files))
-    with open(path_in(files, path), "rb") as f:
-        ours = entries(f.read())
+    ours = entries(manifest_file(files))
     held = entries(body)
     if held == ours:
         return "skip", f"nuget.org holds {version} with the same entries, its signature aside"
@@ -391,15 +432,46 @@ def read_maven(get, version, files):
     return "skip", f"Maven Central holds {version} with the same files"
 
 
+def releases_at(get, tag):
+    """Every Release in the repository's list of Releases whose tag name is `tag`. The
+    list holds the drafts when the token can push to the repository, and the published
+    Releases alone otherwise; the endpoint for one tag serves a published Release alone
+    whatever the token."""
+    held = []
+    for page in range(1, RELEASES_PAGES + 1):
+        url = f"https://api.github.com/repos/{REPOSITORY}/releases?per_page={RELEASES_PAGE}&page={page}"
+        status, body = get(url, "application/vnd.github+json")
+        if status != 200:
+            raise CannotSay(f"{url} answered {status}")
+        listed = json.loads(body)
+        if not isinstance(listed, list):
+            raise CannotSay(f"{url} answered with no list of Releases")
+        held += [release for release in listed if release["tag_name"] == tag]
+        if len(listed) < RELEASES_PAGE:
+            return held
+    raise CannotSay(f"the repository lists more than {RELEASES_PAGE * RELEASES_PAGES} Releases, and this reads "
+                    f"that many alone")
+
+
 def read_github_release(get, version, files):
-    url = f"https://api.github.com/repos/{REPOSITORY}/releases/tags/v{version}"
-    status, body = get(url, "application/vnd.github+json")
-    if not found(status, url):
-        return "publish", f"the repository has no Release at v{version}"
-    release = json.loads(body)
+    tag = f"v{version}"
+    at_tag = releases_at(get, tag)
+    if not at_tag:
+        if github_token():
+            return "publish", (f"the repository has no Release at {tag} that this token can see; a token sees a draft "
+                               f"only if it can push to the repository, as the github job's contents: write can")
+        return "publish", (f"the repository has no published Release at {tag}; a draft cannot be seen from here, "
+                           f"since the environment holds no GITHUB_TOKEN")
+    if len(at_tag) > 1:
+        return "stop", (f"the repository has {len(at_tag)} Releases at {tag}: "
+                        + ", ".join(f"id {release['id']}, " + ("a draft" if release["draft"] else "published")
+                                    for release in at_tag)
+                        + "; a release finishes one Release at its tag, so delete the drafts it must not finish "
+                          "in the repository's Releases, then re-run")
+    release = at_tag[0]
     ours = {os.path.basename(path): sha for path, sha in files.items()}
     held = {}
-    for asset in release.get("assets", []):
+    for asset in release["assets"]:
         said = asset.get("digest") or ""
         if said.startswith("sha256:"):
             held[asset["name"]] = said[len("sha256:"):]
@@ -411,7 +483,7 @@ def read_github_release(get, version, files):
     other = sorted(name for name in held if ours.get(name) != held[name])
     if other:
         return "stop", f"the Release v{version} holds assets this release did not make, or other bytes: {other}"
-    if release.get("draft"):
+    if release["draft"]:
         return "publish", f"the Release v{version} is a draft, with {sorted(held)}; the release finishes it"
     missing = sorted(set(ours) - set(held))
     if missing:
@@ -423,7 +495,17 @@ def read_go(get, version, commit, remote_tag):
     """`remote_tag` is the commit origin's tag clients/go/v<version> names, or None."""
     url = f"https://proxy.golang.org/{GO_MODULE}/@v/v{version}.info"
     status, body = get(url)
-    proxy = json.loads(body).get("Origin", {}).get("Hash") if found(status, url) else None
+    proxy = None
+    if found(status, url):
+        # The GOPROXY protocol requires `Version` and `Time` alone. A proxy that holds the
+        # version and gives no commit cannot say whether it is this release's, and it
+        # keeps the first one it saw (ADR 0193).
+        info = json.loads(body)
+        origin = info.get("Origin") if isinstance(info, dict) else None
+        proxy = origin.get("Hash") if isinstance(origin, dict) else None
+        if not isinstance(proxy, str) or not re.fullmatch(r"[0-9a-f]{40}", proxy):
+            raise CannotSay(f"the Go proxy holds v{version}, and its .info gives no commit in Origin.Hash "
+                            f"({body[:200]!r}), so whether it holds this release's commit is unknown")
     if remote_tag is None and proxy is None:
         return "publish", f"neither the repository nor the Go proxy has clients/go/v{version}"
     said = {where: hash_ for where, hash_ in (("the repository's tag", remote_tag), ("the Go proxy", proxy)) if hash_}
@@ -459,9 +541,7 @@ def release_ready(made, get=fetch):
     if verdict == "skip":
         return None
     if verdict == "publish" and "is a draft" in said:
-        status, body = get(f"https://api.github.com/repos/{REPOSITORY}/releases/tags/v{made['version']}",
-                           "application/vnd.github+json")
-        held = {asset["name"] for asset in json.loads(body).get("assets", [])}
+        held = {asset["name"] for asset in releases_at(get, f"v{made['version']}")[0]["assets"]}
         missing = sorted({os.path.basename(path) for path in made["names"][RELEASE_KEY]} - held)
         return f"the draft lacks {missing}" if missing else None
     return said
@@ -480,6 +560,18 @@ def remote_go_tag(version):
 def path_in(files, path):
     """The file on disk of a manifest's path; `files` carries the manifest's directory."""
     return os.path.join(files.directory, path) if hasattr(files, "directory") else path
+
+
+def manifest_file(files):
+    """The bytes of a name's one file, which must still have the SHA-256 the manifest
+    holds for it, so that what a read compares is the file the release publishes."""
+    path = next(iter(files))
+    with open(path_in(files, path), "rb") as f:
+        data = f.read()
+    if digest(data) != files[path]:
+        raise CannotSay(f"{path_in(files, path)} has SHA-256 {digest(data)}, and the manifest holds {files[path]} for "
+                        f"it: read with the directory the manifest was written from")
+    return data
 
 
 class Files(dict):
@@ -513,7 +605,9 @@ def read(made, name, get=fetch, go_tag=remote_go_tag):
             return read_go(get, version, made["commit"], go_tag(version))
     except CannotSay as error:
         return "stop", f"cannot say: {error}"
-    except (ValueError, KeyError, zipfile.BadZipFile) as error:
+    except (ValueError, KeyError, TypeError, AttributeError, zipfile.BadZipFile) as error:
+        # A field missing, `null`, or of another type: the registry answered, but not in
+        # the shape this reads, so it cannot say what it holds.
         return "stop", f"cannot say: the answer is not what this reads ({type(error).__name__}: {error})"
     raise ReleaseError(f"{name} is not one of the release's names: {', '.join(names())}")
 
