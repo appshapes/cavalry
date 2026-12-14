@@ -553,12 +553,20 @@ impl CommittedLog {
 
     /// Whether `fault` is this log's own: its image failed a check or could not join.
     /// Another session's is a fault of another service's replay, not of this log.
+    ///
+    /// An image the driver refused names no session (ADR 0190). Before this log's image
+    /// has joined, the refused one may be it, and then nothing of the log would ever
+    /// arrive: the refusal is this log's, which ends it, and the service opens the log
+    /// again where it stopped, with nothing lost. Once the image has joined, a refusal
+    /// is of another session's image.
     fn is_own(&self, fault: &Fault) -> bool {
-        matches!(
-            fault,
-            Fault::Image { session_id, .. } | Fault::ImagesFull { session_id }
-                if *session_id == self.session_id
-        )
+        match fault {
+            Fault::Image { session_id, .. } | Fault::ImagesFull { session_id } => {
+                *session_id == self.session_id
+            }
+            Fault::ImageRefused { .. } => self.positions.is_none(),
+            Fault::Closed => false,
+        }
     }
 
     /// Reads up to `fragment_limit` entries that begin below the member's commit
@@ -710,9 +718,12 @@ impl CommittedLog {
                 Err(fault)
             }
             // Another session's image, announced since `discard_others` and refused as
-            // it joined, before this log's image was read: not this log's fault, and
-            // the next poll goes on.
-            Err(Fault::Image { .. } | Fault::ImagesFull { .. }) => Ok(0),
+            // it joined, before this log's image was read, or one the driver refused
+            // once this log's had joined: not this log's fault, and the next poll goes
+            // on.
+            Err(Fault::Image { .. } | Fault::ImagesFull { .. } | Fault::ImageRefused { .. }) => {
+                Ok(0)
+            }
             other => other,
         }
     }
@@ -841,8 +852,10 @@ impl CommittedLog {
     /// The fault of this log's own image, when it faulted: [`Fault::Image`] when a frame
     /// of the replay's image failed a check, with the reader's position, or when the
     /// image was [`Fault::GONE`] before this client's conductor read its announcement,
-    /// with no position; [`Fault::ImagesFull`] when the image could not join. `None`
-    /// for a log whose image has not faulted.
+    /// with no position; [`Fault::ImagesFull`] when the image could not join;
+    /// [`Fault::ImageRefused`] when the driver refused an image of the log's
+    /// subscription before the replay's image joined, which may have been that image
+    /// (ADR 0190). `None` for a log whose image has not faulted.
     ///
     /// It is the fault one [`poll`](Self::poll) returned, the first of this log's own
     /// if there were ever a second, kept from that poll on for the life of the handle:
