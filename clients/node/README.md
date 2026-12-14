@@ -906,13 +906,15 @@ under `prebuilds/<platform>-<arch>/cavalry_addon.node`. The addon links `cavalry
 static library, so it is the package's one native file: there is no shared library to
 find beside it. Nothing runs at install: no `node-gyp`, no compiler, no download. So a
 program that uses the package needs no checkout, no Rust toolchain and no C compiler.
-The package does not hold the driver: `cavalry run` still comes from a checkout. No
-release's package is published yet. What npm, Node's package registry, holds under the
-name is version 0.0.0, published on 2026-12-14 for one reason: npm holds a name for
-nobody until a version is published under it. It holds a manifest and a README and no
-code, and it is not to be installed. npm also lists `0.0.0-stage`, a version of its own
-from the first publish. 0.1.0 is the first version to install. The release publishes it
-to npm (work item 491), and until then a package is built from a checkout.
+The package does not hold the driver: the driver comes from [its release
+file](../../README.md#without-rust), one for each platform, which a release attaches to
+its GitHub Release (ADR 0196), or from a checkout. No release's package is published
+yet. What npm, Node's package registry, holds under the name is version 0.0.0, published
+on 2026-12-14 for one reason: npm holds a name for nobody until a version is published
+under it. It holds a manifest and a README and no code, and it is not to be installed.
+npm also lists `0.0.0-stage`, a version of its own from the first publish. 0.1.0 is the
+first version to install. The release publishes it to npm (work item 491), and until
+then a package is built from a checkout.
 
 ### Where it runs
 
