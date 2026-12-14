@@ -63,6 +63,18 @@ class Library(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertIn("LLVM bitcode", found[0])
 
+    def test_a_macos_library_that_holds_llvm_bitcode_is_refused_by_section(self):
+        # A Mach-O section header names its section and its segment in 16 bytes each.
+        for section, header in (("__LLVM,__bitcode", b"__bitcode" + bytes(7) + b"__LLVM" + bytes(10)),
+                                ("__LLVM,__cmdline", b"__cmdline" + bytes(7) + b"__LLVM" + bytes(10))):
+            with self.subTest(section=section):
+                found = go.is_library(LIBRARY + header)
+                self.assertEqual(len(found), 1)
+                self.assertIn(f"a {section} section", found[0])
+                self.assertIn("rust-objcopy", found[0])
+        # The word alone, in a string the library holds, is no section.
+        self.assertEqual(go.is_library(LIBRARY + b"__bitcode and __LLVM"), [])
+
     def test_a_library_as_cargo_builds_it_is_over_the_bound(self):
         # 19,884,744 bytes for darwin/arm64 with its debug information, and 25,480,418 for
         # linux/amd64 (work item 486; ADR 0193).

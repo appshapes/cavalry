@@ -104,8 +104,9 @@ pre-release:
 # workflows' own lines (work item 553), and the committed log round's choice again in
 # conformance/committed-log-round.sh, against a stub round and made-up files of the
 # members' log's recordings (work item 566), and the publish dry run's checks of what
-# crates.io refuses, on made-up manifests (work item 488). Standard library only, no
-# network.
+# crates.io refuses, on made-up manifests (work item 488), and the driver's release
+# file: its target, its entries, its bytes and its refusals, on made-up binaries (work
+# item 489). Standard library only, no network.
 test-scripts:
     python3 scripts/release-notes-email-test.py
     python3 scripts/release-notes-test.py
@@ -133,6 +134,7 @@ test-scripts:
     python3 scripts/package-node-test.py
     python3 scripts/go-module-test.py
     python3 scripts/notices-test.py
+    python3 scripts/binaries-test.py
     python3 scripts/book-links-test.py
     python3 scripts/pages-test.py
     python3 scripts/lint-docs-urls-test.py
@@ -244,8 +246,11 @@ quickstart:
 # README promises with the library the package holds; then the control, the same
 # package without its library, which must fail. For the Go module, the package is a
 # release's tagged commit of the module made on HEAD and never pushed to origin (ADR
-# 0193). Nothing is published, and only the last step, the nine crates' publish dry run
-# (ADR 0192), reads a package index, crates.io's. What CI runs on Linux and macOS. Each
+# 0193). Then the driver's binary, packed as the release file a release attaches to its
+# GitHub Release, unpacked outside the checkout and run as a driver of its own (ADR
+# 0196; docs/how-to/check-the-drivers-binaries.md). Nothing is published, and only the
+# last step, the nine crates' publish dry run (ADR 0192), reads a package index,
+# crates.io's. What CI runs on Linux and macOS. Each
 # client's README, "The package" ("The module" for Go), is the page.
 # On Linux all of it runs at the floor, in a container of glibc 2.28 that
 # scripts/floor.sh starts, so it needs Docker there: the driver and the library are
