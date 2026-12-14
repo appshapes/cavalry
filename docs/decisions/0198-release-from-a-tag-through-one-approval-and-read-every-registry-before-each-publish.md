@@ -136,25 +136,47 @@ environment, never inside `run:` text.
    `v<version>` tag alone. It holds no permission and no secret. It takes each of the
    fifteen names from where a user takes it, and runs the README's example from it
    against a driver: the driver from the Release's own release file, by the path
-   without Rust, and each client from its registry. It also reads each registry's
-   checksum for the version and requires the one of the file the build and gather jobs
-   made. For the crates, that is where the packing `cargo publish` does itself is read:
-   crates.io's index records the SHA-256 of the `.crate` it received. Each wait on a
-   registry that has not yet served the version has a bound, and the step that runs out
-   of it fails with the name it waited on.
+   without Rust, and each client from its registry. It also compares what each registry
+   serves under the version with the file the build and gather jobs made, by the rule of
+   "Every publish reads first" below, NuGet's exception included. For the crates, this
+   checks what `cargo publish` packed itself: crates.io's index records the SHA-256 of
+   each `.crate` it received. Each wait on a registry that has not yet served the
+   version has a bound, and the step that runs out of it fails with the name it waited
+   on.
 
    The release is out when this job runs. So a failure here is a finding for a person,
    in the work item the run names. It is never a reason to move a tag, or to publish a
-   name again.
+   name again. It does not hold back the book's site either ("Pages", below).
 
 **Every publish reads first.** Before each publish, and in step 0 for all fifteen names,
 the workflow reads what the registry holds under the name and version:
 - nothing: it publishes;
-- the same files, compared by content: it skips the publish and says so;
+- the same files, compared by content, and NuGet's by its entries (below): it skips
+  the publish and says so;
 - other files, or a registry that cannot say: it stops.
 
 So a failed run is run again with "Re-run failed jobs", which keeps the built
 artefacts. A second attempt of `publish` asks for the owner's approval again.
+
+**nuget.org signs what it is given, so NuGet's package is compared by its entries.**
+crates.io, PyPI, npm and Maven Central serve the file they were given, unchanged, and
+so does the Release for its assets. For each of them, "the same files" means the whole
+file, compared by the checksum the registry records for it. nuget.org does not serve
+the file it was given. It adds its repository signature to every package uploaded to
+it. A NuGet signature is not a file beside the package: it is an entry inside the
+`.nupkg`, `.signature.p7s`. So the package nuget.org serves, and the hash in its
+catalog, belong to a file the gather job never made. For NuGet, the read before a
+publish and the verify job download the package and compare its entries, not its
+file:
+- the served package holds the gathered package's entries and `.signature.p7s`, and
+  nothing else;
+- each other entry has the gathered entry's name and content, byte for byte.
+
+The workflow does not check the signature itself: it is nuget.org's, not the release's.
+The verify job's install from nuget.org meets it as a user's install does. Compared as
+a whole file, NuGet's package would differ at every release. The verify job would fail
+each time. A re-run after a failed Maven Central publish would stop at NuGet, which
+comes before it, and Maven Central would never be published.
 
 **No published file is compared against a rebuild of it.** A build is not always
 byte-for-byte the same. The Linux Go library came out at 5,923,858 bytes with two
@@ -187,8 +209,11 @@ registry allows it: yanked, deprecated or unlisted. The preflight exists so that
 does not happen.
 
 **Pages.** The book's site is not deployed from the tag's run. The Pages workflow of work
-item 370 starts when this workflow completes with success for a `v<version>` tag, runs at
-`master`, and reads each release's book from its published Release.
+item 370 starts when a run of this workflow for a `v<version>` tag completes, runs at
+`master`, and reads each release's book from its published Release. It reads that run's
+jobs, and deploys when the run's `github` job succeeded, whatever the verify job found.
+By then the Release is published, and a finding of the verify job is about a registry's
+file, not about the book. A run whose `github` job did not succeed deploys nothing.
 
 ## Alternatives considered
 
@@ -219,6 +244,15 @@ item 370 starts when this workflow completes with success for a `v<version>` tag
   on each platform shows that each holds what its platform loads.
 - **A release tool, such as cargo-release or GoReleaser.** Lost: none of them publishes
   to all six places. Each would be a dependency holding the job's tokens.
+- **NuGet's package compared as a whole file, by nuget.org's catalog hash.** Lost: that
+  hash is of the package nuget.org signed, never of the gathered one, so the comparison
+  would fail at every release (above).
+- **NuGet's signature checked by `dotnet nuget verify` in the verify job.** Lost: it
+  checks nuget.org's certificate, and each runner's trust of it. That says who served
+  the package, not that the package is the release's, which its entries say.
+- **Pages after the whole run's success.** Lost: a failure of the verify job, even a
+  registry slower than its bound, would leave a published release without its book
+  until a person ran the job again.
 
 ## Evidence
 
@@ -265,10 +299,26 @@ On GitHub's ubuntu runner of run 49345703036, with cargo 1.100.1, at 51373fd5:
   `cavalry-proto-0.1.0.crate` with SHA-256
   `e91f779244a23517d7c17ca4b01f0f847e83b6a9058f481e7c52384b2f1330aa`.
 
+NuGet's signature, as NuGet documents it. No package was signed for this decision; the
+pull request that adds `release.yml` measures it (Consequences).
+- Microsoft Learn's NuGet reference "Signed packages",
+  <https://learn.microsoft.com/en-us/nuget/reference/signed-packages-reference>, says
+  that nuget.org repository-signs every package uploaded to it.
+- A NuGet signature is the entry `.signature.p7s` at the root of the package, not a
+  file beside it. That is why `dotnet nuget sign`,
+  <https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-nuget-sign>, overwrites
+  the package it was given, unless `--output` names another directory.
+
 ## Consequences
 
 - A package of a release is checked on each platform as the file that is published, not
   as a file like it, and again after the release, as a user takes it from its registry.
+- NuGet is the one registry whose served file is not the file the release made. The
+  release compares its package by entries, without nuget.org's `.signature.p7s`. The
+  pull request that adds `release.yml` tests that comparison on a package signed by
+  `dotnet nuget sign` with a test certificate, which adds the same entry.
+- A failure of the verify job leaves the release's book deployed, since Pages waits on
+  the `github` job alone.
 - Every package script has the gate and `check`, and the gate runs `check` itself, so a
   change that breaks `check` fails `just package` in every pull request. The three that
   hold both platforms also have `gather`. The Python script also has `wheel`, and the JVM
