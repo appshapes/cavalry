@@ -638,7 +638,7 @@ repository for the module, a download at first use, and asking each user to buil
 library with `cargo` first.
 [ADR 0193](../../docs/decisions/0193-hold-the-go-modules-static-libraries-in-its-release-tags-commit.md)
 weighs them. Stripped, the library is 3.4 MB for macOS and 5.9 MB for Linux, and the
-two are about 2.3 MB more in the repository's history for each release, as git
+two are about 2.2 MB more in the repository's history for each release, as git
 compresses them. A clone fetches
 them, since the tags are reached from the repository's refs.
 

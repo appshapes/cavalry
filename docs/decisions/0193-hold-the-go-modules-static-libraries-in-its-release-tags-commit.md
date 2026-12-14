@@ -27,13 +27,12 @@ Three facts of Go decide the shape of it (`go help modules`, `go help goproxy`):
 `cargo build --release -p cavalry-ffi --lib` writes a library of 19,884,744 bytes for
 macOS on Apple silicon, most of it debug information. Stripped, it is 3,378,208 bytes,
 and zlib, which git uses to store a file, makes that 967,581 bytes. For Linux on
-x86-64, built at the floor, it is 25,480,418 bytes, and 5,923,858 stripped of its
-debug information and of the LLVM bitcode `rustc` embeds in each object; on Linux on
-Arm the same library is 6,331,372 bytes stripped and 1,282,913 compressed. A release
-that supports the two platforms of ADR 0166 adds about 2.3 MB to the repository's
-history: macOS's 967,581 compressed bytes and, for Linux, Arm's 1,282,913. `library`
-prints each library's compressed size, the x86-64 one's in every run of `just package`
-on Linux. These numbers are for one codegen unit; see Evidence.
+x86-64, built at the floor, it is 25,480,418 bytes, 5,923,858 stripped of its debug
+information and of the LLVM bitcode `rustc` embeds in each object, and 1,253,810
+compressed. A release that supports the two platforms of ADR 0166 therefore adds
+about 2.2 MB, 2,221,391 bytes, to the repository's history. `library` prints each
+library's compressed size in every run of `just package`. These numbers are for one
+codegen unit; see Evidence.
 
 ## Decision
 
@@ -86,7 +85,7 @@ repository in a temporary directory. `just lint` fails on a tracked file under
 ## Alternatives considered
 
 - **A, the libraries in the release tag's commit alone (chosen).** The cost is about
-  2.3 MB of history for each release, reached from the tags, so every clone
+  2.2 MB of history for each release, reached from the tags, so every clone
   fetches it; a shallow or single-branch clone does not. It needs no account and no
   second repository, keeps the module's path, and `go get` alone builds.
 - **B, a second repository for the module.** The tags and their libraries would not
@@ -118,7 +117,8 @@ GitHub's `ubuntu-24.04` runner, at the floor's image of `scripts/floor.sh`.
   bytes as built and 3,828,856 after `strip -S`. That stripped library does not link
   (next item). With one codegen unit it is 19,884,744 bytes as built, 3,378,208
   stripped, and 967,581 compressed. For Linux on x86-64 at the floor: 25,480,418 as
-  built and 5,923,858 stripped (trial run 49255101090).
+  built, 5,923,858 stripped and 1,253,810 compressed (trial runs 49255101090 and
+  49258722187).
 - **The codegen unit.** With several codegen units, LLVM gives a function that two units
   share, made local to the crate, a `.llvm.<number>` suffix. Apple's `strip -S` drops
   the suffix, so the stripped library held 11 names twice, for example
@@ -149,7 +149,7 @@ GitHub's `ubuntu-24.04` runner, at the floor's image of `scripts/floor.sh`.
 - `go get github.com/appshapes/cavalry/clients/go@v0.1.0` builds on Linux x86-64 and on
   macOS on Apple silicon with Go and a C compiler alone, and the program runs with
   nothing of Cavalry installed beside it.
-- Each release adds about 2.3 MB to the history every clone fetches, for good.
+- Each release adds about 2.2 MB to the history every clone fetches, for good.
   Deleting a tag later does not take it out of clones already made, and Go's proxy
   keeps the version.
 - `master`'s Go module does not build without `-tags cavalry_checkout`, so every `go`
