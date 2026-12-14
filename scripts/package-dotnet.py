@@ -39,7 +39,8 @@ into the container, and the container has no ICU: the SDK and the programs run w
 
 Step 1 also packs as the release does, from a natives directory (`scripts/natives.py`) of
 this platform's library, with `CavalryNatives`, and the package must hold the same
-library at the same place. Steps 3 and 4 use the package from step 1 with its libraries
+library at the same place. It packs once more with neither property, and that package
+must hold nothing under `runtimes/`, as the client's README says. Steps 3 and 4 use the package from step 1 with its libraries
 taken out. `check <nupkg>` is steps 2 to 4 on a package packed elsewhere, on the platform
 this runs on: the release runs it on each platform on the package that `gather <natives>
 <directory>` packed from a natives directory of both platforms' libraries (ADR 0198).
@@ -312,7 +313,10 @@ def check(package, work, expected, example):
     without its libraries, alone and with CAVALRY_FFI_LIBRARY naming no file. The example
     runs against the driver CAVALRY_DIR names."""
     natives = natives_module()
-    rid = natives.host()
+    try:
+        rid = natives.host()
+    except natives.NativesError as error:
+        fail(f"{error}; {HELP}")
     member = f"runtimes/{rid}/native/{natives.library(rid)}"
     with zipfile.ZipFile(package) as archive:
         if member not in archive.namelist():
@@ -449,7 +453,8 @@ def main():
 
         # 1. The package, packed as the README packs it, with the library. And packed as the
         # release packs it, from a natives directory, here of this platform's library alone:
-        # the two must hold the same library at the same place.
+        # the two must hold the same library at the same place. And packed with neither,
+        # which must hold no library.
         _, package = pack(work, "packed", LIBRARY, rid)
         contents(package, {rid: LIBRARY})
         directory = os.path.join(work, "natives", rid)
@@ -457,11 +462,19 @@ def main():
         shutil.copyfile(LIBRARY, os.path.join(directory, natives.library(rid)))
         _, from_natives = pack(work, "from-natives", None, None, os.path.dirname(directory))
         contents(from_natives, {rid: LIBRARY})
+        # Packed with neither, it holds no library at all, as the README says.
+        _, bare = pack(work, "bare", None, None)
+        contents(bare, {})
+        with zipfile.ZipFile(bare) as archive:
+            stray = [name for name in archive.namelist() if name.startswith("runtimes/")]
+        if stray:
+            fail(f"packed without CavalryNativeLibrary, CavalryRid or CavalryNatives, the package holds {stray}, and "
+                 f"clients/dotnet/README.md says it holds no library: Cavalry.csproj packs a file it was not given")
         member = f"runtimes/{rid}/native/{natives.library(rid)}"
         print(f"package: dotnet: packed {os.path.basename(package)}, {os.path.getsize(package)} bytes, with "
               f"{member} inside, the library cargo built, for the runtime identifier its header names, and the "
               f"repository's THIRD-PARTY-NOTICES.txt at its root; packed from a natives directory, as the release "
-              f"packs, it holds the same library at the same place")
+              f"packs, it holds the same library at the same place; packed with neither, it holds no library")
 
         # 2 to 4. What `check` runs.
         check(package, work, expected, example)

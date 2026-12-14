@@ -157,16 +157,18 @@ def minos(listing):
     return (int(found.group(1)), int(found.group(2))) if found else None
 
 
-def at_the_floor():
+def at_the_floor(addon=None):
     """On Linux, the addon must need no glibc newer than the floor, 2.28, which the README
     promises for the package (ADR 0178): read as scripts/package-jvm.py reads the library,
     with objdump and scripts/glibc-floor.py. On macOS, it must load on macOS 11, which the
     README's table promises and binding.gyp's MACOSX_DEPLOYMENT_TARGET asks for: node-gyp
-    takes Node's own, 13.5 for Node 24, when nothing says otherwise."""
+    takes Node's own, 13.5 for Node 24, when nothing says otherwise. `addon` is the built
+    one unless a natives directory's is named; `gather` reads its own platform's this way."""
+    addon = addon or BUILT
     if sys.platform == "darwin":
-        oldest = minos(run(["otool", "-l", BUILT], "otool's reading of the addon's load commands"))
+        oldest = minos(run(["otool", "-l", addon], "otool's reading of the addon's load commands"))
         if oldest is None or oldest > MACOS_FLOOR:
-            fail(f"{BUILT} loads on macOS {'.'.join(map(str, oldest)) if oldest else '(no minos found)'} and later, "
+            fail(f"{addon} loads on macOS {'.'.join(map(str, oldest)) if oldest else '(no minos found)'} and later, "
                  f"and the package promises macOS {MACOS_FLOOR[0]}: keep MACOSX_DEPLOYMENT_TARGET at 11.0 in "
                  f"clients/generate_node.py's binding.gyp; {HELP}")
         return
@@ -176,13 +178,13 @@ def at_the_floor():
         fail(f"objdump is not installed, and it reads the glibc version the addon needs; install binutils, or "
              f"build at the floor with scripts/floor.sh, whose image has it; {HELP}")
     floor = module("glibc_floor", "scripts", "glibc-floor.py")
-    _, versions = floor.read(run(["objdump", "-p", BUILT], "objdump's reading of the addon's version references"))
+    _, versions = floor.read(run(["objdump", "-p", addon], "objdump's reading of the addon's version references"))
     try:
         newest = floor.newest(versions)
     except floor.FloorError as error:
-        fail(f"{BUILT}: {error}")
+        fail(f"{addon}: {error}")
     if newest is not None and newest > floor.FLOOR:
-        fail(f"{BUILT} needs glibc {newest[0]}.{newest[1]}, and the package promises {floor.FLOOR[0]}.{floor.FLOOR[1]}: "
+        fail(f"{addon} needs glibc {newest[0]}.{newest[1]}, and the package promises {floor.FLOOR[0]}.{floor.FLOOR[1]}: "
              f"build it at the floor, `scripts/floor.sh python3 scripts/package-node.py` after "
              f"`scripts/floor.sh cargo build --release -p cavalry-ffi --lib`; "
              f"see docs/how-to/build-a-native-artefact-at-the-floor.md")
@@ -347,6 +349,9 @@ def main():
             addons = natives.read(arguments[1], "addon", release=True)
         except natives.NativesError as error:
             fail(f"{error}; {HELP}")
+        for rid, addon in addons.items():
+            if rid.startswith("linux-") == sys.platform.startswith("linux"):
+                at_the_floor(addon)
         with tempfile.TemporaryDirectory(prefix="cavalry-package-node-") as work:
             work = outside(work)
             tarball = pack(work, os.path.join(work, "stage"), addons, version_of_workspace(), environment(work))

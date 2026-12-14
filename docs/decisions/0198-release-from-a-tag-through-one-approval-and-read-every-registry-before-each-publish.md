@@ -13,8 +13,11 @@ Cavalry 0.1.0 is published under fifteen names:
   on Maven Central (ADR 0166);
 - `@appshapes/cavalry` on npm (work item 485);
 - the GitHub Release at the tag `v<version>`, which holds the driver's release files
-  (ADR 0196) and the book's file (ADR 0197);
+  (ADR 0196) and the book's file (work item 370);
 - the Go module at the tag `clients/go/v<version>` (ADR 0193).
+
+They are in six places: crates.io, PyPI, npm, NuGet, Maven Central and the GitHub
+repository, which holds the Release and the Go module's tag.
 
 Most of a publish cannot be taken back:
 - crates.io can yank a version, but never replaces it;
@@ -29,11 +32,14 @@ The owner holds every account (work item 482). The repository's GitHub environme
 `release` admits tags `v*` alone, with the owner as its required reviewer. No session
 approves a deployment to it. Four registries take a short-lived token from the job's
 OIDC identity, with no stored secret:
-- crates.io and PyPI by their trusted publishers;
-- npm by its trusted publisher, which the owner sets up just before the first run;
+- crates.io by the trusted publisher each of the nine crates has had since 2026-12-13,
+  and PyPI by its trusted publisher;
+- npm by its trusted publisher, which the owner sets up immediately before the first
+  run;
 - NuGet by its trusted publishing login.
 
 Maven Central takes a token and a signing key, which are secrets of the environment.
+Those five sign-ins, one for each registry, are the release's.
 
 A job's token is the job's: any step of a job that may ask for an OIDC token can ask
 for one. And `contents: write`, which a GitHub Release and a tag need, is a job's
@@ -56,15 +62,17 @@ of three ways:
   platforms, checks each one there, and prints what it would publish, with SHA-256.
   It signs in to nothing and reaches no environment.
 - **Preflight.** A tag `v<version>-preflight.<n>`. It runs the builds and step 0, then
-  stops.
+  stops. It makes no GitHub Release of any kind.
 - **Release.** A tag `v<version>`, whose commit is on `master`. Its version is the
   workspace's and every package's; the workflow refuses anything else.
 
-No permission is given at the top of the file. Every action is pinned by commit. A tag
-or an input reaches a step through the environment, never inside `run:` text.
+No permission is given at the top of the file, and no job may write but the one that
+must. Every action is pinned by commit. A tag or an input reaches a step through the
+environment, never inside `run:` text.
 
 **The jobs, in order:**
-1. **Build**, one job on each platform. It runs `just package`'s gate there, then keeps:
+1. **Build**, one job on each platform. It runs `just package`'s gate there, so the
+   glibc floor and the oldest macOS are read on the very files it then keeps:
    - the platform's natives, the library and the addon, which `scripts/natives.py
      collect` places under `<rid>/`;
    - its wheel (`scripts/package-python.py wheel`);
@@ -76,23 +84,26 @@ or an input reaches a step through the environment, never inside `run:` text.
    the NuGet package and the npm package (`scripts/package-jvm.py`,
    `scripts/package-dotnet.py`, `scripts/package-node.py`, each `gather <natives>
    <directory>`). Each refuses a natives directory that lacks either platform, or holds
-   a file whose header names another platform than its directory. It also makes the Go
-   module's commit (`scripts/go-module.py commit`).
+   a file whose header names another platform than its directory. On Linux the JVM's
+   and Node's `gather` read the glibc floor of the Linux files again. The job also
+   makes the jar's sources and javadoc jars, which Maven Central requires beside the
+   jar, and the Go module's commit (`scripts/go-module.py commit`).
 3. **Check**, one job on each platform. It unpacks that platform's release file and
    starts its driver. Against it, the job runs the `check` of each package script on the
    very files the release would publish. A check is the README's example installed as a
    user installs it, and the control: the same package with its native files taken out,
    which must fail with the client's error. The job also runs `scripts/go-module.py
    check` on the Go commit.
-4. **`publish`**, in the environment `release`. It holds `id-token: write` and nothing
-   else, and compiles nothing:
+4. **`publish`**, in the environment `release`. It holds `id-token: write`, and
+   `contents: read` to check out the scripts that read the registries; it can write
+   nothing to the repository. It compiles nothing:
    - crates go up by `cargo publish --no-verify`, since the build job verified them at
      the same commit;
    - npm publishes the packed file with scripts ignored;
-   - the jar is signed here, not built here.
+   - the jar, its pom and its sources and javadoc jars are signed here, not built here.
 
-   Its only actions are the registries' own sign-in and upload actions. Step 0 runs
-   before any publish:
+   Its actions are the checkout, the download of the build and gather jobs' files, and
+   the registries' own sign-in and upload actions. Step 0 runs before any publish:
    - it proves the five sign-ins;
    - it reads all fifteen names;
    - it uploads Maven Central's bundle for the Portal to check and waits until the
@@ -102,7 +113,8 @@ or an input reaches a step through the environment, never inside `run:` text.
    order: the nine crates (proto, log, shm, client, driver, control, ffi, raft,
    `cavalry`), PyPI, npm, NuGet, then Maven Central's validated bundle.
 5. **`github`**, which needs `publish` and runs for a `v<version>` tag alone, outside the
-   environment. It holds `contents: write` and nothing else, in this order:
+   environment. It holds `contents: write` and nothing else. Its actions are the
+   checkout and the download of the files it publishes. In this order:
    - it makes the Release as a draft, with the release files and the book's file;
    - it reads the assets back, compares them, and publishes the Release;
    - last, it pushes the Go module's tag.
@@ -120,14 +132,16 @@ the workflow reads what the registry holds under the name and version:
 So a failed run is run again with "Re-run failed jobs", which keeps the built
 artefacts. A second attempt of `publish` asks for the owner's approval again.
 
-**No step compares a file against a second build of it.** A build is not always
-byte-for-byte the same: the Linux Go library has had three SHA-256s at one size from
-three builds of the same sources. So every file the release publishes is made once, by
+**No published file is compared against a rebuild of it.** A build is not always
+byte-for-byte the same. The Linux Go library came out at 5,923,858 bytes with three
+SHA-256s, from three builds of the same sources: master's run 49313869632 and trial
+runs 49314625009 and 49312799439. So every file the release publishes is made once, by
 the build and gather jobs. That includes the Go tag's commit, which is tried on both
 platforms and carried to the job that pushes it. A second attempt compares the
-registry's files against what the first attempt made, never against a rebuild. A run of
-every job from the start builds other bytes, so it stops at the first name that already
-holds files. That is the safe way to fail.
+registry's files against what the first attempt made, never against a second run's
+build. A run of every job from the start builds other bytes, so it stops at the first
+name that already holds files. That is the safe way to fail. A check inside one build,
+such as the Python gate's two builds of the wheel in one job, is no such comparison.
 
 **A release that cannot be finished.** A `v<version>` tag is never moved or deleted. A
 fault that needs a new commit is released as the next patch version, under all fifteen
@@ -136,9 +150,8 @@ registry allows it: yanked, deprecated or unlisted. The preflight exists so that
 does not happen.
 
 **Pages.** The book's site is not deployed from the tag's run. The Pages workflow of work
-item 370 starts
-when this workflow completes with success for a `v<version>` tag, runs at `master`, and
-reads each release's book from its published Release (ADR 0197).
+item 370 starts when this workflow completes with success for a `v<version>` tag, runs at
+`master`, and reads each release's book from its published Release.
 
 ## Alternatives considered
 
@@ -161,8 +174,8 @@ reads each release's book from its published Release (ADR 0197).
   and the environment's rule admits tags.
 - **No preflight: the dry run on a branch is enough.** Lost: every sign-in names the
   environment, so a branch's run can prove none of them, nor Maven Central's check of
-  the bundle. Without the preflight, the release itself would be the first run of all
-  six.
+  the bundle. Without the preflight, the release itself would be the first run of the
+  five sign-ins and of the Portal's check.
 - **Each package's check only in `just package`, before the release.** Lost: `just
   package` packs one platform's file. The release publishes a jar, a NuGet package and
   an npm package of both platforms, gathered on Linux. Only a check of those very files
@@ -173,10 +186,13 @@ reads each release's book from its published Release (ADR 0197).
 ## Evidence
 
 On a MacBook Pro (Apple silicon), macOS 26:
-- The four package gates pass, each now packing from a natives directory: `python3
-  scripts/package-{python,dotnet,jvm,node}.py` against a running driver. The .NET gate
-  packs both ways, the README's `CavalryNativeLibrary` and the release's
-  `CavalryNatives`, and finds the same library at the same place.
+- The four package gates pass against a running driver: `python3
+  scripts/package-{python,dotnet,jvm,node}.py`. The JVM and .NET gates now pack from a
+  natives directory of this platform alone. The Node gate packs its one built addon, by
+  the code `gather` packs both platforms' with. The Python gate builds its wheel from
+  `target/release`, one wheel for each platform as before. The .NET gate packs both
+  ways, the README's `CavalryNativeLibrary` and the release's `CavalryNatives`, and finds
+  the same library at the same place, and packed with neither, it holds no library.
 - `gather` packed the jar, the NuGet package and the npm tarball from a natives directory
   of this Mac's library and addon, plus Linux stand-ins with an x86-64 ELF header. The
   jar holds `native/linux-x64/` and `native/osx-arm64/`. The NuGet package holds
@@ -189,18 +205,28 @@ On a MacBook Pro (Apple silicon), macOS 26:
   `runtimes/osx-arm64/native/osx-arm64/`, because NuGet appends a wildcard's directory to
   a `PackagePath` that ends in `/`. The package path now names the file.
 
-The Linux side, with both platforms built on GitHub's runners, is in the pull request's
-body.
+On GitHub's runners, trial run 49326663052 (ubuntu-24.04, and macos-15 with Xcode 16.4):
+- Each platform's build job ran `just package`, then collected its natives, kept its
+  wheel and its release file.
+- The gather job packed the jar (804,593 bytes), the NuGet package (814,697 bytes) and
+  the npm tarball (1,903,430 bytes) from both platforms' files. It refused a natives
+  directory of one platform.
+- On each platform, the check job verified the release file's SHA-256, started its
+  driver, and ran the `check` of all four packages: each example printed its line, and
+  each control failed with its client's error.
 
 ## Consequences
 
 - A package of a release is checked on each platform as the file that is published, not
   as a file like it.
-- Every package script now has the same three forms: the gate, `gather` where a package
-  holds both platforms, and `check`. The gate runs `check` itself, so a change that
-  breaks `check` fails `just package` in every pull request.
-- The release needs the owner twice: to set npm's trusted publisher just before the
-  first run, and to approve each deployment to `release`, the preflight's and the
+- Every package script has the gate and `check`, and the gate runs `check` itself, so a
+  change that breaks `check` fails `just package` in every pull request. The three that
+  hold both platforms also have `gather`. The Python script also has `wheel`, and the JVM
+  script `build`.
+- Maven Central's sources and javadoc jars are made by the gather job. Before this they
+  were made nowhere.
+- The release needs the owner twice: to set npm's trusted publisher immediately before
+  the first run, and to approve each deployment to `release`, the preflight's and the
   release's.
 - Revisit when a third platform joins the release: `scripts/natives.py`'s `RELEASE` is
   the one list.
@@ -209,7 +235,8 @@ body.
 
 - Work item 491, the release's workflow, and its comments of 2026-12-14: the leader's
   conditions and rulings.
-- Work item 482, the registries' accounts.
-- ADRs 0166, 0178, 0192, 0193, 0195, 0196, 0197.
+- Work item 482, the registries' accounts and the trusted publishers.
+- Work item 370, the book's file and the Pages workflow.
+- ADRs 0166, 0178, 0192, 0193, 0195, 0196.
 - `scripts/natives.py`, `scripts/package-python.py`, `scripts/package-dotnet.py`,
   `scripts/package-jvm.py`, `scripts/package-node.py`.

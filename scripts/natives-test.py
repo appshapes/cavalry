@@ -15,7 +15,11 @@ natives = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(natives)
 
 ELF_X64 = b"\x7fELF" + bytes([2, 1, 1]) + bytes(9) + struct.pack("<HH", 3, 62) + bytes(44)
-MACHO_ARM64 = b"\xcf\xfa\xed\xfe" + struct.pack("<II", 0x0100000C, 0) + bytes(52)
+# A Mach-O header's filetype, at byte 12, is MH_DYLIB (6) for the library and MH_BUNDLE (8)
+# for the addon.
+MACHO_ARM64 = b"\xcf\xfa\xed\xfe" + struct.pack("<III", 0x0100000C, 0, 6) + bytes(48)
+MACHO_ARM64_BUNDLE = MACHO_ARM64[:12] + struct.pack("<I", 8) + MACHO_ARM64[16:]
+ELF_X64_EXECUTABLE = ELF_X64[:16] + struct.pack("<H", 2) + ELF_X64[18:]
 
 
 def layout(root, files):
@@ -27,7 +31,7 @@ def layout(root, files):
 
 
 RELEASE = {"linux-x64/libcavalry_ffi.so": ELF_X64, "linux-x64/cavalry_addon.node": ELF_X64,
-           "osx-arm64/libcavalry_ffi.dylib": MACHO_ARM64, "osx-arm64/cavalry_addon.node": MACHO_ARM64}
+           "osx-arm64/libcavalry_ffi.dylib": MACHO_ARM64, "osx-arm64/cavalry_addon.node": MACHO_ARM64_BUNDLE}
 
 
 class Read(unittest.TestCase):
@@ -65,6 +69,17 @@ class Read(unittest.TestCase):
             "a directory no runtime identifier names": ({"linux/libcavalry_ffi.so": ELF_X64}, "not a directory named"),
             "a file of neither kind": ({"linux-x64/libcavalry_ffi.so.sha256": b"x"}, "neither libcavalry_ffi.so"),
             "a file that is no library": ({"linux-x64/libcavalry_ffi.so": b"text"}, "neither a 64-bit ELF"),
+            "an ELF executable under the library's name": ({"linux-x64/libcavalry_ffi.so": ELF_X64_EXECUTABLE},
+                                                           "a file of type 2"),
+            "the addon under the library's name": ({"osx-arm64/libcavalry_ffi.dylib": MACHO_ARM64_BUNDLE},
+                                                   "says it is a bundle, and the library is a dylib"),
+            "the library under the addon's name, read for the library": (
+                {"osx-arm64/libcavalry_ffi.dylib": MACHO_ARM64, "osx-arm64/cavalry_addon.node": MACHO_ARM64},
+                "says it is a dylib, and the addon is a bundle"),
+            "an addon of another platform, read for the library": (
+                {"linux-x64/libcavalry_ffi.so": ELF_X64, "linux-x64/cavalry_addon.node": MACHO_ARM64_BUNDLE},
+                "cavalry_addon.node's header says osx-arm64"),
+            "a directory under the library's name": ({"linux-x64/libcavalry_ffi.so/x": b"x"}, "not a regular file"),
         }
         for said, (files, part) in faults.items():
             with self.subTest(said=said), tempfile.TemporaryDirectory() as root:
@@ -81,6 +96,15 @@ class Read(unittest.TestCase):
             with self.assertRaises(natives.NativesError) as refused:
                 natives.read(root, "library", release=False)
             self.assertIn("is a link", str(refused.exception))
+
+    def test_a_linked_addon_is_refused_when_the_library_is_read(self):
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as elsewhere:
+            layout(elsewhere, {"cavalry_addon.node": ELF_X64})
+            layout(root, {"linux-x64/libcavalry_ffi.so": ELF_X64})
+            os.symlink(os.path.join(elsewhere, "cavalry_addon.node"), os.path.join(root, "linux-x64", "cavalry_addon.node"))
+            with self.assertRaises(natives.NativesError) as refused:
+                natives.read(root, "library", release=False)
+            self.assertIn("cavalry_addon.node is a link", str(refused.exception))
 
     def test_no_directory_is_refused(self):
         with self.assertRaises(natives.NativesError):

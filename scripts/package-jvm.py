@@ -336,7 +336,10 @@ def check(jar, work, temp, expected):
     platform this runs on: the README's example with the jar alone, the library loaded
     the jar's own, and the control, the same jar without its libraries. The example
     runs against the driver CAVALRY_DIR names. The control's path."""
-    platform = NATIVES.host()
+    try:
+        platform = NATIVES.host()
+    except NATIVES.NativesError as error:
+        fail(f"{error}; {HELP}")
     member = f"{PACKAGE}/native/{platform}/{NATIVES.library(platform)}"
     dotnet = module("package_dotnet", "scripts", "package-dotnet.py")
     with zipfile.ZipFile(jar) as archive:
