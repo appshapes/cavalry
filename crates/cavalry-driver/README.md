@@ -298,7 +298,13 @@ In Aeron, this is the media driver ([glossary](../../docs/glossary.md)).
   `spec/client-protocol.md`'s table gives a driver and its clients, and leaves every
   other entry, a log directory kept there among them; the entry that holds its own log
   directory is not counted in the check, under a name that is not in the table
-  (ADR 0188).
+  (ADR 0188). A table-named entry counts as a driver's only when it holds what a
+  driver makes there, so a person's `images/` beside a `pid` is refused (ADR 0191).
+- Start with its log directory in the way of its own start: the driver directory
+  itself, which a crash in the log's recovery would leave holding the log's files
+  beside the driver's, or a path through a name in the table, which each start
+  removes or writes over. The starter refuses either with `log-in-driver-directory`
+  before it makes either directory, whatever path names it (ADR 0191).
 - Report a recording's position before the operating system holds the bytes, or a
   synced position before a sync made them durable; clean a recorded byte before the
   recorder has written it; or share a log directory with another driver (invariant 1).
