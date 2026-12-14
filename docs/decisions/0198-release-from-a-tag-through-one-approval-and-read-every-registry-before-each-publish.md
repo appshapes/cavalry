@@ -120,6 +120,15 @@ the workflow reads what the registry holds under the name and version:
 So a failed run is run again with "Re-run failed jobs", which keeps the built
 artefacts. A second attempt of `publish` asks for the owner's approval again.
 
+**No step compares a file against a second build of it.** A build is not always
+byte-for-byte the same: the Linux Go library has had three SHA-256s at one size from
+three builds of the same sources. So every file the release publishes is made once, by
+the build and gather jobs. That includes the Go tag's commit, which is tried on both
+platforms and carried to the job that pushes it. A second attempt compares the
+registry's files against what the first attempt made, never against a rebuild. A run of
+every job from the start builds other bytes, so it stops at the first name that already
+holds files. That is the safe way to fail.
+
 **A release that cannot be finished.** A `v<version>` tag is never moved or deleted. A
 fault that needs a new commit is released as the next patch version, under all fifteen
 names. What reached a registry under the unfinished version is marked where that
