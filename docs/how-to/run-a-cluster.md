@@ -63,9 +63,10 @@ committed once a quorum, two of three, has it on disk.
   directory it had or on a new one, as the bullet before says. Once it has run on the
   second host, do not start it on the first host's log directory again, nor on an
   older copy of a log directory it had, such as a backup: that directory can lack
-  entries the member acknowledged since. A count of `cluster.floor_answers_ignored`
-  that keeps rising in `cavalry doctor` while `cluster.floor_answer` stays −1 can be
-  the sign of two hosts that run as one member id.
+  entries the member acknowledged since. No counter names the loss. A count of
+  `cluster.floor_answers_ignored` that keeps rising in `cavalry doctor` while
+  `cluster.floor_answer` stays −1 can be the sign of two hosts that run as one member
+  id, each on a new log directory. A count of 0 proves nothing.
 - Every member on this version of Cavalry. A member of a version in which the member
   with the lowest id was the leader casts no vote, so the two are not one cluster,
   and a log directory that version wrote is refused here. To move a cluster from

@@ -174,14 +174,6 @@ and it looks the same from the other hosts.
 - If you can do neither, the voter is not lost, and the change waits. Do not
   begin it.
 
-The same holds if you start the lost voter's member id on another host instead, as
-[Run a cluster of three members](run-a-cluster.md#prerequisites) allows for a member
-whose host is gone: its old host must not run it again, then or later, on the log
-directory it has there. One member id runs on one host and one log directory at a
-time, and two runs of it, at once or one after the other, can lose a committed entry
-([`spec/cluster.md`, "A member's start"](../reference/cluster.md#roles-and-the-election);
-[ADR 0173](../decisions/0173-state-that-a-member-id-runs-on-one-host-and-one-log-directory-at-a-time.md)).
-
 Without this the two changes can lose a committed entry. The two changes count
 that member out, and nothing starts it again, so nothing gives it a newer string:
 it runs with a string two marks from the one the second change ends with. When
@@ -191,6 +183,14 @@ two are a quorum of the older string with no member in common with a quorum of
 the new one. The leader they elect can lack an entry that the others committed
 (`spec/cluster.md`, "Changing a standby's mark", rules 1 and 2). No counter
 counts it.
+
+The lost member must not run in another case too: if you start the lost voter's
+member id on another host instead of these changes, as [Run a cluster of three
+members](run-a-cluster.md#prerequisites) allows for a member whose host is gone. Its
+old host must not run it again, then or later, on the log directory it has there. One member id runs on one host and one log directory at a
+time, and two runs of it, at once or one after the other, can lose a committed entry
+([`spec/cluster.md`, "A member's start"](../reference/cluster.md#roles-and-the-election);
+[ADR 0173](../decisions/0173-state-that-a-member-id-runs-on-one-host-and-one-log-directory-at-a-time.md)).
 
 Then the two changes:
 

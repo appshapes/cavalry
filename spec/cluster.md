@@ -1829,56 +1829,70 @@ member on this version and on a new log directory.
 One member id, one host and one log directory. A member id runs on one host at a
 time, on one log directory, and a member id that has run on another log directory
 is not started on the one before again: no copy of that directory, a backup or a
-snapshot of its volume, is its log again either. An address that names the member id
-in the members string is not moved to a host whose log directory for it is another
-than the one it last ran on. This is the operator's rule in this version: no member
-checks it, nothing a member sends tells two runs of one member id apart, and
-`cavalry doctor` names one sign of it, below (ADR 0173; ADR 0187, condition 6).
+snapshot of its volume, is its log again either. Nor does an address that names the
+member id in the members string ever reach a run of it on a log directory it has
+left, or on an older copy of one. This is the operator's rule in this version. No
+member checks it, and no member tells two runs of one member id apart: what either
+run sends is read as the member id's. No counter names a breach of it, as the last
+paragraph below says (ADR 0173; ADR 0187, condition 6).
 
-What a host can do with a member id is decided by the bind. A member binds each
-endpoint of its line of the members string at the address that its own host
-resolves the endpoint's host to ("Members and streams"), with no option that lets a
-second socket share it, and a refused bind ends its start with the driver's error
-code 4, which names the endpoint. So on one host a member id runs once: a second
-member on the first's driver is refused, since a member's log directory is its
-driver's; a second member on the first's log directory is refused by the
-directory's hold (ADR 0152); and a second member on a driver of its own finds the
-endpoints in use. A host that does not hold the address cannot bind it, whether the
-endpoint names another host by an address literal or by a host name that resolves
-to another host's address. Two hosts can both run the member id only when each
-holds the address its endpoints resolve to there: a host name that each host
-resolves to itself, through a hosts file or split DNS, or an address that moves
-from one host to the other.
+What a host can do with a member id is decided by its endpoints' binds. A member
+binds an endpoint of its line of the members string at the address that its own
+host resolves the endpoint's host to ("Members and streams"), with no option that
+lets a second socket share it. It binds its consensus and ingress endpoints at its
+start, its log endpoint when it joins or leads a log, and its catch-up endpoint
+while it catches up; nothing binds its archive endpoint. A refused bind at the start
+ends the start with the driver's error code 4, which names the endpoint. So on one
+host a member id runs once beside a driver that holds its endpoints: a second member
+on the first's driver is refused, since a member's log directory is its driver's; a
+second member on the first's log directory is refused by the directory's hold (ADR
+0152); and a second member on a driver of its own finds the consensus endpoint in
+use. A module whose driver was replaced runs on for up to 10 s beside the next
+driver's member of its member id, and the rule's one log directory is what holds
+that case ("The log's recordings"). A host that does not hold an address cannot bind
+it, whether the endpoint names another host by an address literal or by a host name
+that resolves to another host's address, unless the host lets a socket bind an
+address it does not hold: Linux's `net.ipv4.ip_nonlocal_bind`, or `IP_FREEBIND`, which
+hosts that share an address that moves between them often set. Two hosts can both
+start the member id when each can bind the address its endpoints resolve to there: a
+host name that each host resolves to itself, through a hosts file or split DNS, an
+address that moves from one host to the other, or a host that binds an address it
+does not hold.
 
 Where two hosts run one member id, a peer sends to it at the one address it
-resolved, so only the run that holds that address takes a leader, follows,
-acknowledges an entry and is asked for a vote. The other run hears nothing: it
-canvasses on and never stands, and what it sends its peers is still read as the
-member id's. A leader counts the acknowledgements of whichever run its messages
-reach as the member id's. So when the address is a run's whose log directory was
-new, that run, once it has caught up and cleared its vote floor ("A member that
-lost its log"), acknowledges entries that the other run's log lacks, and the
-cluster commits them on it. When the address then reaches the other run, left
-running or started again on its log directory, that run's log ends below them. It
-holds a log, so it takes no vote floor, and it votes as any member does. Once the
-leader is gone, it and a member that lacks the entries too are a quorum, and the
-leader they elect lacks entries the cluster committed: they are lost (invariant 1).
-The same holds for a member started on an older copy of its log directory. Its
-log ends below what it acknowledged, and nothing in the directory says so.
+resolved, and the network delivers there to the host that holds the address. So
+only the run on that host takes a leader, follows, acknowledges an entry and is
+asked for a vote. The other run hears nothing: it canvasses on and never stands, and
+what it sends its peers is still read as the member id's. A leader counts the
+acknowledgements of whichever run its messages reach as the member id's. So when the
+address is a run's whose log directory was new, that run catches up and
+acknowledges entries that the other run's log lacks, and the cluster commits them on
+those acknowledgements; its vote floor ("A member that lost its log") holds back its
+vote, not its acknowledgements. When the address then reaches the other run, left
+running or started again on its log directory, that run's log ends below those
+entries. It holds a log, so it takes no vote floor, and it votes as any member does.
+If the leader's host is gone before that run catches up, it and the members that lack
+the entries too can be a quorum, as it and one other member are in a cluster of
+three, and the leader they elect lacks entries the cluster committed: they are lost
+(invariant 1). The same holds for a member started on an older copy of its log
+directory. Its log ends below what it acknowledged, and nothing in the directory says
+so.
 
 So a member id moves to another host only once its process on the first host has
 ended, and has been seen to end, and it starts on the second host on the log
 directory it had, moved with it, or on a new one. Once it has run on the second
 host, it never starts on the first host's log directory again.
-`docs/how-to/run-a-cluster.md`, prerequisites, has the steps. `cavalry doctor` names
-a sign of two runs of one member id at once: `cluster.floor_answers_ignored` that
-keeps rising on a member while its `cluster.floor_answer` stays −1, the answers
-naming a session other than its own. A member id that ran on two hosts one after
-the other, which loses entries in the same way, may show none. The one file that a
-member writes by its name in its driver's directory rests on this rule as well ("The
-log's recordings"). The check, a log directory's identity that the cluster records,
-which moves this page's version and the record of terms, follows this version (ADR
-0187).
+`docs/how-to/run-a-cluster.md`, prerequisites, has the steps. No counter names the
+loss above, whether the two runs overlap or not. The run that kept its log holds no
+vote floor, so it asks no floor answer, and the run on the new log directory is
+answered with its own session. `cluster.floor_answers_ignored`, whose `cavalry
+doctor` finding names two hosts that run as one member as a cause, rises only on a
+run that holds a vote floor and reads floor answers to another session: two runs that
+each started on a new log directory, with the address moving between them, or an
+earlier run's answers that reach a run started again (ADR 0163). A count of 0 proves
+nothing. The one file that a member writes by its name in its driver's directory
+rests on this rule as well ("The log's recordings"). A check of the rule follows this
+version (ADR 0187).
 
 What a start holds after a power loss. After a power loss or a crash of the
 operating system, the driver's recovery cuts each recording that was being made to

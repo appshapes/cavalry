@@ -38,16 +38,15 @@ users: version 0.1.0, published.
   Since 2026-12-13, ADR 0187 holds conditions 2, 7 and 8 after the line and others in
   a smaller form: the beta's cluster fails over as it does on `master`, in about 11 s
   when a leader's process or host is lost.
-- **What is left.** Since 2026-12-13, five of ADR 0138's twelve features, three of
-  them in part. Feature 3, the faults an operator's rule held, had its parts in Done
-  but one, work item 470's statement of the rule of one member id on one host. The
-  statement landed on 2026-12-14, before the release ADR, in `spec/cluster.md`, "A
-  member's start", and in [Promote a standby to a
+- **What is left.** Since 2026-12-14, four of ADR 0138's twelve features, two of
+  them in part. Feature 8 is the debts a beta user would meet. Features 10, 11 and 12
+  are the release itself. Features 1, 2 and 3 are done: feature 3, the faults an
+  operator's rule held, closed with work item 470's statement of the rule of one
+  member id on one host, in `spec/cluster.md`, "A member's start", and in [Promote a
+  standby to a
   voter](../how-to/promote-a-standby.md#replace-a-lost-voter-with-a-standby)
-  ([ADR 0173](../decisions/0173-state-that-a-member-id-runs-on-one-host-and-one-log-directory-at-a-time.md)). Feature 8 is the debts a beta user would meet.
-  Features 10, 11 and 12 are the release itself. Features 1 and 2 are done. Features
-  4, 5, 7 and 9, and the rest of feature 6, follow the beta (ADR 0187, "Left for after
-  the beta").
+  ([ADR 0173](../decisions/0173-state-that-a-member-id-runs-on-one-host-and-one-log-directory-at-a-time.md)). Features 4, 5, 7 and 9, and the rest of feature 6, follow the
+  beta (ADR 0187, "Left for after the beta").
 - **When.** No estimate for ADR 0187's line is on this page. The estimate of
   2026-11-21, three to five weeks for twelve features and a week of soak, was for ADR
   0138's line, and "The estimate" below keeps it as it was.
@@ -324,7 +323,7 @@ beta. A feature after the beta is closed on the Board and is not work for 0.1.0.
 | --- | --- | --- | --- | --- | --- |
 | 1 | Run the latency gate each night as a coarse check. **Done on 2026-11-21** | 361 | Parks work item 198 beside 358 | 2 | First |
 | 2 | Hold what Brigade's server runs. **Done on 2026-11-22** | 362 | | 3 | Release |
-| 3 | Hold invariant 1 through the faults that an operator's rule holds today. **Its parts are in Done but work item 470's statement of the rule of one member id on one host, which ADR 0187 places in it, before the release ADR. The statement landed on 2026-12-14 (ADR 0173)** | 363 | Work items 287, 286, 277, 288, 282, 281 | 13 | Cluster |
+| 3 | Hold invariant 1 through the faults that an operator's rule holds today. **Done on 2026-12-14**, with work item 470's statement of the rule of one member id on one host, which ADR 0187 placed in it (ADR 0173) | 363 | Work items 287, 286, 277, 288, 282, 281 | 13 | Cluster |
 | 4 | Replace a leader however it stops. **After the beta (ADR 0187)** | 364 | Work items 280, 343, 355 | 11 | Cluster |
 | 5 | Restore a cluster's redundancy while it runs. **After the beta (ADR 0187)** | 365 | | 13 | Cluster |
 | 6 | Finish the service and the session in every language. **Ten of fifteen parts done, and work item 325's fault closed by work item 460; the rest, work item 322 among it, after the beta (ADR 0187)** | 366 | Work items 335, 322, 325 | 18 | Client |
@@ -364,6 +363,19 @@ What has landed:
   was the server's own to change: Brigade fixed it in server 0.10.0, and the copy
   follows that release since work item 410.
   [What Brigade's server runs](#what-brigades-server-runs) has the rest.
+- **Feature 3, on 2026-12-14**
+  ([ADR 0173](../decisions/0173-state-that-a-member-id-runs-on-one-host-and-one-log-directory-at-a-time.md)).
+  The faults that an operator's rule held are held by a test and named by `doctor`:
+  a power loss, a lost log directory, a truncation that faulted midway and a second
+  consensus module on one log directory (ADRs 0143, 0144, 0145, 0148 and 0152). Two
+  stay an operator's rule for 0.1.0, as ADR 0187's condition 6 has it, each stated in
+  `spec/cluster.md`. Members started with different members strings are in "Changing
+  a standby's mark". One member id run on two hosts with different logs is in "A
+  member's start", with a test in memory that loses a committed entry when the rule
+  is broken. What was found: that loss needs no two runs at once, so a check of two
+  runs heard at once would not hold it, and no counter names it in this version.
+  `cluster.floor_answers_ignored` rises only on a run that holds a vote floor. The
+  check of the rule follows the beta.
 
 How the order was chosen, for ADR 0138's twelve features. Since 2026-12-13 the order
 is ADR 0187's: feature 3 first, its last part, work item 470's statement of the rule
