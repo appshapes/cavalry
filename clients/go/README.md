@@ -594,12 +594,14 @@ or `@latest`. Go fetches the module's tree at the tag `clients/go/v0.1.0` and no
 beside it, and runs no build step of its own: no `cargo`, no script, no download. So the
 release's tagged commit holds `cavalry-ffi`'s static library for each platform, under
 `lib/<platform>/libcavalry_ffi.a`, and cgo links it into the program. The program needs
-no checkout and no Rust toolchain. It needs Go 1.24 or later and a C compiler, which
-cgo needs for any package that uses C: `gcc` or `clang` on Linux, and Apple's command
-line tools on macOS (`xcode-select --install`). The program is linked statically with
-the library, so nothing of Cavalry is installed beside it. The module does not hold the
-driver: `cavalry run` still comes from a checkout. No release's tag is pushed yet; the
-release pushes the first, `clients/go/v0.1.0` (work item 491).
+no checkout and no Rust toolchain. It needs Go 1.24 or later and a C compiler, which cgo
+needs for any package that uses C: `gcc` or `clang` on Linux, and Apple's command line
+tools on macOS (`xcode-select --install`). The program is linked statically with the
+library, so nothing of Cavalry is installed beside it. The module does not hold the
+driver: the driver comes from [its release file](../../README.md#without-rust), one for
+each platform, which a release attaches to its GitHub Release (ADR 0196), or from a
+checkout. No release's tag is pushed yet; the release pushes the first,
+`clients/go/v0.1.0` (work item 491).
 
 ### Where it builds
 
