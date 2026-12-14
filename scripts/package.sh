@@ -16,12 +16,14 @@
 # the .NET client's NuGet package; then scripts/package-jvm.py, which does the same for
 # the JVM client's jar; then scripts/package-node.py, which does the same for the Node
 # client's package. A client's package joins here with a script of its own.
+# Last, scripts/publish-dry-run.py dry-runs the publish of the nine crates (ADR 0192).
 #
 # On Linux all of this runs at the floor, glibc 2.28, in the container that
 # scripts/floor.sh starts, which needs Docker (ADR 0178;
 # docs/how-to/build-a-native-artefact-at-the-floor.md).
 #
-# Nothing is published and nothing comes from a package index.
+# Nothing is published. Only the last step reads a package index: the publish dry run
+# reads crates.io's, to resolve the nine crates' dependencies.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -123,3 +125,12 @@ else
     echo "package: the Node client's package"
     python3 scripts/package-node.py
 fi
+
+# The crates' publish, dry (work item 488; ADR 0192): the nine crates' manifests checked
+# for what crates.io refuses and cargo does not, then `cargo publish --workspace
+# --dry-run`, which packages each crate, verifies it by building it against the ones
+# packaged before it, and stops at each upload, in dependency order; then their
+# documentation as docs.rs builds it, for each docs.rs target installed. Nothing is
+# published and no token is used. It needs cargo 1.90 or later, and crates.io's index.
+echo "package: the crates' publish, dry, with $(cargo --version)"
+python3 scripts/publish-dry-run.py

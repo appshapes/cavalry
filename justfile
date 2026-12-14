@@ -103,7 +103,9 @@ pre-release:
 # cargo's commands on a made-up workspace, and where the heavy tests run, by the
 # workflows' own lines (work item 553), and the committed log round's choice again in
 # conformance/committed-log-round.sh, against a stub round and made-up files of the
-# members' log's recordings (work item 566). Standard library only, no network.
+# members' log's recordings (work item 566), and the publish dry run's checks of what
+# crates.io refuses, on made-up manifests (work item 488). Standard library only, no
+# network.
 test-scripts:
     python3 scripts/release-notes-email-test.py
     python3 scripts/release-notes-test.py
@@ -127,6 +129,7 @@ test-scripts:
     python3 clients/package-test.py
     python3 scripts/package-dotnet-test.py
     python3 conformance/committed-log-round-test.py
+    python3 scripts/publish-dry-run-test.py
     python3 scripts/package-node-test.py
 
 # Latency and throughput harness (CLAUDE.md, gate 2; ADR 0015): HdrHistogram p50, p99,
@@ -234,8 +237,8 @@ quickstart:
 # backend, install it into a new environment outside the checkout, run the client
 # README's example there, and fail unless it prints the line the README promises with
 # the library the package holds; then the control, the same wheel without its library,
-# which must fail. Nothing comes from a package index and nothing is published. What CI
-# runs on Linux and macOS. clients/python/README.md, "The package", is the page.
+# which must fail. Nothing is published, and only the last step, the nine crates' publish
+# dry run (ADR 0192), reads a package index, crates.io's. What CI runs on Linux and macOS. clients/python/README.md, "The package", is the page.
 # On Linux all of it runs at the floor, in a container of glibc 2.28 that
 # scripts/floor.sh starts, so it needs Docker there: the driver and the library are
 # linked against that glibc, scripts/glibc-floor.py fails either that needs a newer

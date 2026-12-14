@@ -1,14 +1,20 @@
 [package]
 name = "cavalry-proto"
-description = "Wire types, zerocopy frames and version negotiation"
+description = "Cavalry's wire types as zero-copy frames: the data frame, the UDP control frames, the client and cluster protocols, and channel URIs"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-# crates.io holds a 0.0.0 placeholder for this name (ADR 0002). Nothing is releasable
-# until the first release (ADR 0003).
-publish = false
+documentation = "https://docs.rs/cavalry-proto"
+readme = "README.md"
+keywords = ["messaging", "protocol", "zerocopy", "wire-format", "cavalry"]
+categories = ["network-programming", "encoding"]
+# Published to crates.io alone, where a 0.0.0 placeholder has held the name since
+# 2026-10-10 (ADR 0002); `scripts/publish-dry-run.py` dry-runs the publish of the nine in
+# `just package`, and checks what crates.io refuses (ADR 0192). No `authors`: no person's
+# name is in a manifest.
+publish = ["crates-io"]
 
 [dependencies]
 # The derives that make a wire struct its layout table (ADR 0009). No default
@@ -26,6 +32,11 @@ workspace = true
 
 # Read by `just lint`. A data-plane crate gets the lock, async and dependency rules
 # from CLAUDE.md, "Data plane", and every dependency it takes must be listed here.
+# docs.rs builds the documentation for the two platforms of 0.1.0 alone (ADR 0192);
+# `scripts/publish-dry-run.py` builds it the same way.
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"]
+
 [package.metadata.cavalry]
 data_plane = true
 allowed-dependencies = ["zerocopy"]

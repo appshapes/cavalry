@@ -1,30 +1,39 @@
 [package]
 name = "cavalry-control"
-description = "Admin API, discovery, OpenTelemetry export and configuration"
+description = "Cavalry's control plane: the configuration keys, and cavalry doctor, which explains a driver from its counters"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-# crates.io holds a 0.0.0 placeholder for this name (ADR 0002). Nothing is releasable
-# until the first release (ADR 0003).
-publish = false
+documentation = "https://docs.rs/cavalry-control"
+readme = "README.md"
+# What the crate does at 0.1.0. The admin API, discovery and the OpenTelemetry export
+# are not built yet, so no keyword names them: crates.io keeps a version's page as it
+# was uploaded.
+keywords = ["configuration", "diagnostics", "doctor", "counters", "cavalry"]
+categories = ["network-programming"]
+# Published to crates.io alone, where a 0.0.0 placeholder has held the name since
+# 2026-10-10 (ADR 0002); `scripts/publish-dry-run.py` dry-runs the publish of the nine in
+# `just package`, and checks what crates.io refuses (ADR 0192). No `authors`: no person's
+# name is in a manifest.
+publish = ["crates-io"]
 
 [dependencies]
 # `doctor` reads the driver's directory through the shared layouts' read-only openers:
 # the counters file, the command ring and the broadcast buffer (ADRs 0012 to 0014).
-cavalry-shm = { path = "../cavalry-shm" }
+cavalry-shm = { workspace = true }
 # `config` resolves the keys a driver is started with, so it returns the driver's own
 # `IdleStrategy` and default directory; control plane depending on the data plane is
 # the allowed direction (`scripts/lint-workspace.py`, planes).
-cavalry-driver = { path = "../cavalry-driver" }
+cavalry-driver = { workspace = true }
 # `doctor` names the catalog slots recovery set to invalid, read through the durable
 # log's read-only catalog reader (spec/durable-log.md; ADR 0025).
-cavalry-log = { path = "../cavalry-log" }
+cavalry-log = { workspace = true }
 # `doctor`'s `cavalry:udp` checks compare a send endpoint's socket buffers with the
 # values of spec/udp.md, "Values", named once in `cavalry_proto::udp` (the MTU, the
 # datagrams per burst, the receive buffer asked, the linger), not repeated as literals.
-cavalry-proto = { path = "../cavalry-proto" }
+cavalry-proto = { workspace = true }
 # `statvfs`, which the standard library does not have: `doctor` reads a filesystem's
 # size and free room in its own process, where it ran `df` before, so that an image
 # with the binary and no `df` is read too (ADR 0185). The version the driver takes, so
@@ -37,5 +46,10 @@ workspace = true
 
 # Read by `just lint`. A data-plane crate gets the lock, async and dependency rules
 # from CLAUDE.md, "Data plane", and every dependency it takes must be listed here.
+# docs.rs builds the documentation for the two platforms of 0.1.0 alone (ADR 0192);
+# `scripts/publish-dry-run.py` builds it the same way.
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"]
+
 [package.metadata.cavalry]
 data_plane = false
