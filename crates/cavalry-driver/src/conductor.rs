@@ -321,9 +321,9 @@ enum LogPlace {
     Outside,
     /// The log directory is the driver directory.
     Same,
-    /// The entries of the driver directory that the walk to the log directory passes
-    /// through, in the order it reaches them: the entry it lies under, and an entry that
-    /// is a link the walk follows elsewhere.
+    /// The entries of the driver directory that the walk to the log directory steps
+    /// into, in the order it reaches them: the entry it lies under, an entry that is a
+    /// link the walk follows elsewhere, and one it steps out of again by `..`.
     Under(Vec<std::ffi::OsString>),
 }
 
@@ -337,8 +337,9 @@ fn log_place(dir: &Path, log_dir: &Path) -> LogPlace {
     if log_dir == dir {
         return LogPlace::Same;
     }
-    // The entry the log lies under, which the walk passed through too unless it came
-    // there by a link whose target names the driver directory's path.
+    // The entry the log lies under, by the name the filesystem keeps: the walk collects
+    // each name as the path spells it, which a filesystem that ignores case may keep in
+    // another case.
     if let Ok(inside) = log_dir.strip_prefix(&dir)
         && let Some(std::path::Component::Normal(name)) = inside.components().next()
         && !entries.iter().any(|entry| entry == name)
@@ -384,15 +385,18 @@ fn steps_of(path: &Path) -> Vec<Step> {
 }
 
 /// The walk the filesystem takes along `path`, without making anything: where it ends,
-/// and the entries of `dir`, a path this walk gave, that it steps into and does not
-/// leave again by `..`. A relative path is read from the current directory. Each step
+/// and every entry of `dir`, a path this walk gave, that it steps into, by its name as
+/// the path or a link's target spells it, one it steps out of again by `..` among
+/// them: a start that removes such an entry changes where the path leads. A relative
+/// path is read from the current directory. Each step
 /// into an entry that exists takes the entry's name as the filesystem keeps it; a link
 /// is followed by reading its target, a relative one from the link's directory, at
 /// most [`MAX_LINKS`] of them, so a link whose target is not there yet is followed too;
 /// a `..` takes the walk to the directory above where it stands, the target of a link
-/// it followed among them; and an entry that is not there is taken by its name. A path
-/// whose walk cannot start, as when the current directory cannot be read, is taken as
-/// it is given.
+/// it followed among them; and an entry that is not there is taken by its name. Past
+/// [`MAX_LINKS`], a link is taken by its name: the system refuses such a path itself,
+/// so the log cannot open through it. A path whose walk cannot start, as when the
+/// current directory cannot be read, is taken as it is given.
 fn walk(path: &Path, dir: Option<&Path>) -> (PathBuf, Vec<std::ffi::OsString>) {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
@@ -412,9 +416,6 @@ fn walk(path: &Path, dir: Option<&Path>) -> (PathBuf, Vec<std::ffi::OsString>) {
             Step::Root => current = PathBuf::from("/"),
             Step::Up => {
                 current.pop();
-                if Some(current.as_path()) == dir {
-                    entries.clear();
-                }
             }
             Step::Name(name) => {
                 if Some(current.as_path()) == dir && !entries.contains(&name) {
@@ -703,10 +704,14 @@ fn foreign_entries(
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name();
-        // The entries the walk to the starter's log directory passes through are passed
-        // over: their names are not the table's, or the start was refused before this
-        // ([`log_place`]).
-        if log_entries.contains(&name) {
+        // The entries the walk to the starter's log directory steps into are passed over,
+        // in any case of their ASCII letters, since the walk spells a name as the path
+        // does: their names are not the table's, or the start was refused before this
+        // ([`log_place`]), and the removal takes only the table's names.
+        if log_entries
+            .iter()
+            .any(|entry| entry.eq_ignore_ascii_case(&name))
+        {
             continue;
         }
         entries += 1;
@@ -9107,6 +9112,33 @@ mod tests {
             );
             assert!(away.join("log").join("catalog").is_file(), "{name}");
         }
+        // A table-named link the walk steps into and back out of by `..` is judged too:
+        // `images` -> `sub/..` makes `images/log` the driver directory's `log` until
+        // the start removes the link, and then a new directory of the driver's.
+        let climbing = real.join("climbing");
+        std::fs::create_dir_all(climbing.join("sub")).expect("the directory");
+        std::fs::write(climbing.join("counters"), &head).expect("a driver's counters");
+        std::os::unix::fs::symlink("sub/..", climbing.join("images")).expect("a link");
+        refused(
+            &climbing,
+            &climbing.join("images").join("log"),
+            Some("images"),
+        );
+        assert!(
+            std::fs::symlink_metadata(climbing.join("images"))
+                .expect("stays")
+                .file_type()
+                .is_symlink()
+        );
+        // The walk spells a name as the path does, so the entries it passes over match
+        // in any case: `LOG` for a link made as `log`, beside a `pid` after a crash.
+        let spelled = real.join("spelled");
+        std::fs::create_dir_all(&spelled).expect("the directory");
+        std::os::unix::fs::symlink(away.join("log"), spelled.join("log")).expect("a link");
+        std::fs::write(spelled.join(PID_FILE_NAME), b"4242\n").expect("writes");
+        let lock = prepare_dir(&spelled, &spelled.join("LOG")).expect("taken");
+        drop(lock);
+        assert!(spelled.join("log").exists());
         // A link whose target is not there yet is followed by its target's name: a link
         // to a driver directory not yet made is that directory.
         let later = real.join("later");

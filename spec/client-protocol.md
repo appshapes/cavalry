@@ -111,15 +111,17 @@ The starter follows each path as the filesystem walks it, and makes nothing to d
 A relative path is read from the current directory. An entry that exists is taken by
 the name the filesystem keeps; a link is followed by its target, read from the link's
 directory when it is relative, at most 40 links, so that a link whose target is not
-there yet is followed too; a `..` goes to the directory above where the walk stands;
-and an entry that is not there is taken by its name. So a relative path, a path
-through a link, and `.` and `..` name one place one way. The entries the starter
-judges are those of the driver directory that the walk to the log directory steps
-into and does not leave again by `..`: the one the log lies under, and a link there
-that leads to the log elsewhere. One of them with a name of the table is refused. A
-log directory whose walk passes through only other names, such as `log`, a link to a
-log on another disk among them, is allowed, and the starter does not count those
-entries (below).
+there yet is followed too, and a path with more is one the system refuses when the log
+opens; a `..` goes to the directory above where the walk stands; and an entry that is
+not there is taken by its name. So a relative path, a path through a link, and `.`
+and `..` name one place one way. The entries the starter judges are all those of the
+driver directory that the walk to the log directory steps into: the one the log lies
+under, a link there that leads to the log elsewhere, and one the walk steps out of
+again by `..`, since a start that removes it changes where the path leads. One of
+them with a name of the table is refused. A log directory whose walk passes through
+only other names, such as `log`, a link to a log on another disk among them, is
+allowed, and the starter does not count those entries, matched in any case of their
+ASCII letters (below).
 
 A driver holds the directory by an exclusive advisory lock of the operating system on
 the directory itself, from before it reads or changes anything in it until it stops.

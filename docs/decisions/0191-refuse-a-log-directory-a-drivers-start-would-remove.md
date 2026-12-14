@@ -64,15 +64,17 @@ path as the filesystem walks it, and makes nothing to do so:
 - An entry that exists is taken by the name the filesystem keeps.
 - A link is followed by its target, at most 40 links, as Linux allows. A relative
   target is read from the link's directory, and a target that is not there yet is
-  followed by its name.
+  followed by its name. The system refuses a path with more links when the log opens.
 - A `..` goes to the directory above where the walk stands.
 - An entry that is not there is taken by its name.
 
-The entries judged are those of the driver directory that the walk to the log
-directory steps into and does not leave again by `..`. That is the entry the log lies
-under, and a link there that leads to the log elsewhere. A log directory whose walk
-passes through only other names, such as `log`, is allowed, and those entries are not
-counted, as under ADR 0188. That includes a `log` link to a log on another disk.
+The entries judged are all those of the driver directory that the walk to the log
+directory steps into. That is the entry the log lies under, a link there that leads to
+the log elsewhere, and an entry the walk steps out of again by `..`: a start that
+removes it changes where the path leads. A log directory whose walk passes through only
+other names, such as `log`, is allowed, and those entries are not counted, as under
+ADR 0188, matched in any case of their ASCII letters. That includes a `log` link to a
+log on another disk.
 
 **The second mark.** Every entry is a driver's, and among them is a `pid` that is a
 pid file, or a `counters`, `command-ring` or `broadcast-buffer` whose magic is not
@@ -173,6 +175,12 @@ no such state.
   every start was. An `images` link to a log elsewhere was not refused, so the start
   removed the link, and the log began again, empty, in a directory of that name.
   Judging every entry the walk passes through answers both.
+- **Forget the entries a `..` steps back out of.** That was the second version, and
+  the second read found the fault. `D/images` as a link to `sub/..`, with
+  `--log-dir D/images/log`, is `D/log` to the walk. The start then removes the
+  `images` link, and the log opens again, empty, in a new `D/images/log`. Every entry
+  the walk steps into is now judged. The only cost is a refusal of a path such as
+  `D/publications/../log`.
 - **Create both directories, then resolve them.** The leader's conditions say a
   refusal leaves the tree as it was found. Creating a directory to compare its path
   breaks that.
