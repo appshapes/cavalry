@@ -121,6 +121,13 @@ fn drain(subscription: &mut Subscription, replay: &Replay) -> Drained {
     let mut positions: Option<Positions> = None;
     let mut image_correlation_id: Option<i64> = None;
     loop {
+        // The end is read before the polls, the order `Replay::ended` asks for. The
+        // driver announces the image before the replay can end, and the client's
+        // conductor queues the image before it stores the end. So once this read finds
+        // the end, an image the next poll does not hold came and went. Read after the
+        // polls, an end stored between a poll and the read would be taken for that,
+        // with nothing read.
+        let ended = replay.ended();
         if positions.is_none() {
             subscription.poll(|_, _| {}, 0).expect("the poll applies");
             let image = subscription
@@ -162,7 +169,7 @@ fn drain(subscription: &mut Subscription, replay: &Replay) -> Drained {
             .iter()
             .find(|image| image.session_id() == replay.session_id())
             .map_or(i64::MAX, |image| image.position());
-        if let Some((end, reason)) = replay.ended()
+        if let Some((end, reason)) = ended
             && (read_to >= end || subscription.images().is_empty())
         {
             return Drained {
@@ -229,7 +236,17 @@ fn a_replay_plays_a_recording_into_a_subscription_at_the_recordings_positions() 
         (2071, "cavalry:ipc")
     );
     assert!(replay.replay_session_id() > 0);
-    assert_eq!(replay.ended(), None);
+    // A replay of 100 messages over IPC can end before `start_replay` returns. Its
+    // 6400 bytes fit in the publication window, so the replayer can write them all
+    // before the subscription reads one. The client registers the end before it sends
+    // the command, so its conductor stores the `replay stopped` that follows the
+    // answer, and can do so before the handle is handed over (`Cavalry::start_replay`).
+    // So the handle is live here, or ended at the recording's end (`Replay::ended`).
+    let ended = replay.ended();
+    assert!(
+        matches!(ended, None | Some((6400, Some(ReplayStopReason::Ended)))),
+        "a replay just started is live or ended at its end: {ended:?}"
+    );
 
     let drained = drain(&mut subscription, &replay);
     assert_eq!(
