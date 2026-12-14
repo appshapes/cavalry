@@ -143,7 +143,7 @@ Linux for everything it builds.
   package: node: built cavalry_addon.node for linux-x64, ... bytes, with npm's own node-gyp against the headers Node ships with
   package: node: packed appshapes-cavalry-0.1.0.tgz, ... bytes, with prebuilds/linux-x64/cavalry_addon.node inside; ...
   package: node: installed into a new project outside the checkout from the tarball alone, with no install script; the README's example printed `1000 messages over cavalry:ipc, position 64000`; ...
-  go-module: built libcavalry_ffi.a for linux/amd64, ... bytes as cargo built it, ... without its debug information, SHA-256 ..., at the glibc floor, 2.28
+  go-module: built libcavalry_ffi.a for linux/amd64, ... bytes as cargo built it, ... without its debug information, ... as git stores it, SHA-256 ..., at the glibc floor, 2.28
   go-module: the README's example built from ...'s clients/go alone, served as the module's zip from a proxy, outside the checkout, with no build tag, linking lib/linux_amd64/libcavalry_ffi.a; it printed `1000 messages over cavalry:ipc, position 64000`
   go-module: the trial's commit, pushed to a bare repository in a temporary directory, checks as it holds it; nothing reached origin
   ```

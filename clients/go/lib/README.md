@@ -38,7 +38,9 @@ shasum -a 256 lib/linux_amd64/libcavalry_ffi.a lib/darwin_arm64/libcavalry_ffi.a
 ```
 
 Each library is `cavalry-ffi`'s static library, built in release with one codegen unit
-and stripped of its debug information:
+and stripped of its debug information. On Linux it is also stripped of the LLVM
+bitcode that `rustc` embeds in each object for a later link-time optimization, which no
+link of the module reads. It is built:
 
 - on Linux at glibc 2.28, the floor of ADR 0178;
 - on macOS for macOS 11, as the other packages are.

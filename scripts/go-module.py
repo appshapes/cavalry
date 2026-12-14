@@ -58,6 +58,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CLIENT = "clients/go"
@@ -222,7 +223,8 @@ def library(directory):
     if findings:
         fail(f"{path}: {'; '.join(findings)}")
     say(f"built {LIBRARY} for {name.replace('_', '/')}, {os.path.getsize(built)} bytes as cargo built it, "
-        f"{len(data)} without its debug information, SHA-256 {sha256(data)}"
+        f"{len(data)} without its debug information, {len(zlib.compress(data))} as git stores it, "
+        f"SHA-256 {sha256(data)}"
         + (f", for macOS {MACOS_TARGET}" if name.startswith("darwin_") else ", at the glibc floor, 2.28"))
     return path
 
