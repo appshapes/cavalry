@@ -56,10 +56,12 @@ dependency enters the publish order. Each crate carries the metadata crates.io s
   platforms of 0.1.0.
 No `authors`: no person's name is in a manifest.
 `scripts/publish-dry-run.py`, run by `just package` on every runner where that runs,
-does three things:
+does four things:
 1. It checks what crates.io refuses and cargo does not check.
 2. It runs `cargo publish --workspace --dry-run`.
-3. It builds each publishable crate's documentation as docs.rs does, one crate at a
+3. It checks that each packaged crate is under crates.io's limit of 10 MiB, and prints
+   the order the nine would be uploaded in.
+4. It builds each publishable crate's documentation as docs.rs does, one crate at a
    time with its own features, with `--cfg docsrs`, for each docs.rs target whose
    standard library is installed.
 The dry run uses the toolchain of the runner or the laptop: CI's current stable, and
