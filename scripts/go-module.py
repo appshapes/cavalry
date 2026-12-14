@@ -53,7 +53,8 @@ Subcommands:
   committed tree: a change to `clients/go` is tried once it is committed. Nothing reaches origin, no
   ref of this checkout moves, and the commit's objects stay unreferenced.
 
-Python 3.9 standard library, git, cargo, Go and the system's strip (ADR 0003).
+Python 3.9 standard library, git, cargo, Go, the system's strip, and on macOS the
+`rust-objcopy` that rustup ships with each toolchain (ADR 0003).
 """
 
 from __future__ import annotations
@@ -158,6 +159,38 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
+# The sections in which rustc embeds LLVM bitcode in a Mach-O object, by segment and
+# section name: the bitcode, and the command line that made it. The standard library
+# rustup ships holds them too, so no flag of this build leaves them out (work item 486).
+MACHO_BITCODE = ("__LLVM,__bitcode", "__LLVM,__cmdline")
+
+
+def macho_section(section):
+    """A Mach-O section header's first 32 bytes, its section and segment names, each
+    padded with NUL to 16 bytes: how the name of `section`, "segment,section", sits in a
+    file that holds it."""
+    segment, name = section.split(",")
+    return name.encode().ljust(16, b"\0") + segment.encode().ljust(16, b"\0")
+
+
+def rust_objcopy():
+    """The llvm-objcopy that rustup ships in each toolchain's sysroot as rust-objcopy, and
+    the environment it runs in. It loads LLVM's library from the sysroot's `lib`, which
+    rustc names to it when it runs it, so the loader is told the same here."""
+    sysroot = run(["rustc", "--print", "sysroot"], "rustc --print sysroot").stdout.decode().strip()
+    host = [line.split(":", 1)[1].strip() for line in run(["rustc", "-vV"], "rustc -vV").stdout.decode().splitlines()
+            if line.startswith("host:")]
+    path = os.path.join(sysroot, "lib", "rustlib", host[0] if host else "?", "bin", "rust-objcopy")
+    if not os.path.isfile(path):
+        fail(f"{path} does not exist, and it removes the LLVM bitcode from the library: rustup installs it with "
+             f"each toolchain; run `rustup component add llvm-tools` if this toolchain lacks it, and run this "
+             f"again; {HELP}")
+    env = dict(os.environ)
+    loader = os.path.join(sysroot, "lib")
+    env["DYLD_LIBRARY_PATH"] = loader + (os.pathsep + env["DYLD_LIBRARY_PATH"] if env.get("DYLD_LIBRARY_PATH") else "")
+    return path, env
+
+
 def is_library(data):
     """The findings on a library's bytes, if any."""
     findings = []
@@ -166,6 +199,11 @@ def is_library(data):
     if b".llvmbc" in data:
         findings.append("it holds LLVM bitcode, a .llvmbc section, which no link of the module reads: "
                         "scripts/go-module.py library removes it")
+    for section in MACHO_BITCODE:
+        if macho_section(section) in data:
+            findings.append(f"it holds LLVM bitcode, a {section} section, which no link of the module reads: "
+                            f"scripts/go-module.py library removes it with rust-objcopy, and Apple's strip -S "
+                            f"keeps it on some versions (Xcode 16.4's does)")
     if len(data) > MOST_BYTES:
         findings.append(f"it is {len(data)} bytes, over the bound of {MOST_BYTES}: a library with its debug "
                         f"information, which scripts/go-module.py library drops, is refused, since what the tag "
@@ -225,7 +263,7 @@ def library(directory):
                  f"scripts/go-module.py library {directory}`; see docs/how-to/build-a-native-artefact-at-the-floor.md")
         # Its debug information, and the LLVM bitcode rustc embeds in each object for a
         # later link-time optimization, which cgo's link never reads: 10 MB of a 16 MB
-        # library (work item 486). Apple's objects hold no such section.
+        # library (work item 486).
         strip = ["strip", "--strip-debug", "--remove-section=.llvmbc", "--remove-section=.llvmcmd"]
     else:
         env["MACOSX_DEPLOYMENT_TARGET"] = MACOS_TARGET
@@ -247,6 +285,12 @@ def library(directory):
     path = os.path.join(out, LIBRARY)
     shutil.copyfile(built, path)
     run(strip + [path], "strip of the library's debug information")
+    if name.startswith("darwin_"):
+        # Apple's strip -S keeps the LLVM bitcode in some versions and drops it in others,
+        # so it is removed by name, as the Linux branch does (work item 486).
+        objcopy, objcopy_env = rust_objcopy()
+        run([objcopy] + [f"--remove-section={section}" for section in MACHO_BITCODE] + [path],
+            "rust-objcopy's removal of the library's LLVM bitcode", env=objcopy_env)
     with open(path, "rb") as f:
         data = f.read()
     findings = is_library(data)
