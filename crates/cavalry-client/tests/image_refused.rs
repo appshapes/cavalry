@@ -23,7 +23,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use cavalry_client::{Cavalry, Fault, Offer, Publication, Subscription};
+use cavalry_client::{Cavalry, CommittedLog, Fault, Offer, Publication, Subscription};
 use cavalry_driver::{Driver, spec};
 use cavalry_proto::client_protocol::Command;
 use cavalry_proto::cluster::{
@@ -125,10 +125,6 @@ struct Filler {
 
 impl Filler {
     fn subscribe(dir: &Path, subscriptions: usize) -> Self {
-        Self::subscribe_on(dir, STREAM_ID, subscriptions)
-    }
-
-    fn subscribe_on(dir: &Path, stream_id: i32, subscriptions: usize) -> Self {
         let ring = CommandRing::open(dir, true).expect("the ring opens");
         let mut producer = ring.producer(spec::DRIVER_TIMEOUT).expect("a producer");
         let client_id = producer.next_correlation_id();
@@ -137,7 +133,7 @@ impl Filler {
             let command = Command::AddSubscription {
                 client_id,
                 correlation_id: producer.next_correlation_id(),
-                stream_id,
+                stream_id: STREAM_ID,
                 channel: b"cavalry:ipc",
             };
             let length = command.write(&mut buffer).expect("encodes");
@@ -294,13 +290,27 @@ fn an_image_past_the_images_registry_is_a_fault_on_its_subscription() {
 /// A member's id, for the committed log's test: the key of its two counters.
 const MEMBER: i32 = 3;
 
-/// A committed log opened on a driver whose images registry is full. Its replay's image
-/// is refused, and the replay, with no subscriber, is ended by the driver after its
-/// connect timeout, 5 s. The log holds the refusal until then: every poll returns 0 and
-/// the log is not ended. Then one poll returns the refusal, as the log's own fault, and
-/// the log is ended with it, with nothing delivered and no other report. So a service
-/// or a consensus module that opens the log again on each end does so every 5 s, as it
-/// did before the refusal was reported, and not in every duty cycle (ADR 0190).
+/// One poll of a committed log that delivers no entry: there is no image to deliver one.
+fn poll_nothing(log: &mut CommittedLog) -> Result<usize, Fault> {
+    log.poll(|_, _, _| panic!("an entry, through no image"), 16)
+}
+
+/// Two committed logs opened on a driver whose images registry is full. Each replay's
+/// image is refused for both logs' subscriptions, since both read the service log
+/// stream. A replay with no subscriber is ended by the driver after its connect
+/// timeout, 5 s. Each log holds its refusals until a poll finds its replay ended, with
+/// every event applied, and then ends on them as its own fault, once (ADR 0190).
+///
+/// - Log A is polled throughout. Every poll for 4 s returns 0, and the log is not
+///   ended. Then one poll returns the refusal, at least 5 s after the open. So a
+///   service or a consensus module that opens the log again on each end does so every
+///   5 s, as before the refusal was reported, and not in every duty cycle.
+/// - Log B is not polled until 6 s after its open, so its refusals and its replay's
+///   end both arrive before its first poll. That poll takes the refusals and returns
+///   0, and the log is not ended: the replay's end alone does not end a log whose
+///   image never joined. The next poll returns the refusal.
+/// - A publication added on the stream after both have ended is refused for both
+///   subscriptions. Neither log reports it, and each keeps its fault as it was.
 ///
 /// The member is played by a client of the driver, as in `tests/committed_log.rs`: a
 /// recording of a stream of its own, the two counters a service finds it by, and its
@@ -382,7 +392,7 @@ fn a_committed_log_whose_replays_image_is_refused_ends_on_it_when_the_replay_end
 
     // The registry filled past its 2,048: the filler's subscriptions first, then the
     // member's publications.
-    let filler = Filler::subscribe_on(dir.path(), STREAM_ID, FILL_SUBSCRIPTIONS);
+    let filler = Filler::subscribe(dir.path(), FILL_SUBSCRIPTIONS);
     let fill: Vec<Publication> = (0..FILL_PUBLICATIONS)
         .map(|_| {
             member
@@ -399,66 +409,114 @@ fn a_committed_log_whose_replays_image_is_refused_ends_on_it_when_the_replay_end
     }
     let full = registry_full(dir.path());
 
-    // The service opens the log: its subscription, then the replay, whose image the
-    // driver refuses.
+    // The two logs: each a subscription on the service log stream and a replay on it.
+    // A's subscription is refused A's replay image, then B's; B's is refused A's, as
+    // the subscription is added, and then its own: four refusals, two for each.
     let mut service = Cavalry::connect_to(dir.path()).expect("the service connects");
     let opened = Instant::now();
-    let mut log = service
+    let mut log_a = service
+        .committed_log(0)
+        .expect("the driver answers")
+        .expect("the member has its log");
+    let mut log_b = service
         .committed_log(0)
         .expect("the driver answers")
         .expect("the member has its log");
     let deadline = Instant::now() + WAIT;
-    while registry_full(dir.path()) == full {
+    while registry_full(dir.path()) < full + 4 {
         assert!(
             Instant::now() < deadline,
-            "the replay's image was not refused"
+            "the replays' images were not refused"
         );
         std::thread::sleep(Duration::from_millis(1));
     }
-    // Held while the replay lasts: the driver cannot end it before 5 s.
-    while opened.elapsed() < Duration::from_secs(4) {
-        assert_eq!(
-            log.poll(|_, _, _| panic!("an entry, through no image"), 16),
-            Ok(0),
-            "the log reported the refusal before its replay ended"
-        );
-        assert!(!log.is_ended(), "the log ended before its replay did");
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    // Then the replay's end makes the refusal the log's own fault, once.
     let refused = Fault::ImageRefused {
         error_code: 10,
-        count: 1,
+        count: 2,
     };
+
+    // A: held while the replay lasts, which the driver cannot end before 5 s.
+    while opened.elapsed() < Duration::from_secs(4) {
+        assert_eq!(
+            poll_nothing(&mut log_a),
+            Ok(0),
+            "log A reported the refusal before its replay ended"
+        );
+        assert!(!log_a.is_ended(), "log A ended before its replay did");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // Then the replay's end makes the refusals the log's own fault, once.
     let deadline = Instant::now() + WAIT;
     loop {
-        match log.poll(|_, _, _| panic!("an entry, through no image"), 16) {
+        match poll_nothing(&mut log_a) {
             Ok(0) => {
-                assert!(!log.is_ended(), "the log ended with no fault");
-                assert!(Instant::now() < deadline, "the log never ended");
+                assert!(!log_a.is_ended(), "log A ended with no fault");
+                assert!(Instant::now() < deadline, "log A never ended");
                 std::thread::sleep(Duration::from_millis(1));
             }
             Err(fault) => {
-                assert_eq!(fault, refused);
+                assert_eq!(fault, refused, "log A");
                 break;
             }
-            other => panic!("{other:?}"),
+            other => panic!("log A: {other:?}"),
         }
     }
     assert!(
         opened.elapsed() >= Duration::from_secs(5),
-        "ended after {:?}",
+        "log A ended after {:?}",
         opened.elapsed()
     );
-    assert!(log.is_ended());
-    assert_eq!(log.faulted(), Some(refused));
+    assert!(log_a.is_ended());
+    assert_eq!(log_a.faulted(), Some(refused));
     assert_eq!(
-        (log.withdrawn_at(), log.failed_at(), log.position()),
+        (log_a.withdrawn_at(), log_a.failed_at(), log_a.position()),
         (None, None, 0)
     );
-    assert_eq!(log.poll(|_, _, _| {}, 16), Ok(0), "reported once");
 
-    drop(log);
+    // B: its refusals and its replay's end are both stored before its first poll. That
+    // poll takes the refusals; the log is not ended by the end alone; the next poll
+    // reports them.
+    let wake = opened + Duration::from_secs(6);
+    std::thread::sleep(wake.saturating_duration_since(Instant::now()));
+    assert_eq!(poll_nothing(&mut log_b), Ok(0), "log B's first poll");
+    assert!(
+        !log_b.is_ended(),
+        "log B ended before a poll reported its refusal"
+    );
+    assert_eq!(log_b.faulted(), None);
+    assert_eq!(
+        poll_nothing(&mut log_b),
+        Err(refused),
+        "log B's second poll"
+    );
+    assert!(log_b.is_ended());
+    assert_eq!(log_b.faulted(), Some(refused));
+
+    // A refusal after the end: neither log reports it, and each keeps its fault.
+    let late = member
+        .add_exclusive_publication("cavalry:ipc", cavalry_client::SERVICE_LOG_STREAM_ID)
+        .expect("a publication on the service log stream");
+    let deadline = Instant::now() + WAIT;
+    while registry_full(dir.path()) < full + 6 {
+        assert!(
+            Instant::now() < deadline,
+            "the late publication's images were not refused"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    for _ in 0..3 {
+        assert_eq!(poll_nothing(&mut log_a), Ok(0), "log A after its end");
+        assert_eq!(poll_nothing(&mut log_b), Ok(0), "log B after its end");
+    }
+    assert_eq!(
+        (log_a.faulted(), log_b.faulted()),
+        (Some(refused), Some(refused)),
+        "each keeps its first fault"
+    );
+
+    drop(late);
+    drop(log_a);
+    drop(log_b);
     drop(fill);
     drop(filler);
     service.close().expect("the service closes");

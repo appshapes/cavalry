@@ -146,13 +146,6 @@ enum FromFile {
     Absent,
 }
 
-/// What the driver says recording `recording_id` has synced, which is the recording's
-/// extent while it is live (`spec/client-protocol.md`, "Commands"): the value of its
-/// `recording.synced_position`, loaded and then checked to be of a record that is the
-/// recording's, by the record's type and the recording id its key begins with. `None`
-/// when the driver holds no such record: it allocates one before it announces a
-/// recording and frees it when the recording stops, so the recording has stopped. One
-/// scan of the counters' records, made at an open and never in a poll.
 /// The refusal `held` with `count` more images refused, the latest with `error_code`,
 /// as the subscription's poll merges the refusals between two polls (ADR 0190).
 fn merge_refusals(held: Option<Fault>, error_code: i32, count: u32) -> Fault {
@@ -166,6 +159,13 @@ fn merge_refusals(held: Option<Fault>, error_code: i32, count: u32) -> Fault {
     }
 }
 
+/// What the driver says recording `recording_id` has synced, which is the recording's
+/// extent while it is live (`spec/client-protocol.md`, "Commands"): the value of its
+/// `recording.synced_position`, loaded and then checked to be of a record that is the
+/// recording's, by the record's type and the recording id its key begins with. `None`
+/// when the driver holds no such record: it allocates one before it announces a
+/// recording and frees it when the recording stops, so the recording has stopped. One
+/// scan of the counters' records, made at an open and never in a poll.
 fn synced_position(counters: &CountersReader, recording_id: i64) -> Option<i64> {
     let key = recording_id.to_le_bytes();
     let is_recordings = |id: u32| {
@@ -694,11 +694,12 @@ impl CommittedLog {
                 return Err(fault);
             }
             // A refusal before the image has joined is held, for this log's or another
-            // session's image; one after it is another session's (ADR 0190). The
+            // session's image, until the log has ended; one after the join is another
+            // session's (ADR 0190). The
             // subscription's poll reports it before it applies the events, so these
             // may not have been applied yet.
             Err(Fault::ImageRefused { error_code, count }) => {
-                if self.positions.is_none() {
+                if self.positions.is_none() && !self.gone {
                     self.refused = Some(merge_refusals(self.refused, error_code, count));
                 }
                 false
@@ -721,6 +722,8 @@ impl CommittedLog {
                         // The replay ended with no subscriber, after the driver refused
                         // an image of this log's subscription: that image may have been
                         // the replay's, and the refusal is this log's fault (ADR 0190).
+                        // Once: a log that has ended holds no refusal after it, so no
+                        // later poll comes here with one.
                         if let Some(fault) = self.refused.take() {
                             self.faulted = Some(fault);
                             return Err(fault);
@@ -826,11 +829,18 @@ impl CommittedLog {
     /// padding frame at a term's end moves it and is handed to no handler. The image's
     /// position is the one the last poll left, so a call reads no shared memory but
     /// the replay's end, one acquire load.
+    ///
+    /// A log whose image has not joined is ended by a poll, and not by the replay's
+    /// end alone. That poll finds the replay ended once it has applied every event of
+    /// the driver's, so it has taken first any refusal of an image of the log's
+    /// subscription, which may have been the replay's, and it reports that refusal as
+    /// the log's fault (ADR 0190). Until such a poll this returns `false`.
     pub fn is_ended(&self) -> bool {
         self.faulted.is_some()
             || self.gone
             || (self.bound.lost && self.read >= self.bound.commit_position)
-            || self.replay.ended().is_some_and(|(end, _)| self.read >= end)
+            || (self.positions.is_some()
+                && self.replay.ended().is_some_and(|(end, _)| self.read >= end))
     }
 
     /// Where the entries this handle was not given begin, when the driver withdrew the
