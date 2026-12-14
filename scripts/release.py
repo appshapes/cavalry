@@ -93,6 +93,7 @@ never read as "nothing held". Python 3.9 standard library only (ADR 0003).
 
 import base64
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -301,8 +302,10 @@ def fetch(url, accept=None):
             if error.code < 500:
                 return error.code, error.read()
             last = f"HTTP {error.code}"
-        except (urllib.error.URLError, OSError) as error:
-            last = str(error)
+        except (urllib.error.URLError, OSError, http.client.HTTPException) as error:
+            # HTTPException: an answer cut short (IncompleteRead) or with no status line
+            # (BadStatusLine), neither of which is an OSError.
+            last = str(error) or type(error).__name__
     raise CannotSay(f"{url} gave no answer in {TRIES} tries of {SECONDS} seconds: {last}")
 
 
@@ -508,8 +511,11 @@ def read_go(get, version, commit, remote_tag):
 
 def remote_go_tag(version):
     """The commit origin's tag clients/go/v<version> names, or None."""
-    run = subprocess.run(["git", "ls-remote", "origin", f"refs/tags/clients/go/v{version}"], cwd=ROOT,
-                         capture_output=True, text=True, timeout=SECONDS)
+    try:
+        run = subprocess.run(["git", "ls-remote", "origin", f"refs/tags/clients/go/v{version}"], cwd=ROOT,
+                             capture_output=True, text=True, timeout=SECONDS)
+    except (subprocess.SubprocessError, OSError) as error:
+        raise CannotSay(f"git ls-remote origin gave no answer within {SECONDS} seconds: {error}")
     if run.returncode != 0:
         raise CannotSay(f"git ls-remote origin failed: {run.stderr.strip()}")
     line = run.stdout.strip()
@@ -608,7 +614,7 @@ def send(method, url, headers=None, body=None):
             return answer.status, answer.read()
     except urllib.error.HTTPError as error:
         return error.code, error.read()
-    except (urllib.error.URLError, OSError) as error:
+    except (urllib.error.URLError, OSError, http.client.HTTPException) as error:
         raise CannotSay(f"{method} {url} gave no answer in {SECONDS} seconds: {error}") from None
 
 
