@@ -73,7 +73,8 @@ after it, and until then it serves an earlier root page, which names an older ve
 or none. So the root page carries the run's id, `GITHUB_RUN_ID`, which every job of
 the run reads and a re-run of one job keeps. The check reads the root page until it
 carries its own run's id, then that version's section, within one bound of 20 reads
-15 s apart.
+15 s apart. Each read waits at most 10 s, so even when every read hangs the check
+ends inside its job's time limit and says what to do next.
 
 **Every message names its page by its URL in the book of its own version.**
 `cavalry_proto::doc_url!("reference/client-protocol", "the-driver-directory")` is

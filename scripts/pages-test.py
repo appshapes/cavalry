@@ -157,6 +157,15 @@ class Check(unittest.TestCase):
                 pages.check("0.1.0", tries=4, wait=0)
         self.assertEqual(answer.call_count, 4)
 
+    def test_it_reads_at_most_once_more_than_its_rounds(self):
+        # The round that finds this run's root page reads the section too; every other
+        # round reads once. pages.py's bound on the check's time counts these reads.
+        root = pages.root_page(["0.2.0"], None, "42")
+        with mock.patch.object(pages, "answer", side_effect=lambda url: root if url == pages.BOOK else None) as answer:
+            with self.assertRaisesRegex(pages.Fail, "in 4 reads"):
+                pages.check(None, "42", tries=4, wait=0)
+        self.assertEqual(answer.call_count, 4 + 1)
+
     def test_with_no_release_the_root_page_is_read(self):
         with mock.patch.object(pages, "answer", return_value="<h1>Cavalry</h1>"):
             self.assertEqual(pages.check(None, tries=1, wait=0), pages.BOOK)
@@ -187,6 +196,11 @@ class Answer(unittest.TestCase):
         with mock.patch.object(pages.urllib.request, "urlopen", side_effect=opens) as urlopen:
             self.assertEqual(pages.check("0.2.0", tries=4, wait=0), SECTION)
         self.assertEqual(urlopen.call_count, 4)
+
+    def test_a_read_waits_no_longer_than_read_seconds(self):
+        with mock.patch.object(pages.urllib.request, "urlopen", return_value=response(b"<p>x</p>")) as urlopen:
+            self.assertEqual(pages.answer(pages.BOOK), "<p>x</p>")
+        self.assertEqual(urlopen.call_args.kwargs["timeout"], pages.READ_SECONDS)
 
     def test_a_site_that_answers_with_an_error_or_not_at_all_is_none(self):
         for failure in (urllib.error.HTTPError(pages.BOOK, 404, "Not Found", None, None),
@@ -328,6 +342,16 @@ class Workflow(unittest.TestCase):
         self.assertIn("needs: site", job(self.code, "deploy"))
         self.assertIn("needs: deploy", job(self.code, "check"))
         self.assertIn("python3 scripts/pages.py check", job(self.code, "check"))
+
+    def test_the_check_job_outlasts_the_checks_every_read_hanging(self):
+        # Its worst case is the bound pages.py names, with a minute for the checkout:
+        # cancelled first, the job would not print what to do next.
+        minutes = re.search(r"^    timeout-minutes: (\d+)$", job(self.code, "check"), re.M)
+        self.assertIsNotNone(minutes)
+        worst = ((pages.TRIES - 1) * pages.WAIT_SECONDS
+                 + (pages.TRIES + 1) * pages.READ_SECONDS)
+        self.assertEqual(worst, 495)
+        self.assertGreaterEqual(int(minutes.group(1)) * 60, worst + 60)
 
     def test_every_action_is_pinned_to_a_commit_and_names_its_version(self):
         uses = re.findall(r"uses: (.+)", self.code)

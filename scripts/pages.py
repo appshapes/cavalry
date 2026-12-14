@@ -54,6 +54,11 @@ CHECKED = ("reference/client-protocol.html", "the-driver-directory")
 # How long `check` waits for a deploy to answer: Pages serves a deploy within a minute
 # or two. Bounded, so that a site that never answers fails the run.
 TRIES, WAIT_SECONDS = 20, 15
+# How long one read waits for the site. `check` reads at most TRIES + 1 times, so it
+# ends within (TRIES - 1) * WAIT_SECONDS + (TRIES + 1) * READ_SECONDS, 495 s, even when
+# every read hangs: inside the `check` job's timeout-minutes in pages.yml, so that the
+# job prints what to do next instead of being cancelled first.
+READ_SECONDS = 10
 # The root page names the newest version by sending the reader to it.
 NEWEST = re.compile(r'<meta http-equiv="refresh" content="0; url=([^/"]+)/">')
 ROOT_TITLE = "<h1>Cavalry</h1>"
@@ -229,7 +234,7 @@ def answer(url: str) -> str | None:
     one cut short in it, `http.client.IncompleteRead`. URLError, a timeout and a reset
     are OSErrors, and a malformed response is an HTTPException."""
     try:
-        with urllib.request.urlopen(url, timeout=30) as response:
+        with urllib.request.urlopen(url, timeout=READ_SECONDS) as response:
             return response.read().decode("utf-8", "replace")
     except (OSError, http.client.HTTPException):
         return None
@@ -237,7 +242,8 @@ def answer(url: str) -> str | None:
 
 def check(version: str | None, run: str | None = None, tries: int = TRIES,
           wait: float = WAIT_SECONDS) -> str:
-    """The URL that answered, after at most `tries` rounds of reads `wait` seconds apart.
+    """The URL that answered, after at most `tries` rounds of reads `wait` seconds apart,
+    each read waiting at most READ_SECONDS.
 
     With no version, the root page names the newest, read in the same bounded rounds:
     with `run`, only the root page stamped with that run's id, which is this run's
