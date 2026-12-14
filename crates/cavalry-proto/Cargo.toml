@@ -1,6 +1,6 @@
 [package]
 name = "cavalry-proto"
-description = "Wire types, zerocopy frames and version negotiation"
+description = "Cavalry's wire types as zero-copy frames: the data frame, the UDP control frames, the client and cluster protocols, and channel URIs"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
