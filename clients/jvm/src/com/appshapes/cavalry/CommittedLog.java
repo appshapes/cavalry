@@ -267,7 +267,7 @@ public final class CommittedLog implements AutoCloseable {
      * check, with the reader's position, or when the image was gone before this client read
      * it, with {@link Abi#NULL_POSITION}; it is {@link Abi#ERR_FAULT_IMAGES_FULL} when the
      * image could not join, and {@link Abi#ERR_FAULT_IMAGE_REFUSED}, with session 0, when
-     * the driver refused an image of the log's subscription and the replay then ended, 5 s
+     * the driver refused an image of the log's subscription and the log then ended, 5 s
      * after the open, with its image never joined: the refused image may have been that
      * one. The poll that meets the fault returns -1 once, {@link #fault()} answers it until the next poll, and this answers it from that poll on, for as long as
      * the log is held: a service that did not keep the poll's answer reads it here, once

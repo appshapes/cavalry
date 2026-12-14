@@ -65,7 +65,7 @@ An ended log delivered every committed entry it may read only when three things 
   frame of the image failed a check, or when the image was gone before this client
   read it, `Abi.ERR_FAULT_IMAGES_FULL` when the image could not join, and
   `Abi.ERR_FAULT_IMAGE_REFUSED`, with session 0, when the driver refused an image of
-  the log's subscription and the replay then ended, 5 s after the open, with its
+  the log's subscription and the log then ended, 5 s after the open, with its
   image never joined: the refused image may have been that one. No entry from the
   fault on was delivered.
 
