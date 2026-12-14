@@ -1515,9 +1515,9 @@ had gone ("The driver directory").
 
 `spec/vectors/client-protocol.json`, written by `spec/vectors/client-protocol.py`, the
 reference encoder. Each vector has a `region`, `command` or `event`, the record's `type`
-id, the message `bytes`, and either the `fields` a conforming implementation decodes,
-which it encodes back to the same bytes, or the `error` it reports, by the name of a
-decoding check in "What the driver rejects". A valid vector whose bytes a writer would
+id, the message `bytes`, and either the `fields` a conforming implementation decodes
+or the `error` it reports, by the name of a decoding check in "What the driver
+rejects". A valid vector whose bytes a writer would
 not write, a string's padding that is not zero, also has `encoded`: the bytes its fields
 encode to (ADR 0189). A conforming implementation decodes every valid vector to its
 fields, encodes those fields to the same bytes, or to `encoded` where the vector has it,

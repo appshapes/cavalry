@@ -1,9 +1,10 @@
-# 0189. A reader passes over a string's padding, whatever its bytes
+# 0189. Let a reader pass over a string's padding, whatever its bytes
 
 - **Status:** Accepted
 - **Date:** 2026-12-14
 - **Invariants affected:** 1, 3, 6
-- **Supersedes:** none
+- **Supersedes:** none. Amends `spec/client-protocol.md`, "Encoding" and "Vectors",
+  within version 11, and `spec/README.md`, "Conventions".
 
 ## Context
 
@@ -27,8 +28,16 @@ because a valid vector must encode back to its own bytes.
 Commands and events travel between a client and its driver through shared memory:
 the command ring and the broadcast buffer. Neither is recorded in a log. A command's
 bytes are never replayed, so invariant 1's byte-for-byte replay is a property of the
-log and not of these bytes. Aeron's command flyweights read a string by its length
-and do not look at the bytes after it.
+log and not of these bytes. ADR 0010 has the driver bound every field a peer writes
+before it uses the field; padding is never used, so it has no bound to hold.
+
+Aeron's flyweights read a string by its length and do not look at the bytes after it.
+Most of Aeron's command strings come last in their message and have no padding. Where
+a field follows one, the field's offset is aligned past the string:
+`CounterMessageFlyweight.labelLengthOffset()` is the key's offset plus the key's length
+aligned to 4, and `ImageBuffersReadyFlyweight.sourceIdentityOffset()` aligns the same
+way. `CounterMessageFlyweight.keyBuffer(...)` writes no padding, so Aeron's padding is
+whatever the buffer held, and its readers pass over it.
 
 ## Decision
 
@@ -39,11 +48,14 @@ padding. The page says this in "Encoding". "What the driver rejects" is unchange
 and so is the page's version, 11: no reader's or writer's behaviour changes.
 
 The vectors gain an optional key, `encoded`: the bytes a valid vector's fields encode
-to, given only where they differ from the vector's `bytes`. Three new vectors carry
+to, given only where they differ from the vector's `bytes`. Four new vectors carry
 it: an `add publication` command whose channel's padding is `0xff`, an `add counter`
-command whose key's padding is `0xff`, and an `error` event whose message's padding is
-`0xff`. A conforming reader decodes each to the fields of the zero-padded message, and
-encodes those fields to `encoded`. "Vectors" and `spec/README.md`, "Conventions", say
+command whose key's padding is `0xff`, an `error` event whose message's padding is
+`0xff`, and an `error` event whose message's three padding bytes are all `0xff`. The
+first three have one padding byte each, so the fourth is the one a reader rejects when
+it checks the second or the third padding byte. A conforming
+reader decodes each to the fields of the zero-padded message, and encodes those fields
+to `encoded`. "Vectors" and `spec/README.md`, "Conventions", say
 what the key means.
 
 ## Alternatives considered
@@ -75,15 +87,19 @@ what the key means.
   states is the behaviour that already ships. The change to the code is the
   conformance test, which compares a vector's encoding with `encoded` where the vector
   has one.
-- The three new vectors pass against `cavalry-proto`, with
-  `cargo test -p cavalry-proto --test client_protocol_conformance`.
+- The four new vectors pass against `cavalry-proto`, with
+  `cargo test -p cavalry-proto --test client_protocol_conformance`. The test also
+  checks that a vector's `encoded` differs from its `bytes`, as the page says it does.
 - Each half was taken out in turn, and each time the conformance test failed at the
-  first of the three, `string-padding-not-zero`. The test stops at the first failing
-  vector, and the other two read their strings through the same `Cursor::string`:
+  first of the four, `string-padding-not-zero`. The test stops at the first failing
+  vector, and the other three read their strings through the same `Cursor::string`:
   - A reader changed to reject padding that is not zero, as `string`, reported
     "rejected: message rejected (string)" where fields were expected.
   - A conformance test that still compared with `bytes` reported "the fields encode to
     different bytes".
+  - A reader that checked only the padding after its first byte passed the first three
+    vectors, each with one padding byte, and was rejected at the fourth,
+    `event-string-padding-not-zero-in-every-byte`.
 
   Both stand-ins were then removed.
 
@@ -107,4 +123,7 @@ what the key means.
 - `spec/vectors/client-protocol.py` and `spec/vectors/client-protocol.json`.
 - `crates/cavalry-proto/tests/client_protocol_conformance.rs` and
   `crates/cavalry-proto/tests/client_protocol_no_panic.rs`.
-- ADR 0019, which adopted Aeron's control protocol as the client protocol.
+- ADR 0010, which bounds every field a peer writes; ADR 0019, which adopted Aeron's
+  control protocol as the client protocol.
+- Aeron's `CounterMessageFlyweight` and `ImageBuffersReadyFlyweight`, in
+  `aeron-client`'s `io.aeron.command` package.

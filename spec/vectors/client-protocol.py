@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Write spec/vectors/client-protocol.json: the test vectors for spec/client-protocol.md,
-version 7.
+version 11.
 
 This script is the spec's reference encoder, independent of the Rust code: it packs
 each command's and event's fields with the standard library and nothing else, so an
@@ -307,6 +307,11 @@ VECTORS = [
     vector("event", ON_ERROR, "event-string-padding-not-zero",
            fields={"offending_correlation_id": 4, "error_code": 1, "error_message": "bad"},
            raw=struct.pack("<qii", 4, 1, 3) + b"bad" + b"\xff"),
+    # Three padding bytes, none of them zero: a reader that checks any one of them
+    # rejects this vector, where the vectors above have one padding byte each.
+    vector("event", ON_ERROR, "event-string-padding-not-zero-in-every-byte",
+           fields={"offending_correlation_id": 4, "error_code": 1, "error_message": "b"},
+           raw=struct.pack("<qii", 4, 1, 1) + b"b" + b"\xff\xff\xff"),
     event(ON_AVAILABLE_IMAGE, "available-image", correlation_id=7, session_id=-1234567890,
           stream_id=1001, subscriber_registration_id=6, subscriber_position_counter_id=14,
           log_file_name=LOG, source_identity=IPC),

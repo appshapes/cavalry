@@ -649,6 +649,19 @@
    "encoded": "0400000000000000010000000300000062616400"
   },
   {
+   "name": "event-string-padding-not-zero-in-every-byte",
+   "region": "event",
+   "type": 3841,
+   "bytes": "0400000000000000010000000100000062ffffff",
+   "fields": {
+    "offending_correlation_id": 4,
+    "error_code": 1,
+    "error_message": "b",
+    "name": "error"
+   },
+   "encoded": "0400000000000000010000000100000062000000"
+  },
+  {
    "name": "available-image",
    "region": "event",
    "type": 3842,
