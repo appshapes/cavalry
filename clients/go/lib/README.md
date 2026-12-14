@@ -30,12 +30,24 @@ The tag's commit message names two things:
 - each library's size and SHA-256.
 
 Each platform's `library_<platform>.h` in the tagged tree says the same. To compare a
-library you fetched with what the release recorded:
+library you fetched with what the release recorded, read the tag's commit message in a
+clone of the repository:
 
 ```sh
 git show --no-patch clients/go/v0.1.0
-shasum -a 256 lib/linux_amd64/libcavalry_ffi.a lib/darwin_arm64/libcavalry_ffi.a
 ```
+
+Then compute the library's SHA-256 where Go put the module, its directory in the module
+cache, which `go list -m -f '{{.Dir}}' github.com/appshapes/cavalry/clients/go` prints
+in your program's directory. On Linux:
+
+```sh
+cd "$(go list -m -f '{{.Dir}}' github.com/appshapes/cavalry/clients/go)"
+sha256sum lib/linux_amd64/libcavalry_ffi.a
+```
+
+On macOS, `shasum -a 256 lib/darwin_arm64/libcavalry_ffi.a` in the same directory. You
+will see the SHA-256 that the commit message names for that file.
 
 Each library is `cavalry-ffi`'s static library, built in release with one codegen unit
 and stripped of its debug information. On Linux it is also stripped of the LLVM

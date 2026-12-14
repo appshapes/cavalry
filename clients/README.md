@@ -137,7 +137,7 @@ for each platform under `prebuilds/<platform>-<arch>/`, so nothing runs at insta
 outside the checkout with no registry and runs the client README's example there, then
 does the same with the package packed without its prebuilds, which must fail
 (`scripts/package-node.py`). The Go client is the fifth: Go fetches a module's tree at
-its tag and runs no build step, so a release's tag of the module, `go/v<version>`,
+its tag and runs no build step, so a release's tag of the module, `clients/go/v<version>`,
 points at a commit that adds the static library of each platform under
 `go/lib/<goos>_<goarch>/`, made on the release's commit by `scripts/go-module.py`, and
 `master` holds none ([ADR 0193](../docs/decisions/0193-hold-the-go-modules-static-libraries-in-its-release-tags-commit.md)).

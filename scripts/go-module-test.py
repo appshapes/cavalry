@@ -64,8 +64,9 @@ class Library(unittest.TestCase):
         self.assertIn("LLVM bitcode", found[0])
 
     def test_a_library_as_cargo_builds_it_is_over_the_bound(self):
-        # 19,879,432 bytes for darwin/arm64 with its debug information (work item 486).
-        self.assertLess(go.MOST_BYTES, 19_879_432)
+        # 19,884,744 bytes for darwin/arm64 with its debug information, and 25,480,418 for
+        # linux/amd64 (work item 486; ADR 0193).
+        self.assertLess(go.MOST_BYTES, 19_884_744)
 
     def test_text_is_utf_8_with_no_nul(self):
         self.assertTrue(go.is_text(b"# clients/go/lib\n"))
@@ -156,6 +157,117 @@ class Commit(unittest.TestCase):
         made = self.made(partial=False)
         with contextlib.redirect_stdout(io.StringIO()):
             refused(self, lambda: go.commit(made, self.directory), "is not master's guard")
+
+
+class Release(unittest.TestCase):
+    """The refusals of `verify`, `check`, `push` and `lint`, each before any build."""
+
+    def setUp(self):
+        self.work = tempfile.TemporaryDirectory(prefix="cavalry-go-module-test-")
+        self.directory = self.work.name
+        self.repository = git("rev-parse", "--absolute-git-dir")
+        libraries(self.directory, *go.PLATFORMS)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.made = go.commit("HEAD", self.directory)
+
+    def tearDown(self):
+        self.work.cleanup()
+
+    def tree_with(self, base, path, data):
+        """A tree: `base`'s, with `path` holding `data`, made through an index of its own."""
+        env = dict(os.environ, GIT_INDEX_FILE=os.path.join(self.directory, "index"))
+        subprocess.run(["git", "read-tree", base], cwd=go.ROOT, env=env, check=True)
+        blob = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=go.ROOT, input=data, check=True,
+                              capture_output=True).stdout.decode().strip()
+        subprocess.run(["git", "update-index", "--add", "--cacheinfo", f"100644,{blob},{path}"], cwd=go.ROOT,
+                       env=env, check=True)
+        return subprocess.run(["git", "write-tree"], cwd=go.ROOT, env=env, check=True,
+                              capture_output=True).stdout.decode().strip()
+
+    def commit_tree(self, tree, *parents):
+        arguments = ["git", "commit-tree", tree]
+        for parent in parents:
+            arguments += ["-p", parent]
+        return subprocess.run(arguments, cwd=go.ROOT, input=b"made by a test\n", check=True, capture_output=True,
+                              env=dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com",
+                                       GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
+                              ).stdout.decode().strip()
+
+    def test_the_version_is_the_release_commits(self):
+        with open(os.path.join(go.ROOT, "Cargo.toml"), encoding="utf-8") as f:
+            self.assertIn(f'version = "{go.version("HEAD")}"', f.read())
+        self.assertEqual(go.tag_name(self.made), f"clients/go/v{go.version('HEAD')}")
+
+    def test_a_release_commit_passes_verify(self):
+        release, held, tag = go.verify(self.made, self.repository)
+        self.assertEqual(release, git("rev-parse", "HEAD"))
+        self.assertEqual(held, sorted(go.PLATFORMS))
+        self.assertEqual(tag, go.tag_name())
+
+    def test_two_parents_are_refused(self):
+        tree = git("rev-parse", f"{self.made}^{{tree}}")
+        merged = self.commit_tree(tree, "HEAD", "HEAD~1")
+        refused(self, lambda: go.verify(merged, self.repository), "2 parents")
+
+    def test_a_change_outside_clients_go_is_refused(self):
+        tree = self.tree_with(self.made, "README.md", b"changed\n")
+        outside = self.commit_tree(tree, "HEAD")
+        refused(self, lambda: go.verify(outside, self.repository), "outside clients/go/", "README.md")
+
+    def test_a_library_over_the_bound_in_the_commit_is_refused(self):
+        tree = self.tree_with(self.made, f"{go.CLIENT}/lib/linux_amd64/{go.LIBRARY}",
+                              b"!<arch>\n" + b"x" * go.MOST_BYTES)
+        refused(self, lambda: go.verify(self.commit_tree(tree, "HEAD"), self.repository), "over the bound")
+
+    def test_a_trials_commit_is_never_a_releases(self):
+        with tempfile.TemporaryDirectory() as one:
+            libraries(one, "darwin_arm64")
+            with contextlib.redirect_stdout(io.StringIO()):
+                partial = go.commit("HEAD", one, partial=True)
+        refused(self, lambda: go.verify(partial, self.repository), "linux_amd64")
+        go.verify(partial, self.repository, partial=True)
+        # The same tree with a message that does not say it is a trial's passes.
+        go.verify(self.commit_tree(git("rev-parse", f"{self.made}^{{tree}}"), "HEAD"), self.repository)
+
+    def test_check_needs_a_driver(self):
+        saved = os.environ.pop("CAVALRY_DIR", None)
+        try:
+            refused(self, lambda: go.check(self.made), "CAVALRY_DIR")
+        finally:
+            if saved is not None:
+                os.environ["CAVALRY_DIR"] = saved
+
+    def test_push_refuses_a_tag_the_remote_has(self):
+        remote = os.path.join(self.directory, "remote.git")
+        subprocess.run(["git", "init", "--quiet", "--bare", remote], check=True)
+        empty = subprocess.run(["git", f"--git-dir={remote}", "mktree"], input=b"", check=True,
+                               capture_output=True).stdout.decode().strip()
+        held = subprocess.run(["git", f"--git-dir={remote}", "commit-tree", empty], input=b"held\n", check=True,
+                              capture_output=True, env=dict(os.environ, GIT_AUTHOR_NAME="t",
+                                                            GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t",
+                                                            GIT_COMMITTER_EMAIL="t@example.com")
+                              ).stdout.decode().strip()
+        subprocess.run(["git", f"--git-dir={remote}", "update-ref", f"refs/tags/{go.tag_name()}", held], check=True)
+        refused(self, lambda: go.push(self.made, remote), "already has the tag", held)
+
+    def test_lint_fails_on_a_tracked_library(self):
+        tree = self.tree_with("HEAD", f"{go.CLIENT}/lib/linux_amd64/{go.LIBRARY}", LIBRARY + b"\0")
+        index = os.path.join(self.directory, "lint-index")
+        subprocess.run(["git", "read-tree", tree], cwd=go.ROOT, check=True, env=dict(os.environ, GIT_INDEX_FILE=index))
+        saved = os.environ.get("GIT_INDEX_FILE")
+        os.environ["GIT_INDEX_FILE"] = index
+        try:
+            refused(self, go.lint, f"{go.CLIENT}/lib/linux_amd64/{go.LIBRARY} is tracked and is not text")
+        finally:
+            if saved is None:
+                os.environ.pop("GIT_INDEX_FILE")
+            else:
+                os.environ["GIT_INDEX_FILE"] = saved
+
+    def test_lint_passes_on_masters_index(self):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            go.lint()
+        self.assertIn("all text", out.getvalue())
 
 
 class Usage(unittest.TestCase):

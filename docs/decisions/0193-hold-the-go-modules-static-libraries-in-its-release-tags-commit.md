@@ -31,7 +31,9 @@ x86-64, built at the floor, it is 25,480,418 bytes, and 5,923,858 stripped of it
 debug information and of the LLVM bitcode `rustc` embeds in each object; on Linux on
 Arm the same library is 6,331,372 bytes stripped and 1,282,913 compressed. A release
 that supports the two platforms of ADR 0166 adds about 2.3 MB to the repository's
-history. These numbers are for one codegen unit; see Evidence.
+history: macOS's 967,581 compressed bytes and, for Linux, Arm's 1,282,913. `library`
+prints each library's compressed size, the x86-64 one's in every run of `just package`
+on Linux. These numbers are for one codegen unit; see Evidence.
 
 ## Decision
 
@@ -43,26 +45,39 @@ It adds the stripped static library of each platform as
 `library_<goos>_<goarch>.h` with a header that names the library and its SHA-256.
 `master` holds no library. On `master` that header is a guard whose `#error` stops a
 build and names `clients/go/README.md#the-module`. So `go get ...@master`, or a build
-on a platform the tag holds no library for (`link_other.go`), fails at compile time
-with a message that names the README. A checkout builds with `-tags cavalry_checkout`
+on a platform the tag holds no library for (`link_other.go`, Android and iOS among
+them), fails at compile time with a message that names the README. A build with cgo
+off is the one Go stops before any message of the module's: every file of the module
+uses cgo. A checkout builds with `-tags cavalry_checkout`
 and links `target/release/libcavalry_ffi.a`.
 
 The script holds the rest of the decision:
 
 - **A size bound.** It refuses a library over 8 MiB, which refuses a library as `cargo`
   builds it, with its debug information, by a factor of more than two.
-- **The build.** It builds each library with one codegen unit and strips its debug
-  information: `strip --strip-debug` on Linux at the glibc floor of ADR 0178, and
-  `strip -S` on macOS for macOS 11, the target of the other packages.
+- **The build.** It builds each library with one codegen unit and strips it. On Linux,
+  at the glibc floor of ADR 0178, `strip --strip-debug --remove-section=.llvmbc
+  --remove-section=.llvmcmd` drops its debug information and the LLVM bitcode `rustc`
+  embeds in each object. On macOS, for macOS 11, the target of the other packages,
+  `strip -S` drops its debug information. A library that still holds bitcode is
+  refused.
+- **The commit's shape.** It refuses a commit with more than one parent, one that
+  changes a file outside `clients/go/`, one that lacks a platform's library, a library
+  over the bound, a header that does not name its library's SHA-256, and a trial's
+  commit. The tag's version is the one the release's commit holds.
 - **A check before the tag.** It builds the README's example from the commit's
-  `clients/go` alone before the tag is pushed. Go fetches the module from a proxy of
-  files that serves that commit's tree as the module's zip. The example is built with
-  no build tag, runs against a driver, and must print the README's line. Two controls
-  follow: the module without its library must fail to link, and the release's own
-  `clients/go` must stop at its guard.
+  `clients/go` alone. Go fetches the module from a proxy of files that serves that
+  commit's tree as the module's zip. The example is built with no build tag and none
+  of the caller's Go settings. It runs against a driver, which must be running, and
+  must print the line the commit's README promises. Two controls follow: the module
+  without its library must fail to link for want of it, and the release's own
+  `clients/go` must stop at its guard. The check builds for the platform it runs on,
+  so the release runs it on each platform.
 - **The record.** The commit's message names the release's commit and each library's
   size and SHA-256.
-- **The push.** It refuses to push a tag the remote already has.
+- **The push.** It checks the commit's shape, refuses a tag the remote already has, and
+  runs the check above on its own platform before it pushes. It pushes the one tag and
+  no other.
 
 `just package` runs the whole of it on `HEAD` for one platform, and pushes to a bare
 repository in a temporary directory. `just lint` fails on a tracked file under

@@ -509,13 +509,13 @@ names [The module](#the-module), below.
 After the library is built again, Go's own cache can still hand back what it made
 with the library before. cgo links `libcavalry_ffi.a` by its path, and the cache does
 not see that file change (`go help cache`: it "does not detect changes to C libraries
-imported with cgo"). With no Go source changed:
+imported with cgo"). With no Go source changed, and each command with `-tags
+cavalry_checkout`:
 
-- `go run` runs the program it linked before. `go run -tags cavalry_checkout -a
-  ./example` once links it
-  again, and a plain `go run` after that runs the new one.
+- `go run` runs the program it linked before. `go run -a` once links it again, and a
+  `go run` without `-a` after that runs the new one.
 - `go test` prints the result it cached. `go test -count=1` links and runs again each
-  time; `-a` once is not enough, since the next plain `go test` prints the older
+  time; `-a` once is not enough, since the next `go test` without it prints the older
   cached result.
 - `go build -o` onto a program that is already there leaves it as it is. Build to a
   new path, or with `-a`.
@@ -602,9 +602,13 @@ glibc is the C library of most Linux systems, and `ldd --version` prints a syste
 2.28 is the floor of every native file of Cavalry
 ([ADR 0178](../../docs/decisions/0178-build-every-native-artefact-for-glibc-2-28-in-an-image-of-it-and-run-it-there.md)):
 RHEL 8, Debian 10, Ubuntu 20.04 and every later release of the three have it or a
-newer one. The library for macOS is built for macOS 11. A build for any other platform
-stops at compile time, with the message `github.com/appshapes/cavalry/clients/go holds
-no Cavalry library for <platform>`, from the file `link_other.go`.
+newer one. The library for macOS is built for macOS 11. A build for any other platform,
+Android and iOS among them, stops at compile time with the message of the file
+`link_other.go`: `github.com/appshapes/cavalry/clients/go holds the Cavalry library for
+linux/amd64 and darwin/arm64 alone, and this build is for another platform`. A build
+with cgo off, `CGO_ENABLED=0` or a cross-compile with no C compiler for the target,
+cannot reach that message: Go leaves out every file of the module and says `build
+constraints exclude all Go files`. The client needs cgo on every platform.
 
 ### Master, a release's tag and a checkout
 

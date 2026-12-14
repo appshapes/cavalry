@@ -100,8 +100,8 @@ def write_go(header) -> dict[str, str]:
         "cavalry.h": header.text,
         "link_checkout.go": LINK_CHECKOUT,
         "link_other.go": LINK_OTHER.replace("@PLATFORMS@", " and ".join(p.replace("_", "/") for p in PLATFORMS))
-                                  .replace("@CONSTRAINT@", " && ".join(f"!({p.replace('_', ' && ')})" for p in PLATFORMS)),
-        **{f"link_{p}.go": LINK_PLATFORM.replace("@PLATFORM@", p).replace("@CONSTRAINT@", p.replace("_", " && "))
+                                  .replace("@CONSTRAINT@", " && ".join(f"!({constraint(p)})" for p in PLATFORMS)),
+        **{f"link_{p}.go": LINK_PLATFORM.replace("@PLATFORM@", p).replace("@CONSTRAINT@", constraint(p))
            for p in PLATFORMS},
         **{f"library_{p}.h": LIBRARY_GUARD.replace("@PLATFORM@", p).replace("@SLASHED@", p.replace("_", "/"))
            for p in PLATFORMS},
@@ -111,6 +111,17 @@ def write_go(header) -> dict[str, str]:
 # The platforms a release's tag holds a library for (ADR 0193), as Go names them,
 # GOOS_GOARCH: the directory under lib/ and the suffix of the link file and the guard.
 PLATFORMS = ("linux_amd64", "darwin_arm64")
+# Go's build constraint `linux` holds for GOOS=android too, and `darwin` for GOOS=ios
+# (`go help buildconstraint`), whose systems the libraries are not built for: each is
+# left to link_other.go's message.
+NOT_ALSO = {"linux": "android", "darwin": "ios"}
+
+
+def constraint(platform):
+    """The build constraint that selects `platform`, GOOS_GOARCH, and no other system."""
+    goos, goarch = platform.split("_")
+    also = NOT_ALSO.get(goos)
+    return f"{goos} && !{also} && {goarch}" if also else f"{goos} && {goarch}"
 
 # The checkout's link: the library cargo builds, beside the module in this repository.
 # The repository's own builds (conformance/go, the README's Example) pass
