@@ -77,8 +77,9 @@ public sealed unsafe class CommittedLog : IDisposable
     /// <see cref="Abi.ERR_POLLING"/> for a poll from inside a handler of this log, which the ABI
     /// refuses and which touches nothing here), and a <see cref="HandlerException"/> when a
     /// handler call threw, whose <c>Fragments</c> is that count, -1 included. A fault code of
-    /// <see cref="Abi.ERR_FAULT_IMAGE"/> or <see cref="Abi.ERR_FAULT_IMAGES_FULL"/> is the one
-    /// report that the replay's image failed a check or could not join: the log is ended
+    /// <see cref="Abi.ERR_FAULT_IMAGE"/>, <see cref="Abi.ERR_FAULT_IMAGES_FULL"/> or
+    /// <see cref="Abi.ERR_FAULT_IMAGE_REFUSED"/> is the one report that the replay's image
+    /// failed a check, could not join, or may have been refused before it joined: the log is ended
     /// short of its entries, and the next poll returns 0 and clears the fault here;
     /// <see cref="Faulted"/> keeps it. An entry whose handler call threw was delivered and
     /// is not delivered again: <see cref="Position"/> is past it, and past every entry this
@@ -213,7 +214,10 @@ public sealed unsafe class CommittedLog : IDisposable
     /// has not faulted. Its code is <see cref="Abi.ERR_FAULT_IMAGE"/> when a frame of the
     /// image failed a check, with the reader's position, or when the image was gone before
     /// this client read it, with <see cref="Abi.NULL_POSITION"/>; it is
-    /// <see cref="Abi.ERR_FAULT_IMAGES_FULL"/> when the image could not join. The poll that
+    /// <see cref="Abi.ERR_FAULT_IMAGES_FULL"/> when the image could not join, and
+    /// <see cref="Abi.ERR_FAULT_IMAGE_REFUSED"/>, with session 0, when the driver refused an
+    /// image of the log's subscription before the replay's image joined, which may have been
+    /// that image. The poll that
     /// meets the fault returns -1 once, <see cref="GetFault"/> answers it until the next
     /// poll, and this answers it from that poll on, for as long as the log is held: a
     /// service that did not keep the poll's answer reads it here, once

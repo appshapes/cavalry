@@ -63,8 +63,10 @@ An ended log delivered every committed entry it may read only when three things 
 - `log.faulted()` is empty. A `Subscription.Fault` is where this client's read of the
   replay's image, the log's own, stopped: its `code()` is `Abi.ERR_FAULT_IMAGE` when a
   frame of the image failed a check, or when the image was gone before this client
-  read it, and `Abi.ERR_FAULT_IMAGES_FULL` when the image could not join. No entry
-  from the fault on was delivered.
+  read it, `Abi.ERR_FAULT_IMAGES_FULL` when the image could not join, and
+  `Abi.ERR_FAULT_IMAGE_REFUSED`, with session 0, when the driver refused an image of
+  the log's subscription before the replay's image joined, which may have been that
+  image. No entry from the fault on was delivered.
 
 Read the three reports, two `OptionalLong` and an `Optional<Subscription.Fault>`, once
 `log.isEnded()` is true. The driver withdraws a replay that failed as it does any
