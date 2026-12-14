@@ -66,8 +66,9 @@ An ended log delivered every committed entry it may read only when three things 
   `ErrFaultImage` when a frame of the image failed a check, or when the image was gone
   before this client read it, `ErrFaultImagesFull` when the image could not join,
   and `ErrFaultImageRefused`, with session 0, when the driver refused an image of
-  the log's subscription before the replay's image joined, which may have been that
-  image. No entry from the fault on was delivered.
+  the log's subscription and the replay then ended, 5 s after the open, with its
+  image never joined: the refused image may have been that one. No entry from the
+  fault on was delivered.
 
 Read the three reports once `log.IsEnded()` is true. The driver withdraws a replay
 that failed as it does any other, so the first two can both be `true`: the position of

@@ -2157,8 +2157,8 @@ func (l *CommittedLog) WithdrawnAt() (int64, bool) {
 // reader's position, or when the image was gone before this client read it, with
 // NullPosition; it is ErrFaultImagesFull when the image could not join, and
 // ErrFaultImageRefused, with session 0, when the driver refused an image of the log's
-// subscription before the replay's image joined, which may have been that image. The poll
-// that meets the fault returns -1 once, Fault answers it until the next poll and Err until
+// subscription and the replay then ended, 5 s after the open, with its image never joined:
+// the refused image may have been that one. The poll that meets the fault returns -1 once, Fault answers it until the next poll and Err until
 // the log's next failure, and this answers it from that poll on, for as long as the log is
 // held: a service that did not keep the poll's answer reads it here, once IsEnded is
 // true, and tells this end from a whole one. No entry from the fault on was delivered.
