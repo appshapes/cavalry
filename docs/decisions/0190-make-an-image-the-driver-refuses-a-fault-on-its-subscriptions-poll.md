@@ -98,18 +98,26 @@ what to do next, and the docs anchor. The page moves to version 8.
 A committed log holds a refusal that it meets before its replay's image joins. The
 refused image may be the replay's own, or another session's on the stream, and the
 refusal does not say which. When the image joins, the refusal was another session's,
-and the log drops it. When the replay ends with its image never joined, the refusal
-is the log's own fault. One poll returns it, and `faulted` keeps it. Such a log is
-ended by that poll, which finds the replay ended once it has applied every event, and
-not by the replay's end alone: so `is_ended` is never true while a refusal waits to be
-reported. A log that has ended holds no later refusal, so it reports one at most. A
-replay with no
-subscriber is ended by the driver after its connect timeout, 5 s. So such a log ends
+and the log drops it. When the image has still not joined at the replay's end, or
+5 s after the open, whichever comes first, the refusal is the log's own fault. One
+poll returns it, and `faulted` keeps it. That poll is one that has applied every
+event of the driver's, so an image that was queued has joined first; the replay's end
+alone does not end the log, so `is_ended` is never true while a refusal waits to be
+reported. A log that has ended, on its own fault or on the refusal, holds no later
+refusal, so it reports one fault at most.
+
+The 5 s is the driver's replay connect timeout. A replay whose image was refused for
+the log's subscription usually has no subscriber, and the driver ends it after that
+time. But another reader on the same driver, a second service or a member's own
+replay on stream 104, has a subscription that may hold an image of the replay. The
+replay then has a subscriber, follows the member's live recording, and never ends.
+The limit on the hold ends the log in that case too. Either way such a log ends about
 5 s after it was opened. A service, or a consensus module, then opens the log again
 where it stopped, as it does after any fault, and so at the driver's pace. Before
-this decision, the same log ended at the same moment with no fault. A log that ended
-at the refusal would instead be opened again in every duty cycle, each time with a
-new subscription and a new replay, on a driver that has no room.
+this decision, the same log ended at the same moment with no fault, or, when another
+reader kept its replay playing, never ended. A log that ended at the refusal would
+instead be opened again in every duty cycle, each time with a new subscription and a
+new replay, on a driver that has no room.
 
 The consensus module of `cavalry-raft` passes a refusal over and does not stop its
 member. A refused image there is a cluster session that never connects, or a peer the
@@ -151,6 +159,12 @@ and the driver closes the publication at its consumer position.
   the driver's connect timeout had paced them at 5 s (invariant 3). And the poll
   reports a refusal before it applies the queued image events, so a refusal of
   another session's image could end a log whose own image was already queued.
+- **End the hold only at the replay's end, and state the case where it never ends.**
+  This was the form the second review read. A replay that another reader's
+  subscription holds an image of plays on, so the log would hold the refusal and never
+  end: the silence that issue 16 is about, for the committed log. The limit costs one
+  read of the monotonic clock per poll, and only while the log holds a refusal and its
+  image has not joined, when no entry can be delivered.
 - **Stop the consensus module's member on a refusal**, as it stops on any other fault.
   A cluster client that connected to a leader whose driver was full would then stop
   the leader.
@@ -202,29 +216,56 @@ the five clients' conformance runners checks that its package's four fault codes
 those of `spec/vectors/c-abi.json`. No client branches on a fault's code: each passes
 the ABI's code through, so the constant is its whole mapping.
 
-`cavalry-client`'s test
-`a_committed_log_whose_replays_image_is_refused_ends_on_it_when_the_replay_ends`, in
-the same file, holds the committed log's rule, in 7.3 s. A client plays the member: a
-recording of three entries, the two counters a service finds a member by, and the
-member's file. The registry is filled with 683 subscriptions of a filler times 3
+Two of `cavalry-client`'s tests, in the same file, hold the committed log's rule. In
+each, a client plays the member: a recording of three entries that stays live, the two
+counters a service finds a member by, and the member's file.
+
+`a_committed_log_whose_replays_image_is_refused_ends_on_it_when_the_replay_ends` takes
+about 6.5 s. The registry is filled with 683 subscriptions of a filler times 3
 publications, one pair past 2,048. The service then opens two logs. Each log's
 subscription is refused its own replay's image and the other's, a count of 2.
 - Log A is polled throughout. For 4 s every poll returns 0, and the log is not ended.
   Then one poll returns `ImageRefused` with a count of 2 and code 10, at least 5 s
   after the open, and `faulted` keeps it.
-- Log B is not polled until 6 s after its open, so its refusals and its replay's end
-  both arrive first. Its first poll returns 0, and the log is not ended and has no
-  fault. Its second poll returns the refusal.
-- A publication then added on the stream is refused for both subscriptions. Neither
-  log reports it, and each keeps its first fault.
+- Log B is not polled until the driver has counted both replays' ends in
+  `replay.not_connected`, so its refusals and its replay's end both arrive first. Its
+  first poll returns 0, and the log is not ended and has no fault. Its second poll
+  returns the refusal.
+- A publication then added on the stream is refused for both subscriptions. Over
+  100 ms of polls neither log reports it, and each keeps its first fault.
 
-Four stand-ins were each run once and then removed:
-- The replay's end alone ending a log whose image never joined. The test failed: log
-  B ended before a poll reported its refusal.
-- A refusal held after the log's end. The test failed: log A reported again.
-- The refusal taken as the log's own at once, before its image joined. The test
-  failed: log A reported the refusal before its replay ended.
-- No report at the replay's end. The test failed: log A ended with no fault.
+`a_committed_log_whose_replay_another_reader_keeps_playing_ends_on_its_refusal_after_5_s`
+takes about 6.3 s. The registry is left three images short of full: three subscriptions
+on a stream of their own take an image each, the filler's 682 subscriptions times 3
+publications fill the rest, one pair past it, and the three subscriptions are closed.
+Log B, the other reader, opens and reads the three entries: its image takes the first
+of the three free images. Log A then opens. Its subscription takes an image of B's
+replay. Its replay's images are made in the driver's order of subscriptions: B's
+subscription takes the last free image, and A's is refused. A's replay so has a
+subscriber, B's, and plays on. Log A's polls return 0 until one returns `ImageRefused`
+with a count of 1, at least 5 s after the open. `replay.not_connected` has not moved,
+so the driver did not end A's replay: the limit on the hold ended the log. Log B reads
+on, with no fault.
+
+Four unit tests in `committed_log.rs` drive the rule's one place, `Ending`, step by
+step: a hold that ends at the limit or at the replay's end and reports once, an end
+with no refusal that holds none after it, an own fault that drops a refusal held
+before it, and a join that drops every refusal held. A closure stands for the clock
+and fails a test that reads it with no refusal held.
+
+Seven stand-ins were each run once and then removed:
+- No limit on the hold. The second test failed: log A never ended. A unit test failed
+  too.
+- An own fault that keeps a refusal held before it. A unit test failed: the refusal
+  was reported after the own fault.
+- A refusal held after the log's end. The first test failed: log A reported again.
+  A unit test failed too.
+- The clock read with no refusal held. A unit test failed.
+- The replay's end alone ending a log whose image never joined. The first test
+  failed: log B ended before a poll reported its refusal.
+- The refusal taken as the log's own at once, before its image joined. Both tests
+  failed; the first at "log A reported the refusal before its replay ended".
+- No report at the end. Both tests failed; the first at "log A ended with no fault".
 
 `cavalry-raft`'s unit test `a_refused_image_is_passed_over_and_every_other_fault_is_not`
 holds the function every one of the module's polls goes through, `passed_over`. It
@@ -246,8 +287,12 @@ A committed log can name the wrong cause in one case. A refusal of another sessi
 image is held, and the log's own image then comes and goes before any poll, which
 takes more than 5 s without one. The log then reports `ImageRefused`, where
 `withdrawn_at` would have been the cause. Either way the log reports that it ended
-short. A member's snapshot load, which passes a refusal over, still passes a valid
-snapshot over when its own replay's image is refused, as it did before this decision.
+short. And a log whose own image the driver announces more than 5 s after the open,
+behind a driver or a client conductor held that long, ends on a held refusal of
+another session's image, where its image would have joined. The caller opens the log
+again where it stopped, and nothing is delivered twice or left out. A member's
+snapshot load, which passes a refusal over, still passes a valid snapshot over when
+its own replay's image is refused, as it did before this decision.
 
 A cluster session's connect now fails with the fault when the driver refuses the image
 of a member's answer on its response channel. Before, it waited until its timeout. A
