@@ -159,12 +159,14 @@ pub enum BroadcastError {
     Io(std::io::Error),
 }
 
-const DOC_REJECTS: &str = "docs/reference/broadcast-buffer.md#what-a-reader-rejects";
-const DOC_TRAILER: &str = "docs/reference/broadcast-buffer.md#trailer";
-const DOC_RECORD: &str = "docs/reference/broadcast-buffer.md#record";
-const DOC_LAPPED: &str = "docs/reference/broadcast-buffer.md#when-a-receiver-is-lapped";
-const DOC_TRANSMIT: &str = "docs/reference/broadcast-buffer.md#transmitting";
-const DOC_FILE: &str = "docs/reference/broadcast-buffer.md#file";
+const DOC_REJECTS: &str =
+    cavalry_proto::doc_url!("reference/broadcast-buffer", "what-a-reader-rejects");
+const DOC_TRAILER: &str = cavalry_proto::doc_url!("reference/broadcast-buffer", "trailer");
+const DOC_RECORD: &str = cavalry_proto::doc_url!("reference/broadcast-buffer", "record");
+const DOC_LAPPED: &str =
+    cavalry_proto::doc_url!("reference/broadcast-buffer", "when-a-receiver-is-lapped");
+const DOC_TRANSMIT: &str = cavalry_proto::doc_url!("reference/broadcast-buffer", "transmitting");
+const DOC_FILE: &str = cavalry_proto::doc_url!("reference/broadcast-buffer", "file");
 
 impl BroadcastError {
     /// The reason's name in `spec/broadcast-buffer.md`: `too-short`, `not-ready`,

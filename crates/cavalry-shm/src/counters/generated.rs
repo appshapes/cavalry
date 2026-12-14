@@ -1598,7 +1598,11 @@ pub const COUNTERS: &[CounterDef] = &[
         kind: Kind::Counter,
         scope: Scope::Client,
         doc: "Elections one cluster member closed: leader ready to closed, its term's first entry appended, or follower ready to closed, its append position sent to its leader (spec/cluster.md, Counters; ADR 0067); key and label as cluster.elections.",
-        doctor: "A cluster.elections_closed that stays below cluster.elections minus cluster.elections_failed is an election still running: the member's cluster.election_state gauge (spec/cluster.md, Counters) is the state it waits in, and docs/reference/counters.md, State machines, cluster_election, names the counter of each way out of that state.",
+        doctor: concat!(
+            "A cluster.elections_closed that stays below cluster.elections minus cluster.elections_failed is an election still running: the member's cluster.election_state gauge (spec/cluster.md, Counters) is the state it waits in, and ",
+            cavalry_proto::doc_url!("reference/counters"),
+            ", State machines, cluster_election, names the counter of each way out of that state."
+        ),
     },
     CounterDef {
         id: CLUSTER_ROLE,
@@ -1830,7 +1834,11 @@ pub const COUNTERS: &[CounterDef] = &[
         kind: Kind::Counter,
         scope: Scope::Static,
         doc: "Times `cavalry run` started this driver for a cluster member whose start failed, and then closed the driver: the consensus module refused to start on the members string, the member id or the log directory it was given, or the member's thread could not start (work item 472). `cavalry run` adds one before it closes the driver, so the count is in the directory a closed driver leaves, where none of the member's own counters is: it never ran a duty cycle, and what it had added was freed with its client.",
-        doctor: "`cavalry run` stopped this driver because its cluster member's start failed, so the member never ran a duty cycle and none of its own counters is in this file. The line that process printed after it started the driver says why and what to do: one beginning `cavalry run: member refused (` or `cavalry run: member stopped (` names the reason in its brackets, which docs/how-to/run-a-cluster.md#when-it-does-not-work explains, and one beginning `cavalry run: the cluster member's thread could not start` asks for a thread on this host. Under systemd, `journalctl -u` with the unit reads that line again. Correct what it names, then start `cavalry run` again with the same directories.",
+        doctor: concat!(
+            "`cavalry run` stopped this driver because its cluster member's start failed, so the member never ran a duty cycle and none of its own counters is in this file. The line that process printed after it started the driver says why and what to do: one beginning `cavalry run: member refused (` or `cavalry run: member stopped (` names the reason in its brackets, which ",
+            cavalry_proto::doc_url!("how-to/run-a-cluster", "when-it-does-not-work"),
+            " explains, and one beginning `cavalry run: the cluster member's thread could not start` asks for a thread on this host. Under systemd, `journalctl -u` with the unit reads that line again. Correct what it names, then start `cavalry run` again with the same directories."
+        ),
     },
     CounterDef {
         id: CLUSTER_SESSIONS,
@@ -2054,7 +2062,11 @@ pub const COUNTERS: &[CounterDef] = &[
         kind: Kind::Gauge,
         scope: Scope::Client,
         doc: "The members to which one cluster member's own members string gives a vote: one bit for each member of the string in the rising order of their ids, the lowest id's bit the lowest, set for a voter and clear for a standby; 7 for a string of four members whose highest id is a standby. It does not change while the member runs: a member takes its string when it starts (spec/cluster.md, Standbys; ADR 0134). key and label as cluster.elections.",
-        doctor: "Every member of a cluster holds the same value while the members run with one members string. Two values on two members are a change of a standby's mark that is not complete, or a member that was started with an older string: start that member again with the cluster's string (docs/how-to/promote-a-standby.md).",
+        doctor: concat!(
+            "Every member of a cluster holds the same value while the members run with one members string. Two values on two members are a change of a standby's mark that is not complete, or a member that was started with an older string: start that member again with the cluster's string (",
+            cavalry_proto::doc_url!("how-to/promote-a-standby"),
+            ")."
+        ),
     },
     CounterDef {
         id: CLUSTER_STANDBY,
@@ -2062,7 +2074,11 @@ pub const COUNTERS: &[CounterDef] = &[
         kind: Kind::Gauge,
         scope: Scope::Client,
         doc: "Whether one cluster member's own members string marks it a standby: 1 for a standby, a member that follows the log and has no vote, and 0 for a voter. It does not change while the member runs (spec/cluster.md, Standbys; ADR 0134). key and label as cluster.elections.",
-        doctor: "A standby records the log, takes snapshots and redirects clients, and it neither votes nor leads: it counts toward no quorum. To give it a vote, promote it (docs/how-to/promote-a-standby.md).",
+        doctor: concat!(
+            "A standby records the log, takes snapshots and redirects clients, and it neither votes nor leads: it counts toward no quorum. To give it a vote, promote it (",
+            cavalry_proto::doc_url!("how-to/promote-a-standby"),
+            ")."
+        ),
     },
     CounterDef {
         id: CLUSTER_STANDBY_VOTE_REQUESTS,
@@ -2070,7 +2086,11 @@ pub const COUNTERS: &[CounterDef] = &[
         kind: Kind::Counter,
         scope: Scope::Client,
         doc: "Request votes one cluster member read while its own members string marks it a standby, each answered with nothing: the candidate's string gives this member a vote, and the member's own does not (spec/cluster.md, Standbys; ADR 0134). key and label as cluster.elections.",
-        doctor: "A candidate asked this member for a vote, and this member is a standby by its own members string, so it gave none: the two members ran with strings that differ. It rises while a voter that runs is being made a standby, when an election falls before every member has the new string; a candidate that had heard this member in that election waited the election timeout, 1 s, for the vote. It is a count and does not fall: it stays above 0 until this member starts again. If no such change was made since this member started, a member runs with another string: read the voters in the cluster-member note of cavalry doctor on every member, which are one set where the strings agree, and start the member that differs with the cluster's string (docs/how-to/promote-a-standby.md).",
+        doctor: concat!(
+            "A candidate asked this member for a vote, and this member is a standby by its own members string, so it gave none: the two members ran with strings that differ. It rises while a voter that runs is being made a standby, when an election falls before every member has the new string; a candidate that had heard this member in that election waited the election timeout, 1 s, for the vote. It is a count and does not fall: it stays above 0 until this member starts again. If no such change was made since this member started, a member runs with another string: read the voters in the cluster-member note of cavalry doctor on every member, which are one set where the strings agree, and start the member that differs with the cluster's string (",
+            cavalry_proto::doc_url!("how-to/promote-a-standby"),
+            ")."
+        ),
     },
     CounterDef {
         id: CLUSTER_PROTOCOL_VERSION,
@@ -2078,7 +2098,11 @@ pub const COUNTERS: &[CounterDef] = &[
         kind: Kind::Gauge,
         scope: Scope::Client,
         doc: "One cluster member's version of the cluster protocol in semantic form, the major times 65536, the minor times 256 and the patch, added: 256 for version 1, 0.1.0. A member stores it when it starts, and it does not change while the member runs. A member of a build older than this counter has none: every member of version 0, and one of the first build of version 1 (spec/cluster.md, Versions and the upgrade; ADR 0137). key and label as cluster.elections.",
-        doctor: "The members of a cluster may be of different versions of one major while the cluster is upgraded, one member at a time (docs/how-to/upgrade-a-cluster.md). Members of two majors form no cluster, and each rejects the other's messages, counted in cluster.messages_rejected.",
+        doctor: concat!(
+            "The members of a cluster may be of different versions of one major while the cluster is upgraded, one member at a time (",
+            cavalry_proto::doc_url!("how-to/upgrade-a-cluster"),
+            "). Members of two majors form no cluster, and each rejects the other's messages, counted in cluster.messages_rejected."
+        ),
     },
     CounterDef {
         id: RECORDING_CUT_TO_SYNCED,
@@ -2286,7 +2310,11 @@ pub const COUNTERS: &[CounterDef] = &[
         kind: Kind::Counter,
         scope: Scope::Static,
         doc: "Parks of a driver thread that ran more than 200 ms past their timeout and that the driver then ended, by unparking the thread: the driver's watch for the conductor, the recorder, the replayer, the sender and the receiver, and the conductor for the watch. Under the backoff idle strategy a thread parks for at most 1 ms when its duty cycle found no work, and a sender, a receiver or a replayer that holds nothing to do parks for 1 s; each is due back by that timeout. A park is counted once, however many looks it takes to end. The watch runs where a timed wait can outlive its timer, which is macOS (ADR 0171, ADR 0176); elsewhere the counter stays 0.",
-        doctor: "A thread of this driver did not come back from a timed wait and was woken by the driver's watch, after a stall of up to 300 ms past its timeout each time. On a Mac the system can lose a timer wake-up, about one in 40 million on the machine where it was found, and a few of these a day is that: nothing to do, and docs/how-to/find-a-wait-that-does-not-return.md says how to probe the machine. Many a minute means the host could not run the driver's threads for 200 ms at a time: look for a host under memory pressure or CPU contention, or a process stopped and continued.",
+        doctor: concat!(
+            "A thread of this driver did not come back from a timed wait and was woken by the driver's watch, after a stall of up to 300 ms past its timeout each time. On a Mac the system can lose a timer wake-up, about one in 40 million on the machine where it was found, and a few of these a day is that: nothing to do, and ",
+            cavalry_proto::doc_url!("how-to/find-a-wait-that-does-not-return"),
+            " says how to probe the machine. Many a minute means the host could not run the driver's threads for 200 ms at a time: look for a host under memory pressure or CPU contention, or a process stopped and continued."
+        ),
     },
     CounterDef {
         id: CLIENT_CONDUCTOR_PARKS_OVERDUE,
@@ -2294,7 +2322,11 @@ pub const COUNTERS: &[CounterDef] = &[
         kind: Kind::Counter,
         scope: Scope::Client,
         doc: "Parks of one client's conductor thread, or of the client's watch, that ran more than 200 ms past their timeout and that the other of the two then ended, by unparking it (ADR 0177). A client's conductor parks for at most 1 ms when its duty cycle found no work, and its watch for 100 ms. The client has a watch where a timed wait can outlive its timer, which is macOS (ADR 0171); its conductor adds this counter at the first such park and not before, so most clients have none, and stores the count with a release store; key: client id (i64), little-endian. A park is counted once, however many looks it takes to end. The driver frees the counter when the client closes or is timed out.",
-        doctor: "A client's conductor did not come back from a timed wait and was woken by the client's watch, after a stall of up to 300 ms past its timeout each time, in which the client sent no keepalive and took no image. On a Mac the system can lose a timer wake-up, about one in 40 million on the machine where it was found, and a few of these a day is that: nothing to do, and docs/how-to/find-a-wait-that-does-not-return.md says how to probe the machine. Many a minute means the host could not run the client's threads for 200 ms at a time: look for a host under memory pressure or CPU contention, or a process stopped and continued.",
+        doctor: concat!(
+            "A client's conductor did not come back from a timed wait and was woken by the client's watch, after a stall of up to 300 ms past its timeout each time, in which the client sent no keepalive and took no image. On a Mac the system can lose a timer wake-up, about one in 40 million on the machine where it was found, and a few of these a day is that: nothing to do, and ",
+            cavalry_proto::doc_url!("how-to/find-a-wait-that-does-not-return"),
+            " says how to probe the machine. Many a minute means the host could not run the client's threads for 200 ms at a time: look for a host under memory pressure or CPU contention, or a process stopped and continued."
+        ),
     },
     CounterDef {
         id: COUNTERS_HELD,
@@ -2302,7 +2334,11 @@ pub const COUNTERS: &[CounterDef] = &[
         kind: Kind::Gauge,
         scope: Scope::Static,
         doc: "Records of the counters file that the driver has freed and gives to no other owner yet: an image's position or a counter a client added, whose writer in the client has not stored the release word and whose client the driver does not know to be gone. A reader sees no counter in a held record; the driver lets it go, and counts the counter reuse timeout from then, when the word is stored or when it holds the client's lock.",
-        doctor: "The driver holds this many records of the counters file for clients that may still store into them. A few, for a moment, is every subscription and client that closes. Many that stay are held by a client that closed and keeps an object of the client alive, or by a process that was timed out and is stopped, or by a subscription that no longer polls: doctor names a client that has gone and still holds its lock. Continue or end that process, or drop the client in the program, and the records are free within the lock check interval and the counter reuse timeout. Held records count against the file's capacity; see docs/reference/client-protocol.md#the-records-a-client-writes.",
+        doctor: concat!(
+            "The driver holds this many records of the counters file for clients that may still store into them. A few, for a moment, is every subscription and client that closes. Many that stay are held by a client that closed and keeps an object of the client alive, or by a process that was timed out and is stopped, or by a subscription that no longer polls: doctor names a client that has gone and still holds its lock. Continue or end that process, or drop the client in the program, and the records are free within the lock check interval and the counter reuse timeout. Held records count against the file's capacity; see ",
+            cavalry_proto::doc_url!("reference/client-protocol", "the-records-a-client-writes"),
+            "."
+        ),
     },
     CounterDef {
         id: COUNTERS_RETIRED,
@@ -2310,7 +2346,11 @@ pub const COUNTERS: &[CounterDef] = &[
         kind: Kind::Counter,
         scope: Scope::Static,
         doc: "Records of the counters file that are out of use until the driver starts again: what a client that the driver cannot ask about left held, with no release word, when it closed or was timed out. That is a client whose lock file was not there at its first command, or whose lock the system failed to try then, one whose lock file could not be renamed when it went or was removed by another hand, and one that went while the driver's list of the clients that have gone, 256, was full. Nothing tells the driver that such a client can no longer store, so it gives the records to nobody.",
-        doctor: "A client that the driver could not ask about closed or was timed out, and left this many records that the driver cannot give out again before it restarts. Most often something removed the client's lock file from clients/ in the driver's directory while the client ran (client.without_lock counts the ones gone by a client's first command): keep everything but the driver and its clients out of that directory. Otherwise more than 256 clients had gone at once and still held their locks: cavalry doctor names them. The records count against the counters file's capacity until the driver starts again; see docs/reference/client-protocol.md#the-records-a-client-writes.",
+        doctor: concat!(
+            "A client that the driver could not ask about closed or was timed out, and left this many records that the driver cannot give out again before it restarts. Most often something removed the client's lock file from clients/ in the driver's directory while the client ran (client.without_lock counts the ones gone by a client's first command): keep everything but the driver and its clients out of that directory. Otherwise more than 256 clients had gone at once and still held their locks: cavalry doctor names them. The records count against the counters file's capacity until the driver starts again; see ",
+            cavalry_proto::doc_url!("reference/client-protocol", "the-records-a-client-writes"),
+            "."
+        ),
     },
     CounterDef {
         id: CLIENT_WITHOUT_LOCK,
@@ -2318,7 +2358,11 @@ pub const COUNTERS: &[CounterDef] = &[
         kind: Kind::Counter,
         scope: Scope::Static,
         doc: "Clients of which the driver found no lock file in its directory when it read their first command, or whose lock the system failed to try: each is counted once, and again when a command of one that has gone registers it anew. A client takes its lock before its first command and sends none without it, so this counts a lock file that another hand removed. The driver cannot learn that such a client is gone, so what it leaves held with no release word when it closes or is timed out is put out of use, and counters.retired counts it.",
-        doctor: "The driver read the first command of a client and found no lock file for it under clients/ in its directory. A client makes that file and locks it before its first command, so something else removed it: a cleaner that removes old files from the driver's directory, or a second program that uses the directory. The client works. But when it closes or is timed out, every counter's record that it has not let go is out of use until the driver starts again. Keep everything but the driver and its clients out of the driver's directory; see docs/reference/client-protocol.md#the-records-a-client-writes.",
+        doctor: concat!(
+            "The driver read the first command of a client and found no lock file for it under clients/ in its directory. A client makes that file and locks it before its first command, so something else removed it: a cleaner that removes old files from the driver's directory, or a second program that uses the directory. The client works. But when it closes or is timed out, every counter's record that it has not let go is out of use until the driver starts again. Keep everything but the driver and its clients out of the driver's directory; see ",
+            cavalry_proto::doc_url!("reference/client-protocol", "the-records-a-client-writes"),
+            "."
+        ),
     },
     CounterDef {
         id: CLIENT_PROTOCOL_DROPPED_COMMAND,

@@ -68,8 +68,8 @@ fn cannot_back(error: io::Error) -> io::Error {
             "could not make the mapping resident ({error}); the driver directory's \
              filesystem has no room for it: give it room or move it with --dir; \
              `cavalry doctor` says how much a log needs and what the filesystem has \
-             (driver-directory-room); see \
-             docs/how-to/run-the-driver.md#when-it-does-not-work"
+             (driver-directory-room); see {}",
+            cavalry_proto::doc_url!("how-to/run-the-driver", "when-it-does-not-work")
         ),
     )
 }

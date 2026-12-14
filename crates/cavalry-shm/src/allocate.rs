@@ -193,9 +193,9 @@ mod linux {
         // do; every other refusal is the directory's key (work item 496; ADR 0185).
         let see = match errno {
             Some(Errno::ENOSPC | Errno::EDQUOT) => {
-                "docs/how-to/run-the-driver.md#when-it-does-not-work"
+                cavalry_proto::doc_url!("how-to/run-the-driver", "when-it-does-not-work")
             }
-            _ => "docs/reference/config.md#dir",
+            _ => cavalry_proto::doc_url!("reference/config", "dir"),
         };
         let what = match errno {
             Some(Errno::ENOSPC | Errno::EDQUOT) => {
@@ -436,7 +436,10 @@ mod linux {
             let said = error.to_string();
             assert!(said.contains("interrupted, 9 times running"), "{said}");
             assert!(!said.contains("has no room"), "{said}");
-            assert!(said.contains("docs/reference/config.md#dir"), "{said}");
+            assert!(
+                said.contains(cavalry_proto::doc_url!("reference/config", "dir")),
+                "{said}"
+            );
             assert_eq!(file.metadata().expect("metadata").len(), 0);
             std::fs::remove_file(path).expect("removed");
         }
@@ -475,12 +478,18 @@ mod linux {
                 // that says what to do (work item 496); anything else, the key.
                 assert_eq!(said.contains("(driver-directory-room)"), no_room, "{said}");
                 assert_eq!(
-                    said.ends_with("see docs/how-to/run-the-driver.md#when-it-does-not-work"),
+                    said.ends_with(concat!(
+                        "see ",
+                        cavalry_proto::doc_url!("how-to/run-the-driver", "when-it-does-not-work")
+                    )),
                     no_room,
                     "{said}"
                 );
                 assert_eq!(
-                    said.ends_with("see docs/reference/config.md#dir"),
+                    said.ends_with(concat!(
+                        "see ",
+                        cavalry_proto::doc_url!("reference/config", "dir")
+                    )),
                     !no_room,
                     "{said}"
                 );

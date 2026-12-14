@@ -180,7 +180,7 @@ Running it prints one line, the refusal with its reason, what to do and the docs
 anchor:
 
 ```text
-claim refused (back-pressured): the slowest subscriber is a window behind; try again later, and read subscription.position to find it; see docs/reference/log-buffer.md#claim-commit-and-abort
+claim refused (back-pressured): the slowest subscriber is a window behind; try again later, and read subscription.position to find it; see https://appshapes.github.io/cavalry/0.1.0/reference/log-buffer.html#claim-commit-and-abort
 ```
 
 The counters file has its own example, the doctest of the `counters` module.

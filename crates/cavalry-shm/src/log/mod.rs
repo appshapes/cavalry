@@ -144,10 +144,10 @@ pub enum LogError {
     Io(std::io::Error),
 }
 
-const DOC_REJECTS: &str = "docs/reference/log-buffer.md#what-a-reader-rejects";
-const DOC_POSITIONS: &str = "docs/reference/log-buffer.md#positions";
-const DOC_CLAIM: &str = "docs/reference/log-buffer.md#claim-commit-and-abort";
-const DOC_FILE: &str = "docs/reference/log-buffer.md#file";
+const DOC_REJECTS: &str = cavalry_proto::doc_url!("reference/log-buffer", "what-a-reader-rejects");
+const DOC_POSITIONS: &str = cavalry_proto::doc_url!("reference/log-buffer", "positions");
+const DOC_CLAIM: &str = cavalry_proto::doc_url!("reference/log-buffer", "claim-commit-and-abort");
+const DOC_FILE: &str = cavalry_proto::doc_url!("reference/log-buffer", "file");
 
 impl LogError {
     /// The reason's name in `spec/log-buffer.md`: `too-short`, `not-ready`, `magic`,
@@ -282,8 +282,8 @@ impl fmt::Display for LogError {
                 "log buffer rejected ({reason}): a recorded frame's {field} is {found}, its position \
                  and recording say {expected}; the segment file is damaged or is another recording's, \
                  and the replay ends at the frame before it: restore the segment file from a backup, \
-                 and `cavalry doctor` names the recording; see \
-                 docs/reference/durable-log.md#segment-files"
+                 and `cavalry doctor` names the recording; see {}",
+                cavalry_proto::doc_url!("reference/durable-log", "segment-files")
             ),
             LogError::TooLong { found, limit } => write!(
                 f,
