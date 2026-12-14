@@ -695,20 +695,23 @@ its tool roots). The steps:
    directory, without `CAVALRY_FFI_LIBRARY`. It fails unless the program prints the
    Example's line.
 3. A second program prints `Abi.library()`, then what a second call of
-   `Abi.findLibrary()` returns, with `CAVALRY_FFI_LIBRARY` set to the checkout's
-   library. The first must name a copy in a `cavalry-ffi-` directory under the
-   `java.io.tmpdir` it was given, and the second the same path: a process makes one
+   `Abi.findLibrary()` returns, with `CAVALRY_FFI_LIBRARY` set to a copy of the jar's
+   own library, taken out of the jar into a directory of its own. The first must name
+   a copy in a `cavalry-ffi-` directory under the `java.io.tmpdir` it was given, not
+   the file the variable names, and the second the same path: a process makes one
    copy. That directory must be gone after the program ends, and no other may be
    there.
-4. On Linux, where a container's `/dev/shm` is mounted `noexec`, it runs the program
-   with `java.io.tmpdir` there. The program must fail with the error above and leave
-   nothing behind.
-5. Then a control: the same jar built without the library must fail with the error
-   that lists the places tried. A control that passed would mean a library could be
-   reached by another path, and the first run would have proven nothing. With
-   `CAVALRY_FFI_LIBRARY` naming a path that holds no file, it must fail with the error
-   that says so.
-6. With the jar built without the library, and `CAVALRY_FFI_LIBRARY` set to the bare
+4. Then a control: a copy of the same jar, with every file under
+   `com/appshapes/cavalry/native/` taken out, must fail with the error that lists the
+   places tried. The control is made from the jar steps 2 and 3 ran, not packed again,
+   so the jar that passed is the jar that was checked. A control that passed would
+   mean a library could be reached by another path, and the first run would have
+   proven nothing. With `CAVALRY_FFI_LIBRARY` naming a path that holds no file, it must
+   fail with the error that says so.
+5. On Linux, where a container's `/dev/shm` is mounted `noexec`, it runs the program
+   with the jar of step 1 and `java.io.tmpdir` there. The program must fail with the
+   error above and leave nothing behind.
+6. With the control's jar, and `CAVALRY_FFI_LIBRARY` set to the bare
    name `libcavalry_ffi.so` (`libcavalry_ffi.dylib` on macOS), the program must print
    the Example's line twice. First it runs from a directory that holds a copy of the
    library: a name that is a file in the working directory opens as that file. On
@@ -719,6 +722,11 @@ its tool roots). The steps:
    there. On macOS a `java` that the system restricts, `/usr/bin/java` or a hardened
    runtime that does not allow the variable, loses `DYLD_LIBRARY_PATH` from its
    environment. There the second run is not tried, and a line says so.
+
+`python3 scripts/package-jvm.py check <jar>` is steps 2 to 4, on a jar packed
+anywhere. The gate runs those steps through `check` itself, so a change that breaks
+`check` fails the gate. The release runs `check` on each platform, on the jar `gather`
+packed.
 
 ## The runtime's side of the boundary
 

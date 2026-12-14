@@ -1017,13 +1017,17 @@ nothing is downloaded, and reads its platform from its own header. It packs the
 package with `npm pack`, checks that the tarball holds exactly the files above and
 that its manifest has no install script, installs it into a new project with
 `npm install --offline` and a cache of its own, runs the Example's program there, and
-checks that the addon Node loaded is the package's own. Then it packs the same package
-without its prebuilds and checks that the program fails with the error above. That
-control shows the first run proved something: if it passed, an addon would be
-reachable some other way.
+checks that the addon Node loaded is the package's own. Then it makes a copy of the
+same tarball with every file under `prebuilds/` taken out, installs that copy into a
+second new project, and checks that the program fails with the error above. The
+control is made from the tarball the first project installed, not packed again, so
+the tarball that passed is the tarball that was checked. That control shows the first
+run proved something: if it passed, an addon would be reachable some other way.
 
-The script packs the platform it runs on. The release builds the addon on each
-platform and puts both into one tarball (work item 491).
+The gate packs the platform it runs on. The release builds the addon on each platform
+and puts both into one tarball with `gather`, above. `python3 scripts/package-node.py
+check <tarball>` is the steps from the install on, on a tarball packed anywhere. The
+gate runs them through `check` itself, so a change that breaks `check` fails the gate.
 
 ## What to read next
 

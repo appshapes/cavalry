@@ -21,9 +21,10 @@ It makes a directory outside the checkout and in it:
    `conformance/dotnet/Readme` holds to the README. It runs with `dotnet run`, with no
    `CAVALRY_FFI_LIBRARY`, so the client can find the library in one place alone, its
    package, and must print the line the README promises. A second program of the same
-   kind prints the library the client loaded, with `CAVALRY_FFI_LIBRARY` naming the
-   checkout's, and it must be the package's, under the project's own
-   `runtimes/<rid>/native/`: the package comes first.
+   kind prints the library the client loaded, with `CAVALRY_FFI_LIBRARY` naming a copy
+   of the package's own library in a directory of its own, and it must be the
+   package's, under the project's own `runtimes/<rid>/native/`: the package comes
+   first.
 3. The control: the same package with its libraries taken out, restored into a second new
    project, and the same example. It must fail, with the client's error that lists the
    paths it tried. If it passed, a library would be reachable by some other path, and
