@@ -56,6 +56,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CLIENT = "clients/go"
@@ -138,6 +139,15 @@ def is_library(data):
                         f"information, which scripts/go-module.py library drops, is refused, since what the tag "
                         f"holds is kept for good")
     return findings
+
+
+def is_text(data):
+    """Whether a file's bytes are text: UTF-8 with no NUL byte."""
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return b"\0" not in data
 
 
 def guard(name, data, release):
@@ -244,7 +254,14 @@ def commit(release, directory, partial=False):
     outside = changed_outside(paths)
     if outside:
         fail(f"the commit would change {outside}, outside {CLIENT}/; it changes {CLIENT}/ alone")
-    made = git("commit-tree", tree, "-p", release, "-F", "-", data=message(release, libraries, partial).encode())
+    # The caller's identity; a host with none, as a CI runner, gives the script's own
+    # name and GitHub's address for commits made by no person.
+    identity = dict(os.environ)
+    if run(["git", "config", "user.email"], "git config", check=False).returncode != 0:
+        identity.update(GIT_AUTHOR_NAME="scripts/go-module.py", GIT_AUTHOR_EMAIL="noreply@github.com",
+                        GIT_COMMITTER_NAME="scripts/go-module.py", GIT_COMMITTER_EMAIL="noreply@github.com")
+    made = git("commit-tree", tree, "-p", release, "-F", "-", env=identity,
+               data=message(release, libraries, partial).encode())
     say(f"made {made}: the tag {tag_name()}'s commit, on {release}, with "
         + ", ".join(f"lib/{n}/{LIBRARY} ({len(d)} bytes, SHA-256 {sha256(d)[:16]}...)" for n, d in libraries.items())
         + "; no ref was moved and nothing was pushed")
@@ -259,15 +276,6 @@ def readme_line():
     return found.group(1)
 
 
-def go_env(work):
-    """Go with caches of its own, no proxy, no workspace and no caller's flags: the module
-    is built as a user who added it would build it, with no build tag."""
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GO") and k not in ("CGO_CFLAGS", "CGO_LDFLAGS")}
-    env.update(GOCACHE=os.path.join(work, "go-cache"), GOPATH=os.path.join(work, "go-path"), GOPROXY="off",
-               GOWORK="off", GOFLAGS="-mod=mod", GOTOOLCHAIN="local", CGO_ENABLED="1")
-    return env
-
-
 def extract(repository, revision, into):
     """The revision's clients/go, alone, written to `into`."""
     archive = run(["git", f"--git-dir={repository}", "archive", "--format=tar", revision, CLIENT], "git archive").stdout
@@ -276,16 +284,49 @@ def extract(repository, revision, into):
     return os.path.join(into, CLIENT)
 
 
-def program(work, copy, name):
-    """A new program that requires the module, by a replace to `copy`, and is the
-    README's example; the directory it is in."""
-    app = os.path.join(work, name)
+def serve(copy, proxy):
+    """Serves `copy` as the module's version from a proxy of files at `proxy`, in the
+    form Go's module proxy protocol gives it: a list, the version's info, its go.mod and
+    its zip, every file under `<module>@<version>/` (`go help goproxy`). Go checks the
+    zip's paths and sizes as it extracts it, as it does a zip from proxy.golang.org."""
+    tag = f"v{version()}"
+    at = os.path.join(proxy, *MODULE.split("/"), "@v")
+    os.makedirs(at)
+    with open(os.path.join(at, "list"), "w", encoding="utf-8") as f:
+        f.write(tag + "\n")
+    with open(os.path.join(at, f"{tag}.info"), "w", encoding="utf-8") as f:
+        json.dump({"Version": tag, "Time": "2026-01-01T00:00:00Z"}, f)
+    shutil.copyfile(os.path.join(copy, "go.mod"), os.path.join(at, f"{tag}.mod"))
+    with zipfile.ZipFile(os.path.join(at, f"{tag}.zip"), "w", zipfile.ZIP_DEFLATED) as z:
+        for directory, _, files in sorted(os.walk(copy)):
+            for name in sorted(files):
+                path = os.path.join(directory, name)
+                z.write(path, f"{MODULE}@{tag}/{os.path.relpath(path, copy).replace(os.sep, '/')}")
+
+
+def build(work, copy, name):
+    """Builds the README's example as a new program that requires the module at its
+    version, fetched from a proxy that serves `copy` alone, into a module cache of its
+    own, with no build tag, no workspace and none of the caller's Go settings: as a user
+    who ran `go get` builds it. Gives Go's exit code, what it printed, and the program."""
+    root = os.path.join(work, name)
+    copied = os.path.join(root, "copy")
+    shutil.copytree(copy, copied)
+    serve(copied, os.path.join(root, "proxy"))
+    app = os.path.join(root, "app")
     os.makedirs(app)
     with open(os.path.join(app, "go.mod"), "w", encoding="utf-8") as f:
-        f.write(f"module example.com/{name}\n\ngo 1.24\n\nrequire {MODULE} v{version()}\n\n"
-                f"replace {MODULE} => {copy}\n")
+        f.write(f"module example.com/{name}\n\ngo 1.24\n\nrequire {MODULE} v{version()}\n")
     shutil.copyfile(os.path.join(copy, "example", "main.go"), os.path.join(app, "main.go"))
-    return app
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GO") and k not in ("CGO_CFLAGS", "CGO_LDFLAGS")}
+    # -modcacherw: the module cache Go writes is read-only otherwise, and the temporary
+    # directory could not be removed.
+    env.update(GOCACHE=os.path.join(root, "go-cache"), GOPATH=os.path.join(root, "go-path"),
+               GOPROXY="file://" + os.path.join(root, "proxy"), GOSUMDB="off", GOWORK="off",
+               GOFLAGS="-mod=mod -modcacherw", GOTOOLCHAIN="local", CGO_ENABLED="1")
+    binary = os.path.join(root, "example.bin")
+    built = run(["go", "build", "-o", binary, "."], f"the build of {name}", cwd=app, env=env, check=False)
+    return built.returncode, (built.stdout + built.stderr).decode("utf-8", "replace"), binary
 
 
 def check(revision, repository=None):
@@ -308,31 +349,24 @@ def check(revision, repository=None):
         work = os.path.realpath(work)
         if os.path.commonpath([work, os.path.realpath(ROOT)]) == os.path.realpath(ROOT):
             fail(f"the temporary directory, {work}, is inside the checkout; set TMPDIR to a directory outside it")
-        env = go_env(work)
         copy = extract(repository, made, os.path.join(work, "tagged"))
-        app = program(work, copy, "example")
-        built = run(["go", "build", "-o", os.path.join(work, "example.bin"), "."], "the build of the README's "
-                    "example from the tagged clients/go alone", cwd=app, env=env, check=False)
-        said = (built.stdout + built.stderr).decode("utf-8", "replace")
+        code, said, binary = build(work, copy, "example")
         if name not in held:
-            if built.returncode == 0 or "holds no Cavalry library for" not in said:
+            if code == 0 or "holds no Cavalry library for" not in said:
                 fail(f"{made} holds no library for {name}, and the build here did not stop at the guard: {said!r}")
             say(f"{made} holds {', '.join(held)} alone, and the build here, {name}, stopped at the guard as it must")
             return made
-        if built.returncode != 0:
+        if code != 0:
             fail(f"the README's example did not build from the tagged {CLIENT} alone, with no build tag: {said!r}")
         if "newer" in said and "macOS" in said:
             fail(f"the link warned that an object was built for a newer macOS than the program: {said!r}; build the "
                  f"library with MACOSX_DEPLOYMENT_TARGET={MACOS_TARGET}, as `library` does")
-        binary = os.path.join(work, "example.bin")
         if name.startswith("linux_"):
             floor = module("glibc_floor", "scripts", "glibc-floor.py")
-            _, versions = floor.read(run(["objdump", "-p", binary], "objdump").stdout.decode())
-            newest = floor.newest(versions)
-            if newest is not None and newest > floor.FLOOR:
-                fail(f"the example linked with the tagged library needs glibc {newest[0]}.{newest[1]}, over the "
-                     f"floor, {floor.FLOOR[0]}.{floor.FLOOR[1]}: build the library with `scripts/floor.sh python3 "
-                     f"scripts/go-module.py library <directory>`")
+            try:
+                say(floor.check(binary, floor.objdump(binary, "-p"), floor.objdump(binary, "-T")))
+            except floor.FloorError as error:
+                fail(f"the README's example, linked with the tagged library: {error}")
         ran = "not run: CAVALRY_DIR names no driver here"
         if os.environ.get("CAVALRY_DIR"):
             result = run([binary], "the README's example", cwd=work, env=dict(os.environ), check=False)
@@ -341,30 +375,23 @@ def check(revision, repository=None):
                 fail(f"the README's example, built from the tagged {CLIENT} alone, exited {result.returncode} and "
                      f"printed {out!r} and {result.stderr.decode('utf-8', 'replace')!r}, not {expected!r}")
             ran = f"it printed `{expected}`"
-        say(f"the README's example built from {made}'s {CLIENT} alone, outside the checkout, with no build tag and "
-            f"no proxy, linking lib/{name}/{LIBRARY}; {ran}")
+        say(f"the README's example built from {made}'s {CLIENT} alone, served as the module's zip from a proxy, "
+            f"outside the checkout, with no build tag, linking lib/{name}/{LIBRARY}; {ran}")
 
         # The controls.
-        bare = extract(repository, made, os.path.join(work, "without"))
-        os.remove(os.path.join(bare, "lib", name, LIBRARY))
-        app = program(work, bare, "without-library")
-        built = run(["go", "build", "-o", os.path.join(work, "without.bin"), "."], "the control's build", cwd=app,
-                    env=env, check=False)
-        said = (built.stdout + built.stderr).decode("utf-8", "replace")
-        if built.returncode == 0 or LIBRARY not in said:
-            fail(f"the tagged {CLIENT} without its library did not fail to link, naming {LIBRARY}: exit "
-                 f"{built.returncode}, {said!r}")
-        say(f"the same copy without lib/{name}/{LIBRARY} fails to link, as it must")
+        os.remove(os.path.join(copy, "lib", name, LIBRARY))
+        code, said, _ = build(work, copy, "without-library")
+        if code == 0 or LIBRARY not in said:
+            fail(f"the tagged {CLIENT} without its library did not fail to link, naming {LIBRARY}: exit {code}, "
+                 f"{said!r}")
+        say(f"the same module without lib/{name}/{LIBRARY} fails to link, as it must")
         master = extract(repository, release, os.path.join(work, "master"))
-        app = program(work, master, "at-master")
-        built = run(["go", "build", "-o", os.path.join(work, "master.bin"), "."], "the build at master", cwd=app,
-                    env=env, check=False)
-        said = (built.stdout + built.stderr).decode("utf-8", "replace")
+        code, said, _ = build(work, master, "at-master")
         for part in (f"holds no Cavalry library for {name.replace('_', '/')}", "-tags cavalry_checkout",
                      "clients/go/README.md#the-module"):
-            if built.returncode == 0 or part not in said:
-                fail(f"the release's own {CLIENT}, master's, did not stop at its guard with {part!r}: exit "
-                     f"{built.returncode}, {said!r}")
+            if code == 0 or part not in said:
+                fail(f"the release's own {CLIENT}, master's, did not stop at its guard with {part!r}: exit {code}, "
+                     f"{said!r}")
         say(f"the release's own {CLIENT}, master's, stops at compile time with the guard's message, which names "
             f"the README")
     return made
@@ -385,14 +412,8 @@ def lint():
     findings = []
     for path in filter(None, (p.decode() for p in tracked)):
         with open(os.path.join(ROOT, path), "rb") as f:
-            data = f.read()
-        try:
-            data.decode("utf-8")
-            text = b"\0" not in data
-        except UnicodeDecodeError:
-            text = False
-        if not text:
-            findings.append(path)
+            if not is_text(f.read()):
+                findings.append(path)
     if findings:
         fail(f"{', '.join(findings)} is tracked and is not text: a library belongs in a release's tagged commit "
              f"alone, never on master (ADR 0193); `git rm --cached` it; {HELP}")

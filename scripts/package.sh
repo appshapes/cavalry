@@ -6,16 +6,18 @@
 # the other gates (ADRs 0170 and 0182). Before a release a Mac runs it in `just
 # pre-release` (docs/how-to/check-a-commit-before-a-release.md).
 #
-# Three packages today: the Python client's (clients/python/README.md, "The package"),
-# the .NET client's (clients/dotnet/README.md, "The package") and the JVM client's
-# (clients/jvm/README.md, "The package"). The script builds the driver and cavalry-ffi's shared library in release,
-# starts a driver on a directory of its own, and runs scripts/package-python.py, which
-# builds the wheel, installs it into a new environment outside the checkout, runs the
-# client README's example there against this driver, and shows that the same wheel
-# without its library fails; then scripts/package-dotnet.py, which does the same for
-# the .NET client's NuGet package; then scripts/package-jvm.py, which does the same for
-# the JVM client's jar; then scripts/package-node.py, which does the same for the Node
-# client's package. A client's package joins here with a script of its own.
+# Five clients' packages: the Python client's, the .NET client's, the JVM client's and
+# the Node client's (each client's README, "The package"), and the Go module's
+# (clients/go/README.md, "The module"). The script builds the driver and cavalry-ffi's
+# shared library in release, starts a driver on a directory of its own, and runs
+# scripts/package-python.py, which builds the wheel, installs it into a new environment
+# outside the checkout, runs the client README's example there against this driver, and
+# shows that the same wheel without its library fails; then scripts/package-dotnet.py,
+# which does the same for the .NET client's NuGet package; then scripts/package-jvm.py,
+# which does the same for the JVM client's jar; then scripts/package-node.py, which does
+# the same for the Node client's package; then `scripts/go-module.py trial`, which makes
+# a release's tagged commit of the Go module for this platform and builds the README's
+# example from it alone. A client's package joins here with a script of its own.
 # Last, scripts/publish-dry-run.py dry-runs the publish of the nine crates (ADR 0192).
 #
 # On Linux all of this runs at the floor, glibc 2.28, in the container that
@@ -124,6 +126,27 @@ if [ -n "${CAVALRY_FLOOR_INSTALL:-}" ] && ! command -v node >/dev/null 2>&1; the
 else
     echo "package: the Node client's package"
     python3 scripts/package-node.py
+fi
+
+# The Go module (work item 486; ADR 0193; clients/go/README.md, "The module"): Go
+# fetches a module's tree at its tag and builds it with no step of its own, so a
+# release's tagged commit holds the static library of each platform, and master holds
+# none. `scripts/go-module.py trial` builds this platform's library, stripped, makes
+# that commit on HEAD, and checks it as Go's proxy would serve it: the README's example,
+# a new program outside the checkout that requires the module from a proxy of files that
+# serves the commit's clients/go alone, built with no build tag and run against this
+# driver; then the same module without its library, which must fail to link, and HEAD's
+# own clients/go, which must stop at its guard with the message that names the README.
+# Last it pushes the commit as the tag to a bare repository in a temporary directory, and
+# checks it again from there. Nothing reaches origin and no ref of the checkout moves. At
+# the floor Go is the host's, which scripts/floor.sh mounts as a tool root; from a Mac,
+# as for the jar, the Mac's Go cannot run in the floor's Linux container, and there alone
+# the module is left out.
+if [ -n "${CAVALRY_FLOOR_INSTALL:-}" ] && ! command -v go >/dev/null 2>&1; then
+    echo "package: the Go module is left out: this is the floor's container started from a Mac, where the Mac's Go cannot run; just package builds it on macOS itself and on Linux"
+else
+    echo "package: the Go module, with $(go version)"
+    python3 scripts/go-module.py trial
 fi
 
 # The crates' publish, dry (work item 488; ADR 0192): the nine crates' manifests checked

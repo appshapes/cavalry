@@ -131,6 +131,7 @@ test-scripts:
     python3 conformance/committed-log-round-test.py
     python3 scripts/publish-dry-run-test.py
     python3 scripts/package-node-test.py
+    python3 scripts/go-module-test.py
 
 # Latency and throughput harness (CLAUDE.md, gate 2; ADR 0015): HdrHistogram p50, p99,
 # p99.99 and max of claim and commit, of publish to delivery, and of the slot-padding
@@ -275,7 +276,8 @@ lint-header:
 # functions hold no lock, no await and no raise (clients/README.md; ADR 0046): the
 # generator regenerates each package in memory and compares it with the committed files,
 # then clients/lint.py reads the generated code for the language's forms of each, in the
-# per-message functions and in the package's functions they call.
+# per-message functions and in the package's functions they call. Last, master holds no
+# binary under clients/go/lib/, which a release's tagged commit alone holds (ADR 0193).
 lint-clients:
     python3 clients/generate.py python --check
     python3 clients/generate.py node --check
@@ -283,6 +285,7 @@ lint-clients:
     python3 clients/generate.py jvm --check
     python3 clients/generate.py dotnet --check
     python3 clients/lint.py
+    python3 scripts/go-module.py lint
 
 # Regenerate every client's package from the committed header (clients/README.md): what
 # to run after a change to the header or to clients/generate.py, then commit the result.
