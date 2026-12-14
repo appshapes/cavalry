@@ -14,7 +14,8 @@
 # client README's example there against this driver, and shows that the same wheel
 # without its library fails; then scripts/package-dotnet.py, which does the same for
 # the .NET client's NuGet package; then scripts/package-jvm.py, which does the same for
-# the JVM client's jar. A client's package joins here with a script of its own.
+# the JVM client's jar; then scripts/package-node.py, which does the same for the Node
+# client's package. A client's package joins here with a script of its own.
 # Last, scripts/publish-dry-run.py dry-runs the publish of the nine crates (ADR 0192).
 #
 # On Linux all of this runs at the floor, glibc 2.28, in the container that
@@ -108,6 +109,21 @@ if [ -n "${CAVALRY_FLOOR_INSTALL:-}" ] && ! command -v java >/dev/null 2>&1; the
 else
     echo "package: the JVM client's jar"
     python3 scripts/package-jvm.py
+fi
+
+# The Node client's package (work item 485; clients/node/README.md, "The package"):
+# @appshapes/cavalry, packed by npm with the addon under prebuilds/<platform>-<arch>/,
+# installed from the tarball alone into a new project outside the checkout with no
+# install script, and the README's example run there; then the same package without its
+# prebuilds, which must fail. The addon is built by npm's own node-gyp against the
+# headers Node ships with, so nothing is downloaded. At the floor Node is the host's,
+# which scripts/floor.sh mounts as a tool root; from a Mac, as for the jar, the Mac's
+# Node cannot run in the floor's Linux container, and there alone the package is left out.
+if [ -n "${CAVALRY_FLOOR_INSTALL:-}" ] && ! command -v node >/dev/null 2>&1; then
+    echo "package: the Node client's package is left out: this is the floor's container started from a Mac, where the Mac's Node cannot run; just package builds it on macOS itself and on Linux"
+else
+    echo "package: the Node client's package"
+    python3 scripts/package-node.py
 fi
 
 # The crates' publish, dry (work item 488; ADR 0192): the nine crates' manifests checked

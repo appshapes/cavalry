@@ -1,15 +1,28 @@
 {
-  "name": "@cavalry/client",
+  "name": "@appshapes/cavalry",
   "version": "0.1.0",
-  "description": "The Node client over Cavalry's C ABI: a native addon over N-API, generated from the committed header (clients/node/README.md).",
+  "description": "The Node client of Cavalry, a brokerless, low-latency message transport: a native addon over N-API, generated from Cavalry's C ABI.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/appshapes/cavalry.git",
+    "directory": "clients/node"
+  },
+  "homepage": "https://github.com/appshapes/cavalry/tree/master/clients/node#readme",
+  "keywords": ["cavalry", "messaging", "ipc", "udp", "low-latency"],
   "main": "index.js",
   "types": "index.d.ts",
-  "gypfile": true,
-  "private": true,
-  "scripts": {
-    "install": "node-gyp rebuild"
-  },
+  "files": ["index.js", "index.d.ts", "prebuilds/"],
+  "os": ["linux", "darwin"],
+  "cpu": ["x64", "arm64"],
   "engines": {
     "node": ">=20"
+  },
+  "gypfile": false,
+  "scripts": {
+    "build": "node-gyp rebuild"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

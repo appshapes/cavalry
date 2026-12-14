@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the driver and cavalry-ffi's static library in release, builds the Node client's
-# addon against them with npm's own node-gyp (`npm install` in clients/node, nothing from
-# the registry), starts a driver on a directory of its own, runs
+# addon against them with npm's own node-gyp (`npm run build` in clients/node, nothing
+# from the registry), starts a driver on a directory of its own, runs
 # conformance/node/quickstart.js through clients/node with the runner's Node, then
 # clients/node/README.md's example through conformance/node/readme.js; then starts three
 # cluster members on the loopback, each a `cavalry run` in a member's role, and runs
@@ -43,7 +43,7 @@ cargo build --release -p cavalry --bin cavalry
 cargo build --release -p cavalry-ffi --lib
 
 echo "conformance/node: build the addon with $(node --version) and npm $(npm --version)"
-(cd clients/node && npm install --no-audit --no-fund --loglevel=warn)
+(cd clients/node && npm run build --loglevel=warn)
 
 echo "conformance/node: cavalry run, in the background, on $CAVALRY_DIR"
 target/release/cavalry run &
