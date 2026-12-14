@@ -39,13 +39,17 @@ Subcommands:
   asks GitHub for the job's OIDC token with the registry's audience and exchanges it at
   the registry for a short-lived token, which it never prints and then drops. The other
   three sign-ins are proved by their own actions (crates.io's and NuGet's) and by the
-  upload of Maven Central's bundle.
+  upload of Maven Central's bundle. Neither request follows a redirect, so the bearer
+  GitHub gives for asking and the OIDC token go to GitHub's token service and to the
+  registry and to no other host: a 3xx is an answer, and the proof fails on it.
 - `maven-bundle <manifest.json> <bundle.zip>`: Maven Central's bundle of the four files,
   each with the `.asc` signature the workflow made beside it and the `.md5` and `.sha1`
   this writes, under `com/appshapes/cavalry/<version>/`.
 - `maven-upload <bundle.zip>`, `maven-wait <id> <state> <seconds>`, `maven-publish
   <id>`, `maven-drop <id>`: the Portal's publisher API, signed in by the environment's
-  `MAVEN_CENTRAL_TOKEN_USERNAME` and `MAVEN_CENTRAL_TOKEN_PASSWORD`. The upload is
+  `MAVEN_CENTRAL_TOKEN_USERNAME` and `MAVEN_CENTRAL_TOKEN_PASSWORD`, which go to
+  central.sonatype.com and to no other host, not even through a redirect: no Portal
+  request follows one, and a 3xx is an answer the step fails on. The upload is
   `USER_MANAGED`, so the Portal validates the bundle and publishes nothing until
   `maven-publish`. `maven-upload` prints the deployment's id, which the workflow keeps as
   an artefact of the run. `maven-wait` polls every 10 seconds until the state is
@@ -604,13 +608,27 @@ def crates(made, run=subprocess.run):
 
 # Step 0's sign-ins, and Maven Central's Portal.
 
+class FollowNoRedirect(urllib.request.HTTPRedirectHandler):
+    """urllib follows a redirect of a GET, and of a POST as a GET, and carries the
+    request's headers to the host the redirect names. What `send` carries is a credential
+    for one host, GitHub's token service, PyPI, npm or the Portal, so it follows none: a
+    3xx comes back as the answer, which every caller refuses."""
+
+    def redirect_request(self, request, fp, code, msg, headers, newurl):
+        return None
+
+
+# build_opener leaves out the default redirect handler, since this one is a subclass of it.
+SENDER = urllib.request.build_opener(FollowNoRedirect)
+
+
 def send(method, url, headers=None, body=None):
-    """(status, body) of one request, within the bound; any status is an answer. A
-    CannotSay when no answer came."""
+    """(status, body) of one request, within the bound; any status is an answer, a
+    redirect's among them, since none is followed. A CannotSay when no answer came."""
     request = urllib.request.Request(url, data=body, method=method, headers=dict({"User-Agent": AGENT},
                                                                                  **(headers or {})))
     try:
-        with urllib.request.urlopen(request, timeout=SECONDS) as answer:
+        with SENDER.open(request, timeout=SECONDS) as answer:
             return answer.status, answer.read()
     except urllib.error.HTTPError as error:
         return error.code, error.read()

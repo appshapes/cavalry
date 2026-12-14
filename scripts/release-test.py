@@ -5,6 +5,7 @@ network. `just test-scripts` runs them. Python 3.9 standard library only (ADR 00
 
 import base64
 import contextlib
+import email.message
 import hashlib
 import importlib.util
 import io
@@ -13,6 +14,9 @@ import os
 import subprocess
 import tempfile
 import unittest
+import urllib.parse
+import urllib.request
+import urllib.response
 import zipfile
 from unittest import mock
 
@@ -428,6 +432,69 @@ class Token(unittest.TestCase):
                 self.assertIsNone(request.get_header("Authorization"))
 
 
+class Redirected(unittest.TestCase):
+    """What `send` carries is a credential for one host, so it follows no redirect: a
+    3xx comes back as the answer, and the step that sent it fails on it."""
+
+    def setUp(self):
+        # Every opener's HTTPS handler, `send`'s among them, answers here: each host in
+        # `moving` redirects to elsewhere.invalid with `self.code`, and any other host
+        # answers 200 with GitHub's token service's answer.
+        self.asked, self.moving, self.code = [], set(), 302
+
+        def answering(handler, request):
+            # The URL's host, not `request.host`, which a proxy in the environment replaces.
+            host = urllib.parse.urlsplit(request.full_url).hostname
+            self.asked.append((host, request.get_header("Authorization")))
+            headers, status, body = email.message.Message(), 200, json.dumps({"value": "oidc"}).encode()
+            if host in self.moving:
+                headers["Location"] = "https://elsewhere.invalid/took"
+                status, body = self.code, b"moved"
+            answer = urllib.response.addinfourl(io.BytesIO(body), headers, request.full_url, status)
+            answer.msg = "answer"
+            return answer
+
+        patched = mock.patch.object(urllib.request.HTTPSHandler, "https_open", answering)
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def refused(self, step):
+        with self.assertRaises(release.ReleaseError) as refused:
+            step()
+        self.assertIn(f"HTTP {self.code}", str(refused.exception))
+
+    def test_urllib_alone_carries_the_header_to_the_host_a_redirect_names(self):
+        # Why `send` has an opener of its own: urllib's own follows the redirect, with
+        # the header.
+        self.moving = {"central.sonatype.com"}
+        request = urllib.request.Request(f"{release.PORTAL}/status?id=d", headers={"Authorization": "Bearer x"})
+        urllib.request.build_opener().open(request, timeout=1).close()
+        self.assertEqual(self.asked, [("central.sonatype.com", "Bearer x"), ("elsewhere.invalid", "Bearer x")])
+
+    def test_no_sign_in_and_no_portal_call_follows_a_redirect(self):
+        self.moving = {"central.sonatype.com", "pypi.org", "registry.npmjs.org"}
+        bundle = tempfile.NamedTemporaryFile(suffix=".zip")
+        self.addCleanup(bundle.close)
+        for code in (301, 302, 303, 307, 308):
+            self.code = code
+            with self.subTest(code=code):
+                for method in ("GET", "POST", "DELETE"):
+                    self.assertEqual(release.send(method, f"{release.PORTAL}/status?id=d",
+                                                  release.portal_headers(PORTAL_ENV)), (code, b"moved"))
+                self.refused(lambda: release.maven_upload(bundle.name, "cavalry", environ=PORTAL_ENV))
+                self.refused(lambda: release.maven_act("d", "POST", environ=PORTAL_ENV))
+                self.refused(lambda: release.maven_act("d", "DELETE", environ=PORTAL_ENV))
+                # The exchange at the registry, after GitHub's token service answered.
+                self.refused(lambda: release.prove("pypi", environ=OIDC))
+                self.refused(lambda: release.prove("npm", environ=OIDC))
+        # The ask at GitHub's token service.
+        self.moving = {"token.invalid"}
+        self.refused(lambda: release.prove("npm", environ=OIDC))
+        hosts = {host for host, _ in self.asked}
+        self.assertNotIn("elsewhere.invalid", hosts)
+        self.assertEqual(hosts, {"central.sonatype.com", "pypi.org", "registry.npmjs.org", "token.invalid"})
+
+
 class Unanswered(unittest.TestCase):
     def test_an_answer_cut_short_and_a_git_that_hangs_cannot_say(self):
         import http.client
@@ -438,6 +505,7 @@ class Unanswered(unittest.TestCase):
             raise http.client.IncompleteRead(b"", 10)
 
         with mock.patch.object(release.urllib.request, "urlopen", cut_short), \
+                mock.patch.object(release.SENDER, "open", cut_short), \
                 mock.patch.object(release.time, "sleep", lambda seconds: None):
             with self.assertRaises(release.CannotSay):
                 release.fetch("https://index.crates.io/ca/va/cavalry-proto")
