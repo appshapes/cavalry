@@ -1,14 +1,15 @@
 # cavalry-control
 
-The admin API, discovery, OpenTelemetry export and configuration. Control plane: `async`
-is allowed here.
+Cavalry's control plane: the configuration keys, and `cavalry doctor`, which explains a
+driver and a cluster member from their counters. Control plane: `async` is allowed here.
+
+The admin API, discovery and the OpenTelemetry export will live in this crate, and none
+of the three is built yet. [Where is Cavalry, and what is left before the
+beta?](../../docs/explanation/where-cavalry-is-and-what-is-left.md#after-the-line) places
+them after the beta.
 
 ## What this does
 
-- Exports OpenTelemetry metrics and traces from the counters file. Counters are the
-  primary instrument; this crate turns them into something a dashboard can read, at zero
-  cost to the data plane.
-- Serves the admin API and discovery.
 - Loads configuration: `config::Config` is every key of `config.toml` resolved, the
   defaults with each key whose environment variable is set applied, and a value a key
   does not take refused before anything starts. Every key lives in `config.toml` with a
@@ -190,4 +191,7 @@ is room; a running driver adds `conductor-idle-strategy`.
   operator sees it.
 - [`CLAUDE.md`](../../CLAUDE.md), invariants 4 and 5, which this crate enforces, and
   [ADR 0003](../../docs/decisions/0003-lay-out-the-workspace.md), how the workspace is
-  laid out. The admin API, discovery and the OpenTelemetry export have no page yet.
+  laid out. The admin API, discovery and the OpenTelemetry export are not built yet, so
+  they have no page; [After the
+  line](../../docs/explanation/where-cavalry-is-and-what-is-left.md#after-the-line) says
+  where they are in the order of work.

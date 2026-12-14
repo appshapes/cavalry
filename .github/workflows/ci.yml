@@ -117,6 +117,10 @@ jobs:
         with:
           toolchain: stable
           components: clippy, rustfmt
+          # The two platforms docs.rs builds the crates' documentation for, which the
+          # publish dry run in `just package` builds the same way (ADR 0192): one is the
+          # runner's own, the other a standard library alone, no linker.
+          targets: x86_64-unknown-linux-gnu, aarch64-apple-darwin
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
       # Node for the Node client's addon, which `just conformance` builds with npm's own
       # node-gyp, and for conformance/node (ADR 0046, card 206). Nothing from the registry.
@@ -217,13 +221,13 @@ jobs:
       # client's wheel, built with the shared library inside by the package's own
       # backend, installed into a new environment outside the checkout, and the
       # client README's example run there; then the same wheel without its library,
-      # which must fail. Nothing from a package index. On Linux for every change and
+      # which must fail. No client's package comes from a package index. On Linux for every change and
       # on macOS each week, as the job's other steps are (ADRs 0170 and 0182).
       # On Linux the step runs at the floor, glibc 2.28 (ADR 0178): scripts/floor.sh
       # starts a container of the image it names by digest, with the runner's own
       # Rust toolchain and the image's Python 3.12, and the library and the driver
       # are linked, checked by scripts/glibc-floor.py and run there. It is the one
-      # step that needs the runner's Docker and a registry, quay.io: the pull is
+      # step that needs the runner's Docker and a container registry, quay.io: the pull is
       # 556 MB and took 10 s on this runner, and the step 18 s more with nothing
       # built (run 45827238634). On macOS it uses the runner's own Python 3.
       # Then the .NET client's package, AppShapes.Cavalry (work item 483), packed with the
@@ -236,6 +240,11 @@ jobs:
       # outside the checkout with the jar alone; a noexec java.io.tmpdir, which must be
       # refused; then the same jar without its library, which must fail. At the floor the
       # JDK is the one setup-java installed above, mounted the same way.
+      # Last, the nine crates' publish, dry (work item 488; ADR 0192): their manifests
+      # checked for what crates.io refuses, `cargo publish --workspace --dry-run`, and
+      # their documentation as docs.rs builds it, for the two targets the toolchain step
+      # above installs. Nothing is published and no token is used, but the dry run reads
+      # crates.io's index, the one package index the step reads.
       - run: just package
       # The replay gate of invariant 1 (CLAUDE.md, gate 1): a recorded log replayed
       # twice, and three cluster members' recordings of one log. It starts a cluster, as

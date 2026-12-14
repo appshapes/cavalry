@@ -6,9 +6,15 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-# crates.io holds a 0.0.0 placeholder for this name (ADR 0002). Nothing is releasable
-# until the first release (ADR 0003).
-publish = false
+documentation = "https://docs.rs/cavalry-raft"
+readme = "README.md"
+keywords = ["raft", "consensus", "replication", "cluster", "cavalry"]
+categories = ["algorithms", "network-programming"]
+# Published to crates.io alone, where a 0.0.0 placeholder has held the name since
+# 2026-10-10 (ADR 0002); `scripts/publish-dry-run.py` dry-runs the publish of the nine in
+# `just package`, and checks what crates.io refuses (ADR 0192). No `authors`: no person's
+# name is in a manifest.
+publish = ["crates-io"]
 
 # Inherits unsafe_code = "deny" (CLAUDE.md, "Unsafe").
 [lints]
@@ -16,6 +22,11 @@ workspace = true
 
 # Read by `just lint`. A data-plane crate gets the lock, async and dependency rules
 # from CLAUDE.md, "Data plane", and every dependency it takes must be listed here.
+# docs.rs builds the documentation for the two platforms of 0.1.0 alone (ADR 0192);
+# `scripts/publish-dry-run.py` builds it the same way.
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"]
+
 [package.metadata.cavalry]
 data_plane = true
 allowed-dependencies = []
@@ -25,20 +36,20 @@ allowed-dependencies = []
 # writes, and the rules of `spec/cluster.md` it decides by, the commit position, what a
 # reader does with new leadership term, the candidate and the ballot (ADR 0058; ADR
 # 0077). A workspace member.
-cavalry-proto = { path = "../cavalry-proto" }
+cavalry-proto = { workspace = true }
 # The consensus module is a client of its driver (ADR 0063): its consensus messages,
 # its log and its counters go through the commands every program uses. A workspace
 # member.
-cavalry-client = { path = "../cavalry-client" }
+cavalry-client = { workspace = true }
 # The `terms` file, the member's record of terms and its candidate term
 # (spec/durable-log.md, "Terms"; ADR 0060). A workspace member.
-cavalry-log = { path = "../cavalry-log" }
+cavalry-log = { workspace = true }
 # The counter ids `counters.toml` generates, which `Counts::by_counter` pairs each count
 # with, so that every transition of the election names the counter it moves and `just
 # lint-counters` checks it (CLAUDE.md, invariant 4; ADR 0067). A workspace member, and
 # one the module reaches anyway through `cavalry-client` (ADR 0063). The core calls
 # none of its unsafe code.
-cavalry-shm = { path = "../cavalry-shm" }
+cavalry-shm = { workspace = true }
 
 [dev-dependencies]
 # The counting allocator of the allocation test, so that the core's zero-allocation

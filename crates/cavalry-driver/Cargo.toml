@@ -6,19 +6,25 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-# crates.io holds a 0.0.0 placeholder for this name (ADR 0002). Nothing is releasable
-# until the first release (ADR 0003).
-publish = false
+documentation = "https://docs.rs/cavalry-driver"
+readme = "README.md"
+keywords = ["messaging", "udp", "ipc", "daemon", "cavalry"]
+categories = ["network-programming"]
+# Published to crates.io alone, where a 0.0.0 placeholder has held the name since
+# 2026-10-10 (ADR 0002); `scripts/publish-dry-run.py` dry-runs the publish of the nine in
+# `just package`, and checks what crates.io refuses (ADR 0192). No `authors`: no person's
+# name is in a manifest.
+publish = ["crates-io"]
 
 [dependencies]
 # The shared layouts the driver creates and keeps: the counters file, the command ring,
 # the broadcast buffer and every publication's log buffer (ADRs 0012 to 0014).
-cavalry-shm = { path = "../cavalry-shm" }
+cavalry-shm = { workspace = true }
 # The commands the conductor decodes and the events it answers with (ADR 0019).
-cavalry-proto = { path = "../cavalry-proto" }
+cavalry-proto = { workspace = true }
 # The durable log the recorder thread writes: the log directory under its lock, the
 # recovery pass, and the recording writer (ADR 0025). A workspace member.
-cavalry-log = { path = "../cavalry-log" }
+cavalry-log = { workspace = true }
 # The socket calls `std` lacks, on a `std::net::UdpSocket`'s descriptor (ADR 0041):
 # `sendmmsg` per burst on Linux and `sendmsg` per datagram elsewhere, `recvmmsg` and
 # `recvmsg` for the control frames an endpoint receives, and the socket buffer lengths
@@ -35,6 +41,11 @@ workspace = true
 # Read by `just lint`. A data-plane crate gets the lock, async and dependency rules
 # from CLAUDE.md, "Data plane", and every dependency it takes must be listed here;
 # workspace crates need no entry.
+# docs.rs builds the documentation for the two platforms of 0.1.0 alone (ADR 0192);
+# `scripts/publish-dry-run.py` builds it the same way.
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"]
+
 [package.metadata.cavalry]
 data_plane = true
 allowed-dependencies = ["nix"]
