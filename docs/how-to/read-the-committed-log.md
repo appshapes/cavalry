@@ -80,8 +80,9 @@ its services read what it appends in the same way.
    delivered, though the member may have committed them. `log.withdrawn_at()`: a
    position means the driver withdrew the replay before the service had read it, and
    the entries from that position on were not delivered. `log.faulted()`: a fault,
-   `Fault::Image` or `Fault::ImagesFull`, means this client's own read of the replay
-   stopped there. One poll returned that fault as its error, and the handle keeps it
+   `Fault::Image`, `Fault::ImagesFull` or `Fault::ImageRefused`, means this client's
+   own read of the replay stopped there, or, for `Fault::ImageRefused`, that the
+   driver may have refused to make the replay's image at all. One poll returned that fault as its error, and the handle keeps it
    for as long as it is held, so a service that polled on can still read it. When all
    three are `None`, the handle delivered every committed entry it may read from its
    recording. "When it does not work", below, has an entry for each of the three. In
@@ -147,8 +148,9 @@ its services read what it appends in the same way.
    `false` when the handle delivered every committed entry it may read from its
    recording; `cavalry_committed_log(&log, client, position)` at
    `cavalry_committed_log_position(log)` then gives the next recording, or leaves
-   `log` null when the member closed or left its log. The fault is the one a poll returned as −1 with
-   `CAVALRY_ERR_FAULT_IMAGE` or `CAVALRY_ERR_FAULT_IMAGES_FULL`; the third function
+   `log` null when the member closed or left its log. The fault is the one a poll
+   returned as −1 with `CAVALRY_ERR_FAULT_IMAGE`, `CAVALRY_ERR_FAULT_IMAGES_FULL` or
+   `CAVALRY_ERR_FAULT_IMAGE_REFUSED`; the third function
    answers it from that poll on. `cavalry_committed_log_close(log, client)` ends the
    read.
 
@@ -271,7 +273,7 @@ its services read what it appends in the same way.
   paused or throttled for 5 s after its member stops, ends this way.
 - `cluster-service: the read of member 1's recording 0 stopped on a fault: ...`, and
   the program exits 1: the service's own read of its replay stopped, and the member
-  and its recording are not at fault. The message says which of three it was. A
+  and its recording are not at fault. The message says which of four it was. A
   frame of the replay's image failed a check: the replay's log buffer in the driver
   directory is damaged, so run `cavalry doctor` on the member's directory and check
   the memory the directory is on. The replay's image was gone before this client
@@ -283,8 +285,17 @@ its services read what it appends in the same way.
   replay publications
   ([`spec/client-protocol.md`, "Sizes"](../reference/client-protocol.md#sizes)), so
   the others are publications a program added on stream 104. Move those
-  publications to another stream id: stream 104 carries the service log. In each
-  case the service has read every entry below the position in the message and none
+  publications to another stream id: stream 104 carries the service log. The
+  driver could not make an image of the log's subscription, and the log ended with
+  its replay's image never joined, `image-refused` in the message: the member's
+  driver already held its 2,048 images, or its counters file was full, and the
+  refused image may have been the replay's. The log ends so 5 s after it was
+  opened, the time the driver gives a replay with no subscriber, or at the
+  replay's end if that comes first. `cavalry doctor` on the member's directory shows the counter
+  `driver.registry_full` above 0. Remove the subscriptions and publications that
+  nobody reads on that driver
+  ([`spec/client-protocol.md`, "An image the driver could not make"](../reference/client-protocol.md#an-image-the-driver-could-not-make)).
+  In each case the service has read every entry below the position in the message and none
   from it on, and the member's recording still holds the rest.
   Start the service again with the `--from` value the message gives. In your own
   program, `log.faulted()` returns the fault once `log.is_ended()` is true, however

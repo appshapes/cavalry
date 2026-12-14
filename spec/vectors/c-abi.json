@@ -1,6 +1,6 @@
 {
   "spec": "spec/c-abi.md",
-  "version": 7,
+  "version": 8,
   "generated_by": "spec/vectors/c-abi.py; do not edit by hand",
   "opaque_types": [
     "cavalry_context_t",
@@ -1602,7 +1602,7 @@
     }
   ],
   "defines": {
-    "CAVALRY_ABI_VERSION": 7,
+    "CAVALRY_ABI_VERSION": 8,
     "CAVALRY_DIR_ENV": "CAVALRY_DIR",
     "CAVALRY_MAX_IMAGES": 256,
     "CAVALRY_SERVICE_LOG_STREAM_ID": 104,
@@ -1649,6 +1649,7 @@
     "CAVALRY_ERR_FAULT_IMAGE": 120,
     "CAVALRY_ERR_FAULT_IMAGES_FULL": 121,
     "CAVALRY_ERR_FAULT_CLOSED": 122,
+    "CAVALRY_ERR_FAULT_IMAGE_REFUSED": 123,
     "CAVALRY_ERR_TOO_LONG": 130,
     "CAVALRY_ERR_NULL": 131,
     "CAVALRY_ERR_CLAIM_OUTSTANDING": 132,

@@ -465,13 +465,20 @@ pub unsafe extern "C" fn cavalry_committed_log_withdrawn_at(
 
 /// Whether the replay's image, the log's own, faulted; when it did, the fault is
 /// written through `fault` as `cavalry_committed_log_fault` wrote it for the poll that
-/// met it: the code, `CAVALRY_ERR_FAULT_IMAGE` or `CAVALRY_ERR_FAULT_IMAGES_FULL`, the
-/// image's session id, and the reader's position when the check failed, or
-/// `CAVALRY_NULL_POSITION` where the fault has none. The poll that meets the fault
-/// returns −1 once and later polls return 0; this answers from that poll on, for the
-/// life of the handle, so a service that did not keep the poll's answer still tells
-/// this end from a whole one (ADR 0080). `false`, with nothing written, for a log
-/// whose image has not faulted. Read it once `cavalry_committed_log_is_ended` returns
+/// met it: the code, `CAVALRY_ERR_FAULT_IMAGE`, `CAVALRY_ERR_FAULT_IMAGES_FULL` or
+/// `CAVALRY_ERR_FAULT_IMAGE_REFUSED`; the image's session id, 0 for a refusal, which
+/// names none; and the reader's position when the check failed, or
+/// `CAVALRY_NULL_POSITION` where the fault has none. The code is
+/// `CAVALRY_ERR_FAULT_IMAGE_REFUSED` when the driver refused an image of the log's
+/// subscription, which may have been the replay's, and the replay's image had still
+/// not joined when the replay ended or 5 s after the open. Such a log ends about 5 s
+/// after the open, and not at the refusal: the driver ends a replay that has no
+/// subscriber after 5 s, and a replay that another reader's subscription holds an
+/// image of plays on, but the log ends at 5 s all the same (ADR 0190). The poll that
+/// meets the fault returns −1 once and later polls return 0; this answers from that
+/// poll on, for the life of the handle, so a service that did not keep the poll's
+/// answer still tells this end from a whole one (ADR 0080). `false`, with nothing
+/// written, for a log whose image has not faulted. Read it once `cavalry_committed_log_is_ended` returns
 /// `true`. A null `fault` is refused as any null required pointer is, with
 /// `CAVALRY_ERR_NULL` and `false`. An answer sets no error.
 ///

@@ -141,7 +141,7 @@ id = 15
 name = "driver.registry_full"
 kind = "counter"
 scope = "static"
-doc = "Commands refused with error code 10 because the driver's registry of clients, publications, subscriptions, images, recordings or replays, its bound on replay publications (live or lingering after their replay ended), the recorder's or the replayer's request queue, or the counters file, was at capacity; the error message names which (spec/client-protocol.md, Sizes; ADR 0036)."
+doc = "Commands refused with error code 10 because the driver's registry of clients, publications, subscriptions, images, recordings or replays, its bound on replay publications (live or lingering after their replay ended), the recorder's or the replayer's request queue, or the counters file, was at capacity; the error message names which (spec/client-protocol.md, Sizes; ADR 0036). It also counts every image the driver could not make for a subscription, at its images registry or its counters file, which answers no command: the error goes under the subscription's registration id, and the subscription's next poll reports it as image-refused (spec/client-protocol.md, An image the driver could not make; ADR 0190). An image over UDP whose setup frame finds the images registry full is counted too, with no error: the next setup frame asks again."
 doctor = "A fixed capacity of the driver is reached: clients, publications or subscriptions are not being closed, or this host needs more than one driver's worth. Close what is not used; the error event's message names the registry; the capacities are the driver's in this version."
 
 [[counter]]

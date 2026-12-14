@@ -21,7 +21,7 @@
  `cavalry_context_init` passes to `cavalry_context_init_v` and the library compares
  with its own.
  */
-#define CAVALRY_ABI_VERSION 7
+#define CAVALRY_ABI_VERSION 8
 
 /*
  The images a subscription holds at most.
@@ -251,6 +251,13 @@
  A poll stopped because the client is closed.
  */
 #define CAVALRY_ERR_FAULT_CLOSED 122
+
+/*
+ A poll stopped because the driver could not make one or more of the subscription's
+ images since the poll before; the message says how many, the latest of the
+ driver's codes, and what to do. The subscription and the client go on (ADR 0190).
+ */
+#define CAVALRY_ERR_FAULT_IMAGE_REFUSED 123
 
 /*
  A message longer than the publication allows; the message names the length and
@@ -714,15 +721,16 @@ typedef struct {
  */
 typedef struct {
   /*
-   `CAVALRY_ERR_FAULT_IMAGE`, `_IMAGES_FULL`, `_CLOSED`, or 0. From a cluster
-   service's poll it is whichever code `cavalry_errcode` gave after that poll:
-   one of the first two, `CAVALRY_ERR_CLUSTER_ENTRY`, or the client's or the
-   driver's, which for a client that is closed is `CAVALRY_ERR_CLOSED` and never
-   `_FAULT_CLOSED` (ADR 0155).
+   `CAVALRY_ERR_FAULT_IMAGE`, `_IMAGES_FULL`, `_IMAGE_REFUSED`, `_CLOSED`, or 0.
+   From a cluster service's poll it is whichever code `cavalry_errcode` gave after
+   that poll: one of the first three, `CAVALRY_ERR_CLUSTER_ENTRY`, or the client's
+   or the driver's, which for a client that is closed is `CAVALRY_ERR_CLOSED` and
+   never `_FAULT_CLOSED` (ADR 0155).
    */
   int32_t code;
   /*
-   The image's session id for 120 and 121, else 0.
+   The image's session id for 120 and 121, else 0: an image the driver refused,
+   123, names no session (ADR 0190).
    */
   int32_t session_id;
   /*
@@ -1795,13 +1803,20 @@ bool cavalry_committed_log_withdrawn_at(const cavalry_committed_log_t *log,
 /*
  Whether the replay's image, the log's own, faulted; when it did, the fault is
  written through `fault` as `cavalry_committed_log_fault` wrote it for the poll that
- met it: the code, `CAVALRY_ERR_FAULT_IMAGE` or `CAVALRY_ERR_FAULT_IMAGES_FULL`, the
- image's session id, and the reader's position when the check failed, or
- `CAVALRY_NULL_POSITION` where the fault has none. The poll that meets the fault
- returns −1 once and later polls return 0; this answers from that poll on, for the
- life of the handle, so a service that did not keep the poll's answer still tells
- this end from a whole one (ADR 0080). `false`, with nothing written, for a log
- whose image has not faulted. Read it once `cavalry_committed_log_is_ended` returns
+ met it: the code, `CAVALRY_ERR_FAULT_IMAGE`, `CAVALRY_ERR_FAULT_IMAGES_FULL` or
+ `CAVALRY_ERR_FAULT_IMAGE_REFUSED`; the image's session id, 0 for a refusal, which
+ names none; and the reader's position when the check failed, or
+ `CAVALRY_NULL_POSITION` where the fault has none. The code is
+ `CAVALRY_ERR_FAULT_IMAGE_REFUSED` when the driver refused an image of the log's
+ subscription, which may have been the replay's, and the replay's image had still
+ not joined when the replay ended or 5 s after the open. Such a log ends about 5 s
+ after the open, and not at the refusal: the driver ends a replay that has no
+ subscriber after 5 s, and a replay that another reader's subscription holds an
+ image of plays on, but the log ends at 5 s all the same (ADR 0190). The poll that
+ meets the fault returns −1 once and later polls return 0; this answers from that
+ poll on, for the life of the handle, so a service that did not keep the poll's
+ answer still tells this end from a whole one (ADR 0080). `false`, with nothing
+ written, for a log whose image has not faulted. Read it once `cavalry_committed_log_is_ended` returns
  `true`. A null `fault` is refused as any null required pointer is, with
  `CAVALRY_ERR_NULL` and `false`. An answer sets no error.
 

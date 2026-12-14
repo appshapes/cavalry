@@ -126,6 +126,7 @@ dependencies = [
  "cavalry-driver",
  "cavalry-proto",
  "cavalry-raft",
+ "cavalry-shm",
  "serde_json",
  "stats_alloc",
 ]
