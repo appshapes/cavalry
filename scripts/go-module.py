@@ -54,7 +54,7 @@ Subcommands:
   ref of this checkout moves, and the commit's objects stay unreferenced.
 
 Python 3.9 standard library, git, cargo, Go, the system's strip, and on macOS the
-`rust-objcopy` that rustup ships with each toolchain (ADR 0003).
+`rust-objcopy` that rustup installs with rustc (ADR 0003).
 """
 
 from __future__ import annotations
@@ -161,7 +161,7 @@ def sha256(data):
 
 # The sections in which rustc embeds LLVM bitcode in a Mach-O object, by segment and
 # section name: the bitcode, and the command line that made it. The standard library
-# rustup ships holds them too, so no flag of this build leaves them out (work item 486).
+# rustup installs holds them too, so no flag of this build leaves them out (work item 486).
 MACHO_BITCODE = ("__LLVM,__bitcode", "__LLVM,__cmdline")
 
 
@@ -174,7 +174,8 @@ def macho_section(section):
 
 
 def rust_objcopy():
-    """The llvm-objcopy that rustup ships in each toolchain's sysroot as rust-objcopy, and
+    """The llvm-objcopy that rustup's rustc component puts in each toolchain's sysroot as
+    rust-objcopy, and
     the environment it runs in. It loads LLVM's library from the sysroot's `lib`, which
     rustc names to it when it runs it, so the loader is told the same here."""
     sysroot = run(["rustc", "--print", "sysroot"], "rustc --print sysroot").stdout.decode().strip()
@@ -183,8 +184,8 @@ def rust_objcopy():
     path = os.path.join(sysroot, "lib", "rustlib", host[0] if host else "?", "bin", "rust-objcopy")
     if not os.path.isfile(path):
         fail(f"{path} does not exist, and it removes the LLVM bitcode from the library: rustup installs it with "
-             f"each toolchain; run `rustup component add llvm-tools` if this toolchain lacks it, and run this "
-             f"again; {HELP}")
+             f"the rustc component of each toolchain, and a Rust installed another way may not have it. Install "
+             f"Rust with rustup (https://rustup.rs) and run this again; {HELP}")
     env = dict(os.environ)
     loader = os.path.join(sysroot, "lib")
     env["DYLD_LIBRARY_PATH"] = loader + (os.pathsep + env["DYLD_LIBRARY_PATH"] if env.get("DYLD_LIBRARY_PATH") else "")

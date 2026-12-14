@@ -640,8 +640,8 @@ library is built from, a copy of the repository's own
 from, and each library's size and SHA-256; `clients/go/lib/README.md` says how to
 compare them. Each library holds no debug information and none of the LLVM bitcode
 `rustc` embeds, which no link of the module reads: on Linux the system's `strip` removes
-the `.llvmbc` and `.llvmcmd` sections, and on macOS `rust-objcopy`, which rustup ships
-with each toolchain, removes `__LLVM,__bitcode` and `__LLVM,__cmdline`, because Apple's
+the `.llvmbc` and `.llvmcmd` sections, and on macOS `rust-objcopy`, which rustup installs
+with `rustc`, removes `__LLVM,__bitcode` and `__LLVM,__cmdline`, because Apple's
 `strip -S` keeps them in some versions. The script refuses a library that still holds
 one, and a library over 8 MiB. In a checkout, `-tags cavalry_checkout` takes `link_checkout.go` in the
 place of the per-platform files: it links `target/release/libcavalry_ffi.a`, which

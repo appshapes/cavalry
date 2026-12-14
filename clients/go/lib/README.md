@@ -52,9 +52,11 @@ On macOS, `shasum -a 256 lib/darwin_arm64/libcavalry_ffi.a` in the same director
 will see the SHA-256 that the commit message names for that file.
 
 Each library is `cavalry-ffi`'s static library, built in release with one codegen unit
-and stripped of its debug information. On Linux it is also stripped of the LLVM
-bitcode that `rustc` embeds in each object for a later link-time optimization, which no
-link of the module reads. It is built:
+and stripped of its debug information. It is also stripped of the LLVM bitcode that
+`rustc` embeds in each object for a later link-time optimization, which no link of the
+module reads: on Linux by the system's `strip`, and on macOS by `rust-objcopy`, which
+rustup installs with `rustc`, because Apple's `strip -S` keeps the bitcode in some
+versions. It is built:
 
 - on Linux at glibc 2.28, the floor of ADR 0178;
 - on macOS for macOS 11, as the other packages are.
