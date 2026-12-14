@@ -137,6 +137,7 @@ test-scripts:
     python3 scripts/go-module-test.py
     python3 scripts/notices-test.py
     python3 scripts/binaries-test.py
+    python3 scripts/release-test.py
 
 # Latency and throughput harness (CLAUDE.md, gate 2; ADR 0015): HdrHistogram p50, p99,
 # p99.99 and max of claim and commit, of publish to delivery, and of the slot-padding
