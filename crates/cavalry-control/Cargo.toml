@@ -1,6 +1,6 @@
 [package]
 name = "cavalry-control"
-description = "Admin API, discovery, OpenTelemetry export and configuration"
+description = "Cavalry's control plane: the configuration keys, and cavalry doctor, which explains a driver from its counters"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +8,10 @@ license.workspace = true
 repository.workspace = true
 documentation = "https://docs.rs/cavalry-control"
 readme = "README.md"
-keywords = ["opentelemetry", "admin", "discovery", "configuration", "cavalry"]
+# What the crate does at 0.1.0. The admin API, discovery and the OpenTelemetry export
+# are not built yet, so no keyword names them: crates.io keeps a version's page as it
+# was uploaded.
+keywords = ["configuration", "diagnostics", "doctor", "counters", "cavalry"]
 categories = ["network-programming"]
 # Published to crates.io alone, where a 0.0.0 placeholder has held the name since
 # 2026-10-10 (ADR 0002); `scripts/publish-dry-run.py` dry-runs the publish of the nine in
