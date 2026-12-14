@@ -207,6 +207,8 @@ jobs:
           python3 scripts/release.py manifest release "$VERSION" manifest.json
       - name: what each registry holds now
         # On a dry run this only informs; on a tag, step 0 reads again and stops.
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           python3 scripts/release.py read manifest.json || echo "release: a name above stops the release"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -295,19 +297,28 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
-        with:
-          toolchain: ${{ needs.plan.outputs.rust }}
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: 10.0.x
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release
           path: .
+      # The tools, with no action of a third party (ADR 0198: this job's actions are the
+      # checkout, GitHub's artefact actions and the registries' own): the runner's rustup
+      # installs the build's Rust, a Node of a pinned SHA-256 brings npm 11.5.1 or later,
+      # which trusted publishing needs, and the runner's own .NET SDK pushes the package.
+      - name: the tools, from the runner and from pinned downloads
+        env:
+          RUST: ${{ needs.plan.outputs.rust }}
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUST" --profile minimal --no-self-update
+          rustup default "$RUST"
+          node=node-v24.22.3-linux-x64
+          curl -fsSL -o "$RUNNER_TEMP/$node.tar.xz" "https://nodejs.org/dist/v24.22.3/$node.tar.xz"
+          echo "4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb  $RUNNER_TEMP/$node.tar.xz" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/$node.tar.xz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$node/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/$node/bin/npm" --version
+          dotnet --version
 
       # Step 0, before any publish: the five sign-ins, the nine crates packed here and
       # compared, all fifteen names read, and Maven Central's bundle validated.
@@ -317,19 +328,33 @@ jobs:
         with:
           user: ${{ vars.NUGET_USER }}
       - name: step 0, the sign-ins this script proves, the crates and the fifteen names
+        id: step-0
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          npm --version
+          python3 - "$(npm --version)" <<'CHECK'
+          import sys
+          held = tuple(int(part) for part in sys.argv[1].split("."))
+          if held < (11, 5, 1):
+              sys.exit(f"release: npm {sys.argv[1]} cannot publish with a trusted publisher; it needs 11.5.1 or later")
+          CHECK
           python3 scripts/release.py prove pypi
           python3 scripts/release.py prove npm
           python3 scripts/release.py crates manifest.json
           python3 scripts/release.py read manifest.json
+          maven=$(python3 scripts/release.py read manifest.json maven:com.appshapes:cavalry | awk '{print $2}')
+          echo "maven=$maven" >> "$GITHUB_OUTPUT"
       # A re-run's earlier attempts may have left a deployment at the Portal.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.step-0.outputs.maven == 'publish'
         with:
           pattern: maven-deployment-*
           path: earlier
+      # Once Maven Central serves the release's files, the read says `skip`, and neither
+      # a bundle nor an earlier attempt's deployment is touched again.
       - name: step 0, Maven Central's bundle, signed, uploaded and validated
+        if: steps.step-0.outputs.maven == 'publish'
         env:
           MAVEN_GPG_PRIVATE_KEY: ${{ secrets.MAVEN_GPG_PRIVATE_KEY }}
           MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
@@ -345,26 +370,38 @@ jobs:
             printf '%s' "$MAVEN_GPG_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 \
               --armor --detach-sign --output "$file.asc" "$file"
           done
+          touch maven-dropped.txt
           if [ -d earlier ]; then
-            python3 scripts/release.py maven-earlier $(cat earlier/*/maven-deployment.txt)
+            earlier=$(cat earlier/*/maven-deployment.txt 2>/dev/null || true)
+            dropped=$(cat earlier/*/maven-dropped.txt 2>/dev/null || true)
+            # shellcheck disable=SC2086
+            python3 scripts/release.py maven-earlier maven-dropped.txt $earlier dropped $dropped
           fi
           python3 scripts/release.py maven-bundle manifest.json maven-bundle.zip
           deployment=$(python3 scripts/release.py maven-upload maven-bundle.zip)
           echo "$deployment" > maven-deployment.txt
           echo "release: Maven Central's deployment $deployment"
           python3 scripts/release.py maven-wait "$deployment" VALIDATED 1800
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: maven-deployment-${{ github.run_attempt }}
-          path: maven-deployment.txt
-          if-no-files-found: ignore
       - name: the preflight ends here, and drops Maven Central's bundle
         if: needs.plan.outputs.kind == 'preflight'
         env:
           MAVEN_CENTRAL_TOKEN_USERNAME: ${{ secrets.MAVEN_CENTRAL_TOKEN_USERNAME }}
           MAVEN_CENTRAL_TOKEN_PASSWORD: ${{ secrets.MAVEN_CENTRAL_TOKEN_PASSWORD }}
-        run: python3 scripts/release.py maven-drop "$(cat maven-deployment.txt)"
+        run: |
+          set -euo pipefail
+          if [ -f maven-deployment.txt ]; then
+            python3 scripts/release.py maven-drop "$(cat maven-deployment.txt)"
+            cat maven-deployment.txt >> maven-dropped.txt
+          fi
+      # What this attempt uploaded and dropped at the Portal, for a re-run's step 0.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: maven-deployment-${{ github.run_attempt }}
+          path: |
+            maven-deployment.txt
+            maven-dropped.txt
+          if-no-files-found: ignore
 
       # The release, in ADR 0198's order. Each name is read again right before its publish.
       - id: crates
@@ -385,7 +422,10 @@ jobs:
           done
       - id: pypi
         if: needs.plan.outputs.kind == 'release'
-        run: echo "verdict=$(python3 scripts/release.py read manifest.json pypi:cavalry-client | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          verdict=$(python3 scripts/release.py read manifest.json pypi:cavalry-client | awk '{print $2}')
+          echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
       - if: needs.plan.outputs.kind == 'release' && steps.pypi.outputs.verdict == 'publish'
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
@@ -444,10 +484,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: clients/go/go.mod
-          cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release
@@ -483,8 +519,9 @@ jobs:
           verdict=$(python3 scripts/release.py read manifest.json go:github.com/appshapes/cavalry/clients/go | awk '{print $2}')
           if [ "$verdict" = publish ]; then
             commit=$(cat release/go/commit)
-            # go-module.py push checks the commit's shape and refuses a tag origin has; the
-            # check jobs ran the module's example on both platforms from this commit.
+            # The read above found no such tag on origin and nothing at the proxy. The
+            # check jobs ran go-module.py check, the commit's shape and the module's
+            # example, on both platforms at this commit; this step pushes it alone.
             git push --no-follow-tags origin "$commit:refs/tags/clients/go/v$VERSION"
           fi
 
@@ -515,11 +552,20 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 10.0.x
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: clients/go/go.mod
+          cache: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ needs.plan.outputs.rust }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release
           path: .
       - name: each registry serves what this release made
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           # A registry may take minutes to serve what it accepted: read again every
@@ -564,5 +610,23 @@ jobs:
           curl -fsSL -o "from/cavalry-$VERSION.jar" \
             "https://repo1.maven.org/maven2/com/appshapes/cavalry/$VERSION/cavalry-$VERSION.jar"
           python3 scripts/package-jvm.py check "from/cavalry-$VERSION.jar"
+          # The Go module from Go's proxy, checked against the checksum database, as `go get` takes it.
+          mkdir from/go-app
+          printf 'module example.com/verify\n\ngo 1.24\n\nrequire github.com/appshapes/cavalry/clients/go v%s\n' \
+            "$VERSION" > from/go-app/go.mod
+          cp clients/go/example/main.go from/go-app/
+          (cd from/go-app && GOFLAGS=-mod=mod GOWORK=off GOTOOLCHAIN=local CGO_ENABLED=1 \
+            GOPATH="$RUNNER_TEMP/go-path" GOCACHE="$RUNNER_TEMP/go-cache" go build -o example .)
+          printed=$(from/go-app/example)
+          grep -qx '1000 messages over cavalry:ipc, position 64000' <<< "$printed" || {
+            echo "$printed"; echo "release: the Go module's example did not print its line" >&2; exit 1; }
+          # The nine crates from crates.io, as `cargo add cavalry` takes them: the README's program.
+          cargo new --quiet --vcs none from/rust-app
+          cp crates/cavalry/examples/quickstart.rs from/rust-app/src/main.rs
+          (cd from/rust-app && cargo add --quiet "cavalry@=$VERSION" && cargo build --quiet --release)
+          printed=$(from/rust-app/target/release/rust-app)
+          echo "$printed"
+          grep -q 'over cavalry:udp' <<< "$printed" || {
+            echo "release: the crate's program did not print its line over cavalry:udp" >&2; exit 1; }
           kill -TERM "$driver"
           wait "$driver"

@@ -457,7 +457,8 @@ class Portal(Release):
     def test_an_earlier_attempts_deployment_is_dropped_or_stops(self):
         state = lambda name: (200, {"deploymentId": "d", "deploymentState": name})
         requests = Requests(state("VALIDATED"), (204, b""), state("FAILED"), (204, b""), state("PENDING"))
-        self.assertEqual(release.maven_earlier(["a", "b", "c"], request=requests, environ=PORTAL_ENV),
+        self.assertEqual(release.maven_earlier(["a", "b", "z", "c"], dropped={"z"}, request=requests,
+                                               environ=PORTAL_ENV),
                          {"a": "VALIDATED", "b": "FAILED", "c": "PENDING"})
         self.assertEqual([sent[0] for sent in requests.sent], ["POST", "DELETE", "POST", "DELETE", "POST"])
         for name in ("PUBLISHING", "PUBLISHED"):
