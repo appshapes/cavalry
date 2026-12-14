@@ -507,19 +507,25 @@ line below:
 cargo build --release -p cavalry --bin cavalry   # the driver
 cargo build --release -p cavalry-ffi --lib       # libcavalry_ffi.a, which cgo links
 target/release/cavalry run &                     # one driver per host
-(cd clients/go && go run ./example)              # builds the package with cgo, then runs it
+(cd clients/go && go run -tags cavalry_checkout ./example)  # links the library cargo built
 kill -TERM %1
 ```
+
+In a checkout every `go` command takes `-tags cavalry_checkout`, which links the
+library `cargo` built. Without the tag, the module links the library a release's tag
+holds, and on `master` there is none, so a guard stops the build with a message that
+names [The module](#the-module), below.
 
 After the library is built again, Go's own cache can still hand back what it made
 with the library before. cgo links `libcavalry_ffi.a` by its path, and the cache does
 not see that file change (`go help cache`: it "does not detect changes to C libraries
-imported with cgo"). With no Go source changed:
+imported with cgo"). With no Go source changed, and each command with `-tags
+cavalry_checkout`:
 
-- `go run` runs the program it linked before. `go run -a ./example` once links it
-  again, and a plain `go run` after that runs the new one.
+- `go run` runs the program it linked before. `go run -a` once links it again, and a
+  `go run` without `-a` after that runs the new one.
 - `go test` prints the result it cached. `go test -count=1` links and runs again each
-  time; `-a` once is not enough, since the next plain `go test` prints the older
+  time; `-a` once is not enough, since the next `go test` without it prints the older
   cached result.
 - `go build -o` onto a program that is already there leaves it as it is. Build to a
   new path, or with `-a`.
@@ -580,6 +586,104 @@ func main() {
 ```
 
 You will see `1000 messages over cavalry:ipc, position 64000`.
+
+## The module
+
+A program adds the client with `go get github.com/appshapes/cavalry/clients/go@v0.1.0`,
+or `@latest`. Go fetches the module's tree at the tag `clients/go/v0.1.0` and nothing
+beside it, and runs no build step of its own: no `cargo`, no script, no download. So the
+release's tagged commit holds `cavalry-ffi`'s static library for each platform, under
+`lib/<platform>/libcavalry_ffi.a`, and cgo links it into the program. The program needs
+no checkout and no Rust toolchain. It needs Go 1.24 or later and a C compiler, which
+cgo needs for any package that uses C: `gcc` or `clang` on Linux, and Apple's command
+line tools on macOS (`xcode-select --install`). The program is linked statically with
+the library, so nothing of Cavalry is installed beside it. The module does not hold the
+driver: `cavalry run` still comes from a checkout. No release's tag is pushed yet; the
+release pushes the first, `clients/go/v0.1.0` (work item 491).
+
+### Where it builds
+
+| System | Go's name for it | The oldest the program runs on |
+| --- | --- | --- |
+| Linux on x86-64 | `linux/amd64` | glibc 2.28 |
+| macOS on Apple silicon | `darwin/arm64` | macOS 11 |
+
+glibc is the C library of most Linux systems, and `ldd --version` prints a system's.
+2.28 is the floor of every native file of Cavalry
+([ADR 0178](../../docs/decisions/0178-build-every-native-artefact-for-glibc-2-28-in-an-image-of-it-and-run-it-there.md)):
+RHEL 8, Debian 10, Ubuntu 20.04 and every later release of the three have it or a
+newer one. The library for macOS is built for macOS 11. A build for any other platform,
+Android and iOS among them, stops at compile time with the message of the file
+`link_other.go`: `github.com/appshapes/cavalry/clients/go holds the Cavalry library for
+linux/amd64 and darwin/arm64 alone, and this build is for another platform`. A build
+with cgo off, `CGO_ENABLED=0` or a cross-compile with no C compiler for the target,
+cannot reach that message: Go leaves out every file of the module and says `build
+constraints exclude all Go files`. The client needs cgo on every platform.
+
+### Master, a release's tag and a checkout
+
+`master` holds no library: `clients/go/lib/` there holds its README alone. Each
+platform's `library_<platform>.h` on `master` is a guard: it stops a build with
+`#error`, and the message names this section. So `go get ...@master`, or a version Go
+makes up for a commit of `master`, fails at compile time with:
+
+```text
+github.com/appshapes/cavalry/clients/go at this version holds no Cavalry library for linux/amd64: use a release's version, go get github.com/appshapes/cavalry/clients/go@latest, or in a checkout of the repository build with -tags cavalry_checkout; see https://github.com/appshapes/cavalry/blob/master/clients/go/README.md#the-module
+```
+
+A release's tag points at a commit made by `scripts/go-module.py` on the release's
+commit, and that commit changes files under `clients/go/` alone. It adds each
+platform's library and replaces each guard with a header that names the library's
+SHA-256. Its commit message names the commit of `master` that the libraries were built
+from, and each library's size and SHA-256; `clients/go/lib/README.md` says how to
+compare them. In a checkout, `-tags cavalry_checkout` takes `link_checkout.go` in the
+place of the per-platform files: it links `target/release/libcavalry_ffi.a`, which
+`cargo build --release -p cavalry-ffi --lib` writes, and none of `lib/`.
+
+Each link file names the library first, and on the line after it the system libraries
+the library needs: `-lpthread -ldl -lm` on Linux, and the frameworks CoreFoundation and
+Security on macOS. No other file of the module names a library, because Go collects
+the link flags file by file in name order. Debian's and Ubuntu's `gcc` link with
+`--as-needed`: the linker keeps a shared library only if an object before it on the
+line needs it. Before glibc 2.34 the library's `dlsym` is in libdl and not in libc, so
+with `-ldl` before the library a build on Ubuntu 20.04 fails with an undefined `dlsym`.
+
+### A vendored copy does not link
+
+`go mod vendor` copies a module's package directories alone, and `lib/<platform>/`
+holds the library and no Go file. So a program's `vendor/` has no library, and a build
+from it, `go build -mod=vendor` or any build of a module with a `vendor/` directory,
+fails at the link. On macOS the message is:
+
+```text
+clang: error: no such file or directory: '<your module>/vendor/github.com/appshapes/cavalry/clients/go/lib/darwin_arm64/libcavalry_ffi.a'
+```
+
+On Linux `gcc` names the same path, with `lib/linux_amd64/`, and says `No such file or
+directory`. Build from the module cache instead: remove `vendor/`, or build with
+`-mod=mod`. Go then links the library from the module's own copy, which `go get`
+put in the module cache, `go env GOMODCACHE`.
+
+### Why the library is in the tag's tree
+
+Go has no place for a native file of a module other than the module's own tree, and no
+step that could build or fetch one at install. The other ways were a separate
+repository for the module, a download at first use, and asking each user to build the
+library with `cargo` first.
+[ADR 0193](../../docs/decisions/0193-hold-the-go-modules-static-libraries-in-its-release-tags-commit.md)
+weighs them. Stripped, the library is 3.4 MB for macOS and 5.9 MB for Linux, and the
+two are about 2.2 MB more in the repository's history for each release, as git
+compresses them. A clone fetches
+them, since the tags are reached from the repository's refs.
+
+`just package` builds this platform's library, makes a release's tagged commit of the
+module on `HEAD`, and builds the example above from that commit's `clients/go` alone.
+Go fetches it there from a proxy of files that serves the module as its proxy would,
+and builds it with no build tag; the example is run against a driver. On Linux it links
+with `--as-needed`, as Debian's and Ubuntu's `gcc` does and the floor's does not, so a
+link file that names a system library before the library fails there. Then it checks
+that the module without its library fails to link, and that `master`'s `clients/go`
+stops at its guard. CI runs it on Linux at the floor for every change.
 
 ## The runtime's side of the boundary
 

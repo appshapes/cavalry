@@ -246,6 +246,14 @@ jobs:
       # README's example run there; then the same package without its prebuilds, which
       # must fail. At the floor Node is the one setup-node installed above, mounted the
       # same way, and the addon is built there by npm's own node-gyp.
+      # Then the Go module (work item 486; ADR 0193): `scripts/go-module.py trial`
+      # builds the static library, stripped, makes a release's tagged commit of the
+      # module on HEAD with it, and builds the README's example from that commit's
+      # clients/go alone, served by a proxy of files with no build tag; then the module
+      # without its library, which must fail to link, and HEAD's own clients/go, which
+      # must stop at its guard. It pushes the commit to a bare repository in a
+      # temporary directory, never to origin. At the floor Go is the one setup-go
+      # installed above, mounted the same way.
       # Last, the nine crates' publish, dry (work item 488; ADR 0192): their manifests
       # checked for what crates.io refuses, `cargo publish --workspace --dry-run`, and
       # their documentation as docs.rs builds it, for the two targets the toolchain step

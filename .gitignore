@@ -43,3 +43,10 @@ __pycache__/
 /clients/dotnet/example/obj/
 /conformance/dotnet/*/bin/
 /conformance/dotnet/*/obj/
+
+# The Go module's static libraries, which a release's tagged commit alone holds and
+# scripts/go-module.py adds to that commit by its own index (ADR 0193); master keeps the
+# directory's README alone, and `go-module.py lint` fails on a tracked file there that
+# is not text.
+/clients/go/lib/*
+!/clients/go/lib/README.md

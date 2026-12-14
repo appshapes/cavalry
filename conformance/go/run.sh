@@ -63,7 +63,10 @@ cargo build --release -p cavalry-ffi --lib
 library=$(git hash-object target/release/libcavalry_ffi.a)
 header=$(git hash-object crates/cavalry-ffi/include/cavalry.h)
 CGO_CFLAGS="$(go env CGO_CFLAGS) -DCAVALRY_FFI_HEADER_IS=$header"
-GOFLAGS="$(go env GOFLAGS) -ldflags=-X=github.com/appshapes/cavalry/conformance/go/linked.Library=$library"
+# Every build here is a checkout's: -tags cavalry_checkout links the library cargo built
+# above, where a build of the module from a release's tag links the one the tag holds
+# (clients/go/README.md, "The module"; ADR 0193).
+GOFLAGS="$(go env GOFLAGS) -tags=cavalry_checkout -ldflags=-X=github.com/appshapes/cavalry/conformance/go/linked.Library=$library"
 export CGO_CFLAGS GOFLAGS CAVALRY_GO_LINKED_LIBRARY="$library"
 
 echo "conformance/go: vet, build and test the client with $(go version)"
