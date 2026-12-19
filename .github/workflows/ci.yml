@@ -151,7 +151,7 @@ jobs:
           dotnet-version: 10.0.x
       # mdBook for `just docs`, as a prebuilt binary checked against the action's own
       # manifest, pinned to the version the justfile names; bump both together (ADR 0006).
-      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           # mdbook for `just docs`; cbindgen for `just lint`'s header check (ADR 0051).
           tool: mdbook@0.5.4,cbindgen@0.29.4
