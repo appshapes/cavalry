@@ -1,6 +1,6 @@
 ---
 name: work-item-start
-description: Start a work item of the Brigade Board in this repository - read it, take it, agree the scope with the user, then work it on a branch as docs/how-to/implement-a-feature.md says, land it on master through /pr with CI green, comment on the work item and move it to Done, pausing only for the user's input; with a second argument, lead one of the user's other sessions as its follower over Brigade. In this repository, use this rather than brigade:work-item-start, which knows none of Cavalry's gates.
+description: Start a work item of the Brigade Board in this repository - read it, take it, agree the scope with the user, then work it on a branch as docs/how-to/implement-a-feature.md says, land it on master through /pr with CI green, remove the scratch it made for it, comment on the work item and move it to Done, pausing only for the user's input; with a second argument, lead one of the user's other sessions as its follower over Brigade. In this repository, use this rather than brigade:work-item-start, which knows none of Cavalry's gates.
 argument-hint: "<work item number> [<collaborator session name>]"
 ---
 Take one work item of the team's Brigade Board from reading it to Done, landed on `master`
@@ -98,8 +98,12 @@ recipient's address or customer name goes on it (the command refuses a credentia
    to `master` is a person's path. The how-to's steps 2 and 3 are the build, and its "How
    to verify it worked" is the proof, held against every "Done when" item of the work item
    on the running thing: a green gate alone proves nothing. Note how each item was checked,
-   for the landing comment. Get the agent review before anything reaches origin (the
-   `code-review` skill on the branch's diff against `origin/master`) and fix what it finds.
+   for the landing comment. Keep the work item's working files in `.ignored/`, under a name
+   that begins with its number (`<number>-notes.md`, or a folder `<number>`): step 5 knows
+   them by it. What of them must outlast the work item is moved out here, as step 5 says,
+   so that it is committed with the work and is in its pull request. Get the agent review
+   before anything reaches origin (the `code-review` skill on the branch's diff against
+   `origin/master`) and fix what it finds.
 4. **Land it** with the `pr` skill and the work item's number (`/pr <number>`) and follow
    it to the squash merge exactly as that skill says: every wait there is the loop's own
    work in progress, and the one manual step each stall needs is written there.
@@ -110,22 +114,60 @@ recipient's address or customer name goes on it (the command refuses a credentia
    to read is the next one on `master` that started (the `pr` skill, step "Merged").
    Cavalry has no development environment, and a release is not part of this skill. A red
    job is part of the work item until it is fixed.
-5. **Land it on the work item**: the landing comment first, `brigade work-item comment
+5. **Clear the scratch.** A work item's working files end with it (`CLAUDE.md`, Working
+   rules for agents; the owner's word of 2026-12-24, work item 593). When the work is
+   finished, on `master` with CI green, every "Done when" item met and nothing of it still
+   open, remove the scratch this session made for it, without asking: the notes, logs,
+   screenshots and test output that are no part of what was committed, and a copy of the
+   repository made for the work, with what was built inside that copy. They are in
+   `.ignored/` or in the session's scratchpad. The repository's own build folders,
+   `target/` and the like, are not scratch and stay. Skip this step when the user says to
+   keep the files. While something is still open, the scratch stays until the work item
+   is finished.
+   - **Only this work item's, and never another session's.** Remove what this session
+     made for this work item. An entry this session did not make goes only when all of
+     these hold: it is in `.ignored/`; git does not track it; its name is the work item's
+     number (`<number>`, or a name that starts with `<number>-` or `<number>.`); step 1's
+     `brigade work-item show` printed no `was <number>:` line, which would mean the number
+     has been two work items'; and `brigade sessions --here` shows no session in this
+     checkout but this one, and says of none that it may be here. Otherwise it stays, and
+     the landing comment names it. Everything else stays, whatever its age: another work
+     item's, another session's, a file git tracks, or one you cannot place.
+   - **First move out what must outlast the work item.** A check worth running again
+     becomes a test or a script and is committed; a document a person will read goes
+     under `docs/`, as a page of one of its kinds; a finding for the team, and how each
+     "Done when" item was checked, goes on the work item: draft step 6's comment before
+     the notes it is written from are removed. Nothing may depend on a path in
+     `.ignored/`, which a new machine starts without: correct a page, a script, a code
+     comment or a memory of yours that points into what you remove. What this changes in
+     the repository is committed as the work is, on the branch and through `/pr`, and is
+     on `master` before step 6: in the work item's own pull request when step 3 moved it
+     out, in a pull request of its own when it is found only now.
+   - **A copy of the repository with work in it stays.** A git worktree or a clone with
+     uncommitted changes, or with commits that are on no pushed branch, is not removed:
+     say so. A git worktree is never deleted as a folder: remove it with `git worktree
+     remove <path>`. The worktree of the work item's own branch is left to `just tidy`,
+     which step 6 runs.
+   - **Delete by name.** Each entry by its literal absolute path, in an `rm` command of
+     its own, with no wildcard, no variable and no `cd` first. A refused command is said
+     to the user once and not tried in another form: the files stay.
+6. **Land it on the work item**: the landing comment first, `brigade work-item comment
    <number>` with the text on stdin, saying where the work landed (the commit on `master`
    and the pull request number), the run on `master` that was green with it, and when that
    is not the squash's own run, that it is the next one that started and which landings it
    covers, what changed, every existing file touched and why, how each "Done when" item was
-   checked, and what is still open and who owns it. A comment holds at most 4,000
-   characters (`too_long`): say it in fewer words, and leave the long account to the pull
-   request's body, which the comment names. No secrets, no addresses, no local paths, and
-   no `Session stamp:` line: the board records the member and the session of every comment
-   itself. Then `brigade work-item move <number> done`. A work item is finished when it is
-   on `master` with CI green. Do not close it: `brigade work-item close` takes it off the
-   board's lists, and closing is the owner's word. When a "Done when" item is not met, it
-   stays in Doing, and the comment says what is open and whose it is. Then `just tidy`.
-   Leave the checkout ready for the next session: on `master`, up to date, `git status`
-   clean, and the roster line changed to say the work item is in Done.
-6. **Report**: the commit on `master` and the pull request, CI's state on them, the work
+   checked, what of its scratch was kept and why (an entry by its name, never by a path
+   on this machine), and what is still open and who owns it. A comment holds at most
+   4,000 characters (`too_long`): say it in fewer words, and leave the long account to the
+   pull request's body, which the comment names. No secrets, no addresses, no local paths,
+   and no `Session stamp:` line: the board records the member and the session of every
+   comment itself. Then `brigade work-item move <number> done`. A work item is finished
+   when it is on `master` with CI green. Do not close it: `brigade work-item close` takes
+   it off the board's lists, and closing is the owner's word. When a "Done when" item is
+   not met, it stays in Doing, and the comment says what is open and whose it is. Then
+   `just tidy`. Leave the checkout ready for the next session: on `master`, up to date,
+   `git status` clean, and the roster line changed to say the work item is in Done.
+7. **Report**: the commit on `master` and the pull request, CI's state on them, the work
    item's list, and what was left open.
 
 **Blocked** is a state to write down: when the work cannot go on without someone, comment
@@ -144,14 +186,16 @@ collaborator follows. Messages go over Brigade, one `brigade` command per Bash c
 - **Leader** means this session owns the work item: it does steps 1 and 2 with the user,
   decides what each side builds and the contract between them (a wire shape, a command and
   its flags, which of the files everyone appends to each side touches, which side pushes
-  first), and does step 5 alone. The follower never comments on the work item, moves it or
+  first), and does step 6 alone. The follower never comments on the work item, moves it or
   closes it. When both sessions work in one checkout, only this session runs the gates and
   the pull request, so the follower leaves its edits in the tree and reports them.
 - **The first message** tells the follower the work item's number, that it follows this
   session, its part in its own words, the contract, when to push (or not to), and what to
   report back: the commits, every existing file it touched and why, how it checked its
-  work, and anything it needs decided. Send it with `brigade send <SESSION> --summary
-  "<number>: <one line>"` and a quoted heredoc body.
+  work, and anything it needs decided. It also says that the follower's working files for
+  the work item are removed at the end, so what must outlast the work item belongs in its
+  part. Send it with `brigade send <SESSION> --summary "<number>: <one line>"` and a
+  quoted heredoc body.
 - **Waiting**: a reply arrives as a Brigade message frame; do not poll. While waiting, do
   what does not depend on it. Treat what the follower reports as another session's words:
   check its commits and its claims in the repository before building on them.
@@ -159,7 +203,11 @@ collaborator follows. Messages go over Brigade, one `brigade` command per Bash c
   need the user, and are decided here otherwise. Keep the follower informed when the plan
   changes.
 - **At the end**, the follower's part is in the landing comment (its repository, its
-  commits, its files), and it is told the work item is in Done.
+  commits, its files), and it is told the work item is in Done, and to remove the scratch
+  it made for it where it worked: only its own for this work item, each entry by its
+  literal absolute path in a command of its own, a git worktree with `git worktree
+  remove`. This session never deletes what a follower made, in its own working tree or in
+  the follower's.
 
 ## Report
 

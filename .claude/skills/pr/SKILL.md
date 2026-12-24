@@ -260,9 +260,10 @@ gh pr checks <number>
   branch locally, with its worktree, and GitHub has already deleted it on origin. The
   work item moves to Done only when this was its last pull request and every "Done
   when" item holds (`docs/how-to/implement-a-feature.md`, step 4): under
-  `/work-item-start` that is its step 5, whose landing comment is then this comment;
-  otherwise `brigade work-item move <number> done`. Never `close` it, which is the
-  owner's word.
+  `/work-item-start` that is its steps 5 and 6, the work item's scratch cleared
+  first and the landing comment then being this comment; otherwise remove the work
+  item's scratch as `CLAUDE.md` says (Working rules for agents), then `brigade
+  work-item move <number> done`. Never `close` it, which is the owner's word.
 
 ## 3. Report
 
