@@ -147,9 +147,12 @@ feature that followed this page, commit by commit.
      (the owner's ruling of 2026-11-26; work item 475). Claude Code adds them by
      default, and the project's `.claude/settings.json` turns them off with its
      `attribution` setting. A commit that is already pushed keeps the lines it has.
-   - When the feature's last commit is on `master`, comment the commit hashes on the
-     work item (`brigade work-item comment <number>`, the text on stdin) and move it to
-     Done (`brigade work-item move <number> done`). Do not close it: a finished work
+   - When the feature's last commit is on `master`, remove the work item's scratch:
+     the working files a session kept for it under `.ignored/`, a directory git
+     ignores. What must outlast the work item has left it by then, committed with the
+     feature (`CLAUDE.md`, Working rules for agents). Then comment the commit hashes on
+     the work item (`brigade work-item comment <number>`, the text on stdin) and move it
+     to Done (`brigade work-item move <number> done`). Do not close it: a finished work
      item stays in Done, and closing it is the owner's word. Then run `just tidy`: it
      retires every branch whose pull request merged, locally and on origin, with its worktree; `just tidy <branch>`
      retires a working branch that never needed a pull request. It matches a merged
