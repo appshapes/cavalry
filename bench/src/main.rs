@@ -4390,7 +4390,7 @@ fn main() -> ExitCode {
     // messages.
     let allocations: usize = allocations_by_benchmark.values().sum();
     let allocations_per_message =
-        (messages_measured > 0).then(|| allocations as f64 / messages_measured as f64);
+        (messages_measured > 0).then_some(allocations as f64 / messages_measured as f64);
 
     // The name column is as wide as the longest row's name, 28 at the least: an
     // `_at_tail` row's name is longer than that (ADR 0127).
