@@ -5,7 +5,8 @@
 - **Invariants affected:** 6
 - **Supersedes:** none. It moves the second step of ADR 0203 to before the tag `v0.1.0`,
   and says what the gate's exception for that step holds. A change of its own removes
-  that exception, and not the last pull request of the step. The rest of ADR 0203 stands
+  that exception, and not the last pull request of the step. It also says when a record
+  keeps a comparison. The rest of ADR 0203 stands
 
 ## Context
 
@@ -45,7 +46,19 @@ those records:
 
 A few passages name no product and still show which one is meant, by the name of a
 function, say. They are on a second list, by their digests, and may change in the same
-way.
+way. A change that needs to add one adds it, and says so in its pull request.
+
+**A record may say "another product".** ADR 0203 says that a phrase which stands in for a
+name is still a reference. That is a phrase that points at one product. "Another product"
+points at none, and ADR 0203 uses it too. So:
+
+- A record that decided, measured or turned down a comparison keeps it, in those words.
+  ADR 0138, ADR 0139 and ADR 0187 do.
+- A comparison that only explained something becomes a statement about Cavalry alone, or
+  goes.
+- A reason that was a statement about another product alone goes, and a count of reasons
+  beside it is corrected. Where values then stand with no reason, the record says that it
+  gives no further reason for them.
 
 **The exception goes in a change of its own, after the last record.** ADR 0203 says that
 the last pull request of the step removes it. That one can reword no record itself:
@@ -73,8 +86,9 @@ enough for a new rule of the wire protocol.
 - The owner's ruling is decision `29a5b52a` on the Brigade Board, on the project Cavalry.
   It takes the place of `87814931`.
 - `python3 scripts/lint-names.py` finds a name in 99 of the 201 records at 93666d0. The
-  other 102 were searched for such a product's source files, class names and addresses,
-  and for a phrase that stands in for a name. None was found.
+  other 102 were searched twice, by two sessions, for such a product's source files, class
+  names and addresses, and for a phrase that stands in for a name. The only finds are in
+  the records on this subject itself.
 - `scripts/lint-docs-range-test.py` has a test for each rule above. A second session and a
   separate reader looked for edits that pass and should not, and each kind they found that
   a rule can hold is a test.
