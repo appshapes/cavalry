@@ -56,15 +56,15 @@ The services read the log for themselves, and not under the module's control
 A member's consensus module reads its own committed log as a service does, in every
 role and every state of its election, from position 0 when it starts. It reads on a
 stream of its own, the log replay stream, 103 on `cavalry:ipc`, with
-`Cavalry::committed_log_on`, which is `Cavalry::committed_log` on a stream the caller
-names. Every subscription on a stream is given every publication's image, so on one
-stream a reader that opens its log again would cost every other reader on that
-driver an image to open; on its own stream the module's replay and a service's never
-reach each other. Each entry it reads goes to `Sessions::on_entry`. When
-the handle ends, at a recording's stop, the module opens the log again where it
-stopped, as a service does. States 6 and 10 replay nothing into the module's state:
-the read that runs all the time is that state's one source, and nothing above the
-commit position is ever in it.
+`Cavalry::committed_log_on`, which is `Cavalry::committed_log` on a stream the
+caller names. Every subscription on a stream is given every publication's image, so
+on one stream a reader that opens its log again would cost every other reader on
+that driver an image to open; on its own stream the module's replay and a service's
+never reach each other. This record gives no further reason for the number 103. Each
+entry it reads goes to `Sessions::on_entry`. When the handle ends, at a recording's
+stop, the module opens the log again where it stopped, as a service does. States 6
+and 10 replay nothing into the module's state: the read that runs all the time is
+that state's one source, and nothing above the commit position is ever in it.
 
 A leader serves sessions from when its election has closed and its read has reached
 its term base log position. To serve is to accept a connect, append a session's
