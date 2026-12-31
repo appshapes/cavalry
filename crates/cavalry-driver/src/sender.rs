@@ -1,3 +1,7 @@
+// Parts of this file follow algorithms in Aeron and Agrona, Copyright 2014-2025 Real
+// Logic Limited, licensed under the Apache License, Version 2.0. They were rewritten in
+// Rust and changed. The NOTICE file has the whole notice.
+
 //! The sender: the driver's fourth thread, which puts every `cavalry:udp` publication's
 //! log on the wire by the rules of `spec/udp.md`, "The sender" (ADR 0039, ADR 0040, ADR
 //! 0041). The conductor opens each send endpoint's socket on the control plane and hands
@@ -1174,8 +1178,7 @@ impl Sender {
         // itself and the least in the table. Neither lowers it. A status message with
         // the end-of-stream flag moves its receiver's entry, which the next sweep
         // drops, or keeps once the publication is closed (ADR 0056), and adds none for
-        // a receiver the table does not hold, whose image has ended: Aeron's `!isEos`
-        // (ADR 0054).
+        // a receiver the table does not hold, whose image has ended (ADR 0054).
         let raised = match live.flow_control {
             FlowControl::Max => limit.sender_limit,
             FlowControl::Min => {
@@ -1225,8 +1228,8 @@ impl Sender {
         // The flag says the receiver it came from has the stream to its end: on a
         // channel with an endpoint that is the one receiver, and the linger ends; on a
         // control channel another destination's receiver may still be NAKing the tail,
-        // so the publication lingers for the linger timeout, Aeron's rule for a
-        // multi-destination publication (`spec/udp.md`, "The sender"; ADR 0054).
+        // so a multi-destination publication lingers for the linger timeout
+        // (`spec/udp.md`, "The sender"; ADR 0054).
         if message.is_end_of_stream() && live.closing.is_some() && !control {
             live.end_of_stream_acknowledged = true;
         }

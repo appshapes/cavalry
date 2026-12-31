@@ -1,6 +1,6 @@
 //! A member's timers: the alarm clock of the service beside it (`spec/cluster.md`,
 //! "The service", "Timers", "The member's timers" and "The leader's timer events";
-//! ADR 0151). In Aeron, this is the consensus module's timer service.
+//! ADR 0151).
 //!
 //! A service tells the member on its driver of each timer its program scheduled, with
 //! a schedule timer, and of each that is pending no more, with a cancel timer. The

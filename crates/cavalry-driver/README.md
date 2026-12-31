@@ -268,8 +268,6 @@ The daemon: conductor, sender, receiver and idle strategies. Data plane.
 - Degrades under cgroup CPU throttling, shared-memory pressure or packet loss. It does
   not fall over, and every state transition increments a counter.
 
-In Aeron, this is the media driver ([glossary](../../docs/glossary.md)).
-
 ## What it must never do
 
 - Allocate, lock, make a syscall, await or panic per message (invariant 2). A message
@@ -365,7 +363,7 @@ driver refused (driver-active): another driver holds /tmp/cavalry-driver-readme-
 - [`spec/client-protocol.md`](../../spec/client-protocol.md): the directory, the
   commands, the events, the timeouts and the sizes this driver implements, and
   [ADR 0019](../../docs/decisions/0019-adopt-the-control-protocol-as-the-client-protocol.md),
-  why they are Aeron's.
+  why the protocol has these commands and events.
 - [`spec/log-buffer.md`](../../spec/log-buffer.md), "The driver": positions, cleaning,
   unblocking and closing, which `src/conductor.rs` runs on every duty cycle;
   [`spec/command-ring.md`](../../spec/command-ring.md) and

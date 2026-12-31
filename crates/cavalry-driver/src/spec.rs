@@ -124,8 +124,7 @@ pub const MAX_SENDER_PUBLICATIONS: usize = MAX_PUBLICATIONS + MAX_REPLAY_PUBLICA
 pub const MAX_COMMANDS_IN_PROGRESS: usize = MAX_REPLAYS;
 
 /// How long a replay's publication may have no subscriber before the replay ends with
-/// reason 2, from its start or from the moment its last subscriber went: Aeron's replay
-/// connect timeout.
+/// reason 2, from its start or from the moment its last subscriber went.
 pub const REPLAY_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The capacity of each queue between the conductor and the replayer, in requests or

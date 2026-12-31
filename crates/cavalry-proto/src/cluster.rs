@@ -1,3 +1,7 @@
+// Parts of this file follow algorithms in Aeron and Agrona, Copyright 2014-2025 Real
+// Logic Limited, licensed under the Apache License, Version 2.0. They were rewritten in
+// Rust and changed. The NOTICE file has the whole notice.
+
 //! The cluster protocol's messages, members string and arithmetic: `spec/cluster.md`,
 //! version 0 (ADR 0058; ADR 0052, feature 2).
 //!
@@ -75,7 +79,7 @@ pub const HEADER_LENGTH: usize = 8;
 /// major (`spec/cluster.md`, "Encoding").
 pub const PROTOCOL_VERSION: i32 = (VERSION as i32) << 8;
 
-/// An id or a position that is none: Aeron's null value (`spec/cluster.md`, "Encoding").
+/// An id or a position that is none: the null value (`spec/cluster.md`, "Encoding").
 pub const NULL_VALUE: i64 = -1;
 
 /// How many timers may be pending in one service (`spec/cluster.md`, "Values", a
@@ -124,7 +128,7 @@ pub const SERVICE_LOG_STREAM_ID: i32 = 104;
 /// reads the member's own log on, a replay of its recordings, for its sessions
 /// (`spec/cluster.md`, "Sessions"; ADR 0116). A stream of the module's own, so that
 /// a service's replay on the service log stream and the module's never reach each
-/// other's subscription. In Aeron, 103 is the cluster's replay stream.
+/// other's subscription.
 pub const LOG_REPLAY_STREAM_ID: i32 = 103;
 
 /// The consensus stream's id.
@@ -132,7 +136,7 @@ pub const CONSENSUS_STREAM_ID: i32 = 108;
 
 /// The snapshot stream's id: the `cavalry:ipc` stream a member's consensus module
 /// writes its snapshot on, which its driver records (`spec/cluster.md`, "Snapshots";
-/// ADR 0129). In Aeron, 107 is the consensus module's snapshot stream.
+/// ADR 0129).
 pub const SNAPSHOT_STREAM_ID: i32 = 107;
 
 /// The type id of a consensus module's snapshot, which its markers carry
@@ -141,21 +145,19 @@ pub const SNAPSHOT_TYPE_ID: i64 = 1;
 
 /// The consensus module stream's id: the `cavalry:ipc` stream a service sends its
 /// service acks on, to the member on its driver (`spec/cluster.md`, "Snapshots"; ADR
-/// 0131). In Aeron, 105 is the stream of a service's messages to its consensus
-/// module.
+/// 0131).
 pub const CONSENSUS_MODULE_STREAM_ID: i32 = 105;
 
 /// The service snapshot stream's id: the `cavalry:ipc` stream a service writes its
 /// snapshot on, which its member's driver records (`spec/cluster.md`, "Snapshots";
-/// ADR 0131). In Aeron, 106 is a service's snapshot stream.
+/// ADR 0131).
 pub const SERVICE_SNAPSHOT_STREAM_ID: i32 = 106;
 
 /// The service snapshot replay stream's id: the `cavalry:ipc` stream a service's
 /// start plays its snapshot's recording back on (`spec/cluster.md`, "A service's
 /// start"; ADR 0132). A stream that is subscribed to only while a snapshot is
 /// read, so that no reader that has stopped reading holds the replay back, as a
-/// service that is not polling holds the service log stream's. None of Aeron's
-/// stream ids.
+/// service that is not polling holds the service log stream's.
 pub const SERVICE_SNAPSHOT_REPLAY_STREAM_ID: i32 = 109;
 
 /// The type id of a service's snapshot, which its markers carry (`spec/cluster.md`,
@@ -178,9 +180,8 @@ pub const MAX_SERVICE_SNAPSHOT_STATE_LENGTH: usize = 1 << 30;
 /// the last carries the rest.
 pub const SERVICE_SNAPSHOT_STATE_MESSAGE_LENGTH: usize = 1024;
 
-/// What a control toggle holds to ask its member for a snapshot: 4, Aeron's
-/// `SNAPSHOT`, the one state of Aeron's toggle this version acts on
-/// (`spec/cluster.md`, "Values").
+/// What a control toggle holds to ask its member for a snapshot: 4, the one state of
+/// the toggle this version acts on (`spec/cluster.md`, "Values").
 pub const CONTROL_TOGGLE_SNAPSHOT: i64 = 4;
 
 /// The length of a control toggle's key: the member's id, an `i32`, and the toggle's
@@ -348,7 +349,7 @@ impl Stream {
     }
 }
 
-/// The templates of this version, by Aeron's ids (`spec/cluster.md`).
+/// The templates of this version, by their ids (`spec/cluster.md`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u16)]
 pub enum Template {
@@ -532,7 +533,7 @@ pub enum EventCode {
     Error = 1,
     /// The member is not the leader; the detail lists the ingress endpoints.
     Redirect = 2,
-    /// Reserved: Aeron's authentication, sent by no member of this version.
+    /// Reserved for authentication: sent by no member of this version.
     AuthenticationRejected = 3,
     /// The session was closed; the detail is the reason.
     Closed = 4,
@@ -1125,7 +1126,7 @@ pub enum Message<'a> {
         correlation_id: i64,
         /// The position at which the session's session open event begins.
         opened_log_position: i64,
-        /// Written as [`NULL_VALUE`], as Aeron writes it; a reader ignores it.
+        /// Written as [`NULL_VALUE`]; a reader ignores it.
         time_of_last_activity: i64,
         /// Written as [`CLOSE_REASON_NONE`]: a session in a snapshot is open. A reader
         /// ignores it.
@@ -1143,12 +1144,12 @@ pub enum Message<'a> {
         /// session open event is committed (`spec/cluster.md`, "Consensus module,
         /// template 105"; ADR 0129).
         next_session_id: i64,
-        /// Aeron's, of a service's own messages, which no service sends here: written
+        /// Reserved for a service's own messages, which no service sends here: written
         /// as 0, and a reader ignores it.
         next_service_session_id: i64,
-        /// Aeron's, as the field before it: written as 0, and a reader ignores it.
+        /// Reserved, as the field before it: written as 0, and a reader ignores it.
         log_service_session_id: i64,
-        /// Aeron's, as the two fields before it: written as 0, and a reader ignores it.
+        /// Reserved, as the two fields before it: written as 0, and a reader ignores it.
         pending_message_capacity: i32,
     },
     /// Template 102.
@@ -1169,7 +1170,7 @@ pub enum Message<'a> {
         log_position: i64,
         /// The cluster's time of the cluster action that asked for the snapshot.
         timestamp: i64,
-        /// Aeron's count of a service's acks: written as 0, and a reader ignores it.
+        /// Reserved, a count of a service's acks: written as 0, and a reader ignores it.
         ack_id: i64,
         /// The id of the snapshot's recording in the catalog of the member's driver.
         relevant_id: i64,
@@ -1198,8 +1199,8 @@ pub enum Message<'a> {
 }
 
 /// What a cluster session's `close reason` holds in a snapshot, where every session
-/// is open: the null of an enumeration of an `i32`, −2147483648, which Aeron writes
-/// there (`spec/cluster.md`, "Cluster session, template 103").
+/// is open: the null of an enumeration of an `i32`, −2147483648 (`spec/cluster.md`,
+/// "Cluster session, template 103").
 pub const CLOSE_REASON_NONE: i32 = i32::MIN;
 
 /// The catch-up bit of an append position's flags: the follower is in follower
@@ -2699,7 +2700,7 @@ pub struct CommitPosition {
 /// them, and the leader's append position, term and term base log position
 /// (`spec/cluster.md`, "The commit position"): a member counts when it is active, its
 /// position younger than `timeout_ns`, its last report was for `leader_term` and its
-/// position is at or past `term_base`; Raft's rule, not Aeron's. At most
+/// position is at or past `term_base`, which is Raft's rule. At most
 /// [`MAX_MEMBERS`] positions are ranked; any beyond are ignored.
 pub fn commit_position(
     positions: &[MemberPosition],

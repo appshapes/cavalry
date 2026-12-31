@@ -864,7 +864,7 @@ fn a_silent_session_is_closed_at_the_session_timeout_and_a_keepalive_holds_it() 
 }
 
 /// A timeout's session close event goes to the log before its closed event goes to
-/// the client, as in Aeron's `SessionManager.checkSessions`: while the log is
+/// the client: while the log is
 /// back-pressured nothing is appended and nothing is sent, and the closed event is
 /// sent in the cycle the log takes the close event. Each once, and counted once.
 #[test]

@@ -137,9 +137,9 @@ impl RecordCells {
         // reader reads these bytes only after an acquire load of `state` found 1
         // (`read`), which the release store below is the first to make true again. A
         // reader that acquired 1 before the record was freed and is still reading is
-        // what the deadline is for: the spec gives it until the deadline to finish, the
-        // same bound as Aeron's free-for-reuse deadline. That bound is in time, which
-        // loom cannot model; the loom test below covers the first allocation.
+        // what the deadline is for: the spec gives it until the deadline to finish.
+        // That bound is in time, which loom cannot model; the loom test below covers
+        // the first allocation.
         self.type_id.with_mut(|p| unsafe { p.write(type_id) });
         // SAFETY: as above.
         self.tail.with_mut(|p| unsafe { p.write(tail) });

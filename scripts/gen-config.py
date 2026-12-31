@@ -365,9 +365,6 @@ def render_page(keys: list[dict]) -> str:
         "variable or from the file named by the variable with the suffix `_FILE`, and "
         "`doctor` reports it as set or unset, never its value.",
         "",
-        "In Aeron, the keys are system properties in the Java driver, `aeron.dir`, and "
-        "environment variables in the C driver, `AERON_DIR` ([glossary](../glossary.md)).",
-        "",
         "## The keys",
         "",
         "| Key | Type | Default | Environment variable | Flag | Doctor check |",
