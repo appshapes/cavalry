@@ -59,12 +59,11 @@ publication under another `ssc` is refused. `spec/udp.md` goes to version 3 and
 
 - **Connect every recorded `cavalry:udp` publication by its recording, with no key,
   as over `cavalry:ipc`.** One rule for both transports, and nothing to learn. Lost,
-  for three reasons. A publisher over UDP reads `not connected` to learn that no host
+  for two reasons. A publisher over UDP reads `not connected` to learn that no host
   receives, and a recording on its own host would take that away from every publisher
   whose stream happens to be recorded. The cluster leader's log is a recorded
   `cavalry:udp` publication, and a leader that appended with no follower connected
-  would change what the election cards build on while they are being built. And with
-  the key it is the publisher's choice.
+  would change what the election cards build on while they are being built.
 - **Keep the subscription to its own feed as the answer, and document it.** No change
   to the wire page. Lost: it costs a log and a socket for a stream that crosses no
   wire, the program must read a subscription whose content it wrote, and a stranger
