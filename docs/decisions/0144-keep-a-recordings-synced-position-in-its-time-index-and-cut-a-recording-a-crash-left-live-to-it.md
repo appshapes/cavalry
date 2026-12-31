@@ -112,21 +112,20 @@ since a member lists a snapshot only once its log has synced to it (ADR 0143).
 ## Alternatives considered
 
 - **A checksum beside the frames, checked by the scan.** This is the work item's first
-  option, and in Aeron the archive's optional recording checksum, off by default. Where
-  it would live: in the frame's reserved value, which `spec/frame.md` carries from
-  publisher to subscriber unchanged as the application's, so a replay would hand back
-  other bytes than the publisher sent; or in a file beside each segment, one more write
-  for each block and one more file synced apart from the segment, so that a power loss
-  can keep either without the other and the scan still needs a rule for the frames
-  past the last checksum that survived. Its cost is a CRC over every byte the recorder
-  writes, on the recorder's thread: a slicing-by-8 CRC32, the fastest the standard
-  library allows with no dependency, took 436 µs at p99.99 for each 1 MiB block on
-  `grip` and 537 µs on `bench`, so that a block took 2.5 and 1.8 times as long as its
-  write alone ("Evidence"). A recorder that writes 1 MiB in 297 µs would take 731 µs,
-  and a publisher held by its recorder (ADR 0084) would wait that much longer. It would buy the unsynced tail after a crash of the
-  process alone, at most 1 s of frames no client was told were durable, and a check
-  of damage below the sync, at a start only. The synced position holds invariant 1
-  without it.
+  option. Where it would live: in the frame's reserved value, which `spec/frame.md`
+  carries from publisher to subscriber unchanged as the application's, so a replay would
+  hand back other bytes than the publisher sent; or in a file beside each segment, one
+  more write for each block and one more file synced apart from the segment, so that a
+  power loss can keep either without the other and the scan still needs a rule for the
+  frames past the last checksum that survived. Its cost is a CRC over every byte the
+  recorder writes, on the recorder's thread: a slicing-by-8 CRC32, the fastest the
+  standard library allows with no dependency, took 436 µs at p99.99 for each 1 MiB block
+  on `grip` and 537 µs on `bench`, so that a block took 2.5 and 1.8 times as long as its
+  write alone ("Evidence"). A recorder that writes 1 MiB in 297 µs would take 731 µs, and
+  a publisher held by its recorder (ADR 0084) would wait that much longer. It would buy
+  the unsynced tail after a crash of the process alone, at most 1 s of frames no client
+  was told were durable, and a check of damage below the sync, at a start only. The synced
+  position holds invariant 1 without it.
 - **Both.** The checksum's cost for the same two gains; the synced position alone
   already decides what a start may hand on.
 - **Tell a crash of the process from a restart of the host, and cut only after a

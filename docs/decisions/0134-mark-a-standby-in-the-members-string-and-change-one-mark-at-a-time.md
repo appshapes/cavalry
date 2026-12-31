@@ -24,10 +24,9 @@ removed from a running cluster.
 
 A cluster is a members string, the same on every member (`spec/cluster.md`,
 "Members and streams"). Nothing checks that it is the same: no message carries it,
-and the consensus messages are Aeron's layouts field for field (ADR 0058), with no
-field for it. A member takes its string when it starts, so a change of the string
-reaches the members one start at a time, and for that time two strings run side by
-side.
+and the consensus messages (ADR 0058) have no field for it. A member takes its
+string when it starts, so a change of the string reaches the members one start at
+a time, and for that time two strings run side by side.
 
 The election counts members in six places: a quorum, the quorum position, a
 leader's active members, a canvassing member's unanimous and quorum candidate, the
@@ -122,17 +121,16 @@ of the string its host is configured with, and reports a member that runs anothe
   with no clock, since a quorum of the string before shares a voter with it.
 - **A member checks the rules.** Lost for this version. A member does not know
   another member's string. To carry the string, or a hash of its voters, in a
-  consensus message is a change of a layout that is Aeron's, a version of the page
-  and a rolling upgrade's work (work item 231). To keep the last string in the log
-  directory would refuse a member that was away for two changes, which is allowed.
-  What a member can see, it counts: a request vote that reaches a standby. And
+  consensus message is a change of a layout, a version of the page and a rolling
+  upgrade's work (work item 231). To keep the last string in the log directory
+  would refuse a member that was away for two changes, which is allowed. What a
+  member can see, it counts: a request vote that reaches a standby. And
   `cavalry doctor` holds each member to the string its host is configured with,
   which is where an operator makes the change. The string was unchecked before
   this ADR, when every member had to hold the same one.
-- **The change as an entry of the log, as Raft and Aeron's deprecated dynamic
-  membership do it.** Lost: ADR 0052 left dynamic membership out of the slice. It
-  is the way to make the three rules the leader's and not the operator's, and the
-  Revisit names it.
+- **The change as an entry of the log, as Raft does it.** Lost: ADR 0052 left
+  dynamic membership out of the slice. It is the way to make the three rules the
+  leader's and not the operator's, and the Revisit names it.
 - **A value of `cluster.role` for a standby.** Lost. A standby is a follower: every
   reader of the gauge that asks whether a member leads or follows is right about
   it as it is. A gauge of its own says the one thing that differs.

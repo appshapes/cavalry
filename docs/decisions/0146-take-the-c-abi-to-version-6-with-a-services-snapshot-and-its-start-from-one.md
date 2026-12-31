@@ -68,9 +68,7 @@ service's handler each of the three is refused with `CAVALRY_ERR_POLLING`.
   one place, and the constants table says so.
 - **The request still handed over as `_OTHER`, and `snapshot_due` the one way to
   know.** Lost. A handler that counts entries by kind would count the request as a
-  timer event or a membership change, and a program ported from Aeron looks for the
-  request in its handler, as `onTakeSnapshot` is a callback there. The work item's
-  brief asks for the kind.
+  timer event or a membership change. The work item's brief asks for the kind.
 - **`snapshot_due` as an `int64_t`, −1 for none.** Lost. −1 is what every `int64_t`
   function of the page returns when it cannot answer, so a caller could not tell
   "none due" from a null handle without reading the error. A `bool` with the

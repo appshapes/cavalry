@@ -43,18 +43,6 @@ already treats a message it has applied before as it chooses.
 The next change of the work item gives the session's poll to the C ABI and to five
 generated clients, so what the handler is given is decided once for six languages.
 
-Aeron, read on 2026-11-14 at `master`, version 1.55.0-SNAPSHOT, in
-`aeron-cluster/src/main/java/io/aeron/cluster/client/`. `EgressAdapter.onFragment`
-hands every session message that carries the session's id to
-`EgressListener.onMessage(clusterSessionId, timestamp, buffer, offset, length,
-header)`. The leadership term id is not among the arguments, and the adapter
-compares no reply's term with anything. In
-`aeron-cluster/src/main/java/io/aeron/cluster/service/`, `ClientSession.offer`
-returns `MOCKED_OFFER` unless the service's role is leader, which is the role its
-consensus module last told it. A leader that has lost its quorum keeps that role
-until its module steps down, so Aeron has the same case and leaves it to the
-program.
-
 ## Decision
 
 `ClusterSession::poll` hands its handler each reply as its payload and a
@@ -105,7 +93,7 @@ allocated.
   tell which of its unanswered messages have no answer coming, and would wait its
   own timeout for each. It also could not log which term a reply came from, which
   is the first question when a client and a cluster disagree.
-- **Neither, as Aeron's client.** Lost for the reasons of the two above.
+- **Neither.** Lost for the reasons of the two above.
 - **Hand a stale reply over with a mark, a third field of the header.** No reply
   is lost. Lost: it is the first alternative again. A program that does not read
   the mark applies the reply, in the case no test meets.
@@ -159,7 +147,6 @@ allocated.
   leader is lost; the replies to the two messages that follow are read with the
   next leader's term. `stale_replies()` reads 0 at the end. In the second test each
   of three sessions reads `welcome` with the term the session opened in.
-- Aeron's source named in Context.
 
 ## Consequences
 
@@ -199,8 +186,3 @@ whether the term it keeps is kept across the connect.
 - `spec/cluster.md`, "Sessions", "Replies" and "Counters";
   `crates/cavalry-client/README.md`; `docs/glossary.md`, stale reply and reply
 - Work item 229 of the Brigade Board
-- Aeron, read 2026-11-14 at `master` (1.55.0-SNAPSHOT):
-  `aeron-cluster/src/main/java/io/aeron/cluster/client/EgressAdapter.java` and
-  `EgressListener.java`, and
-  `aeron-cluster/src/main/java/io/aeron/cluster/service/ClientSession.java`
-  (<https://github.com/aeron-io/aeron/tree/master/aeron-cluster/src/main/java/io/aeron/cluster>)

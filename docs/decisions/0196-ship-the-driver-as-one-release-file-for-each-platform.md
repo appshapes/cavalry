@@ -21,16 +21,13 @@ the npm package and the Go module at its tag each carry `cavalry-ffi`'s library 
 Linux on x86-64 at the glibc floor and for macOS on Apple silicon from macOS 11 (ADRs
 0166, 0178, 0193). ADR 0194 ties a client of one release to the driver of the same
 release. ADR 0195 decides that every artefact carries `THIRD-PARTY-NOTICES.txt` and
-names this work item's binaries among them. Work item 491 builds the release's
-workflow, which tags `v<version>` and publishes the packages. In Aeron, the media
-driver is a program of its own too, `aeronmd` in C and `MediaDriver` in Java, apart from
-the client libraries.
+names this work item's binaries among them. Work item 491 builds the release's workflow,
+which tags `v<version>` and publishes the packages.
 
-The word for the file matters. In Cavalry, as in Aeron, "archive" names the driver's
-recordings: each client's README says "a `Recording` and a `Replay` wrap the driver's
-archive". So the file this decision ships is called the driver's *release file* on
-every page, and never an archive. ADR 0195's "the binaries' archive" is this release
-file.
+The word for the file matters. In Cavalry, "archive" names the driver's recordings:
+each client's README says "a `Recording` and a `Replay` wrap the driver's archive".
+So the file this decision ships is called the driver's *release file* on every page,
+and never an archive. ADR 0195's "the binaries' archive" is this release file.
 
 ## Decision
 

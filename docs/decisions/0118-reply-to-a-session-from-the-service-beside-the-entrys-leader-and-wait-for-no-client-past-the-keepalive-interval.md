@@ -44,18 +44,6 @@ the first milliseconds of a session, and it is back-pressured when the client do
 not read. A service that waits holds every other session's replies; a service that
 does not wait loses the first reply of every session.
 
-Aeron, read on 2026-11-13 at `master`, version 1.55.0-SNAPSHOT, in
-`aeron-cluster/src/main/java/io/aeron/cluster/service/`. `ClientSession.offer`
-returns `MOCKED_OFFER` when the service's role is not leader, and otherwise what
-the session's publication returns, `NOT_CONNECTED` and `BACK_PRESSURED` included
-(`ClusteredServiceAgent.offer`). The role is not read from a counter: the consensus
-module tells the service its role for each log it joins (`joinActiveLog`), and a
-service that recovers replays its log as a follower. A session's publication is
-added at its session open when the service is the leader's, and for every session
-when the service joins a log as leader. What a service does with a back-pressured
-offer is the program's: the usual loop offers again until it is taken, and stops
-the service for as long as one client does not read.
-
 ## Decision
 
 `Cavalry::cluster_service()` returns a `ClusterService`, and
@@ -171,8 +159,7 @@ allocated, for a session message or its reply.
   have no order across a change of leader.** The review's other way to settle it.
   Lost: a program reads the answer to the message it sent again before the answer
   to the one it sent first, minutes apart, and its handler is given nothing to tell
-  them by. Aeron does not do it: its service's offer is refused once the module has
-  told the service that it follows.
+  them by.
 - **The member's term alone,** as the review's example had it. Lost: a member that
   holds an election keeps its term until it joins another. A leader that has lost
   its quorum would have a service that answers for as long as the partition lasts.
@@ -197,17 +184,17 @@ allocated, for a session message or its reply.
   its log on a new leadership term, so a later term's entries can lie below a
   position the member held when the service opened. The term beside the position
   says which they are.
-- **Aeron's rule: the consensus module tells the service its role for each log it
-  joins.** Lost: ADR 0066 has a service read its member's recordings with no message
-  from the module, so that a service may start before its member, with it or after
-  it, in any language. A message from the module to the service is a stream, a
-  protocol and an order of starting for what the log already holds.
-- **Return the publication's refusal and leave the wait to the program,** as Aeron
-  does. Lost: the loop every program then writes offers until it is taken, and one
-  client that stops reading stops the service of a whole cluster for every other
-  client, with nothing counted (invariants 3 and 4). A session's close for the
-  session timeout does not end it, since the service is held before the entry that
-  closes the session.
+- **The consensus module tells the service its role for each log it joins.** Lost:
+  ADR 0066 has a service read its member's recordings with no message from the
+  module, so that a service may start before its member, with it or after it, in any
+  language. A message from the module to the service is a stream, a protocol and an
+  order of starting for what the log already holds.
+- **Return the publication's refusal and leave the wait to the program.** Lost:
+  the loop every program then writes offers until it is taken, and one client that
+  stops reading stops the service of a whole cluster for every other client, with
+  nothing counted (invariants 3 and 4). A session's close for the session timeout
+  does not end it, since the service is held before the entry that closes the
+  session.
 - **Drop a reply the publication does not take, at once.** Lost: a session's
   publication is not connected when its first message is read, so the first reply
   of every session would be lost, and back pressure would be absorbed as loss with
@@ -219,11 +206,10 @@ allocated, for a session message or its reply.
 - **A longer wait, or the program's own.** Lost for the default: 500 ms is the one
   number a client already keeps. A parameter with a default is a knob (`CLAUDE.md`,
   Configuration and defaults).
-- **Close a session whose client takes nothing.** Aeron's service can ask its
-  module to close a session. Lost for now: a service here sends its member nothing
-  (ADR 0066), and the leader closes a session that sends nothing for the session
-  timeout. A client that sends and never reads keeps its session and loses its
-  replies, counted.
+- **Close a session whose client takes nothing.** Lost for now: a service here
+  sends its member nothing (ADR 0066), and the leader closes a session that sends
+  nothing for the session timeout. A client that sends and never reads keeps its
+  session and loses its replies, counted.
 - **A position to start from,** as `Cavalry::committed_log(position)` takes. Lost:
   a service holds its sessions from the log's own entries, so a service that began
   above position 0 would know no session opened below it. It comes with the
@@ -253,9 +239,9 @@ allocated, for a session message or its reply.
   and a rule for when it is full, where the image already holds the message and its
   publication's window already bounds what a service can send ahead (invariant 3).
 - **No session at its own open event,** `Reply::NoSession` there. Lost: a welcome is
-  what a service most often sends unasked, and Aeron's service may offer to a
-  session in `onSessionOpen`. It would also not have closed the gap: a reply to
-  every open session at a later entry can reach a client in its connect as well.
+  what a service most often sends unasked. It would also not have closed the gap: a
+  reply to every open session at a later entry can reach a client in its connect as
+  well.
 - **Let the connect take what it reads,** as its first form did, and say that a
   reply before the connect returns is lost. Lost: the service is told `Sent`, no
   counter moves, and the client has no wait that tells it a reply is missing
@@ -346,7 +332,6 @@ allocated, for a session message or its reply.
   six runs of six passed with the first form: there the service's publication
   connects after the ok event is sent. So the played test is the one that holds
   the rule.
-- Aeron's source named in Context.
 
 ## Consequences
 
@@ -397,7 +382,3 @@ read.
 - `spec/cluster.md`, "The service" and its "Replies", "Sessions", "Counters" and
   "Values"; `crates/cavalry-client/README.md`; `docs/glossary.md`, service and reply
 - Work item 229 of the Brigade Board
-- Aeron, read 2026-11-13 at `master` (1.55.0-SNAPSHOT):
-  `aeron-cluster/src/main/java/io/aeron/cluster/service/ClusteredServiceAgent.java`,
-  `ClientSession.java` and `ContainerClientSession.java`
-  (<https://github.com/aeron-io/aeron/tree/master/aeron-cluster/src/main/java/io/aeron/cluster/service>)

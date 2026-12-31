@@ -132,6 +132,9 @@ ALSO_REWORDED = frozenset({
     ("0021", "4e2a9f05cf8c"),  # "A callback for events": the name of a class
     ("0023", "3ebb3d038e7f"),  # Context: the names of two parts, in a quotation
     ("0051", "073a3b7edcb5"),  # Revisit: the name of a function
+    ("0164", "a442f2ddcd42"),  # Context: what a client of another product does, its functions named
+    ("0164", "fa6f6125bc47"),  # Context: the same list, of a second client
+    ("0164", "7f54f44232d4"),  # Context: the same list, of a third
 })
 STARTS = re.compile(r"[-*+] |\d+[.)] |\||#{1,6}(?: |$)|>|(?:=+|-+|(?:\* ?){3,}|(?:_ ?){3,})$")
 MARK = re.compile(r"#{1,6}(?= |$)|[-*+](?= )|\d+[.)](?= )|\||>|```|~~~|[-=*_ ]+$|")

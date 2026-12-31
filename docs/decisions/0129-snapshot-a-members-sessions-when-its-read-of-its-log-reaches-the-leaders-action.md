@@ -39,16 +39,6 @@ Four facts constrain how a member can take one.
 - A member does not know which services read its log (ADR 0066), so it cannot
   wait for them.
 
-Aeron takes a snapshot when an operator asks: a control toggle of the consensus
-module, `ClusterControl.ToggleState.SNAPSHOT`. The leader then appends a cluster
-action to the log, and each member's consensus module writes its state, on stream
-107 and the channel `aeron:ipc?alias=snapshot`, to a recording: a marker, a
-`ClusterSession` for each session, its timers, a `ConsensusModule` and a marker.
-It writes a session's `timeOfLastActivity` as its null value and an open session's
-`closeReason` as the enumeration's null. A service's snapshot is on stream 106,
-with marker type id 2 where the module's is 1 (read on 2026-11-15 at `master`,
-1.55.0-SNAPSHOT, schema version 18).
-
 ## Decision
 
 The leader asks for a snapshot by appending a cluster action whose action is
@@ -69,20 +59,21 @@ snapshot's position. The consensus module's next session id is one more than the
 highest cluster session id of a session open event below that position, 0 for
 none, which a member keeps beside its table and moves only on a committed session
 open event. It is not the leader's own next session id. Each step is one duty
-cycle's work, and none waits. While the
-messages are written the module does not read its log. A step that fails ends
-the snapshot, counted in `cluster.snapshots_failed`, and the member goes on. The
-two templates are Aeron's, field for field. A member still starts by reading its
-log from position 0: the start from a snapshot is the next change.
+cycle's work, and none waits. While the messages are written the module does not
+read its log. A step that fails ends the snapshot, counted in
+`cluster.snapshots_failed`, and the member goes on. This record gives no further
+reason for the stream's number or for the layouts of the cluster session and the
+consensus module. A member still starts by reading its log from position 0: the
+start from a snapshot is the next change.
 
 ## Alternatives considered
 
-- **A publication for each snapshot, as Aeron adds one.** Lost on a measurement.
-  Adding an exclusive publication took the driver 110 ms on the laptop, and a
-  member's duty cycle stopped for 183 ms at the median while a snapshot was
-  taken. With one publication kept for the member's life the same cycle is 20
-  ms. Each snapshot is a recording of a span of that publication's stream, which
-  a replay plays from the recording's own start.
+- **A publication for each snapshot.** Lost on a measurement. Adding an
+  exclusive publication took the driver 110 ms on the laptop, and a member's
+  duty cycle stopped for 183 ms at the median while a snapshot was taken. With
+  one publication kept for the member's life the same cycle is 20 ms. Each
+  snapshot is a recording of a span of that publication's stream, which a replay
+  plays from the recording's own start.
 - **Take the snapshot on a thread of its own.** Lost for now. It needs a second
   client of the driver, a hand-off of the table between two threads, and a second
   writer or reader of the snapshots file. The pause it would remove is 20 ms once
@@ -91,10 +82,10 @@ log from position 0: the start from a snapshot is the next change.
   after the poll.** Lost. The client has a controlled poll that ends at an entry
   (ADR 0116 uses it for the ingress stream), so the table itself is the state
   when the poll returns, and nothing is copied.
-- **Only when an operator asks, as Aeron does.** Lost. A member's start must be
-  bounded with nothing configured and nobody asking (invariant 5). The leader's
-  own process may ask as well, which is what a test and an embedding program use.
-  A command for an operator is not built: the Revisit names it.
+- **Only when an operator asks.** Lost. A member's start must be bounded with
+  nothing configured and nobody asking (invariant 5). The leader's own process
+  may ask as well, which is what a test and an embedding program use. A command
+  for an operator is not built: the Revisit names it.
 - **An interval of time.** Lost. An interval of the log's bytes bounds what a
   start reads, which is the reason for a snapshot, and it is a function of the
   log alone, so a new leader carries it on from what it read.
@@ -103,10 +94,10 @@ log from position 0: the start from a snapshot is the next change.
   that read. At 1 GiB it is over 5 s, during which a member that won an election
   does not serve (ADR 0116). At 64 MiB the 20 ms pause comes four times as often
   for a third of a second saved.
-- **The marker with the term base log position, which Aeron's schema version 18
-  adds.** Lost for now. It is a new block length of a template that readers of
-  version 0 hold to 40, and the snapshots file carries the term's base. Revisit
-  when a snapshot must be listed from its recording alone.
+- **The marker with the term base log position.** Lost for now. It is a new
+  block length of a template that readers of version 0 hold to 40, and the
+  snapshots file carries the term's base. Revisit when a snapshot must be listed
+  from its recording alone.
 - **The sessions in the order of the table's slots.** Lost. A leader gives a slot
   at a connect and a follower at a commit, so two members hold one session in
   different slots, and their snapshots would differ. In the order of the ids the
@@ -132,10 +123,9 @@ log from position 0: the start from a snapshot is the next change.
   the log gives costs one more `i64` beside the table.
 - **The cluster's time as a session's time of last activity.** Lost. A member
   counts a session's timeout on its own monotonic clock from when its leader
-  begins to serve. Aeron writes its null there, and so does this.
+  begins to serve. The snapshot writes the null value there.
 - **A snapshot's position as the position of the action's entry.** Lost. The
-  position after the entry is where a start reads on from, and is what Aeron's
-  log adapter hands as the action's position.
+  position after the entry is where a start reads on from.
 - **A failed snapshot as a fault of the member.** Lost. The member's log is whole
   and nothing committed depends on a snapshot. It is counted, `cavalry doctor`
   reports it, and the next action asks again. A list that cannot be written is
@@ -238,16 +228,10 @@ log from position 0: the start from a snapshot is the next change.
 - [ADR 0128](0128-list-a-members-snapshots-in-a-file-of-their-own-in-its-log-directory.md),
   the snapshots file; [ADR 0052](0052-build-raft-on-the-durable-log-fifth.md), the
   slice; [ADR 0058](0058-specify-the-cluster-protocol.md), the
-  protocol from Aeron's codecs;
+  cluster protocol;
   [ADR 0115](0115-keep-a-clusters-sessions-on-every-member-opened-and-closed-by-the-log.md)
   and
   [ADR 0116](0116-read-a-members-sessions-from-its-committed-log-and-serve-them-from-its-terms-base.md),
   a member's sessions and its read of its log;
   [ADR 0066](0066-feed-the-committed-log-to-a-service-through-a-replay-of-the-members-recording.md),
   a service beside a member.
-- Aeron, read 2026-11-15 at `master` (1.55.0-SNAPSHOT):
-  `aeron-cluster/src/main/resources/cluster/aeron-cluster-codecs.xml`, and in
-  `aeron-cluster/src/main/java/io/aeron/cluster/`,
-  `ConsensusModuleSnapshotTaker.java`, `ConsensusModule.java`,
-  `ClusterControl.java`, `ClusterSession.java` and
-  `service/ClusteredServiceContainer.java`.

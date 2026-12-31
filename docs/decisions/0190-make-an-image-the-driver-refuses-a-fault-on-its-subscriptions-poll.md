@@ -24,9 +24,7 @@ registration stands. The client dropped the `error`. It acted on an `error` only
 the error answered the command its user's thread waited on, or a recording's second
 answer. So a subscription that the driver refused an image for was never told, and the
 publisher's messages never reached it. That is a message neither delivered nor
-reported (invariant 1). Aeron's client does the same: its `DriverEventsAdapter` acts
-on `ON_ERROR` only for the active correlation id or an asynchronous command it sent,
-and drops the rest.
+reported (invariant 1).
 
 The order of events made it worse. The `error` carries the subscription's registration
 id, which is also the correlation id of its `add subscription`. A refusal read in the
@@ -340,5 +338,3 @@ must report a refused peer would need a counter of its own, and that is a new de
   codes" and "Versions and what a reader rejects".
 - ADR 0010, a reader bounds what its peer writes; ADR 0078, an image that is gone;
   ADR 0080, a committed log's lasting fault; ADR 0179, a subscription's removal.
-- Aeron's `DriverEventsAdapter`, `ON_ERROR`:
-  `aeron-client/src/main/java/io/aeron/DriverEventsAdapter.java`.

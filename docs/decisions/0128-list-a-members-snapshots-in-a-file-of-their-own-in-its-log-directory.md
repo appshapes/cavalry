@@ -21,21 +21,17 @@ ends all three: the state at one position of the log, kept so that a start reads
 the log after that position only. It is the second half of ADR 0052's sixth
 feature, which ADR 0077 left to work item 230 with the standby.
 
-A snapshot is a recording, as it is in Aeron (`spec/cluster.md`, "The snapshot
-marker"). The catalog of a log directory holds every recording there: the
-recordings of the member's log, a recording of a replay, the recordings of a
-program's own streams, and a snapshot whose writer stopped half way. The catalog
-does not say that a recording is a snapshot, whose state it holds or at which
-position of the log. A start needs all three, from a record that survives what the
-log survives, and it needs to know that the snapshot is whole.
+A snapshot is a recording (`spec/cluster.md`, "The snapshot marker"). The catalog
+of a log directory holds every recording there: the recordings of the member's
+log, a recording of a replay, the recordings of a program's own streams, and a
+snapshot whose writer stopped half way. The catalog does not say that a recording
+is a snapshot, whose state it holds or at which position of the log. A start needs
+all three, from a record that survives what the log survives, and it needs to know
+that the snapshot is whole.
 
-Aeron keeps that record in its recording log, `recording.log`, one file whose
-entries are of two kinds, a term or a snapshot: recording id, leadership term id,
-term base log position, log position, timestamp, service id and entry type, with
-one snapshot entry for each service and one for the consensus module, whose
-service id is −1 (read on 2026-11-14 at `master`, in `RecordingLog.java`). Cavalry
-has no such file. Its terms are in the terms file, whose entry has no type (ADR
-0060), and the recordings of its log are in the log recordings file (ADR 0108).
+Cavalry has no file for that record. Its terms are in the terms file, whose entry
+has no type (ADR 0060), and the recordings of its log are in the log recordings
+file (ADR 0108).
 
 This decision is where a snapshot is listed and in what shape, and nothing more.
 What takes a snapshot and when, what a snapshot holds, how a service's reaches its
@@ -45,41 +41,41 @@ each with the change that builds it.
 ## Decision
 
 A member lists its snapshots in a file of their own, `snapshots`, in its log
-directory (`spec/durable-log.md`, version 4, "Snapshots"). A snapshot is one a
-start may begin from once the file lists it, and never before. The file is a
-64-byte header, with the magic `CVLYSNAP`, the version, the slot length and the
-member's id, and two slots of 3,088 bytes, 6,240 bytes in all. A slot holds the
-whole list under a checksum and a sequence. A write puts the list into the slot it
-is not read from and syncs once, so a write that a crash tears reads as the list
-before it: the log recordings file's design, with its checks, in their order. The
-list names at most 64 snapshots, the newest, in the order they were listed. A
-sixty-fifth leaves out the oldest, whose recording stays in the catalog. An entry is
-48 bytes, the fields of Aeron's snapshot entry in its order and without its type:
-the recording id, the leadership term id, the term base log position, the log
-position, the timestamp and the service id, −1 for the consensus module's own
-state. The entries of one service id rise in position, and their terms never fall.
-Two service ids have no order between them. The consensus module is the file's
-only writer. `cavalry-log` reads and writes it, `snapshots::SnapshotsFile`: `open`
-creates the file when there is none, `list` adds one snapshot and syncs, and
-`newest` gives the last entry of a service id. No member writes the file yet.
+directory (`spec/durable-log.md`, version 4, "Snapshots"). A snapshot is one a start
+may begin from once the file lists it, and never before. The file is a 64-byte
+header, with the magic `CVLYSNAP`, the version, the slot length and the member's id,
+and two slots of 3,088 bytes, 6,240 bytes in all. A slot holds the whole list under
+a checksum and a sequence. A write puts the list into the slot it is not read from
+and syncs once, so a write that a crash tears reads as the list before it: the log
+recordings file's design, with its checks, in their order. The list names at most 64
+snapshots, the newest, in the order they were listed. A sixty-fifth leaves out the
+oldest, whose recording stays in the catalog. An entry is 48 bytes, with these
+fields in this order: the recording id, the leadership term id, the term base log
+position, the log position, the timestamp and the service id, −1 for the consensus
+module's own state. This record gives no further reason for that order or for the −1.
+The entries of one service id rise in position, and their terms never fall. Two
+service ids have no order between them. The consensus module is the file's only
+writer. `cavalry-log` reads and writes it, `snapshots::SnapshotsFile`: `open` creates
+the file when there is none, `list` adds one snapshot and syncs, and `newest` gives
+the last entry of a service id. No member writes the file yet.
 
 ## Alternatives considered
 
-- **A type field in the terms file's entry, as Aeron's recording log has (ADR
-  0060's Revisit).** Lost, for three reasons. The entry is 32 bytes with no room
-  for five more fields, so the entry length changes and with it the file's
-  version. A member reads the terms file at every start and refuses a version it
-  does not know, so a log directory that one start of a new version wrote could
-  not be started by the version before: no way back from an upgrade, and no mixed
-  versions on one directory (invariant 3). A file a reader does not name is
-  ignored (`spec/durable-log.md`, "Files"), so the version before starts on a
-  directory that holds `snapshots` as it did before. Second, every rule of the
-  terms file is a term's: an entry's term is above the entry before it, and a
-  truncation deletes the entries above a position. A snapshot's entry obeys
-  neither, and each of the file's readers would have to pass over it. Third, the
-  terms file only grows, to a bound of 1,048,576 entries at which the member
-  refuses and the operator starts a new directory. A snapshot is taken far more
-  often than a term begins, and would spend that bound.
+- **A type field in the terms file's entry (ADR 0060's Revisit).** Lost, for
+  three reasons. The entry is 32 bytes with no room for five more fields, so the
+  entry length changes and with it the file's version. A member reads the terms
+  file at every start and refuses a version it does not know, so a log directory
+  that one start of a new version wrote could not be started by the version
+  before: no way back from an upgrade, and no mixed versions on one directory
+  (invariant 3). A file a reader does not name is ignored (`spec/durable-log.md`,
+  "Files"), so the version before starts on a directory that holds `snapshots` as
+  it did before. Second, every rule of the terms file is a term's: an entry's
+  term is above the entry before it, and a truncation deletes the entries above a
+  position. A snapshot's entry obeys neither, and each of the file's readers
+  would have to pass over it. Third, the terms file only grows, to a bound of
+  1,048,576 entries at which the member refuses and the operator starts a new
+  directory. A snapshot is taken far more often than a term begins, and would
+  spend that bound.
 - **A file of fixed entries that only grows, with a state word, as the terms file
   is.** Lost. A list that only grows needs a bound, and at the bound the member
   refuses to list a snapshot or the operator replaces the directory. Neither is a
@@ -99,26 +95,21 @@ creates the file when there is none, `list` adds one snapshot and syncs, and
   the driver starts. This list must survive what the log survives.
 - **One entry for a snapshot of the member and its services together.** Lost. A
   member does not know which services read its log (ADR 0066), and each writes
-  its own recording at its own time. Aeron lists one entry for each as well.
+  its own recording at its own time.
 - **A larger bound, or none.** Lost. A start needs the newest snapshot of each
   state. The older ones are kept for an operator who must go back from a snapshot
   that proves wrong, and 64 entries are the last 32 snapshots of a member with one
   service, or the last 16 of a member with three. A list of that size is read
   whole at a start in 6,240 bytes. More is a new version of the file, when a
   member with many services needs it.
-- **Keep Aeron's entry type in the entry.** Lost. Every entry of this file is a
-  snapshot. Aeron's third type, the standby snapshot, names a snapshot that
-  another host holds, with that host's archive endpoint; it belongs to a backup
-  that runs away from the cluster, which ADR 0052 puts out of the slice. The four
+- **A type in the entry.** Lost. Every entry of this file is a snapshot. A type
+  for a standby snapshot, one that another host holds, belongs to a backup that
+  runs away from the cluster, which ADR 0052 puts out of the slice. The four
   reserved bytes are written as 0 and never read, so a version that needs a type
   has the room.
 
 ## Evidence
 
-- Aeron's snapshot entry and its recording log's shape, read in
-  `aeron-cluster/src/main/java/io/aeron/cluster/RecordingLog.java`, and the
-  snapshot's messages in `aeron-cluster-codecs.xml`, schema version 18, on
-  2026-11-14 at `master`.
 - `spec/vectors/durable-log.json` gains 54 vectors, 204 in all, written by the
   reference encoder `spec/vectors/durable-log.py`: 13 of the header with the
   file's length, 31 of one slot and 10 of both slots of a file. They pin each
@@ -170,8 +161,8 @@ creates the file when there is none, `list` adds one snapshot and syncs, and
 - No entry can be taken out of the list in this version. Revisit when an operator
   must go back from the newest snapshot of a state, for a command that drops it;
   when a member has more services than 64 entries serve; when a standby needs a
-  snapshot that another host holds, for Aeron's standby snapshot entry; and when
-  a Linux host has timed the sync.
+  snapshot that another host holds, for a standby snapshot's entry; and when a
+  Linux host has timed the sync.
 
 ## References
 
@@ -192,6 +183,3 @@ creates the file when there is none, `list` adds one snapshot and syncs, and
   [ADR 0103](0103-list-the-recordings-of-a-members-log-in-its-driver-directory-for-a-service-to-read-in-order.md),
   a service beside a member; [ADR 0031](0031-truncate-purge-and-delete-a-stopped-recording.md),
   retention.
-- Aeron, read 2026-11-14 at `master` (1.55.0-SNAPSHOT):
-  `aeron-cluster/src/main/java/io/aeron/cluster/RecordingLog.java`,
-  `aeron-cluster/src/main/resources/cluster/aeron-cluster-codecs.xml`.

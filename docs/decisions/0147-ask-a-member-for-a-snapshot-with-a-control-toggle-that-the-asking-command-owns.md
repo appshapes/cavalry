@@ -26,12 +26,6 @@ feature 6's own condition, a snapshot in six languages in `just conformance` (AD
 0138, condition 2), waits on a command that ADR 0138 lists under feature 5, on the
 other chain.
 
-In Aeron, an operator runs `ClusterTool snapshot` on the leader's host. The
-consensus module allocates a counter, the cluster control toggle; the tool writes
-`SNAPSHOT` into it by compare-and-set from `NEUTRAL`; the module, which reads the
-toggle in its duty cycle, appends the action and sets the toggle back to `NEUTRAL`
-when the snapshot is taken.
-
 Two rules of Cavalry's own pages bear on how the request reaches the member. A
 counter's value has one writer: "a counter's value is written by the counter's
 owner, the driver or the client the driver allocated it for", and a counter a client
@@ -45,43 +39,42 @@ it today, is another major, whose members form no cluster with members of major 
 
 A command on a member's host asks that member for a snapshot by adding a counter,
 `cluster.control_toggle`, through the member's driver, keyed by the member's id and
-the toggle's id, the command's client id, and holding 4, Aeron's `SNAPSHOT`. The
-command is the counter's one writer, and removes it when it ends. A leader that
-serves sessions looks for a toggle of its own id in its driver's counters file, at
-most 16 metadata records no more often than each millisecond, in a ring. It takes
-one when it takes no snapshot of its own and has read its log past the last action
-it appended: it appends the cluster action, and stores the snapshot's log position in
+the toggle's id, the command's client id, and holding 4, the value that asks for a
+snapshot. This record gives no further reason for that value. The command is the
+counter's one writer, and removes it when it ends. A leader that serves sessions
+looks for a toggle of its own id in its driver's counters file, at most 16 metadata
+records no more often than each millisecond, in a ring. It takes one when it takes no
+snapshot of its own and has read its log past the last action it appended: it appends
+the cluster action, and stores the snapshot's log position in
 `cluster.control_toggle_snapshot_position` and then the toggle's id in
-`cluster.control_toggle_taken`, each with a release store. It takes each toggle
-once: none whose id is at or below the id of the last it took, since a driver gives
-its clients rising ids. The command loads `cluster.control_toggle_taken` before it
-adds its toggle, and is answered by a toggle at or above its own id, taken after
-that load, its own or a later one: it then waits for `cluster.snapshot_position` to
-reach the `cluster.control_toggle_snapshot_position` it reads. What answers a
-command is a snapshot the member asked for after the command began.
-The item moves to work item 335 because the first feature that needs a thing builds
-it: the round of feature 6 needs it, and nothing else of feature 5 moves.
+`cluster.control_toggle_taken`, each with a release store. It takes each toggle once:
+none whose id is at or below the id of the last it took, since a driver gives its
+clients rising ids. The command loads `cluster.control_toggle_taken` before it adds
+its toggle, and is answered by a toggle at or above its own id, taken after that
+load, its own or a later one: it then waits for `cluster.snapshot_position` to reach
+the `cluster.control_toggle_snapshot_position` it reads. What answers a command is a
+snapshot the member asked for after the command began. The item moves to work item
+335 because the first feature that needs a thing builds it: the round of feature 6
+needs it, and nothing else of feature 5 moves.
 
 ## Alternatives considered
 
-- **Aeron's split: the member allocates the toggle, and the command writes it by
-  compare-and-set.** Lost. It puts a second writer on one value slot, which changes
-  the writer rule of `spec/counters-file.md` that every counter relies on, and needs
-  a way for a process to write a slot it does not own, in `cavalry-shm`, the crate
-  where `unsafe` lives. A command that adds its own counter is what a cluster's
-  service does already for `cluster.service_snapshots_taken`, "with its member's id
-  as the key", through the client protocol's `add counter`. The name and the value
-  are Aeron's; who allocates is the difference, and the page says so once.
-- **A message on the consensus module stream, Aeron's admin request (template 26)
-  with the request type snapshot.** Lost. The stream carries template 33 alone, and
-  the page names 26 under "Out of this version". Either change is a check of "What
-  a reader rejects", which the page's own rule makes a new major: a cluster could
-  not be upgraded one member at a time across the change. It would have cost the
-  member nothing to read, since it reads that stream each duty cycle already.
-- **An admin request from a session, on the ingress stream, as Aeron's newer clients
-  send it.** Lost, for the same rule, and because any client that can reach the
-  cluster could then ask for snapshots: Aeron guards it with an authorisation
-  service, and this version has no authentication.
+- **The member allocates the toggle, and the command writes it by compare-and-set.**
+  Lost. It puts a second writer on one value slot, which changes the writer rule of
+  `spec/counters-file.md` that every counter relies on, and needs a way for a
+  process to write a slot it does not own, in `cavalry-shm`, the crate where
+  `unsafe` lives. A command that adds its own counter is what a cluster's service
+  does already for `cluster.service_snapshots_taken`, "with its member's id as the
+  key", through the client protocol's `add counter`.
+- **A message on the consensus module stream, the admin request (template 26) with
+  the request type snapshot.** Lost. The stream carries template 33 alone, and the
+  page names 26 under "Out of this version". Either change is a check of "What a
+  reader rejects", which the page's own rule makes a new major: a cluster could not
+  be upgraded one member at a time across the change. It would have cost the member
+  nothing to read, since it reads that stream each duty cycle already.
+- **An admin request from a session, on the ingress stream.** Lost, for the same
+  rule, and because any client that can reach the cluster could then ask for
+  snapshots: this version has no authentication.
 - **A test-only member in `conformance/` that calls `ConsensusModule::snapshot` on a
   signal.** Lost. The round is there to hold `cavalry run`, and the helper would be
   a second way to run a member that nothing else uses. An operator needs the command
@@ -140,20 +133,19 @@ it: the round of feature 6 needs it, and nothing else of feature 5 moves.
 
 - `crates/cavalry-raft/tests/snapshot.rs`,
   `a_leader_takes_a_control_toggle_once_and_every_member_takes_its_snapshot`: three
-  members over three drivers on the loopback, each toggle added by a client of a
-  member's driver as a command adds it. Each wait for nothing to happen lasts until
-  the leader has looked over its whole counters file, counted in spans of two look
-  intervals, each of which holds a look or more, and not in time alone. A toggle beside a follower and one beside the leader that
-  holds 2, Aeron's suspend, are taken by no member: every
+  members over three drivers on the loopback, each toggle added by a client of a member's
+  driver as a command adds it. Each wait for nothing to happen lasts until the leader has
+  looked over its whole counters file, counted in spans of two look intervals, each of
+  which holds a look or more, and not in time alone. A toggle beside a follower and one
+  beside the leader that holds 2, suspend, are taken by no member: every
   `cluster.control_toggle_taken` is −1 and no action is counted. A toggle beside the
-  leader that holds 4 is taken: the leader stores the toggle's id, and the position
-  it stores is the position after the action's entry, at which every member lists
-  its snapshot; `cluster.snapshot_actions` is 1. That toggle stays, and the command
-  that held 2 stores 4 in its own, whose id is below the one taken: a whole pass
-  later the leader has taken neither, and the count is 1. A second toggle, added
-  while both stay, is taken with a snapshot one entry later that every member lists,
-  and a whole pass after it the count is 2. No follower takes a toggle or counts an
-  action.
+  leader that holds 4 is taken: the leader stores the toggle's id, and the position it
+  stores is the position after the action's entry, at which every member lists its
+  snapshot; `cluster.snapshot_actions` is 1. That toggle stays, and the command that held
+  2 stores 4 in its own, whose id is below the one taken: a whole pass later the leader
+  has taken neither, and the count is 1. A second toggle, added while both stay, is taken
+  with a snapshot one entry later that every member lists, and a whole pass after it the
+  count is 2. No follower takes a toggle or counts an action.
 - `crates/cavalry-raft/src/module/tests.rs`,
   `a_leader_whose_last_action_was_cut_from_its_log_takes_a_control_toggle`: a
   leader whose note of its last action is ten entries past the end of its log, as a
@@ -218,8 +210,8 @@ it: the round of feature 6 needs it, and nothing else of feature 5 moves.
   by a second read of its record after its value.
 - Revisit: when the counters file gains a sign that a counter was added, for a look
   that reads nothing until it moves; when a command must suspend or resume a
-  cluster, for Aeron's other toggle states; when the page takes its next major, for
-  the admin request, which costs the member no look.
+  cluster, for the other toggle states; when the page takes its next major, for the
+  admin request, which costs the member no look.
 
 ## References
 
