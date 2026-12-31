@@ -257,10 +257,11 @@ impl std::fmt::Display for TermsError {
                                 cluster.vote_floor holds. It takes that leader \
                                 only once it has heard every other member, and waits while \
                                 one is stopped. It catches up only \
-                                while its leader's log begins at position 0; where it no \
-                                longer does, leave the member stopped: the cluster goes on \
-                                while a quorum of the others runs. To have every member \
-                                again then, start the cluster again as a new cluster, every \
+                                from a leader whose log begins at position 0. Where no \
+                                other member's log does, leave the member stopped: the \
+                                cluster goes on while a quorum of the others runs. To \
+                                have every member again then, start the cluster again as a \
+                                new cluster, every \
                                 member on a new log directory: that gives up everything the \
                                 cluster has committed. Keep the old log directories, which \
                                 hold the only copies, and start no member of the new \

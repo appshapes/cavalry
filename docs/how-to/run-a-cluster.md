@@ -288,18 +288,21 @@ committed once a quorum, two of three, has it on disk.
   log directory it kept. It catches up only while
   the leader's log begins at position 0. A member's log no longer does once you purged
   recordings of it, or once `cluster.log_recordings_forgotten` on that member was above
-  0. When the log of one of the other two does begin there, this member can catch up
-  once that one leads. Do not stop the leader to bring that about: while it is stopped,
-  this member withholds its vote, so the cluster elects no leader and commits nothing.
-  Once the leader runs again, either of the two can be elected.
+  0. That count begins again at 0 when the member starts, so 0 proves nothing. When the
+  log of one of the other two does begin there, this member can catch up once that one
+  leads. Do not stop the leader to bring that about: while it is stopped, this member
+  withholds its vote, so the cluster elects no leader and commits nothing. Once the
+  leader runs again, it can be elected again. The other member can be elected only if
+  its log holds everything that the leader's log does.
 
   When neither of the other two has a log that begins at position 0, this member cannot
   come back to this cluster in this version. You then have two choices:
-  - Leave this member stopped. The cluster goes on with the two members that run, and
-    keeps everything it has committed. It then tolerates no failed member: when one of
-    the two stops, the cluster commits nothing until that one runs again on the log
-    directory it kept. If one of the two loses its log directory, that one cannot come
-    back either, and the cluster commits nothing more in this version.
+  - Stop this member, or leave it running: it counts toward no commit. The cluster goes
+    on with the two other members, and keeps everything it has committed. It then
+    tolerates no failed member: when one of the two stops, the cluster commits nothing
+    until that one runs again on the log directory it kept. If one of the two loses its
+    log directory, that one cannot come back either, and the cluster commits nothing
+    more in this version.
   - Start the cluster again as a new cluster, to have three members: stop every member,
     give every member a new log directory, and start them together. That gives up
     everything the cluster has committed: the new cluster holds none of it. Keep the
@@ -407,7 +410,7 @@ committed once a quorum, two of three, has it on disk.
     Do not run the `rm` of step 6, which removes the log. A new cluster gives up
     everything the cluster has committed: it holds none of it. Keep the old log
     directories, which hold the only copies, and never start a member of the new cluster
-    on one of them.
+    on one of them. From then on, start each member with its new command.
   - `too-long`: the consensus module appended an entry longer than its own bound.
     That is a fault of Cavalry: report it, with the message.
 
@@ -707,11 +710,13 @@ committed once a quorum, two of three, has it on disk.
     endpoints, as `note cluster-joining` above says.
   - The leader's log may no longer begin at position 0. That is so once you purged
     recordings of it, or once `cluster.log_recordings_forgotten` on the leader was above
-    0. This member then cannot catch up while that member leads. When the log of the
+    0. That count begins again at 0 when the leader starts, so 0 proves nothing. This
+    member then cannot catch up while that member leads. When the log of the
     other member does begin at position 0, this member can catch up once that one leads.
     Do not stop the leader to bring that about: while it is stopped, this member
     withholds its vote, so the cluster elects no leader and commits nothing. Once the
-    leader runs again, either of the two can be elected.
+    leader runs again, it can be elected again. The other member can be elected only if
+    its log holds everything that the leader's log does.
 
   When neither of the other two has a log that begins at position 0, this member cannot
   catch up in this version. You then have two choices:
