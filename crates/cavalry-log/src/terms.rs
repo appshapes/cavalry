@@ -1347,6 +1347,11 @@ mod tests {
         let message = refused.to_string();
         assert!(message.contains("damaged"), "{message}");
         assert!(message.contains("leave the member stopped"), "{message}");
+        // And what bringing every member back would cost (work item 825).
+        assert!(
+            message.contains("gives up everything the cluster has committed"),
+            "{message}"
+        );
         assert!(
             message.contains("Start the member on a new log directory: it replicates the log"),
             "{message}"
