@@ -231,6 +231,37 @@ class Range(Repository):
         self.assertIn("docs/decisions/0001-uno.md was Accepted", found[0])
 
 
+class Specification(Repository):
+    """A change to spec/ comes with a record that the change itself brings to Accepted."""
+
+    def findings_of(self, record):
+        path = "docs/decisions/0001-one.md"
+        before = "# 0001. Wait, as Blorpo\n\n- **Status:** Accepted\n"
+        self.lint.REWORDED = frozenset(("0001",))
+        names = self.lint.script("lint-names")
+        names.NAMES = ((6, names.digest("blorpo")),)
+        self.lint.UNWORDED = self.commit(path, before)
+        (self.root / "spec").mkdir(exist_ok=True)
+        (self.root / "spec/a.md").write_text("a\n", encoding="utf-8")
+        self.git("add", "spec")
+        self.commit(*record)
+        os.environ["LINT_DOCS_RANGE"] = "HEAD~1..HEAD"
+        self.lint.findings.clear()
+        self.lint.check_change()
+        return self.lint.findings
+
+    def test_a_new_accepted_record_answers_for_it(self):
+        self.assertEqual(self.findings_of(("docs/decisions/0002-two.md", "# 0002. Two\n\n- **Status:** Accepted\n")), [])
+
+    def test_a_page_that_is_no_record_does_not(self):
+        self.assertEqual(len(self.findings_of(("docs/decisions/notes.md", "- **Status:** Accepted\n"))), 1)
+
+    def test_an_old_record_that_was_reworded_does_not(self):
+        found = self.findings_of(("docs/decisions/0001-one.md", "# 0001. Wait\n\n- **Status:** Accepted\n"))
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("a record that was there before the change does not count", found[0])
+
+
 class Titles(Repository):
     """docs/SUMMARY.md lists a decision record under the record's own title."""
 
@@ -370,6 +401,53 @@ See `docs/decisions/0002-old.md`.
         self.broken("Wait 5 s.\n", "Wait 5 s.\n\nOr do not.\n\nAs you like.\n", "it gained a passage: 'As you like.'")
         self.broken("it spins.\n", "it spins.\n\n<!--\n", "it gained a passage: '<!--'")
 
+    KIND = "a passage became one of another kind"
+
+    def test_a_passage_stays_what_it_was_on_the_page(self):
+        """Each of these would change how the passages after it read, which stand."""
+        for new in ("## Decision", "- **Chosen:**", "    It is bounded.", "| Chosen |", "> Withdrawn:", "1. Chosen:",
+                    "---"):
+            self.broken("The wait is bounded (ADR 0003).\n", new + "\n", self.KIND)
+        self.broken("The wait is bounded (ADR 0003).\n", "```\n", self.HELD)
+        self.broken("Wait 5 s.\n", "Wait 5 s.\n\n## Decision\n", self.KIND)
+        self.broken("Wait 5 s.\n", "Wait 5 s.\n---\n", self.KIND)
+
+    LIST = """
+1. **One.** Blorpo's.
+2. **Two.** Blorpo's.
+   - Under two.
+3. **Three.** Ours.
+"""
+
+    def test_an_item_that_others_stand_under_or_count_from_does_not_go(self):
+        before = self.BEFORE % "0001" + self.LIST
+        kept = self.AFTER % "0001" + self.LIST.replace(" Blorpo's", " His")
+        self.assertEqual(self.edit(kept, before=before), [])
+        found = self.edit(kept.replace("2. **Two.** His.\n", ""), before=before)
+        self.assertTrue(any("other numbers" in f for f in found), found)
+        found = self.edit(self.AFTER % "0001" + "\n   - Under two.\n3. **Three.** Ours.\n", before=before)
+        self.assertTrue(any("stands under: '- Under two.'" in f for f in found), found)
+
+    def test_a_wrapped_line_that_begins_with_a_number_is_no_item(self):
+        blocks = self.lint.blocks
+        self.assertEqual(blocks("At most\n16384. The rest"), ["At most 16384. The rest"])
+        self.assertEqual(blocks("- At most\n  7. The rest"), ["- At most 7. The rest"])
+        self.assertEqual(blocks("1. a\n2. b\n   - c\n3. d"), ["1. a", "2. b", "   - c", "3. d"])
+
+    def test_the_script_shows_a_passage_that_leads_to_a_list(self):
+        find = self.names.finder(self.names.NAMES)
+        pairs, _ = self.lint.stretches("0001-one.md", "Blorpo's clients:\n\n- C does.\n", "The clients:\n\n- C does.\n",
+                                       lambda t: bool(self.names.read("", t, find)))
+        self.assertEqual(self.reworded_script().left(pairs, self.lint),
+                         ["list: \"Blorpo's clients:\" is now 'The clients:', before '- C does.'"])
+
+    def test_a_passage_gains_no_html(self):
+        self.broken("Wait 5 s.\n", "<!--\n", "gained an HTML tag or comment: <!--")
+        self.broken("Wait 5 s.\n", "Wait 5 s.\n<!--\n", "gained an HTML tag or comment: <!--")
+        self.broken("Wait 5 s.\n", "<details><summary>Withdrawn</summary>\n",
+                    "gained an HTML tag or comment: </summary <details <summary")
+        self.assertEqual(self.edit((self.AFTER % "0001").replace("Wait 5 s.", "Wait 5 s (<https://a.example>).")), [])
+
     def test_a_passage_gains_no_number_from_another_passage(self):
         """10 is in the record, in another passage; 7 is nowhere in it."""
         self.broken("Wait 5 s", "Wait 10 s", "a passage gained a number: 10")
@@ -418,24 +496,35 @@ See `docs/decisions/0002-old.md`.
         self.lint.UNWORDED = "0" * 40
         self.assertIn("git fetch --unshallow", self.again(self.AFTER % "0001")[0])
 
-    def test_the_script_lists_a_sentence_of_our_own_that_went_with_a_name(self):
+    def reworded_script(self):
         spec = importlib.util.spec_from_file_location("reworded", HERE / "reworded.py")
         script = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(script)
+        return script
+
+    def test_the_script_says_where_passages_are_fewer_and_which_numbers_left(self):
+        """A decision whose own sentence named the product can go whole, and the gate lets it."""
+        after = (self.AFTER % "0001").replace("Wait 5 s.\n\n", "")
+        self.assertEqual(self.edit(after), [])
+        find = self.names.finder(self.names.NAMES)
+        pairs, lost = self.lint.stretches("0001-one.md", self.BEFORE % "0001", after,
+                                          lambda t: bool(self.names.read("", t, find)))
+        self.assertEqual(lost, [])
+        self.assertEqual(self.reworded_script().left(pairs, self.lint), [
+            "numbers: 10: from 'Blorpo waits 10 s (ADR 0003).'",
+            "fewer: 2 passage(s), now 0: 'Wait 5 s, as Blorpo 1.44 does.' / '- **Wait for good, as Blorpo.** Lost.'",
+            "numbers: 5 1.44: from 'Wait 5 s, as Blorpo 1.44 does.'"])
+
+    def test_the_script_lists_a_sentence_of_our_own_that_went_with_a_name(self):
+        script = self.reworded_script()
         find = self.names.finder(self.names.NAMES)
         before = ["Blorpo waits 10 s. We wait 5 s, since a member answers within 2 s. The wait is bounded."]
         self.assertEqual(script.gone(before, "The wait\nis bounded.", lambda t: bool(self.names.read("", t, find))),
                          ["We wait 5 s, since a member answers within 2 s."])
 
-    def test_the_list_is_of_records_there_are_and_goes_when_none_of_them_names_a_product(self):
+    def test_the_list_is_of_records_there_are(self):
         lint = load()
         self.assertEqual(sorted(lint.REWORDED - {name[:4] for name in lint.record_names(None)}), [])
-        names = lint.script("lint-names")
-        find = names.finder(names.NAMES)
-        left = [p.name for p in (HERE.parent / "docs/decisions").glob("[0-9]*.md")
-                if p.name[:4] in lint.REWORDED and names.read(p.name, p.read_text(encoding="utf-8"), find)]
-        self.assertTrue(left, "no record of REWORDED names a product now: take away REWORDED, reworded and what "
-                              "only they use from scripts/lint-docs.py, with this class (work item 811)")
 
 
 if __name__ == "__main__":
