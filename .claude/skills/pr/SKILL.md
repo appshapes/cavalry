@@ -263,7 +263,13 @@ gh pr checks <number>
   `/work-item-start` that is its steps 5 and 6, the work item's scratch cleared
   first and the landing comment then being this comment; otherwise remove the work
   item's scratch as `CLAUDE.md` says (Working rules for agents), then `brigade
-  work-item move <number> done`. Never `close` it, which is the owner's word.
+  work-item move <number> done`, then put it into the release to come, `brigade
+  work-item release <number> Cavalry <version>`, or into none when it changes nothing a
+  user of the release gets (the same rules; ADR 0199). The release to come is the lowest
+  version that `brigade release Cavalry` lists as not out and whose tag `v<version>` is
+  not pushed (`git ls-remote origin refs/tags/v<version>` prints nothing). The comment
+  above says which.
+  Never `close` it, which is the owner's word.
 
 ## 3. Report
 
