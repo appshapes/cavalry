@@ -14,20 +14,18 @@ and none of it exists. The first slice decides what works first, and in which or
 the features inside it land, so that every later feature argues from one page instead
 of re-opening the question.
 
-Three facts fix most of the order. In Aeron, a message over shared memory is a data
-frame written to the log buffer, with the same header the UDP sender puts on the wire
-from the same layout (Aeron wiki, Transport Protocol Specification, "Aeron Over SHM"
-and "Data Frame"); the frame header therefore precedes the log buffer even while no
-byte goes on a wire. Invariant 4 says every state transition
-increments a counter in the counters file, so the counters file precedes the first
-code with a state transition. Invariant 5 says `cavalry` with no arguments works on a
-laptop and `just quickstart` runs the README's ten-minute path, so the slice is not
-done until that path exists and passes. A gate that prints `not built yet` is built by
-the first feature that needs it (`CLAUDE.md`, Gates), which makes the first feature in
-each area larger than the second.
+Three facts fix most of the order. A message over shared memory is a data frame written
+to the log buffer, with the same header the UDP sender will put on the wire from the
+same layout; the frame header therefore precedes the log buffer even while no byte goes
+on a wire. Invariant 4 says every state transition increments a counter in the counters
+file, so the counters file precedes the first code with a state transition. Invariant 5
+says `cavalry` with no arguments works on a laptop and `just quickstart` runs the
+README's ten-minute path, so the slice is not done until that path exists and passes. A
+gate that prints `not built yet` is built by the first feature that needs it
+(`CLAUDE.md`, Gates), which makes the first feature in each area larger than the second.
 
-Card 78 asks whether ZigBolt's ring buffer design should inform Cavalry's. Its
-verdict lands before the log buffer is specified.
+Card 78 asks what design Cavalry's ring buffers should have. Its verdict lands before
+the log buffer is specified.
 
 ## Decision
 
@@ -58,10 +56,10 @@ is the smallest spec-first change and so the worked example of
 ## Alternatives considered
 
 - **UDP first.** Lost: it needs everything the IPC path needs, plus sockets, setup
-  frames, NAKs, status messages and flow control, and a ten-minute path over UDP on
-  one laptop is a loopback demonstration. Aeron's UDP path reuses the log buffer and
-  the frames of its IPC path, so IPC proves those with the fewest moving parts and
-  UDP adds to them.
+  frames, NAKs, status messages and flow control, and a ten-minute path over UDP on one
+  laptop is a loopback demonstration. The UDP path reuses the log buffer and the frames
+  of the IPC path, so IPC proves those with the fewest moving parts and UDP adds to
+  them.
 - **The durable log or Raft first.** `docs/explanation/why-cavalry.md` says the
   opening is everything above the wire. Lost: both sit on a stream, and no stream
   exists.
@@ -81,11 +79,9 @@ is the smallest spec-first change and so the worked example of
 
 ## Evidence
 
-None measured: a scope decision. What informed it: Aeron's shared-memory path being
-data frames in the log buffer, the frames its UDP path sends (Aeron wiki, Transport
-Protocol Specification, read on 2026-10-11); the state of the repository on 2026-10-11, nine
-empty crates and four real gates out of twelve; and the size of each candidate first
-feature, counted in the gates it must build.
+None measured: a scope decision. What informed it: the state of the repository on
+2026-10-11, nine empty crates and four real gates out of twelve; and the size of each
+candidate first feature, counted in the gates it must build.
 
 ## Consequences
 
@@ -105,6 +101,4 @@ frame layout, which supersedes the frame header's ADR.
 - `CLAUDE.md`: invariants 1, 4 and 5; Gates; Protocol; When in doubt
 - ADR 0002, ADR 0003, ADR 0006
 - `docs/how-to/implement-a-feature.md`, `docs/explanation/why-cavalry.md`
-- Aeron wiki, Transport Protocol Specification:
-  <https://github.com/aeron-io/aeron/wiki/Transport-Protocol-Specification>
 - AppShapes Trello cards 78, 79 and 80
