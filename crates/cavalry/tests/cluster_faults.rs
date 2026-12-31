@@ -7,7 +7,8 @@
 //! read, from the log's first entry each time a service started, to one log: each entry
 //! once, in order, the same position, term and time beside every member, with every
 //! number in it that the cluster had answered. The program first shows that this check
-//! finds a loss, on logs made up for it.
+//! finds a loss, on logs made up for it, and that the clock's check finds a step that
+//! no process read (`faults/clock.rs`).
 //!
 //! | Fault | What is done |
 //! | --- | --- |
@@ -15,7 +16,7 @@
 //! | held | `SIGSTOP`, and `SIGCONT` after 4 s, or after 12 s and once the others commit without it: less and more than the leader heartbeat timeout, 10 s |
 //! | cut off | every datagram between the member and both others lost, by the relay of `cavalry-raft`'s tests, for 12 s and until the others commit without it |
 //! | no room | the member's log directory on a small filesystem that a file fills, for 12 s; then the file is removed, and after 12 s more the member is stopped with `SIGTERM` and started again (`faults/room.rs`) |
-//! | clock step | the wall clock of the member and its service an hour ahead, then an hour behind, then right again (`faults/clock.rs`) |
+//! | clock step | the wall clock of the member and its service an hour ahead, then an hour behind, then right again; each step read back by a process given that clock, and the member's and its service's processes shown to read that clock, or the test fails; a host on which a process does not load the clock does not make the test (`faults/clock.rs`) |
 //!
 //! Each test prints how long the cluster had no leader and gave the client no answer. It
 //! asserts no bound on either: `spec/cluster.md` states none yet (work item 364).
@@ -46,11 +47,11 @@
 //!
 //! # The program
 //!
-//! It has no test harness (`harness = false`): it starts itself again as the services
-//! and the keeper, and it chooses every port on its one thread before its first child
-//! (`crates/cavalry-raft/tests/ports/mod.rs`, "What the rule does not cover"). It runs
-//! four tests at a time, or `RUST_TEST_THREADS`. An argument that is no flag is a part of
-//! the names of the tests to run:
+//! It has no test harness (`harness = false`): it starts itself again as the services,
+//! the keeper and the clock's probe, and it chooses every port on its one thread before
+//! its first child (`crates/cavalry-raft/tests/ports/mod.rs`, "What the rule does not
+//! cover"). It runs four tests at a time, or `RUST_TEST_THREADS`. An argument that is no
+//! flag is a part of the names of the tests to run:
 //!
 //! ```sh
 //! cargo test -p cavalry --test cluster_faults -- held
@@ -64,6 +65,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 mod faults;
+use faults::clock::PROBE;
 use faults::process::{KEEPER, end_keeper, keep, lock, start_keeper};
 use faults::service::SERVICE;
 use faults::{Cluster, PORTS, Who, With};
@@ -220,6 +222,9 @@ fn main() -> ExitCode {
         faults::service::run(Path::new(&dir));
         return ExitCode::SUCCESS;
     }
+    if std::env::var_os(PROBE).is_some() {
+        return faults::clock::probe();
+    }
     faults::the_check_finds_a_loss();
     let wanted: Vec<String> = std::env::args()
         .skip(1)
@@ -238,6 +243,8 @@ fn main() -> ExitCode {
     let count = chosen.len();
     println!("\nrunning {count} tests, {at_a_time} at a time");
     start_keeper();
+    // Its children start after every port is chosen, and the keeper first.
+    println!("{}", faults::clock::the_check_finds_a_clock_not_stepped());
     let (chosen, failed) = (Mutex::new(chosen), Mutex::new(Vec::new()));
     let not_made = Mutex::new(Vec::new());
     std::thread::scope(|scope| {

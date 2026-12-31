@@ -133,7 +133,7 @@ impl Cluster {
             }
         }
         if with == With::Clocks {
-            cluster.clocks = Clock::build(&dir, 3);
+            cluster.clocks = Clock::build(&dir, 3)?;
         }
         for id in 0..3 {
             let log_dir = match cluster.rooms.get(id) {
@@ -467,9 +467,31 @@ impl Cluster {
         self.starts_again = Some(id);
     }
 
-    /// Sets the clock of the member's host `seconds` from this one's.
+    /// Sets the clock of the member's host `seconds` from this one's, and fails unless a
+    /// process given that clock read the step, and the member's process and its
+    /// service's both read that clock: a library that did not load into them leaves
+    /// them on the host's clock with no error (`faults/clock.rs`).
     pub fn set_clock(&mut self, id: usize, seconds: i64) {
-        self.clocks[id].set(seconds);
+        let read = self.clocks[id].set(seconds);
+        let member = &self.members[id];
+        let processes = [
+            ("process", member.process.as_ref().map(Process::id)),
+            ("service", member.service.as_ref().map(Service::id)),
+        ];
+        for (what, process) in processes {
+            let process =
+                process.unwrap_or_else(|| panic!("{}: member {id} has no {what}", self.name));
+            assert!(
+                self.clocks[id].loaded_by(process),
+                "{}: member {id}'s {what}, {process}, runs on the host's clock: the \
+                 clock-step library did not load into it",
+                self.name
+            );
+        }
+        self.say(format!(
+            "member {id}'s clock was set {seconds} s from the host's: a process given it \
+             read {read} ms from the host's"
+        ));
     }
 
     /// Stops the client's numbers, waits until every service has read the last, and

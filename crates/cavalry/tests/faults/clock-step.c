@@ -6,6 +6,11 @@
  * mapped, so a store into it steps both processes at one moment, as a step of a host's
  * clock does. Every other clock is the host's, untouched, and so is every other
  * process: no test steps a host's own clock.
+ *
+ * A library that does not load is no error: `ld.so` says a line on standard error and
+ * dyld says nothing, and the program runs on the host's clock. So a process that loads
+ * this one writes its id, a line, to the file named by CAVALRY_TEST_CLOCK_LOADED, and
+ * the test reads there that the step reached each process it gave the clock to.
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -19,6 +24,20 @@
 
 static const int64_t *step;
 
+/* Writes this process's id to the file of the processes that loaded the library. */
+static void say_loaded(void) {
+    const char *path = getenv("CAVALRY_TEST_CLOCK_LOADED");
+    if (path == NULL) return;
+    char line[24];
+    int length = snprintf(line, sizeof line, "%ld\n", (long)getpid());
+    int file = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+    if (file < 0 || write(file, line, (size_t)length) != length) {
+        perror("clock-step: CAVALRY_TEST_CLOCK_LOADED");
+        abort();
+    }
+    close(file);
+}
+
 __attribute__((constructor)) static void find_step(void) {
     const char *path = getenv("CAVALRY_TEST_CLOCK_STEP");
     if (path == NULL) return;
@@ -30,6 +49,7 @@ __attribute__((constructor)) static void find_step(void) {
     }
     close(file);
     step = map;
+    say_loaded();
 }
 
 static int add_step(int result, clockid_t clock, struct timespec *now) {

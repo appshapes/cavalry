@@ -153,7 +153,7 @@ pub struct Life {
 
 /// The service beside one member, as the test holds it.
 pub struct Service {
-    _process: Process,
+    process: Process,
     lives: Arc<Mutex<Vec<Life>>>,
 }
 
@@ -178,10 +178,12 @@ impl Service {
                 hear(&mut lock(&told), &line);
             }
         });
-        Self {
-            _process: process,
-            lives,
-        }
+        Self { process, lives }
+    }
+
+    /// The id of the service's process.
+    pub fn id(&self) -> u32 {
+        self.process.id()
     }
 
     /// Hands `look` every life the service has had.
