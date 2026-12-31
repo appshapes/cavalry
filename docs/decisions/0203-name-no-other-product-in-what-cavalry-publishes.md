@@ -115,8 +115,8 @@ For good it passes over the licences' own texts alone: the files `NOTICE`,
   concepts `59472511`, on its requirement R35. Each has the question that was asked and
   the options turned down.
 - The comparison of Cavalry's source with the two projects' was made on 2026-12-31. It
-  found such functions in ten source files, in the crates `cavalry-shm`, `cavalry-proto`,
-  `cavalry-log` and `cavalry-raft`. The list in `scripts/notices.py` can grow.
+  found such functions in some source files of some crates. `NOTICE` names them, and the
+  list in `scripts/notices.py` is what the check reads. Both can change after this record.
 - The files and lines were counted on 2026-12-31 for the second question.
 - `just lint-docs` reads each of the eight renamed records against its own text before
   the rename. In any Accepted record it passes a path that had a record's old file name
