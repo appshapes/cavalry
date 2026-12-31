@@ -178,7 +178,6 @@ class Range(unittest.TestCase):
         self.git("commit", "-q", "--allow-empty", "-m", "none")
         self.commit("docs/decisions/0001-one.md", text)
         self.commit("docs/decisions/" + old, "# 0002. Two\n\n- **Status:** Accepted\n")
-        self.commit("docs/decisions/0003-three.md", "# 0003. Three\n\n- **Status:** Accepted\n")
         self.git("mv", "docs/decisions/" + old, "docs/decisions/" + new)
         self.commit("docs/decisions/0001-one.md", after)
         os.environ["LINT_DOCS_RANGE"] = "HEAD~1..HEAD"
@@ -196,13 +195,6 @@ class Range(unittest.TestCase):
                 found = self.renamed(self.RECORD % "old" + before + "\n", self.RECORD % "new" + after + "\n")
                 self.assertEqual(len(found), 1)
 
-    def test_a_path_may_not_go_to_another_record(self):
-        """Both names are records' at both ends, so the number alone tells them apart."""
-        for before, after in (("0002-old.md", "0003-three.md"), ("0003-three.md", "0002-new.md")):
-            with self.subTest(before=before):
-                found = self.renamed(self.RECORD % "old" + before + "\n", self.RECORD % "new" + after + "\n")
-                self.assertEqual(len(found), 1)
-
     def test_a_records_file_name_and_its_number_alone_are_not_one(self):
         """A number in the text is a word, and a record's file name is not one: neither
         may become the other, for a renamed record or one that is not."""
@@ -213,6 +205,9 @@ class Range(unittest.TestCase):
                 self.assertEqual(len(found), 1)
 
     def test_an_accepted_record_may_not_name_another_record_or_change_a_word(self):
+        """Records 0002 and 0003 are at both ends, so that each path names a record's file."""
+        for number, title in (("0002", "Two"), ("0003", "Three")):
+            self.commit(f"docs/decisions/{number}-old.md", f"# {number}. {title}\n\n- **Status:** Accepted\n")
         text = self.RECORD % "old"
         for after in (text.replace("0002-old", "0003-old"), text.replace("See", "Read")):
             with self.subTest(after=after):
