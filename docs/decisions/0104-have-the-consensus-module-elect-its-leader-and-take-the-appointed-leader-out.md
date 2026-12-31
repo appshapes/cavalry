@@ -250,8 +250,7 @@ that directory from a new cluster's, so nothing refuses it, no counter counts it
 and `cavalry doctor` cannot say it happened. It is left to a rule for the
 operator, in the refusals' texts, in the page and in the how-to's prerequisites.
 Card 274 is the decision that ends it, and a condition of the first release (ADR
-0061); what Aeron does with a node whose cluster directory was lost is read there
-first.
+0061).
 
 Harder. A cluster of three in which two members start while the third is down
 has no leader for the startup canvass timeout, 60 s (ADR 0089); under an
