@@ -270,5 +270,5 @@ page, before the four, is the book's root, `index.html`, which says what each ki
 - [0196. Ship the driver as one release file for each platform](decisions/0196-ship-the-driver-as-one-release-file-for-each-platform.md)
 - [0197. Publish each version's book at a URL, and name its pages by it in every message](decisions/0197-publish-each-versions-book-at-a-url-and-name-its-pages-by-it-in-every-message.md)
 - [0198. Release from a tag through one approval, and read every registry before each publish](decisions/0198-release-from-a-tag-through-one-approval-and-read-every-registry-before-each-publish.md)
-- [0203. Name no other product in what Cavalry publishes, in two steps around the first tag](decisions/0203-name-no-other-product-in-what-cavalry-publishes.md)
 - [0199. Keep the release to come on the board, with the landed work that waits for it](decisions/0199-keep-the-release-to-come-on-the-board-with-the-landed-work-that-waits-for-it.md)
+- [0203. Name no other product in what Cavalry publishes, in two steps around the first tag](decisions/0203-name-no-other-product-in-what-cavalry-publishes.md)
