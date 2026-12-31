@@ -586,26 +586,29 @@ committed once a quorum, two of three, has it on disk.
   new snapshot, so that it can start again. Run `cavalry doctor` on this member, and
   write down the count of `WARN cluster.snapshots_failed`, 0 when the line is absent.
   Then [ask the cluster for a snapshot](ask-for-a-snapshot.md), and after 5 s run
-  `cavalry doctor` on this member again. Stop it only when its `note cluster-member` line
-  says `election closed`, its append position and its commit position are both at or past
-  the position that the command printed, and the count has not risen. If the count rose,
-  ask again. If a position is lower or the election is open, wait and run `cavalry
-  doctor` again. These signs do not prove that a member has the snapshot when it started
-  moments ago and has not read its log so far. If it is refused after all, the entry
-  `member refused (log-forgotten)` above says what to do, and the cluster goes on with
-  the other two. The program beside the member needs a [snapshot of its
-  own](take-a-services-snapshot.md): without one it cannot start again beside this log.
-  Two requests fail meanwhile. A member that asks it for the log below the oldest
-  recording it kept receives none, and counts `cluster.log_replications_unavailable` when
-  its wait ends. A service that asks for that part of the log is refused by start replay
-  with code 23. The member starts again on this log directory from its newest snapshot,
-  when that snapshot is of a position at or above where its log now begins. When it is
-  not, `cavalry run` refuses the member with `member refused (log-forgotten)`, above, and
-  the cluster goes on with the other two. To have three members again then, do as that
-  entry says, for one member at a time. Before you stop another, wait until `cavalry
-  doctor` on this one says `election closed` in its `note cluster-member` line and prints
-  no `WARN cluster.vote_floor`. The gauge `cluster.vote_floor` alone does not tell: it
-  reads −1 too on a member that holds nothing yet.
+  `cavalry doctor` on this member again. Its `note cluster-member` line has to say
+  `election closed`, and its append position and its commit position both have to be at
+  or past the position that the command printed. If the election is open or a position is
+  lower, wait and run `cavalry doctor` again, until one run shows all of this. The member
+  may only now have begun its snapshot. So wait 5 s more, and run `cavalry doctor` once
+  more. Stop the member only when this last run shows all of this again, and the count
+  has not risen. If the count rose, ask for a snapshot again, and begin these runs again.
+  These signs do not prove that a member has the snapshot when it started moments ago and
+  has not read its log so far. If it is refused after all, the entry `member refused
+  (log-forgotten)` above says what to do, and the cluster goes on with the other two. The
+  program beside the member needs a [snapshot of its own](take-a-services-snapshot.md):
+  without one it cannot start again beside this log. Two requests fail meanwhile. A
+  member that asks it for the log below the oldest recording it kept receives none, and
+  counts `cluster.log_replications_unavailable` when its wait ends. A service that asks
+  for that part of the log is refused by start replay with code 23. The member starts
+  again on this log directory from its newest snapshot, when that snapshot is of a
+  position at or above where its log now begins. When it is not, `cavalry run` refuses
+  the member with `member refused (log-forgotten)`, above, and the cluster goes on with
+  the other two. To have three members again then, do as that entry says, for one member
+  at a time. Before you stop another, wait until `cavalry doctor` on this one says
+  `election closed` in its `note cluster-member` line and prints no `WARN
+  cluster.vote_floor`. The gauge `cluster.vote_floor` alone does not tell: it reads −1
+  too on a member that holds nothing yet.
 - `WARN cluster.snapshots_failed`: the member gave up a snapshot of its sessions
   that the leader's log asked for, and the count says how many times. The member's
   log is whole, nothing committed is lost, and the member runs on. Read three
