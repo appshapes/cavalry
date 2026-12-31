@@ -966,7 +966,8 @@ typedef struct {
 } cavalry_header_values_frame_t;
 
 /*
- What `cavalry_header_values` fills: the frame's fields, nested in it.
+ What `cavalry_header_values` fills: the frame's fields, nested in its `frame`
+ member.
  */
 typedef struct {
   /*
