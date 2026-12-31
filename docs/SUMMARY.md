@@ -273,3 +273,4 @@ page, before the four, is the book's root, `index.html`, which says what each ki
 - [0203. Name no other product in what Cavalry publishes, in two steps around the first tag](decisions/0203-name-no-other-product-in-what-cavalry-publishes.md)
 - [0204. Change the words of the spec pages, and no page's version](decisions/0204-change-the-words-of-the-spec-pages-and-no-pages-version.md)
 - [0206. Word the promise as industry-leading low latency](decisions/0206-word-the-promise-as-industry-leading-low-latency.md)
+- [0207. Correct two statements of ADR 0204, and describe four functions in plain words](decisions/0207-correct-two-statements-of-adr-0204-and-describe-four-functions-in-plain-words.md)
