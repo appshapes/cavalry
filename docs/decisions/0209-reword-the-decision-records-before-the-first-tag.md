@@ -14,7 +14,7 @@ after it. It turned down "Everything before the tag", because the release would 
 the records.
 
 Two things are known since then. The book of a release stays at its own address (ADR
-0197), so the book of 0.1.0 would show 98 records that name another product for as long as
+0197), so the book of 0.1.0 would show 99 records that name another product for as long as
 that address stands. The tag and the source files that GitHub makes from it would keep
 them for good. And most of the work was done before the tag: when the question was put
 again, 70 of the 99 records were written on branches.
@@ -70,7 +70,8 @@ answered for a new wire rule.
 - The owner's ruling is decision `29a5b52a` on the Brigade Board, on the project Cavalry.
   It takes the place of `87814931`.
 - `python3 scripts/lint-names.py` finds a name in 99 of the 202 records at 93666d0. The
-  other 103 were searched for what gives a product away with no name, and none was found.
+  other 103 were searched for such a product's source files, class names and addresses,
+  and for a phrase that stands in for a name. None was found.
 - `scripts/lint-docs-range-test.py` has a test for each rule above. A second session and a
   separate reader looked for edits that pass and should not, and each kind they found that
   a rule can hold is a test.
