@@ -7,9 +7,9 @@ each of the five clients over it, the Go module's release among them, and the Ru
 crate builds from crates.io, so none of the six needs a checkout. Only the Rust one needs a
 Rust toolchain.
 
-No release is published yet. The commands below work once 0.1.0 is published (work
-item 491); until then, [the ten-minute path](../../README.md#the-ten-minute-path)
-runs the driver and a client from a checkout. `just package` runs step 5 for the
+The first version to install is 0.1.0. To build and run the driver and a client from a
+checkout instead, follow
+[Publish and subscribe](../tutorials/publish-and-subscribe.md). `just package` runs step 5 for the
 Python, Node.js, .NET, Java and Go packages, with packages and a driver it builds
 itself, each program outside the checkout, on Linux for every pull request and on macOS
 each week. The crates' publish is a dry run
