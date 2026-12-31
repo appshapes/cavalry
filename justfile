@@ -39,6 +39,11 @@ test-light: test-scripts
 lint-tests:
     python3 scripts/test-light.py --check
 
+# Fail if a tracked file names a product that Cavalry is compared with or modelled on
+# (ADR 0203).
+lint-names:
+    python3 scripts/lint-names.py
+
 # The CPU-throttle test of CLAUDE.md's gate 3 as the kernel throttles: one member of a
 # cluster of three under a cgroup's `CPUQuota` (crates/cavalry-raft/tests/throttle.rs).
 # The test is a heavy one, and `just test` runs it wherever it runs; but it takes a
@@ -118,6 +123,7 @@ test-scripts:
     python3 scripts/brigade-server-patch-test.py
     python3 scripts/macos-workflow-test.py
     python3 scripts/lint-docs-range-test.py
+    python3 scripts/lint-names-test.py
     python3 scripts/tidy-test.py
     python3 scripts/gen-counters-test.py
     python3 scripts/decisions-index-test.py
@@ -267,7 +273,7 @@ package:
 # configuration lint below, the header's, the licence notices' and the clients', and the
 # list of the heavy tests above. The notices come before the clients, whose Python
 # package holds a copy of them, so that a stale file is named where it is written.
-lint: fmt-check clippy lint-workspace lint-counters lint-config lint-header lint-notices lint-clients lint-tests
+lint: fmt-check clippy lint-workspace lint-counters lint-config lint-header lint-notices lint-clients lint-tests lint-names
 
 # THIRD-PARTY-NOTICES.txt holds the notice of every crate the native library and the
 # driver's binary are built from on each shipped target, and the Python, Node, .NET and
@@ -417,7 +423,7 @@ lint-docs:
     python3 scripts/changelog.py check
 
 # External links in docs/ and the READMEs, checked online. Not a gate: run it before a
-# release, and when a source in docs/explanation/why-cavalry.md looks stale.
+# release.
 docs-links:
     command -v lychee >/dev/null || { echo "docs-links: lychee is not installed. brew install lychee, or cargo install --locked lychee" >&2; exit 1; }
     lychee --no-progress docs README.md crates/*/README.md

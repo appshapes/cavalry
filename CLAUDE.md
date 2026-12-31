@@ -1,8 +1,8 @@
 # Cavalry
 
-Cavalry is a brokerless, low-latency message transport with a durable log and Raft replication, written in Rust. One daemon per host; clients map shared-memory log buffers; IPC and UDP share one API. The promise: Aeron-class latency without Aeron-class expertise.
+Cavalry is a brokerless, low-latency message transport with a durable log and Raft replication, written in Rust. One daemon per host; clients map shared-memory log buffers; IPC and UDP share one API. The promise: industry-leading latency without specialist expertise.
 
-Aeron (github.com/aeron-io/aeron) is the reference competitor. Where its behaviour is good, copy it and use its names. Where it is hard to operate, that is the product. Invariants come first because they decide conflicts. Everything here is a rule.
+The specification says how Cavalry behaves, and the decisions say why. That it takes no expert to run is the product. What Cavalry publishes, commit messages and pull requests included, names no product that it is compared with or modelled on (ADR 0203). Invariants come first because they decide conflicts. Everything here is a rule.
 
 ## Invariants, in priority order
 
@@ -13,7 +13,7 @@ When two conflict, the higher one wins. Never trade down.
 3. **Bounded everything.** Every queue, buffer, map and retry has a fixed bound and a documented behaviour when full. Back-pressure is explicit and returned to the caller, never absorbed by growth. The driver degrades under cgroup CPU throttling, shm pressure or packet loss; it does not fall over. Mixed versions run during an upgrade.
 4. **Explainable from counters.** Every state transition increments a counter in the shared-memory counters file. `cavalry doctor` can explain any latency or loss problem from counters alone. Logs and traces live on the control plane and are zero-cost when disabled.
 5. **Correct by default.** `cavalry` with no arguments works on a laptop and on a cloud VM. A new configuration key needs a written reason why the default cannot be right, plus a `doctor` check that fires when it is set wrong.
-6. **Understandable by a stranger.** A competent engineer who has never seen Aeron, in another time zone, with nobody to ask, can run Cavalry in ten minutes, find why any behaviour happens, and find why any decision was made, from the repository alone. Documentation never overrides the invariants above, but code without its documentation does not merge.
+6. **Understandable by a stranger.** A competent engineer who has never used a transport of this kind, in another time zone, with nobody to ask, can run Cavalry in ten minutes, find why any behaviour happens, and find why any decision was made, from the repository alone. Documentation never overrides the invariants above, but code without its documentation does not merge.
 
 Observability yields to latency. Latency yields to boundedness. Everything yields to correctness. Documentation wins no conflicts and blocks every merge.
 
@@ -94,7 +94,7 @@ conformance/          protocol conformance suite and upgrade tests
 
 - Spec first. A wire change is a change to `spec/`, a conformance test and a version bump, in that order, before any implementation.
 - Unspecified behaviour is a bug in the spec, not a freedom in the code.
-- Keep Aeron's vocabulary where the concept matches: publication, subscription, image, term, position, NAK, status message, flow control (max, min, tagged), stream id, session id, channel URI. Do not invent synonyms for Aeron's names.
+- Cavalry's vocabulary is fixed: publication, subscription, image, term, position, NAK, status message, flow control (max, min, tagged), stream id, session id, channel URI, and the terms of `docs/glossary.md`. Do not invent a synonym for one. A new concept gets a glossary row of its own.
 
 ### Configuration and defaults
 
@@ -114,9 +114,9 @@ conformance/          protocol conformance suite and upgrade tests
 
 - Docs ship in the same commit as the code they describe. A commit whose message says "docs to follow" gets reverted.
 - `docs/` has four kinds of page and they do not mix: tutorial (learn by doing), how-to (one task), reference (generated, exhaustive), explanation (why). A page that is two kinds gets split. Detail in `.claude/rules/docs.md`.
-- Write for the reader in invariant 6. Define a term on first use or link it to `docs/glossary.md`, which also maps every Cavalry term to Aeron's.
+- Write for the reader in invariant 6. Define a term on first use or link it to `docs/glossary.md`.
 - Every crate README answers four questions: what this does, what it must never do, a twenty-line example that is also a doctest, and what to read next.
-- Decisions live in `docs/decisions/` as numbered ADRs, immutable once accepted and superseded by a new one. A decision made in chat, a call or a commit message does not exist until it is an ADR.
+- Decisions live in `docs/decisions/` as numbered ADRs, immutable once accepted, except that a path in one follows a renamed record (ADR 0203), and superseded by a new one. A decision made in chat, a call or a commit message does not exist until it is an ADR.
 - Every error message and every `doctor` finding names the docs anchor that explains it, so the first search result is ours.
 
 ## Working rules for agents
@@ -125,6 +125,7 @@ conformance/          protocol conformance suite and upgrade tests
 - Trunk-based by default: developers commit directly to `master`. Bots and agent workflows use branches and pull requests. `master` is green after every commit, so run `just lint` and `just test` before each one; `/commit` does. Whoever lands a change watches `master`'s run and fixes a red one forward before anything else. The macOS gates run on GitHub's runner each week at `master`'s head, not for a commit, a pull request or a release (ADRs 0170 and 0182), and with the light tests: the laptop's gates are where a change meets macOS first, and a red week is a task `/next-task` gives out. The heavy tests run on `kip` each night at `master`'s head, not for a commit or a pull request (ADR 0183): the laptop's `just test` is where a change meets them first, and a red night is a task `/next-task` gives out ahead of the features. The commit message is the review record: what changed, which invariant, and the evidence.
 - After a pull request merges, run `just tidy`: it retires the branch locally and on origin and removes its worktree, and `just tidy <branch>` retires a working branch that never needed a pull request. GitHub deletes a merged pull request's branch on origin by itself; everything else lingers until this runs.
 - Scratch goes in `.ignored/`, which git ignores, or in the session's scratchpad, and it leaves when its work item lands (the owner's word of 2026-12-24, work item 593). A work item's scratch there is named for its number: `.ignored/<number>/`, or a name that starts with `<number>-` or `<number>.`. Nothing depends on a path in `.ignored/`, because a new machine starts with it empty: no plan, rule, page, script or code comment sends a reader to a file there, and no script needs one that an earlier run left; a script may write its output there. What has to outlast the work item is moved out before it lands: a check worth running again becomes a test or a script and is committed, and a document a person reads goes under `docs/`, as a page of one of its kinds. Landing removes the rest: each entry by its literal absolute path in an `rm` command of its own, with no variable, no wildcard and no `cd` first, and a git worktree through `git worktree remove`. A session removes its own scratch and never another running session's. Build output, `target/` and the like, is not scratch.
+- The board's releases are kept ahead (the owner's word of 2026-12-27, work item 695, ADR 0199). The release to come stands on the project `Cavalry` before it is cut, with the landed work that waits for it. It is the lowest version that `brigade release Cavalry` lists as not out and whose tag `v<version>` is not pushed (`git ls-remote origin refs/tags/v<version>` prints nothing): from a tag to its publish on the board two are not out, and the tagged one takes no more work. A landing puts its work item into it once that is in Done, `brigade work-item release <number> Cavalry <version>`, and its landing comment names the release; a work item that changes nothing a user of the release gets (a test, a gate, a workflow, a rule, a decision) goes into none, and no session puts in an unfinished one. Whoever cuts a release adds the next one as soon as the tag is pushed (`brigade release add Cavalry <next>`), and says that this one is out only after `verify` is read (`brigade release publish Cavalry <version>`). A cut that takes another number first renames the one to come (`brigade release rename`). No script or workflow writes on the board. The steps are in `docs/how-to/cut-a-release.md`.
 - One crate per commit where possible. Keep data-plane and control-plane changes in separate commits.
 - A changelog entry is a file of its own under `changelog.d/`, never a line appended to `CHANGELOG.md` (ADR 0075). Concurrent branches still collide in the files everyone appends to: `docs/SUMMARY.md`, `docs/glossary.md`, `spec/README.md`, `counters.toml` and a crate's `lib.rs`. Collaborators tell each other which of these they are appending to before they do, append at the end of the section so both sides can be kept, and resolve a conflict in them by keeping both sides with `master`'s lines first, in the branch that merges second. A conflict anywhere else is the session's too: keep what both changes meant, run the gates, and name the files and the resolution in the commit message or the pull request body. No conflict waits on a person; never rebase, force-push or `git merge --abort` to escape one.
 - Before claiming a change is faster, run `just bench-compare`. Before claiming it is correct, run `just conformance` and `just replay-check`.
@@ -136,7 +137,7 @@ conformance/          protocol conformance suite and upgrade tests
 
 ## When in doubt
 
-- Copy Aeron's semantics and name.
+- Read what `spec/` says of the nearest case, and do the same under the same names. Where it has none, decide, and write the decision in `spec/` with its ADR.
 - Make it bounded first, then fast. Measure at p99.99. Never quote a mean.
 - A counter beats a log line. A `doctor` check beats a documentation page.
 - If a decision cannot be undone (wire format, on-disk log format, C ABI), write it up as an ADR, then act on it.

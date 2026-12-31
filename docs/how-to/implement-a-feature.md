@@ -152,8 +152,17 @@ feature that followed this page, commit by commit.
      ignores. What must outlast the work item has left it by then, committed with the
      feature (`CLAUDE.md`, Working rules for agents). Then comment the commit hashes on
      the work item (`brigade work-item comment <number>`, the text on stdin) and move it
-     to Done (`brigade work-item move <number> done`). Do not close it: a finished work
-     item stays in Done, and closing it is the owner's word. Then run `just tidy`: it
+     to Done (`brigade work-item move <number> done`). Then put it into the release to
+     come, `brigade work-item release <number> Cavalry <version>`. The release to come
+     is the lowest version that `brigade release Cavalry` lists as not out and whose tag
+     `v<version>` is not pushed: `git ls-remote origin refs/tags/v<version>` prints
+     nothing for it. From a release's tag to its publish on the board, two releases are
+     not out, and the tagged one takes no more work. A work item that changes
+     nothing a user of the release gets, a test, a gate, a workflow, a rule or a
+     decision, goes into none. The comment says which release, or none
+     ([ADR 0199](../decisions/0199-keep-the-release-to-come-on-the-board-with-the-landed-work-that-waits-for-it.md)).
+     Do not close the work item: it stays in Done, until its release is out when
+     it has one, and closing it is the owner's word. Then run `just tidy`: it
      retires every branch whose pull request merged, locally and on origin, with its worktree; `just tidy <branch>`
      retires a working branch that never needed a pull request. It matches a merged
      pull request to what is here by the head's name, and by the upstream of a local
@@ -205,7 +214,9 @@ feature that followed this page, commit by commit.
   item, counter, configuration key or `spec/` page needs its documentation in the same
   commit (step 3.5).
 - `just lint-docs` says `was Accepted at ... and changed beyond its Status line`:
-  accepted ADRs are immutable. Write a new one that supersedes it.
+  accepted ADRs are immutable. Write a new one that supersedes it. A path in one may
+  follow a record's new file name, and nothing else may change
+  ([ADR 0203](../decisions/0203-name-no-other-product-in-what-cavalry-publishes.md)).
 - `just docs` fails on the README example: the example is the doctest. Fix the code or
   the example, never mark the block `ignore`.
 - `just docs` fails with a line that begins `decisions-index:` and names your ADR. It
@@ -244,7 +255,7 @@ chosen because it is the smallest spec-first change in the first slice (ADR 0007
 | Step | What Trello card 80 produced | Commit |
 | --- | --- | --- |
 | 1 | The card: the title as the commit subject, what changes, what done looks like, invariants 1, 2 and 6. | |
-| 2 | [`spec/frame.md`](../../spec/frame.md), [`spec/vectors/frame.py`](../../spec/vectors/frame.py) and the 18 vectors it writes, [`docs/reference/frame.md`](../reference/frame.md) and its line in the summary, four glossary rows, [ADR 0008](../decisions/0008-adopt-aeron-data-frame-header.md) for the layout, [ADR 0009](../decisions/0009-read-wire-structs-with-zerocopy.md) for the dependency, two changelog lines. The first spec page also wrote [`spec/README.md`](../../spec/README.md), once. | `d3651ec` |
+| 2 | [`spec/frame.md`](../../spec/frame.md), [`spec/vectors/frame.py`](../../spec/vectors/frame.py) and the 18 vectors it writes, [`docs/reference/frame.md`](../reference/frame.md) and its line in the summary, four glossary rows, [ADR 0008](../decisions/0008-adopt-a-32-byte-data-frame-header.md) for the layout, [ADR 0009](../decisions/0009-read-wire-structs-with-zerocopy.md) for the dependency, two changelog lines. The first spec page also wrote [`spec/README.md`](../../spec/README.md), once. | `d3651ec` |
 | 3 | The [README example](../../crates/cavalry-proto/README.md) written first; then `crates/cavalry-proto/src/frame.rs`, `zerocopy` on the allowlist, `tests/conformance.rs` over the vectors, `tests/no_panic.rs`, a cargo-fuzz target under `crates/cavalry-proto/fuzz/`, the `conformance` and `fuzz` recipes in the justfile, a glossary row, a changelog line. | `884bef4` |
 | 3, once | What the crate's first dependency triggered: the `cargo` ecosystem in `.github/dependabot.yml` and a line in the reviewer's brief. The next dependency triggers nothing. | `c68ad4d` |
 | 4 | Three commits on `master` through `/commit 80`, CI green on each, the card archived with the hashes. | |

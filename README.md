@@ -9,31 +9,28 @@ replication, written in Rust. One daemon per host; clients map shared-memory log
 buffers; IPC and UDP share one API. Encrypted, observable and highly available in the
 open core, with first-class clients in every language.
 
-**Status:** the five slices work, the cluster on one host so far, and nothing is
-released yet. `cavalry run` starts a driver; a Rust client publishes and subscribes over shared memory on one
-host and over UDP between hosts, on one API, with back-pressure returned to the
-caller; the driver records a stream to the durable log and replays it; `cavalry
-doctor` explains the driver from its counters; a C ABI over the client,
-`cavalry-ffi`, carries the same API to Python, Node, Go, the JVM and .NET, each client
-generated from the header and run against a driver by `just conformance`; three
+**Status:** the first release is a beta, version 0.1.0. The five slices work, the
+cluster on one host so far. `cavalry run` starts a driver; a Rust client publishes and
+subscribes over shared memory on one host and over UDP between hosts, on one API, with
+back-pressure returned to the caller; the driver records a stream to the durable log and
+replays it; `cavalry doctor` explains the driver from its counters; a C ABI over the
+client, `cavalry-ffi`, carries the same API to Python, Node, Go, the JVM and .NET, each
+client generated from the header and run against a driver by `just conformance`; three
 drivers, each started as a member, form a cluster over Raft: they elect a leader,
-replicate one log, serve sessions and services in the six languages, catch a member
-up, take snapshots, run a standby and upgrade one member at a time, gated on one
-host's loopback; the ten-minute path below runs in CI on Linux for every commit and
-on macOS each week, and the
-latency gate runs each night on two dedicated hosts and across the cable between
-them, as a coarse check. Not yet:
-a release on any registry, a cluster gated across hosts, wire encryption and
-authentication, an export of metrics, a console and discovery. The first release is
-a beta, version 0.1.0, and
-[what is left before it](docs/explanation/where-cavalry-is-and-what-is-left.md) is
-what ADR 0187 keeps of ADR 0138's twelve features
+replicate one log, serve sessions and services in the six languages, catch a member up,
+take snapshots, run a standby and upgrade one member at a time, gated on one host's
+loopback; the ten-minute path below runs in CI on Linux for every commit and on macOS
+each week, and the latency gate runs each night on two dedicated hosts and across the
+cable between them, as a coarse check. Not yet: a cluster gated across hosts, wire
+encryption and authentication, an export of metrics, a console and discovery.
+[What the first release holds and what follows it](docs/explanation/where-cavalry-is-and-what-is-left.md)
+is what ADR 0187 keeps of ADR 0138's twelve features
 ([ADR 0007](docs/decisions/0007-build-ipc-pub-sub-first.md),
 [ADR 0023](docs/decisions/0023-build-the-durable-log-second.md),
 [ADR 0039](docs/decisions/0039-build-udp-between-hosts-third.md),
 [ADR 0046](docs/decisions/0046-build-the-c-abi-and-the-clients-fourth.md),
 [ADR 0052](docs/decisions/0052-build-raft-on-the-durable-log-fifth.md),
-[ADR 0138](docs/decisions/0138-draw-the-finish-line-at-a-beta-that-is-an-alternative-to-aeron-and-build-it-sixth.md),
+[ADR 0138](docs/decisions/0138-draw-the-finish-line-at-a-beta-and-build-it-sixth.md),
 [ADR 0187](docs/decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md)).
 
 **What 0.1.0 does not have.** The paragraph under the title says what Cavalry is for,
@@ -48,7 +45,10 @@ and 0.1.0 does not keep all of it:
   on a network and hosts you trust.
 - **A cluster is not highly available in every way.** A leader whose process ends or
   whose host is lost is replaced in about 11 s. A leader stopped any other way, on
-  purpose among them, has no stated bound. A lost voter is replaced only by a standby
+  purpose among them, has no stated bound. A leader whose log directory has no room
+  stays leader, and the cluster commits nothing until you stop that member; nothing
+  committed is lost, and `cavalry doctor` on that member reports
+  `recording-write-failed`. A lost voter is replaced only by a standby
   that already runs, when the members are started again with a new members string, and
   not by a new member on a new host
   ([ADR 0187](docs/decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md),
@@ -174,8 +174,8 @@ client of any language works with this driver, and each client's README says how
 install its package. A client's package does not hold the driver: one driver serves
 every client on a host ([ADR 0196](docs/decisions/0196-ship-the-driver-as-one-release-file-for-each-platform.md)).
 
-No release is published yet. The first, 0.1.0, attaches the two release files and their
-`.sha256` files to its GitHub Release (work item 491). Until then `just quickstart` runs
+The first release is 0.1.0. Each release attaches the two release files and their
+`.sha256` files to its GitHub Release. Before a release, `just quickstart` runs
 this path from a release file and a wheel it builds from the checkout, in the places the
 two downloads would put them, with `cargo`, `rustc` and `rustup` made to answer as
 commands that are not installed.

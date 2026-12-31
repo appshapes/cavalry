@@ -415,8 +415,7 @@ impl Bound {
 
 /// The committed log of the cluster member on this client's driver: every entry of the
 /// cluster's log that a quorum of members holds, in order, each once, from the position
-/// the log was opened at ([`Cavalry::committed_log`]). In Aeron, this is what a
-/// clustered service is given by its container's bounded log adapter.
+/// the log was opened at ([`Cavalry::committed_log`]).
 ///
 /// The log is read from the member's own recordings of it, one for each handle,
 /// through a replay that follows the recording, so it is the same on the leader and on

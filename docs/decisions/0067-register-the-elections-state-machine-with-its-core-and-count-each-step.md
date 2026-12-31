@@ -115,7 +115,7 @@ is under way. The two rows `spec/cluster.md`, "Counters", gains are:
 - `spec/cluster.md`, "Roles and the election", "The appointed leader" and "Counters".
 - `docs/reference/counters.md`, "State machines", `cluster_election`.
 - [ADR 0012](0012-lay-out-the-counters-file.md), the counters file and `counters.toml`.
-- [ADR 0062](0062-add-a-clients-counter-with-aerons-counter-commands.md), a client's
+- [ADR 0062](0062-add-a-clients-counter-with-counter-commands.md), a client's
   counters.
 - [ADR 0063](0063-run-the-consensus-module-as-a-client-and-lead-by-appointment.md),
   the core and the module.

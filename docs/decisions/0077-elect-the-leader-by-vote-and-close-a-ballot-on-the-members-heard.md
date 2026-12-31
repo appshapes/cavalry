@@ -237,7 +237,7 @@ split vote, one election in some hundreds, takes longer by design.
 
 - `spec/cluster.md`, "Roles and the election", state 3 and "Values"; `spec/vectors/cluster.json`, the `ballot` vectors.
 - [ADR 0052](0052-build-raft-on-the-durable-log-fifth.md), the slice's features.
-- [ADR 0058](0058-specify-the-cluster-protocol-from-aerons-codecs.md), the election
+- [ADR 0058](0058-specify-the-cluster-protocol.md), the election
   and its departures from Aeron.
 - [ADR 0059](0059-create-a-publication-at-a-position-and-arm-a-recording.md), a
   publication at a position.

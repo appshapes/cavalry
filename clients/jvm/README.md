@@ -553,9 +553,8 @@ client's classes and, beside them, the shared library they load, at
 derives its own from `os.name` and `os.arch`. So a program that uses the jar needs no
 checkout and no Rust toolchain. The jar does not hold the driver: the driver comes from
 [its release file](../../README.md#without-rust), one for each platform, which a release
-attaches to its GitHub Release (ADR 0196), or from a checkout. No jar is published yet:
-the release publishes one to Maven Central (work item 491), and until then a jar is
-built from a checkout. The jar has no dependency.
+attaches to its GitHub Release (ADR 0196), or from a checkout. A release publishes the
+jar to Maven Central, and the first version there is 0.1.0. The jar has no dependency.
 
 ### Where it runs
 

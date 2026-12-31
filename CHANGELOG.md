@@ -12,6 +12,8 @@ Until then the newest entries are there.
 
 ## Unreleased
 
+## 0.1.0 - 2026-12-31
+
 ### Added
 
 - Repository scaffold: `CLAUDE.md` invariants and gates, documentation rules, ADR
@@ -75,11 +77,9 @@ Until then the newest entries are there.
   includes the page as its first reference page (ADR 0008).
 - ADR 0009: `cavalry-proto` reads and writes wire structs through `zerocopy`, its
   first dependency, so that a struct is the layout table.
-- `docs/explanation/should-zigbolt-inform-cavalry.md` answers whether ZigBolt's
-  design should inform Cavalry's: no, except two shared-memory layout points,
-  proposed as ADR 0010 (validate every peer-written shared-memory field before
-  using it) and ADR 0011 (pad peer-shared hot fields to 128 bytes). The data
-  frame header of ADR 0008 is unchanged.
+- Two rules for the shared-memory layout: ADR 0010 (validate every peer-written
+  shared-memory field before using it) and ADR 0011 (pad peer-shared hot fields to
+  128 bytes). The data frame header of ADR 0008 is unchanged.
 - `cavalry-proto` reads and writes the data frame header. `DataFrameHeader::parse`
   runs the spec's four checks in order and names the reason it rejects a frame,
   `write` puts a header in place, and every error message says what to do and ends
@@ -848,7 +848,7 @@ Until then the newest entries are there.
   buffer version 1 with the image type and the receiver window, and client protocol
   version 4 with the `cavalry:udp` channel, the channel status indicator id and error
   codes 4 and 9; the pages, their vectors and the two crates land with the acceptance
-  ([ADR 0040](docs/decisions/0040-adopt-aerons-transport-frames-as-the-udp-transport.md);
+  ([ADR 0040](docs/decisions/0040-adopt-the-control-frames-and-rules-of-the-udp-transport.md);
   card 179).
 - ADR 0040 Accepted: the UDP transport's wire format is specified. `spec/udp.md`
   version 0 has Aeron's control frames field for field, the setup frame, the status
@@ -865,7 +865,7 @@ Until then the newest entries are there.
   code 1 and the reason. A version 3 client closes on a version 4 driver's first
   `publication ready`; restart clients before the driver. The soak host's samples
   double with the counters file, to about 9 GB a day
-  ([ADR 0040](docs/decisions/0040-adopt-aerons-transport-frames-as-the-udp-transport.md);
+  ([ADR 0040](docs/decisions/0040-adopt-the-control-frames-and-rules-of-the-udp-transport.md);
   card 179).
 - ADR 0041, Proposed: the UDP sender is the driver's fourth dedicated thread,
   `DriverThread::Sender`, linked to the conductor by two bounded queues as the recorder
@@ -1242,7 +1242,7 @@ Until then the newest entries are there.
   pinned tool of `just lint` and not a dependency, `conformance/c/` is the first
   runner, and two bench rows run through the ABI. The page, the crate, the runner and
   the rows land with the acceptance
-  ([ADR 0051](docs/decisions/0051-expose-the-client-api-as-a-c-abi-with-aerons-names.md);
+  ([ADR 0051](docs/decisions/0051-expose-the-client-api-as-a-c-abi.md);
   card 204).
 - The driver's replayer removes a purged, truncated or deleted recording's segment
   files without allocating, while the log directory's path is at most 337 bytes, the
@@ -1275,7 +1275,7 @@ Until then the newest entries are there.
   runs first; `spec/vectors/c-abi.json`, written by `spec/vectors/c-abi.py`, will hold
   the committed header to the page once `cavalry-ffi`'s test reads it. `spec/README.md` admits an ABI page and its kind of
   vector, and `spec/client-protocol.md` keeps its error codes below 100 for the ABI
-  ([ADR 0051](docs/decisions/0051-expose-the-client-api-as-a-c-abi-with-aerons-names.md);
+  ([ADR 0051](docs/decisions/0051-expose-the-client-api-as-a-c-abi.md);
   card 204).
 - `CLAUDE.md`'s working rules say which decisions a session makes and which it sends:
   a choice between options is the session's own, on its recommendation, recorded with
@@ -1310,7 +1310,7 @@ Until then the newest entries are there.
   per-message functions, and its README's example calls the ABI from Rust with an
   embedded driver. `CLAUDE.md`'s definition of the data plane gains the boundary's
   three parts
-  ([ADR 0051](docs/decisions/0051-expose-the-client-api-as-a-c-abi-with-aerons-names.md);
+  ([ADR 0051](docs/decisions/0051-expose-the-client-api-as-a-c-abi.md);
   card 204).
 - The bench's client rows no longer count the driver's conductor retiring the
   subscriber's subscription inside the measured loop: the subscriber thread hands its
@@ -1346,14 +1346,14 @@ Until then the newest entries are there.
   program with the runner's C compiler, and runs it against a driver on a directory
   of its own; `just conformance` runs it after the Rust vector suites, with
   `cavalry-ffi`'s header test among them
-  ([ADR 0051](docs/decisions/0051-expose-the-client-api-as-a-c-abi-with-aerons-names.md);
+  ([ADR 0051](docs/decisions/0051-expose-the-client-api-as-a-c-abi.md);
   card 204).
 - `just bench` measures the client path through the C ABI, `claim_commit_32_ffi` and
   `one_way_32_ffi`: `cavalry-ffi`'s `extern "C"` functions in the bench's own binary,
   behind the crate's `harness` module, with the client rows' driver, pins, warm-up and
   allocation window, so the two sets of rows differ by the boundary alone; the rows
   join each host's baseline as ADR 0033's rule for a new row has it
-  ([ADR 0051](docs/decisions/0051-expose-the-client-api-as-a-c-abi-with-aerons-names.md);
+  ([ADR 0051](docs/decisions/0051-expose-the-client-api-as-a-c-abi.md);
   card 204).
 - `cavalry-ffi` takes its reviews' notes: `cavalry_replay_ended` refuses a null
   `position` or `reason` as it refuses any null required pointer; the
@@ -1630,13 +1630,13 @@ Until then the newest entries are there.
   snapshot marker, the election's eighteen states, the quorum and commit position rules,
   the sessions, Aeron's timeouts as constants and what a reader rejects, with 181 vectors
   from `spec/vectors/cluster.py` and a glossary row per term
-  ([ADR 0058](docs/decisions/0058-specify-the-cluster-protocol-from-aerons-codecs.md);
+  ([ADR 0058](docs/decisions/0058-specify-the-cluster-protocol.md);
   `docs/reference/cluster.md`; card 226).
 - `cavalry-proto` reads and writes every message of `spec/cluster.md` in `cluster`, the
   members string and the protocol's arithmetic, allocating nothing, and `just
   conformance` runs its 181 vectors through `tests/cluster_conformance.rs`, with a
   no-panic test on every commit and a `cluster` fuzz target under `just fuzz`
-  ([ADR 0058](docs/decisions/0058-specify-the-cluster-protocol-from-aerons-codecs.md);
+  ([ADR 0058](docs/decisions/0058-specify-the-cluster-protocol.md);
   card 226).
 - `spec/udp.md` version 2 adds the position keys `init-term-id`, `term-id` and
   `term-offset`, which create a publication at a position, and `spec/client-protocol.md`
@@ -1710,7 +1710,7 @@ Until then the newest entries are there.
   and the two events over 28 new vectors, 143 in all, and the driver answers both
   commands with code 11 until its registry lands, the second of the ADR's three
   changes
-  ([ADR 0062](docs/decisions/0062-add-a-clients-counter-with-aerons-counter-commands.md);
+  ([ADR 0062](docs/decisions/0062-add-a-clients-counter-with-counter-commands.md);
   card 227).
 - The driver adds and frees a client's counter: `add counter` allocates a record of
   the counters file with the type id, key and label the client gave and answers
@@ -1721,7 +1721,7 @@ Until then the newest entries are there.
   `counters.toml` gains the scope `client` and its first counter,
   `cluster.commit_position`, which a cluster member's consensus module will add; the
   code 11 the driver answered both commands with is gone
-  ([ADR 0062](docs/decisions/0062-add-a-clients-counter-with-aerons-counter-commands.md);
+  ([ADR 0062](docs/decisions/0062-add-a-clients-counter-with-counter-commands.md);
   card 227).
 - The Rust client adds a counter: `Cavalry::add_counter(type_id, key, label)` returns a
   `Counter` the client owns, whose value it alone writes, with `store_release` for a
@@ -1730,7 +1730,7 @@ Until then the newest entries are there.
   the `Counter` is closed or dropped and when the client closes or is timed out, and a
   `Counter` stores nothing once its client is closed. A key or a label past its bound
   is refused before anything is sent. `cavalry` re-exports `Counter`
-  ([ADR 0062](docs/decisions/0062-add-a-clients-counter-with-aerons-counter-commands.md);
+  ([ADR 0062](docs/decisions/0062-add-a-clients-counter-with-counter-commands.md);
   card 227).
 - A driver's session ids start at a random i32, as `spec/client-protocol.md` has
   always said. The first id came from the driver's clock, in steps of 256 ns, so two
@@ -2098,3 +2098,2237 @@ Until then the newest entries are there.
   intermittent failure no change caused
   ([ADR 0073](docs/decisions/0073-run-the-macos-gates-for-master-and-not-for-pull-requests.md);
   [Run the bench](docs/how-to/run-the-bench.md), "When the bench jobs run"; card 254).
+- A change's changelog entry is now a file of its own under `changelog.d/`, and
+  nobody appends to `CHANGELOG.md` between releases. Two pull requests that each
+  appended to the end of Unreleased always conflicted, whatever else they changed, so
+  the second to land went round again: merge, gates, review and, for most, the bench
+  hosts. `just lint-docs` checks an entry's name and shape,
+  `python3 scripts/changelog.py fold` moves the entries into `CHANGELOG.md` at a
+  release in the order they landed, and the weekly release notes read both places
+  ([how to add an entry](changelog.d/README.md);
+  [ADR 0075](docs/decisions/0075-keep-each-changes-changelog-entry-in-a-file-of-its-own.md);
+  card 255).
+- A client's conductor no longer allocates for an image that is another client's.
+  The driver announces every image to every client of its directory, and the
+  conductor made a `String` of each one's source identity, `cavalry:ipc` for an image
+  on the host, before it looked for the subscription: 11 bytes allocated and freed
+  for every image a neighbour gained. It now copies nothing from an `available image`
+  whose subscription is not its own. That allocation is what failed `cavalry-raft`'s
+  allocation gate now and then in CI, when a member's client read its service's
+  image inside the gate's window (card 253).
+- `just bench` removes, before its first row, the directories that bench processes
+  killed before their end left under `/dev/shm`, and says how many: a CI job cancelled
+  by a newer push left its rows' files there, 11 G on one gate host and nearly half
+  of the other's `/dev/shm`, and nothing removed them. An entry of a process that
+  still runs, and an entry of another user's, is never removed.
+  `bench/host/check.sh` prints how full `/dev/shm` is
+  ([Run the bench](docs/how-to/run-the-bench.md#when-it-does-not-work); card 251).
+- The C ABI is at version 2 and feeds a cluster's committed log to a service in C.
+  `cavalry_committed_log(&log, client, position)` opens the log of the cluster member
+  on the client's driver, with a null handle and no error while the driver hosts no
+  member; `cavalry_committed_log_poll` hands the fragment handler each entry a quorum
+  has committed, none past the commit position, and
+  `cavalry_committed_log_entry_position(header)` gives the handler the entry's position
+  in the log; `cavalry_committed_log_position` is where a service that has applied
+  every entry opens the log again; and once `cavalry_committed_log_is_ended` is true,
+  `cavalry_committed_log_failed_at` and `cavalry_committed_log_withdrawn_at` say
+  whether the handle ended short of the entries it was owed, and where. The Python,
+  Node, Go, JVM and .NET packages are regenerated from the version 2 header and
+  refuse a version 1 library; each gets its own committed log object in a later
+  change
+  ([ADR 0070](docs/decisions/0070-take-the-c-abi-to-version-2-with-the-committed-log.md);
+  card 227).
+- `just lint-docs` now passes an entry line added to `CHANGELOG.md` in two cases only:
+  a fold moved it there out of the entry files under `changelog.d/` in the same
+  change, or it replaces an entry line where that line stands, a correction. Before,
+  the removal of any file under `changelog.d/` let any line through, and a corrected
+  typo was refused. `python3 scripts/changelog.py fold` now orders entries by where
+  their commits stand on `master` and not by the commits' dates, and refuses an entry
+  file that is not as its last commit holds it
+  ([how](changelog.d/README.md);
+  [ADR 0076](docs/decisions/0076-let-the-changelog-grow-by-a-folds-lines-and-a-corrections-alone.md);
+  card 255).
+- The Python client reads a cluster's committed log. `client.committed_log(position)`
+  returns a `CommittedLog`, or `None` while the driver hosts no cluster member with a
+  log; `log.poll(handler, fragment_limit)` calls `handler(body, header, position)` for
+  each entry a quorum has committed, none past the commit position, and returns the
+  count, or `-1` when the poll stopped on a fault, which `log.fault()` reads until
+  the next poll; `log.position()` is where a service opens the log again. Once
+  `log.is_ended` is true, the log delivered every entry it was owed only when
+  `log.failed_at()` and `log.withdrawn_at()` are both `None` and no poll returned
+  `-1` with the fault of the log's own image, `CAVALRY_ERR_FAULT_IMAGE` or
+  `CAVALRY_ERR_FAULT_IMAGES_FULL`: that fault is reported once, so a service keeps
+  it. A handler's exception is raised after the poll, as a subscription's is, and its
+  entry is not delivered again. The Python runner starts a cluster of three members
+  and reads its log
+  ([ADR 0070](docs/decisions/0070-take-the-c-abi-to-version-2-with-the-committed-log.md);
+  card 227).
+- The Node client reads a cluster's committed log. `client.committedLog(position)`
+  returns a `CommittedLog`, or `null` while the driver hosts no cluster member with a
+  log; `log.poll(handler, fragmentLimit)` calls `handler(body, header, position)` for
+  each entry a quorum has committed, none past the commit position, and returns the
+  count, or `-1` when the poll stopped on a fault, which `log.fault()` reads until
+  the next poll; `log.position()` is where a service opens the log again. Once
+  `log.isEnded` is true, the log delivered every entry it was owed only when
+  `log.failedAt()` and `log.withdrawnAt()` are both `null` and no poll returned `-1`
+  with the fault of the log's own image, `CAVALRY_ERR_FAULT_IMAGE` or
+  `CAVALRY_ERR_FAULT_IMAGES_FULL`: that fault is reported once, so a service keeps
+  it. A handler's exception is thrown after the poll as `HandlerError`, as a
+  subscription's is, and its entry is not delivered again. When the runtime keeps an
+  entry from the handler, the handler is handed no later entry of that poll, and
+  `HandlerError.undeliveredAt` is the first one's position, where the service opens
+  the log again. The Node runner starts a
+  cluster of three members and reads its log
+  ([ADR 0070](docs/decisions/0070-take-the-c-abi-to-version-2-with-the-committed-log.md);
+  card 227).
+- A client no longer closes as `corrupt` when an image comes and goes before its
+  conductor has read the image's announcement: a publication added and removed with
+  nothing published beside a subscriber, a replay that fails at its first frame, a
+  committed log closed straight after its open, or a subscription removed with no
+  poll. The driver now keeps the log and the position counter an `available image`
+  names for the counter reuse timeout, 1 s, unless the subscription is removed first.
+  A client that still finds one gone reports it on that subscription, as
+  `Fault::Image` with the reason `gone` and no position (C ABI: fault 120 with
+  `CAVALRY_NULL_POSITION`), and stays open. `cavalry replay --from` at a position
+  inside a frame now prints `the replay failed at position N`
+  ([replay a recording](docs/how-to/replay-a-recording.md#when-it-does-not-work);
+  [ADR 0078](docs/decisions/0078-keep-an-announced-images-log-for-the-counter-reuse-timeout.md);
+  card 241).
+- The Go client reads a cluster's committed log. `client.CommittedLog(position)`
+  returns a `*CommittedLog`, or `nil` and no error while the driver hosts no cluster
+  member with a log; `log.Poll(handler, fragmentLimit)` calls `handler(body, header,
+  position)` for each entry a quorum has committed, none past the commit position,
+  and returns the count, or `-1` when the poll stopped on a fault, which `log.Err()`
+  and, until the next poll, `log.Fault()` read; `log.Position()` is where a service
+  opens the log again. Once `log.IsEnded()` is true, the log delivered every entry it
+  was owed only when `log.FailedAt()` and `log.WithdrawnAt()` are both `false` and no
+  poll returned `-1` with the fault of the log's own image, `ErrFaultImage` or
+  `ErrFaultImagesFull`: that fault is reported once, so a service keeps it. A
+  handler's panic is returned as a `*HandlerError` after the poll, as a
+  subscription's is, and its entry is not delivered again. An open log holds one slot
+  of the table of 4,096. The Go runner starts a cluster of three members and reads
+  its log
+  ([ADR 0070](docs/decisions/0070-take-the-c-abi-to-version-2-with-the-committed-log.md);
+  card 227).
+- The .NET client reads a cluster's committed log. `client.CommittedLog(position)`
+  returns a `CommittedLog`, or `null` while the driver hosts no cluster member with a
+  log; `log.Poll(handler, fragmentLimit)` calls the `EntryHandler`, `handler(body,
+  header, position)`, for each entry a quorum has committed, none past the commit
+  position, and returns the count, or `-1` when the poll stopped on a fault, which
+  `log.GetFault()` reads until the next poll; `log.Position()` is where a service
+  opens the log again. Once `log.IsEnded()` is true, the log delivered every entry it
+  was owed only when `log.FailedAt()` and `log.WithdrawnAt()` are both `null` and no
+  poll returned `-1` with the fault of the log's own image, `Abi.ERR_FAULT_IMAGE` or
+  `Abi.ERR_FAULT_IMAGES_FULL`: that fault is reported once, so a service keeps it. A
+  handler's exception is thrown after the poll as `HandlerException`, as a
+  subscription's is, and its entry is not delivered again. The .NET runner starts a
+  cluster of three members and reads its log
+  ([ADR 0070](docs/decisions/0070-take-the-c-abi-to-version-2-with-the-committed-log.md);
+  card 227).
+- Of two drivers started on one directory at nearly the same moment, exactly one now
+  runs and the other is refused with `driver-active`, naming the first's pid. Before,
+  a second `cavalry run` within about 15 ms of the first could remove the first's
+  half-made directory, fail with an I/O error that named no driver, or leave a
+  driver that no client could use. A driver now holds its directory by a lock of the
+  operating system on the directory until it stops, so a driver whose process is
+  stopped keeps its files, and a driver that was killed no longer holds up the next
+  start for ten seconds
+  ([run the driver](docs/how-to/run-the-driver.md#when-it-does-not-work);
+  [ADR 0079](docs/decisions/0079-hold-the-driver-directory-by-a-lock-for-the-drivers-life.md);
+  card 250).
+- The JVM client reads a cluster's committed log. `client.committedLog(position)`
+  returns a `CommittedLog`, or `null` while the driver hosts no cluster member with a
+  log; `log.poll(handler, fragmentLimit)` calls the `EntryHandler`,
+  `handler.onEntry(body, header, position)`, for each entry a quorum has committed,
+  none past the commit position, and returns the count, or `-1` when the poll stopped
+  on a fault, which `log.fault()` reads until the next poll; `log.position()` is
+  where a service opens the log again. Once `log.isEnded()` is true, the log
+  delivered every entry it was owed only when `log.failedAt()` and
+  `log.withdrawnAt()` are both empty and no poll returned `-1` with the fault of the
+  log's own image, `Abi.ERR_FAULT_IMAGE` or `Abi.ERR_FAULT_IMAGES_FULL`: that fault
+  is reported once, so a service keeps it. A handler's exception is thrown after the
+  poll as `HandlerException`, as a subscription's is, and its entry is not delivered
+  again. The JVM runner starts a cluster of three members and reads its log. With
+  this, a service can be written in each of the five clients' languages
+  ([ADR 0070](docs/decisions/0070-take-the-c-abi-to-version-2-with-the-committed-log.md);
+  card 227).
+- The cluster protocol closes a candidate's ballot on the members it has heard: a
+  candidate leads at once when the votes for its term make a quorum and every member
+  it has read a consensus message from since its election began has cast one of
+  them, so a leader that was killed is not waited for until the election timeout.
+  `cavalry_proto::cluster::ballot` takes the members heard. No member takes a vote
+  yet: the election is card 228's next changes
+  ([ADR 0077](docs/decisions/0077-elect-the-leader-by-vote-and-close-a-ballot-on-the-members-heard.md)).
+- `just tidy` now retires a worktree and a local branch whose name is not the name of
+  the pull request's head they were pushed to: it matches a merged pull request by
+  the upstream a local branch tracks as well as by name. A branch matched that way is
+  retired only when it was made before its pull request was opened and holds no
+  commit the pull request did not; a branch on origin is deleted only while it stands
+  where its pull request merged; and `just tidy` names each branch it leaves, with
+  the reason and with what retires it. `just tidy <branch>` now refuses, and says
+  what to do, when `gh` is not installed or signed out, where it went on and could
+  delete the head of an open pull request it had not seen
+  ([how](docs/how-to/implement-a-feature.md); card 262).
+- `cavalry_raft::memory::Cluster` keeps a log for each member: `log(member)` returns
+  the bytes that reached that member, so a test of a service or of the cluster's
+  safety can find two members that hold different bytes at one position, which a
+  single shared log could not show. `cut_between(a, b)` and `heal_between(a, b)` part
+  two members from each other and from nobody else. `cut(member)` of the leader now
+  stops its log reaching every follower too, where before only a follower's own cut
+  stopped the log reaching it: what a cut leader appends extends its own log alone
+  until the cut ends ([the crate's README](crates/cavalry-raft/README.md)).
+- The Go client's committed log reads each entry's position in its C trampoline,
+  where the Go side made a cgo call of its own for it: one cgo call fewer for each
+  entry ([the Go client](clients/go/README.md#the-call-back-by-construction); card
+  260).
+- The Python, Node, .NET and JVM clients close a committed log whose constants they
+  cannot read, as the Go client does. The ABI fails that read for a null argument
+  alone, so no program met it (card 260).
+- `cavalry doctor`'s `cluster-joining` note now names what the member's election
+  still waits for in the state it is in: its own replay first in `follower replay`,
+  which fails the election where it leaves the member's log behind the leader's;
+  and in `follower ready`, where the image of the leader's log has arrived, the
+  append position alone and the way to the leader's consensus endpoint. Before, it
+  said in every state that an image must still arrive. The cluster how-to says, as
+  `doctor` does, to run `doctor` on each member's host when the commit position
+  stays behind
+  ([run a cluster](docs/how-to/run-a-cluster.md#when-it-does-not-work); card 258).
+- A refused command's message names the page and section that explains it once, and
+  ends with it. The client no longer adds `; see
+  docs/reference/client-protocol.md#error-codes` after a driver's message that
+  already ends with its section, and the driver's refusal of a `sync recording`
+  whose sync failed now ends with its section, after what the sync said, as every
+  other error message does
+  ([error codes](docs/reference/client-protocol.md#error-codes); card 258).
+- `cavalry_raft::Consensus::with_election(member_ids, member_id, seed)` makes a cluster
+  member that elects its leader: it canvasses, nominates itself after a delay drawn
+  from its seed, and leads the term a quorum votes for, at once when every member it
+  has heard has voted for it. Four counters follow the ballot: `cluster.candidacies`,
+  `cluster.ballots_lost`, `cluster.votes_for` and `cluster.votes_against`. A member
+  started with `cavalry run` is unchanged: its leader is appointed until the election
+  is whole, and the crate's README lists what the electing path does not do yet
+  ([ADR 0081](docs/decisions/0081-build-the-election-beside-the-appointed-leader-and-move-the-module-to-it-once.md)).
+- `cavalry_raft::memory::Cluster::with_election(member_ids, seed)` is a cluster in
+  memory whose members elect their leader, with the same elections at every run of
+  one seed. `leader()` names the member that leads, `offer` goes to it, and
+  `log_to(member, position)` returns a member's log up to a position. A leader that
+  stops with its followers level is replaced within a second of the first heartbeat
+  timeout; a member that is behind or ahead of the new leader does not join yet
+  ([the crate's README](crates/cavalry-raft/README.md), "What the election does not
+  do yet").
+- A committed log keeps the fault that ended it. When a service's read of its replay
+  stops on a fault of the replay's image, the poll that meets it still returns the
+  fault once, and `CommittedLog::faulted()` now answers it for as long as the handle
+  is held, so a service that polled on can tell this end from a whole one. The C ABI
+  is at version 3 with `cavalry_committed_log_faulted`, and the Python, Node, Go,
+  .NET and JVM clients each have the read on their committed log
+  ([read the committed log](docs/how-to/read-the-committed-log.md);
+  [ADR 0080](docs/decisions/0080-keep-the-fault-that-ended-a-committed-log-and-take-the-c-abi-to-version-3.md);
+  card 259).
+- Fixed, for a cluster member made with `cavalry_raft::Consensus::with_election`: a
+  leader named its own term as the next term of every member whose log was of an
+  older term, where its record of terms held a term between the two. A member that
+  had missed that term, and held in its place an entry no quorum had recorded that
+  ended at the leader's term base, joined the leader with bytes that were never
+  committed. A leader now names the lowest term its record holds above the member's,
+  with that term's base and end, as `spec/cluster.md` gives the next fields of new
+  leadership term, through a new method of `cavalry_raft::Io`, `terms_after`. A
+  member started with `cavalry run` was not affected: its leader is appointed, and
+  an appointed leader's record holds its own term alone.
+- A cluster member made with `cavalry_raft::Consensus::with_election` gives up the
+  lead: a leader holds an election when fewer than a quorum of members report to it
+  for the leader heartbeat timeout, 10 s, and when a canvass position, a request vote
+  or a commit position carries a term above its own, and it is a follower from then
+  on. A follower holds an election on a request vote or a commit position of a higher
+  term too. Two counters follow: `cluster.leader_step_downs` and
+  `cluster.higher_terms_seen`; `cluster.leader_quorum_losses` now counts a leader
+  that held an election. `cavalry_raft::Io` has one more method, `remove_log`, by
+  which a leader gives its log publication up. A member started with `cavalry run`
+  is unchanged: its leader is appointed, and those two counters stay 0
+  ([ADR 0082](docs/decisions/0082-give-up-the-lead-on-a-higher-term-or-a-lost-quorum.md)).
+- `cavalry_raft::memory::Cluster` has two more faults to set. `cut_one_way(member,
+  other)` stops what one member sends from reaching another and nothing else, and
+  `heal_between` ends it. `stall(member)` stops a member's consensus module while
+  its driver runs: what is sent to it waits, and it reads it in order after
+  `unstall(member)`. With either, a test brings a leader the request vote of a later
+  term before its own quorum check: it steps down, counted in
+  `cluster.leader_step_downs`, and a follower that still heard it counts
+  `cluster.higher_terms_seen`
+  ([ADR 0082](docs/decisions/0082-give-up-the-lead-on-a-higher-term-or-a-lost-quorum.md)).
+- A cluster member made with `cavalry_raft::Consensus::with_election` truncates its
+  log to join a leader: told a next term whose base is below its append position, it
+  cuts what it holds above that base, the tail of an older term that no quorum
+  recorded, before it records or reports anything. It never cuts below the commit
+  position it knows: told to, it keeps its log and fails its election. Two counters
+  follow, `cluster.log_truncations` and `cluster.truncations_refused`, and
+  `cavalry_raft::Io` has one more method, `truncate_log`. A member started with
+  `cavalry run` is unchanged: its leader is appointed, and both counters stay 0
+  ([ADR 0083](docs/decisions/0083-truncate-to-the-next-terms-base-and-never-below-the-commit-position.md)).
+- A recorded stream's publisher no longer pays for its recorder on every message. The
+  recorder reads at the position of a publisher that does not pause once in 50 µs,
+  where it read there every duty cycle, and writes what is committed before a
+  `stop recording` or a `sync recording` it is asked for. `Recording::position()`
+  trails such a publisher by about 50 µs of its messages, and by what the recorder's
+  idle strategy parks for. See
+  [ADR 0084](docs/decisions/0084-let-the-recorder-trail-a-publisher-it-is-keeping-up-with.md)
+  for the measurement, and
+  [Record a stream](docs/how-to/record-a-stream.md) for what to wait for before a sync.
+- A cluster leader made with `cavalry_raft::Consensus::with_election` answers a
+  member that asks for a term it missed: a catch-up position below the leader's term
+  base log position starts a replay of the leader's own recordings, from the position
+  asked to the end of the term that holds it, one replay a member at a time. The
+  leader stops the replay of a member that canvasses or asks again, and every replay
+  when it holds an election. One counter follows, `cluster.log_replications`, and
+  `cavalry_raft::Io` has four more methods: `term_base_above`, `start_replay`,
+  `stop_replay` and `replay_stopped`. No member asks yet, and a member started with
+  `cavalry run` is unchanged: its leader is appointed, and the counter stays 0
+  ([ADR 0085](docs/decisions/0085-serve-a-replication-from-the-leaders-core-to-the-endpoint-the-members-string-names.md)).
+- A cluster member made with `cavalry_raft::Consensus::with_election` replicates a
+  term it missed: told a new leadership term that leaves it below the leader's term
+  base, it asks the leader for the log from its append position, records what the
+  leader replays to the end of that term, and canvasses again, one term at a time,
+  until it is at the leader's base. It records a term it holds none of before it
+  asks for it, so a replication that fails midway is carried on from where it
+  stopped. Its election fails when its append position does not move for the leader
+  heartbeat timeout, counted in the new `cluster.log_replications_unavailable`, or
+  when a replay joins somewhere else than where its log ends, counted in
+  `cluster.join_position_mismatches`, whose `doctor` text now says what to check
+  for that case and not only for a late start. `cluster.election_steps` counts the
+  steps into and out of follower log replication, two more for each term a member
+  replicates, and its text says so. `cavalry_raft::Io` has
+  four more methods, `add_catchup`, `send_catchup_position`, `catchup_image` and
+  `remove_catchup`, and `ElectionState` has `FollowerLogReplication`. A member that
+  is then behind its leader's log within the leader's term still cannot join: that
+  is the catch-up, the next step. A member started with `cavalry run` is unchanged:
+  its leader is appointed, and both replication counters stay 0
+  ([ADR 0086](docs/decisions/0086-record-a-term-when-its-replication-begins-and-check-each-replays-image-against-the-position-last-sent.md)).
+- A cluster leader made with `cavalry_raft::Consensus::with_election` answers a
+  member that is behind within the leader's own term: a catch-up position from the
+  leader's term base to its append position starts a replay of the leader's live
+  recording, which follows the recording until the leader stops it. The leader stops
+  it, and sends stop catch-up, when the member reports from the replay an append
+  position at or past the leader's own. One counter follows, `cluster.catchups`, and
+  `cavalry_raft::Io::start_replay` takes an end that may be none. No member asks for
+  a catch-up yet, and a member started with `cavalry run` is unchanged: its leader
+  is appointed, and the counter stays 0
+  ([ADR 0087](docs/decisions/0087-serve-a-catch-up-from-the-leaders-core-and-stop-it-at-the-leaders-own-append-position.md)).
+- A cluster member made with `cavalry_raft::Consensus::with_election` catches up
+  within its leader's term: one that has joined the term and is behind the leader's
+  log asks for the log from its append position, records the leader's replay, adds
+  the live log when it is within 1,048,576 bytes of the leader's position, and joins
+  when the leader sends stop catch-up. The catch-up flag of an append position now
+  says that the member is on the live log, its append position at or past where its
+  live image joined: the member sets it from then on, and the leader stops its
+  replay on that report, where it compared the position with its own append
+  position. So a leader that gave up the lead, and a
+  member that was cut off or stopped, come back onto the new leader's log, where
+  they failed an election every 100 ms before. `ElectionState` has three more
+  states, `FollowerCatchupInit`, `FollowerCatchupAwait` and `FollowerCatchup`, and
+  `cluster.catchups` now rises on the member too. A member started with `cavalry
+  run` is unchanged: its leader is appointed
+  ([ADR 0088](docs/decisions/0088-catch-up-within-a-leaders-term-and-join-the-live-log-from-the-replay.md)).
+- A cluster leader made with `cavalry_raft::Consensus::with_election` closes its
+  election when a quorum of members, itself among them, has joined its log, as row 8
+  of `spec/cluster.md` has it. It waited for every member it had heard, for the
+  leader heartbeat timeout, 10 s, at most. A member that joins after the term's first
+  entry catches up with it. A member started with `cavalry run` is unchanged: its
+  leader is appointed, and waits as before
+  ([ADR 0088](docs/decisions/0088-catch-up-within-a-leaders-term-and-join-the-live-log-from-the-replay.md)).
+- A cluster member made with `cavalry_raft::Consensus::with_election` starts on the
+  log directory it kept: in its first init it reads the candidate term it stored
+  and the highest term of its record of terms, so it votes once in a term across a
+  restart and canvasses with the log it holds. `Io` has two more operations,
+  `candidate_term` and `log_leadership_term_id`. A new leadership term's `is
+  startup` is 1 only in a term its leader leads from its first election since it
+  started. `memory::Cluster::restart` starts a member again on what its recordings
+  had synced. A member started with `cavalry run` is unchanged: its leader is
+  appointed, and it still refuses a log directory that holds a term
+  ([ADR 0089](docs/decisions/0089-start-a-member-that-elects-on-the-log-directory-it-kept.md)).
+- The consensus module's I/O can give a leader's log up and replay it, for the
+  election a member over a driver does not hold yet: it keeps the last 1,024
+  recordings of the log it has stopped, stops a leader's recording and closes its
+  publication so that the member can lead a later term in the same process, and
+  replays the recording that holds a position to a member's `catchup` endpoint, to
+  an end or following its live recording. `ConsensusModule::do_work` now stores the
+  member's counters before it returns a fault. A member started with `cavalry run`
+  is unchanged: its leader is appointed and asks for none of it
+  ([ADR 0091](docs/decisions/0091-give-a-leaders-log-up-and-replay-it-over-a-driver-from-the-recordings-the-module-stopped.md)).
+- A cluster member made with `cavalry_raft::Consensus::with_election` that
+  replicates a term it missed now asks its leader for each replay: when a replay's
+  image has gone and the member's log ends further on, it subscribes again and sends
+  catch-up position from there, so that a recording is armed for every image. A
+  leader starts no replay by itself after one has stopped. `cluster.log_replications`
+  rises on the member once for each replay it asks for.
+  `memory::Cluster::end_recording` ends a member's recording where its log stands,
+  for a test of a term that lies in two recordings. No member started with
+  `cavalry run` elects yet, so none replicates
+  ([ADR 0092](docs/decisions/0092-have-the-member-ask-for-each-replay-of-a-replication-so-that-a-recording-is-armed-for-its-image.md)).
+- `just bench` no longer records a delivery's latency in a histogram inside a message
+  row's measured loop. The subscriber counts its samples under 256 ns in a kilobyte of
+  counts and writes the later ones in order into a buffer made at setup, and the
+  one-way histogram is made of both after the loop, to the same nanosecond. A late
+  delivery used to be recorded in a part of the histogram that was cold in the
+  subscriber's cache, and the miss made the next delivery later: on one bench host
+  that was most of the one-way rows' tail, and about one run in two hundred read two
+  or three times its row's p99.99 with nothing wrong on the host. The publisher's
+  samples are recorded as before. `--messages` is now at most 100,000,000, since a
+  subscriber has room for 8 bytes a message, 16 in the link rows, until its loop is
+  over
+  ([ADR 0090](docs/decisions/0090-keep-a-subscribers-samples-out-of-the-histogram-until-its-loop-is-over.md); card 198).
+- Fixed: a cluster follower whose leader's image arrived between its subscription
+  and the arming of its recording counted the recording from the image's join
+  position, though the recording began later, at what the image had received by
+  then: it could report an append position for bytes no recording of its held. The
+  consensus module now reads where a recording begins from the driver's catalog and
+  tells its election that position, so such a follower fails one election, counted
+  in `cluster.join_position_mismatches`, and joins again. A recording taken by an
+  image of another session is no longer counted either. `ConsensusModule::start`
+  needs its `log_dir` to be its driver's log directory, as it has always said, and
+  returns the new `RaftError::Catalog` when the directory holds no catalog, before
+  it writes anything there, or when the catalog's slot does not hold the recording
+  the driver started
+  ([ADR 0093](docs/decisions/0093-take-where-a-members-recording-of-the-log-begins-from-the-catalog-and-count-it-once-its-image-is-checked.md)).
+- A recorded `cavalry:udp` publication now waits for its recorder, as a recorded
+  `cavalry:ipc` publication does. The publisher's limit is the publication window past
+  the lesser of the sender position and the recording's position, and the log is
+  cleaned no further than the recording's position. Before, the driver cleaned the log
+  a term behind the sender position wherever the recorder stood, so a recorder more
+  than a term behind, on a disk that stalled, lost bytes that receivers were given.
+  A publisher on such a stream now reads `back pressured` until the recorder catches
+  up
+  ([ADR 0097](docs/decisions/0097-count-the-recorder-among-a-cavalry-udp-publications-readers.md);
+  card 270).
+- The consensus module's I/O can record the replays a member asks its leader for
+  and catch up, for the election a member over a driver does not hold yet: it
+  subscribes on the member's `catchup` endpoint with a recording armed for each
+  replay, sends catch-up position with the member's own endpoint, and counts the
+  member's append position across the recordings it stopped, its recording of a
+  replay and its recording of the live log. A member started with `cavalry run` is
+  unchanged: its leader is appointed and asks for none of it
+  ([ADR 0094](docs/decisions/0094-record-a-members-replays-over-a-driver-and-count-the-live-recording-once-the-log-reaches-it.md)).
+- The latency gate's baselines for the two bench hosts are re-recorded on the harness
+  that keeps a subscriber's samples out of the histogram until its loop is over: the
+  profiles `bench-linux`, `bench-linux-unchecked`, `grip-linux` and
+  `grip-linux-unchecked` in `bench/baseline.json`, each from the eight processes its
+  host ran at one tree on 2026-11-12. The gate compares a row's p99.99 with the slowest
+  run in its baseline, and on the one-way rows that run is now the path's and not a
+  cache miss in the harness: 494 ns and 498 ns on `grip`'s `one_way_32_client` and
+  `one_way_32_recorded` rows, where 1,117 ns and 1,152 ns stood, and 520 ns on
+  `bench`'s `one_way_32_recorded` row, where 730 ns stood. Of the 48 gated rows, 21
+  are held to a slowest run more than 5 percent below the one that stood and six to
+  one more than 5 percent above it, each named with its process in the commit. The
+  link's profile, `bench-linux-link`, is as it was
+  ([Run the bench](docs/how-to/run-the-bench.md), step 4;
+  [ADR 0090](docs/decisions/0090-keep-a-subscribers-samples-out-of-the-histogram-until-its-loop-is-over.md);
+  card 198).
+- `cavalry doctor`'s `recording-stalled` now reads a publisher held by its recorder
+  from the publication's own limit: it warns when the publisher's position has
+  reached its limit and the recorder is the reader the limit waits for, which is when
+  the publisher is refused. It compared every recorder's lag with the `cavalry:ipc` window,
+  32 MiB, and asked for a whole window, so it could not fire for a `cavalry:udp`
+  publication, which the driver holds 8 MiB past its recorder, and it rarely fired
+  over `cavalry:ipc` either. The message gives both numbers. A recording `doctor`
+  cannot place, of a stream the driver also receives or of one of two publications
+  with the same session id and stream id, is listed and not judged
+  ([ADR 0101](docs/decisions/0101-read-a-publisher-held-by-its-recorder-from-its-limit-in-doctor.md);
+  card 270).
+- The consensus module's I/O can truncate a member's log, for the election a member
+  over a driver does not hold yet: it purges the recordings that begin above the
+  position, truncates the ones that stopped above it, and takes the terms based
+  above it out of the `terms` file. It was the last operation of the election the
+  module refused. A member started with `cavalry run` is unchanged: its leader is
+  appointed and asks for none of it
+  ([ADR 0095](docs/decisions/0095-truncate-a-members-log-over-a-driver-recording-by-recording-then-its-record-of-terms.md)).
+- A `cavalry:udp` publication's channel may name `ssc=true`: a live recording of the
+  publication then connects it while no receiver answers, so that a publisher appends
+  to a recorded stream that nobody receives yet. The sender sends no data meanwhile and
+  moves its position with the recorder's; `sender.bytes_unsent`, a gauge of the
+  publication's own, holds what went to the recording alone, and never reads below
+  zero when a receiver comes back behind what it was sent. A receiver that joins is
+  sent the stream from where its own image begins, the sender going back up to a term
+  for it, and what came before that is in the recording, for a replay. Without the
+  key nothing changes: a publication is connected by a receiver. In Aeron, this is
+  the channel parameter `ssc`, spies simulate connection. `spec/udp.md` is at version
+  3 and `spec/client-protocol.md` at version 9; a subscription's, a destination's and
+  a replay's channel refuse the key with code 1, and a join under another `ssc` is
+  refused
+  ([ADR 0098](docs/decisions/0098-let-a-recording-connect-a-cavalry-udp-publication-whose-channel-names-ssc.md),
+  [ADR 0112](docs/decisions/0112-count-unsent-bytes-above-the-sent-position-and-refuse-a-recording-position-the-sender-cannot-follow.md);
+  card 271).
+- `scripts/test-times.sh <times> <cargo test arguments>` runs one `cargo test` command
+  many times in a row: it builds once, prints one line after each run and one at the
+  end, and stops at the first run that fails, with that run's exit code. The `test
+  times` workflow, started by hand with `gh workflow run test-times.yml`, runs the
+  script on the Linux runner and on the macOS runner at the branch it is started on.
+  The tests of a cluster over three drivers are held to twenty such runs on both
+  runners before they are trusted, and a test that failed once in CI is run until it
+  fails again
+  ([Run a test many times in a row](docs/how-to/run-a-test-many-times.md); card 228).
+- A bench baseline's re-record is now made by a person or by a person's session, a
+  Claude Code session that works a card for a person, on a branch of its own through
+  the review loop. Until now the pages called it a person's commit. It is made in
+  three cases only: master's own run fails or brushes the latency gate at a new tree,
+  pull requests at master's tree read red while master's own runs there pass, or a
+  change to the harness under `bench/` asks for one in its Accepted ADR. A session
+  tells the person before it starts, which case, which tree and how long it holds the
+  two bench hosts, and does not wait for an answer. The loop's writer and fixer still
+  never change `bench/baseline.json`
+  ([ADR 0110](docs/decisions/0110-let-a-persons-session-re-record-a-bench-baseline-after-telling-the-person.md);
+  [Run the bench](docs/how-to/run-the-bench.md), step 4; card 198).
+- Fixed: a cluster member made with `cavalry_raft::Consensus::with_election` that
+  had recorded a term which fewer than a quorum recorded kept it in its record
+  under a leader whose record had none; when that member led, another could be
+  asked for a truncation below a commit position it knew, refuse it at every
+  election, and never join. A leader now answers a member for the highest term its
+  own record holds at or below the one reported, and a member told a term below its
+  own drops the terms its leader's record lacks, counted in the new
+  `cluster.terms_dropped`. `Io` has two more operations, `term_at_or_below` and
+  `drop_terms_above`; `cavalry_proto::cluster` has `answered_term`,
+  `cavalry_raft::consensus` has `term_at_or_below`, and
+  `cavalry_log::terms::TermsFile` has `drop_above_term`. No
+  member started with `cavalry run` elects yet
+  ([ADR 0096](docs/decisions/0096-answer-a-member-for-a-term-the-leaders-record-holds-and-drop-the-terms-its-leaders-lacks.md)).
+- A step of the host's clock no longer moves the driver's timeouts. The driver, a
+  client and the recorder measure every interval on a clock that never goes back and
+  that a time service, a clock set by hand or a suspended host does not move: a step
+  forward of 10 s or more used to time out every client, withdraw every image over
+  UDP and end every linger, and a step back held a recording's sync and an idle
+  client's keepalives for its length. The consumer heartbeat and a recording's
+  timestamps stay on the wall clock, and the driver stores its heartbeat again on
+  its next duty cycle after a step. Two things still follow the wall clock. A client
+  can report `driver-timeout` when the clock steps forward by more than 10 s, or the
+  host is suspended for longer, and it loads the heartbeat before the driver has
+  stored it again. And a client that stopped sending is timed out the length of a
+  step back later, as before, so that a client of an earlier release, which is
+  silent for that long after a step back, is not timed out by a newer driver
+  ([ADR 0109](docs/decisions/0109-measure-every-interval-on-a-nano-clock-and-keep-the-epoch-clock-for-what-another-process-reads.md)).
+- Added: two gauges a cluster member stores in its driver's counters file.
+  `cluster.leader_member_id` is the id of the member it leads as or follows, and -1
+  while it has none: in init, canvass, nominate and the two ballots, so from the
+  start of an election until it leads or takes a leader's new leadership term, and
+  in the canvass between two replications of terms it missed.
+  `cluster.election_cause` says why its last election
+  began: 0 it started, 1 its leader said nothing for the leader heartbeat timeout, 2
+  its image of the leader's log was lost, 3 it led and lost its quorum, 4 a message
+  carried a term above its own, 5 its election before failed. `cavalry-raft` gains
+  `Consensus::leader_gauge`, `Consensus::election_cause` and `ElectionCause`
+  ([ADR 0102](docs/decisions/0102-publish-who-a-member-follows-and-why-its-last-election-began-as-two-gauges-on-both-paths.md)).
+- A `cavalry:udp` publication's channel may name `term-length=<length>`, the term
+  length of its log: a power of two from 65536 to 67108864, written in bytes or with
+  `k`, `m` or `g`, as `term-length=1m`. A log is three terms and resident from its
+  creation, so a stream that names `256k` holds under 1 MiB where the default holds
+  48 MiB: three servers that each record one feed and follow the two others held
+  11.8 MiB of driver directory each with the key and 248 MiB without it. The longest
+  message is the term ÷ 8 and the publication window half the term, so name a term
+  that holds what the publisher writes in 16 milliseconds at its fastest. A channel
+  that names none has the 16 MiB term, as before. In Aeron, this is the `term-length`
+  channel parameter. A publication on `ssc=true` has a new counter,
+  `sender.joins_refused`: the status messages of receivers that could not join it while
+  it was alone with its recording, because the publisher wrote more than a term before
+  they answered, which a longer term ends, or while they were away. The refusal of a
+  message that is too long names the key, and so does the refusal of a publication
+  whose log the driver directory has no room for.
+  `spec/udp.md` is at version 4 and `spec/client-protocol.md` at version 10; a
+  subscription's, a destination's and a replay's channel refuse the key with code 1,
+  and a join under another term length is refused
+  ([ADR 0099](docs/decisions/0099-let-a-cavalry-udp-publications-channel-name-its-term-length.md);
+  card 272).
+- Changed: `cavalry doctor`'s `cluster-member` note ends with who the member follows
+  and why its last election began, read from `cluster.leader_member_id` and
+  `cluster.election_cause`, and `cluster-joining` names the leader the member has
+  taken from that gauge. A member that elects its leader, which no member started
+  with `cavalry run` is yet, gets findings of its own: `cluster-no-leader` says why
+  the election began and that a quorum elects a leader, `cluster-joining` covers a
+  replication and a catch-up, and neither says to start the cluster again
+  ([Run a cluster](docs/how-to/run-a-cluster.md#when-it-does-not-work)).
+- `cavalry doctor` now tells a publication that is connected by its recording alone
+  from one that nobody answers. A `cavalry:udp` publication whose channel names
+  `ssc=true` and whose stream has a live recording gets a note,
+  `udp-publication-recorded-alone`, with the bytes its sender passed without sending
+  them, where it got the `udp-publication-not-connected` warning. That warning now
+  names the key when the stream is recorded and the channel does not name it, and
+  says that a recording would connect the publication when the channel names it and
+  nothing records the stream
+  ([Record a stream](docs/how-to/record-a-stream.md); ADR 0098; card 271).
+- `cavalry doctor` now says when a term is too short for its stream. A `cavalry:udp`
+  publication that is alone with its recording under `ssc=true` and has refused a
+  receiver's join, because the publisher wrote more than a term before the receiver
+  answered, gets the warning `udp-publication-join-refused`, read from the
+  publication's `sender.joins_refused`, where it got the note
+  `udp-publication-recorded-alone`. `recording-stalled` says when the room it reads
+  is a short window, 4 MiB or less. Both name `term-length` as the remedy
+  ([Record a stream](docs/how-to/record-a-stream.md); ADR 0099; card 272).
+- A cluster member that is a candidate goes back to canvass as soon as it cannot win
+  its ballot: when it reads a vote against its candidate term, or holds no vote of
+  its own for that term. It waited out the election timeout, 1 s, before. A split
+  vote, two members that nominate themselves within a few milliseconds of each
+  other, now costs a second nomination delay of at most 500 ms: in memory the
+  same election closes 132 ms after the cluster's start where it took 1,129 ms.
+  `cavalry_proto::cluster::ballot` says whether a vote against has lost a ballot,
+  and `cluster.ballots_lost` counts as before
+  ([ADR 0105](docs/decisions/0105-lose-a-ballot-at-its-first-vote-against.md)).
+- A cluster member that replicated a term it lacked goes back to canvass with no
+  member's report, and so waits for its leader's answer. With the reports it held
+  before, read against the shorter log it had then, it could nominate itself the
+  moment it had caught up and cost a running cluster its leader for an election:
+  in memory, at eight of twenty seeds, after a leader had started again on an
+  empty log directory
+  ([ADR 0106](docs/decisions/0106-canvass-with-no-reports-after-a-replication.md)).
+- `cavalry-proto` reads and writes the file in which a cluster member lists the
+  recordings that hold its log, so that a service can read a log that is in several
+  recordings: `LogRecordings::read`, `LogRecordings::recording_at` and
+  `write_log_recordings`, with the file's layout in `spec/cluster.md`, "The log's
+  recordings". No member writes the file yet and no service reads it: the changes
+  that follow build both
+  ([ADR 0103](docs/decisions/0103-list-the-recordings-of-a-members-log-in-its-driver-directory-for-a-service-to-read-in-order.md)).
+- A cluster member lists the recordings that hold its log in a file in its driver
+  directory, `log-recordings-<member id>`, written before its
+  `cluster.log_recording_id` counter names a recording and removed when the member
+  closes, after the member has stored −1 in that counter. `ConsensusModule::do_work` returns the new `RaftError::LogRecordings`,
+  with what to do, when the member cannot write the file: to make the driver
+  directory writable, or, when the list the member made is one the file's format
+  refuses, that the fault is the member's own and is to be reported. In each duty cycle
+  that fails so the member still replicates, and it names no recording to a service
+  until the file is written; `cavalry run` tries such a cycle again every 100 ms and
+  stops the member after 10 s of them, as for any error of a duty cycle, and
+  `cluster.log_recordings_unwritten` counts each. A member
+  truncates no recording of its log while the counter names one. No service reads
+  the file yet: the change that follows does
+  ([ADR 0103](docs/decisions/0103-list-the-recordings-of-a-members-log-in-its-driver-directory-for-a-service-to-read-in-order.md)).
+- A service reads its cluster member's committed log across the member's recordings.
+  A member's log is in several recordings once the member has left the log and
+  joined it again or caught up through a replay, and a service whose position was
+  below the newest one was refused with error code 23. The member lists the
+  recordings of its log in a file in its driver directory, `log-recordings-<member
+  id>`, and `Cavalry::committed_log(position)`, `cavalry_committed_log` in C and
+  each client's call now open the recording that holds the position. A handle is ended
+  at its recording's stop with nothing reported, and the log opened again at the
+  handle's position is the next recording, so a service that starts at 0 reads
+  every entry once, in order. The example service opens the log again by itself. At
+  the stop of a live recording that has stopped while the member still names it, as
+  for the seconds a follower takes to leave a leader it lost, the log opened again
+  is that recording, ended at once with nothing reported; the example then asks
+  again after 100 ms, and not in a loop that spins. A
+  service that opens the log while its member closes is told there is no log, and
+  asks again: with no file the call loads the member's counter a second time, and
+  opens the live recording only when the counter still names it. No
+  call is added and none changes
+  ([Read a cluster's committed log from a service](docs/how-to/read-the-committed-log.md);
+  [ADR 0103](docs/decisions/0103-list-the-recordings-of-a-members-log-in-its-driver-directory-for-a-service-to-read-in-order.md)).
+- The five clients' committed log rounds under `conformance/` read beside a cluster
+  member whose log is one recording that begins at position 0, which
+  `conformance/log-member.sh` finds from each member's file of its log's
+  recordings, and check that recording's id where they expected recording 0 beside
+  member 1. A member that joined its leader's log late holds its log in two
+  recordings, and a round beside it would read its one entry from a recording that
+  has stopped
+  ([ADR 0103](docs/decisions/0103-list-the-recordings-of-a-members-log-in-its-driver-directory-for-a-service-to-read-in-order.md)).
+- A cluster started with `cavalry run` elects its leader. The members canvass, one
+  nominates itself and wins the others' votes, and when the leader is lost the two
+  that remain elect another after the leader heartbeat timeout, 10 s, in an election
+  of some tenths of a second. A leader whose member stops running while its driver
+  runs on is replaced too, after one election or several, each 10 s after the last:
+  10 s to 52 s in the runs measured. Which member leads is no
+  longer the one with the lowest id; `cavalry doctor` names the leader on every
+  member and says why its last election began. A member that starts late, or that
+  is behind its leader, catches up and joins where it was left out before
+  ([Run a cluster of three members](docs/how-to/run-a-cluster.md);
+  [ADR 0104](docs/decisions/0104-have-the-consensus-module-elect-its-leader-and-take-the-appointed-leader-out.md)).
+- Changed: do not start one member alone on a new log directory beside the others. It
+  now joins and votes, with no record of its earlier votes. A member still does not
+  start again on the log directory it kept; the cluster goes on with the two that
+  remain, and `cavalry run` says so when it refuses. It also refuses, as
+  `member refused (terms-lost)`, a log directory that holds the cluster's log and no
+  `terms` file, which a new one would have been made for before. Keep each member's
+  log directory on a volume, and run every member on this version: a member of the
+  version before casts no vote
+  ([Run a cluster of three members](docs/how-to/run-a-cluster.md#prerequisites)).
+- Removed: `Consensus::new` and `memory::Cluster::new` in `cavalry-raft`, the
+  appointed leader's path; `Consensus::with_election` and
+  `memory::Cluster::with_election` are the constructors. `appointed_leader`,
+  `appointed_canvass` and `leader_ready` in `cavalry_proto::cluster`, with their 25
+  vectors. `cluster.appointed_leader_behind` is added by no member.
+- A cluster's fault injection runs with `just test`: a member cut off from the others
+  through a relay that loses and reorders datagrams, and a member throttled to a
+  twentieth of a processor (`crates/cavalry-raft/tests/partition.rs` and
+  `tests/throttle.rs`). In both the cluster commits while a quorum remains and every
+  member's log holds every committed entry afterwards. What they measured on a
+  laptop: a member cut off for 10 s or more joins again about 10 s after the cut is
+  mended, the image cool-down of [`spec/udp.md`](spec/udp.md); and one throttled
+  follower, stopped for 95 ms of every 100 ms as the test throttles on macOS, slows
+  the cluster's commits to about 12,000 entries of 96 bytes a second, one receiver
+  window each 100 ms, because the leader's log is sent under `fc=min`
+  ([ADR 0052](docs/decisions/0052-build-raft-on-the-durable-log-fifth.md);
+  [ADR 0111](docs/decisions/0111-cut-a-cluster-member-off-through-a-relay-in-the-test-and-throttle-one-as-a-process.md)).
+- Removed: `cavalry doctor`'s checks `cluster-leader-behind` and
+  `cluster-joined-late`, and every text of `doctor` that named an appointed leader
+  or told an operator to start the cluster again. A cluster elects its leader, and
+  `doctor` now says of every member what it said of a member that elects:
+  `cluster-no-leader` and `cluster-joining`, each ending with the elections the
+  member has failed and the counter of each rule. On a cluster member's driver the
+  `checks run:` count of the report is 2 lower
+  ([Run a cluster of three members](docs/how-to/run-a-cluster.md#when-it-does-not-work);
+  [ADR 0107](docs/decisions/0107-take-the-appointed-leader-out-of-cavalry-doctor-and-retire-its-counter.md)).
+- Removed: the counter `cluster.appointed_leader_behind`, id 113, which no member
+  added since a cluster elects its leader. The id is never used again, and a driver
+  refuses `add counter` for it. The `cluster.member.id` key's doc no longer calls
+  the member with the lowest id the appointed leader.
+- The durable log's format is version 3: the log recordings file is new, and no
+  other file changes (`spec/durable-log.md`, "Log recordings").
+- `cavalry-log` reads and writes the log recordings file, `log-recordings` in a
+  cluster member's log directory: the list of the recordings that hold the member's
+  log, kept in two slots so that a write a crash tore reads as the list before it
+  (`recordings::RecordingsFile`). No member writes the file yet, and `cavalry run`
+  still refuses a log directory that holds a term: the change that follows starts a
+  member on the log directory it kept
+  ([ADR 0108](docs/decisions/0108-list-the-recordings-of-a-members-log-in-its-log-directory-and-start-a-member-on-the-log-it-kept.md)).
+- A cluster member that stopped starts again on the log directory it had. It reads
+  its log back, joins the leader the others elected and replicates what it lacks,
+  where before `cavalry run` refused the directory and a cluster that had lost a
+  member could only be started again as a new one. The member keeps a list of the
+  recordings that hold its log in a new file in its log directory, `log-recordings`.
+  A log directory written before this change has no such file, and its member is
+  refused as before, now with `member stopped (recordings)` where the message was
+  `member refused (restart)`, and with what to do. Two members are still not started again: one
+  whose host lost power or whose operating system crashed while it ran, which
+  nothing refuses and the how-to tells you to leave stopped, and one whose log is
+  in more than 1,024 recordings, which `cavalry run` refuses with `log-forgotten`.
+  Four counters say what a member's list did: `cluster.log_recordings_listed`,
+  `cluster.log_recordings_unsynced`, `cluster.log_recordings_forgotten` and
+  `cluster.truncations_finished`
+  ([Run a cluster of three members](docs/how-to/run-a-cluster.md), step 7;
+  [ADR 0108](docs/decisions/0108-list-the-recordings-of-a-members-log-in-its-log-directory-and-start-a-member-on-the-log-it-kept.md)).
+- `cavalry doctor` now reports three more of a cluster member's counts, each with
+  what to do: `WARN cluster.log_recordings_unwritten`, a member that could not
+  write the file of its log's recordings for its service in its driver directory;
+  `WARN cluster.log_recordings_unsynced`, one that could not write or sync the list
+  of them in its log directory; and
+  `WARN cluster.log_recordings_forgotten`, one whose log is in more than 1,024
+  recordings and that will not start again on its log directory. On a cluster
+  member's driver the `checks run:` count of the report is 3 higher
+  ([Run a cluster of three members](docs/how-to/run-a-cluster.md#when-it-does-not-work);
+  [ADR 0108](docs/decisions/0108-list-the-recordings-of-a-members-log-in-its-log-directory-and-start-a-member-on-the-log-it-kept.md)).
+- A cluster member whose duty cycle faults on one consensus message no longer loses
+  the messages read with it: each is handed to the election as the next cycle would
+  have handed it, and the cycle returns the first fault. Before, up to fifteen
+  messages of the same poll were taken from the stream and dropped with no count
+  ([`cavalry-raft`'s README](crates/cavalry-raft/README.md)).
+- A leader whose log publication refuses an entry for a reason that waiting does not
+  mend now says what to do: `member stopped (append)` names the refusal, `closed`,
+  `max-position-exceeded` or `too-long`, and the next step for each, where the
+  message was a driver error with none
+  ([Run a cluster of three members](docs/how-to/run-a-cluster.md#when-it-does-not-work)).
+- A cluster member no longer holds its duty cycle's thread while it waits for a
+  recording to stop, which it did for up to 1 s each time it left the log, gave up
+  the lead or ended a catch-up. The cycle that asks the stop returns at once, the
+  member stays where it is, and a later cycle reads where the recording stopped. A
+  member in init now leaves the consensus messages that arrive on the stream and
+  acts on them once it has left init, where before it read and dropped them with no
+  count. `Io::leave_log`, `Io::remove_log` and `Io::remove_catchup` return whether
+  they are done ([`cavalry-raft`'s README](crates/cavalry-raft/README.md)).
+- `cavalry run` now stops at once when the thread of its cluster member panics.
+  Before, the member was gone and the process ran on as a driver in no cluster until
+  a signal. It says so in the line `cavalry run: the cluster member stopped, so the
+  driver stops`, closes the driver and exits 1, as it does after 10 s of duty cycles
+  that fail ([Run a cluster](docs/how-to/run-a-cluster.md#when-it-does-not-work); card 257).
+- `cavalry doctor` now says why such a driver closed. The new counter
+  `run.member_given_up` counts each time `cavalry run` gives its cluster member up. It
+  is one of the driver's own counters, so it is in the directory the closed driver
+  leaves, and `doctor` reports it there as `WARN run.member_given_up` with what to do
+  ([Counters](docs/reference/counters.md)). Its id is 148, and a static counter is in
+  the record of its id, so `cavalry_shm::counters::CountersFile::create` now refuses a
+  capacity of 64 or 128 with `full`; a driver's own file has 16,384 records.
+- `cavalry doctor` now looks up each host name of `CAVALRY_CLUSTER_MEMBERS` once. A
+  name that resolves to no address is one `FAIL cluster-members` finding that names
+  every endpoint the host has, where each of a member's five endpoints was looked up
+  and reported by itself.
+- `cavalry::Idler` is new: an idle strategy with the state of its backoff, the one
+  each thread of the driver holds, for a duty cycle a program runs beside the driver.
+  The thread of `cavalry run`'s cluster member idles with it, so the backoff's figures
+  are written once.
+- `Subscription::controlled_poll` reads a stream with a handler that answers for each
+  fragment whether the read takes it: `Action::Continue` takes it and goes on,
+  `Action::Break` takes it and ends the read of that image, and `Action::Abort` leaves
+  it at the image's position, so that the next read hands the same fragment over
+  again. A reader that cannot use a fragment yet, because the publication it would
+  offer it on is back-pressured, leaves it unread, and its own publisher is held at
+  its window with nothing buffered between them. In Aeron, this is
+  `Subscription.controlledPoll` with a `ControlledFragmentHandler`, without its
+  `COMMIT` action. `TermReader::controlled_poll` is the same read of one log in
+  `cavalry-shm`. `spec/log-buffer.md` stays at version 1: no byte of the file changes
+  ([ADR 0114](docs/decisions/0114-give-a-subscription-a-controlled-poll-whose-handler-can-leave-a-fragment-unread.md);
+  work item 229).
+- Cavalry's work is tracked as work items on the team's Brigade Board instead of Trello
+  cards ([ADR 0113](docs/decisions/0113-track-cavalrys-work-on-the-brigade-board-and-map-the-trello-cards-it-carried.md)):
+  the Claude Code skill `/work-item-start` takes a work item through to `master`;
+  `/next-task`, `/pr` and `/commit` read and name work items; and `/trello-create`,
+  `/trello-read` and `/trello-start` are removed. A commit's number is its work item's
+  ([Implement a feature](docs/how-to/implement-a-feature.md)).
+- `cavalry-raft` has a cluster member's sessions, the member's side of the session
+  protocol: `Sessions` answers a session connect with a redirect on a follower, and on
+  the leader refuses it or accepts it, appends a session's messages to the log, closes
+  a session that is silent for 10 s, and tells every open session of a new term. A
+  session is opened and closed by committed entries of the log on every member, so a
+  new leader has the sessions of the leader before it. Eight counters are new in
+  `counters.toml`: the gauge `cluster.sessions`, and `cluster.sessions_accepted`,
+  `cluster.sessions_opened`, `cluster.sessions_closed`, `cluster.sessions_timed_out`,
+  `cluster.sessions_refused`, `cluster.connects_dropped` and `cluster.ingress_ignored`.
+  No member reads the ingress stream yet: the consensus module drives `Sessions` in
+  the next change, and a client has nothing to connect to until then.
+  `spec/cluster.md` stays at version 0: no field of a message changes
+  ([ADR 0115](docs/decisions/0115-keep-a-clusters-sessions-on-every-member-opened-and-closed-by-the-log.md);
+  work item 229).
+- A cluster member serves sessions: `cavalry run` in a member's role, and
+  `ConsensusModule` in a program, read the ingress stream on the member's `ingress`
+  endpoint. A follower answers a session connect with a redirect to its leader; the
+  leader opens the session, appends its messages to the log with its own term and
+  the cluster's time, closes it when its client is silent for 10 s, and a member
+  that replaces a lost leader has the session from its log and sends the client the
+  new leader event. The member's `cluster.sessions` gauge and its seven session
+  counters are in its driver's counters file. A message of a session is one frame,
+  1,344 bytes of payload at most: a longer one, a fragment or a message whole in
+  one frame of a longer MTU, is counted in `cluster.messages_rejected` and nothing
+  of it is acted on. A members string whose ingress endpoints are
+  longer than 1,320 bytes as a redirect lists them is refused when the member
+  starts. The member's consensus module reads its own log for its sessions on a
+  stream of its own, the log replay stream, 103: `Cavalry::committed_log_on(stream_id,
+  position)` is `Cavalry::committed_log` on a stream the caller names, and
+  `LOG_REPLAY_STREAM_ID` names that one. No client of Cavalry's own speaks the
+  protocol yet, and a service does not
+  reply to a session yet. `spec/cluster.md` stays at version 0: no field of a
+  message changes
+  ([ADR 0116](docs/decisions/0116-read-a-members-sessions-from-its-committed-log-and-serve-them-from-its-terms-base.md);
+  work item 229).
+- A Rust client holds a session with a cluster: `Cavalry::connect_cluster(members,
+  response_channel)` asks the members in turn, follows a redirect to the leader and
+  returns a `ClusterSession`, or a `ClusterError` that says what to do.
+  `ClusterSession::offer` sends the leader a message of one frame, and
+  `ClusterSession::poll` hands over the cluster's replies with the cluster's time,
+  sends the session's keepalive every 500 ms, follows the cluster to a new leader and
+  says when the cluster closed the session, or when the session's leader was lost
+  and no member took its place in 20 s. Call `poll` at least every 500 ms. The
+  session's calls for the C ABI and the five other languages come with the next
+  change ([ADR 0117](docs/decisions/0117-open-a-cluster-session-from-the-client-with-a-publication-to-every-member.md);
+  work item 229).
+- A decision that waits, on the owner, on another session or on evidence not yet
+  measured, is a work item on the Brigade Board tagged `decision` and `cavalry`, and
+  no ADR file is Proposed any more: an ADR lands Accepted with the change it
+  explains, and names the work item it was carried by or made in. `just lint-docs`
+  refuses a file whose Status is Proposed and says what to do, and `/next-task` reads
+  the board for the decisions that wait
+  ([ADR 0119](docs/decisions/0119-keep-a-decision-that-waits-on-the-brigade-board-and-never-as-a-proposed-file.md);
+  work item 307).
+- The book's search returns pages, not the headings within a page: a result opens
+  its page with the words highlighted. The search index is 7.3 MB where it was
+  9.9 MB, close to the 10 MB at which mdBook warns and `just docs` fails
+  ([ADR 0120](docs/decisions/0120-index-the-books-search-by-page-so-that-its-index-stays-under-mdbooks-warning.md);
+  work item 229).
+- A Rust program runs a cluster's service: `Cavalry::cluster_service()` returns a
+  `ClusterService` beside the cluster member on the client's driver, and
+  `ClusterService::poll` hands over each committed entry, a session's message, a
+  session's open or close, or a term's first entry, with its position, its term and
+  the cluster's time. The handler answers a session with `Replies::reply`, from the
+  session's own open event on: a reply that reaches a client before its
+  `connect_cluster` returns is kept, and the session's polls hand it over. Every
+  member's service runs the same handler, and the one beside the member that led the
+  entry's term sends, while that member leads the term still: a member that has
+  stopped leading it has a service that sends nothing for it, so a reply of an
+  earlier term does not come long after the next leader's. A reply a client does not take is tried again for 500 ms and
+  then dropped, counted in the new counter `cluster.replies_dropped`, so one client
+  that does not read delays the others once and never stops the service. The
+  service's calls for the C ABI and the five other languages come with the next
+  change ([ADR 0118](docs/decisions/0118-reply-to-a-session-from-the-service-beside-the-entrys-leader-and-wait-for-no-client-past-the-keepalive-interval.md);
+  work item 229).
+- A cluster session's replies never go back a term. `ClusterSession::poll` now hands
+  its handler each reply with a `ReplyHeader`, the leadership term of the entry the
+  reply answers and the cluster's time, where it handed over the time alone: a
+  handler `|payload, time|` becomes `|payload, header|`, with `header.timestamp`. A
+  reply of a term below that of a reply the session has handed over is a stale
+  reply. It reaches a client only around a change of leader, while the member that
+  led before still answers. The session passes it over and counts it, in the new
+  counter `cluster.replies_stale` on the client's driver and in
+  `ClusterSession::stale_replies()`, and `cavalry doctor` on the client's host
+  reports the count above 0 with the session's id. Once a program has read a reply of
+  a term, it
+  reads no reply to an entry of an earlier term: where its service answers each
+  message at the message's own entry, a message it offered in an earlier term that
+  has no answer yet has none coming, and it sends the message again
+  ([ADR 0121](docs/decisions/0121-hand-a-sessions-handler-each-replys-term-and-pass-over-a-reply-of-a-term-below-one-handed-over.md);
+  work item 229).
+- A program in C holds a session with a cluster. The C ABI is at version 4:
+  `cavalry_connect_cluster` opens the session, `cavalry_cluster_session_offer` sends
+  the leader a message with a publication's result codes, and
+  `cavalry_cluster_session_poll` hands the fragment handler each reply and is the
+  session's duty cycle. The handler reads a reply's leadership term and the
+  cluster's time with `cavalry_cluster_reply_values`. A header now says what it
+  carries: `cavalry_header_values` refuses a cluster session's header, and
+  `cavalry_cluster_reply_values` a subscription's or a committed log's, each with
+  the new code `CAVALRY_ERR_WRONG_HEADER`. The connect's own refusals are the codes
+  140 to 143, `CAVALRY_ERR_CLUSTER_*`. A package generated for version 3 refuses
+  the library until it is regenerated; the five clients bind the new functions, and
+  each gains its session object in the change after this one. A cluster's service
+  comes with version 5
+  ([ADR 0122](docs/decisions/0122-take-the-c-abi-to-version-4-with-the-cluster-session-through-the-one-fragment-handler.md);
+  work item 229).
+- A program in C runs a cluster's service. The C ABI is at version 5:
+  `cavalry_cluster_service` makes a service beside the member on the client's
+  driver, and `cavalry_cluster_service_poll` hands the fragment handler each
+  committed entry and is the service's duty cycle. The handler reads the entry with
+  `cavalry_cluster_entry_values`, answers a session with
+  `cavalry_cluster_service_reply`, which returns one of six reply codes,
+  `CAVALRY_CLUSTER_REPLY_*`, and says whether the entry is taken with
+  `cavalry_cluster_service_action` and `CAVALRY_ACTION_ABORT`, `_BREAK` or
+  `_CONTINUE`. A service's poll holds the client it was called with: from inside
+  the handler a function that takes that client answers `CAVALRY_ERR_POLLING`, a
+  refusal that is new for every function that takes a client. The new error codes
+  are 144 to 146, `CAVALRY_ERR_CLUSTER_ENTRY`, `_NO_ENTRY` and `_ACTION`. A package
+  generated for version 4 refuses the library until it is regenerated; the five
+  clients bind the new functions, and each gains its service object in a change
+  after this one
+  ([ADR 0123](docs/decisions/0123-take-the-c-abi-to-version-5-with-the-cluster-service-answered-from-inside-the-one-fragment-handler.md);
+  work item 229).
+- A Python program holds a session with a cluster and runs a cluster's service.
+  `client.connect_cluster(members, response_channel)` returns a `ClusterSession`:
+  `offer` sends the leader a message, and `poll` hands a handler each reply with its
+  leadership term and the cluster's time. `client.cluster_service()` returns a
+  `ClusterService`: `poll` hands a handler each committed entry with its values, the
+  handler answers a session with `service.reply`, and what it returns, nothing,
+  `cavalry.CONTINUE`, `cavalry.BREAK` or `cavalry.ABORT`, says what becomes of the
+  entry. A service's handler that raises, or returns anything else, `True` among
+  them, has its entry aborted: the poll ends at it,
+  raises `HandlerError`, and the next poll hands the entry over again, so a service
+  never passes an entry it did not apply. `just conformance` runs the cluster round
+  through the Python client
+  ([ADR 0124](docs/decisions/0124-give-each-client-a-session-object-and-a-service-object-whose-handlers-failure-aborts-its-entry.md);
+  [the Python client](clients/python/README.md); work item 229).
+- A Node program holds a session with a cluster and runs a cluster's service.
+  `client.connectCluster(members, responseChannel)` returns a `ClusterSession`:
+  `offer` sends the leader a message, and `poll` hands a handler each reply with its
+  leadership term and the cluster's time. `client.clusterService()` returns a
+  `ClusterService`: `poll` hands a handler each committed entry with its values, the
+  handler answers a session with `service.reply`, and what it returns, nothing,
+  `cavalry.CONTINUE`, `cavalry.BREAK` or `cavalry.ABORT`, says what becomes of the
+  entry. A service's handler that throws, or returns anything else, has its entry
+  aborted: the poll ends at it, throws `HandlerError`, and the next poll hands the
+  entry over again. An `async` handler returns a promise, which is no action, so write
+  the handler as a plain function. `just conformance` runs the cluster round through
+  the Node client
+  ([ADR 0124](docs/decisions/0124-give-each-client-a-session-object-and-a-service-object-whose-handlers-failure-aborts-its-entry.md);
+  [the Node client](clients/node/README.md); work item 229).
+- A Go program holds a session with a cluster and runs a cluster's service.
+  `client.ConnectCluster(members, responseChannel)` returns a `*ClusterSession`:
+  `Offer` sends the leader a message, and `Poll` hands a handler each reply with its
+  leadership term and the cluster's time. `client.ClusterService()` returns a
+  `*ClusterService`: `Poll` hands a handler each committed entry with its values, the
+  handler answers a session with `service.Reply`, and what it returns,
+  `ActionContinue`, `ActionBreak` or `ActionAbort`, says what becomes of the entry. A
+  service's handler that panics, or returns any other value, has its entry aborted:
+  the poll ends at it, returns a `*HandlerError`, and the next poll hands the entry
+  over again. A service's `Poll` is a call on its client and takes no lock, so that
+  client is one goroutine's from `ClusterService` to the service's `Close`. Every call
+  on that client from inside the service's handler, `client.Close()` among them, is
+  refused with `ErrPolling`, and a refused `client.Close()` leaves the client open. `just
+  conformance` runs the cluster round through the Go client
+  ([ADR 0124](docs/decisions/0124-give-each-client-a-session-object-and-a-service-object-whose-handlers-failure-aborts-its-entry.md);
+  [the Go client](clients/go/README.md); work item 229).
+- A Java program holds a session with a cluster and runs a cluster's service.
+  `client.connectCluster(members, responseChannel)` returns a `ClusterSession`:
+  `offer` sends the leader a message, and `poll` hands a `ReplyHandler` each reply with
+  its leadership term and the cluster's time. `client.clusterService()` returns a
+  `ClusterService`: `poll` hands a `ServiceHandler` each committed entry with its
+  values, the handler answers a session with `service.reply`, and what it returns,
+  `Abi.ACTION_CONTINUE`, `Abi.ACTION_BREAK` or `Abi.ACTION_ABORT`, says what becomes of
+  the entry. A service's handler that throws, or returns any other value, has its entry
+  aborted: the poll ends at it, throws `HandlerException`, and the next poll hands the
+  entry over again. A service's `poll` is a call on its client and takes no lock, so
+  that client is one thread's from `clusterService()` to the service's `close()`.
+  Every call on that client from inside the service's handler, `client.close()` among
+  them, is refused with `Abi.ERR_POLLING`, and a refused `client.close()` leaves the
+  client open.
+  `just conformance` runs the cluster round through the JVM client
+  ([ADR 0124](docs/decisions/0124-give-each-client-a-session-object-and-a-service-object-whose-handlers-failure-aborts-its-entry.md);
+  [the JVM client](clients/jvm/README.md); work item 229).
+- A .NET program holds a session with a cluster and runs a cluster's service.
+  `client.ConnectCluster(members, responseChannel)` returns a `ClusterSession`:
+  `Offer` sends the leader a message, and `Poll` hands a `ReplyHandler` each reply with
+  its leadership term and the cluster's time. `client.ClusterService()` returns a
+  `ClusterService`: `Poll` hands a `ServiceHandler` each committed entry with its
+  values, the handler answers a session with `service.Reply`, and what it returns,
+  `Abi.ACTION_CONTINUE`, `Abi.ACTION_BREAK` or `Abi.ACTION_ABORT`, says what becomes of
+  the entry. A service's handler that throws, or returns any other value, has its entry
+  aborted: the poll ends at it, throws `HandlerException`, and the next poll hands the
+  entry over again. A service's `Poll` is a call on its client and takes no lock, so
+  that client is one thread's from `ClusterService()` to the service's `Close()`.
+  Every call on that client from inside the service's handler, `client.Close()` among
+  them, is refused with `Abi.ERR_POLLING`, and a refused `client.Close()` leaves the
+  client open.
+  `just conformance` runs the cluster round through the .NET client, the last of the
+  five: every generated client now has a session object and a service object
+  ([ADR 0124](docs/decisions/0124-give-each-client-a-session-object-and-a-service-object-whose-handlers-failure-aborts-its-entry.md);
+  [the .NET client](clients/dotnet/README.md); work item 229).
+- `just bench` reads a shared-memory message benchmark's claim row with its subscriber
+  held behind the publisher. Each such benchmark, the two log types, `client`,
+  `recorded`, `recorded_purging` and `ffi`, now runs `--messages` twice in one loop:
+  first with the subscriber at the publisher's tail, where the `one_way` row is read
+  and the claim is reported as a new row, `claim_commit_<body>_<name>_at_tail`, never
+  gated; then with the subscriber staying away from the log for as long as the
+  publisher takes to claim 64 messages, where the gated `claim_commit` row is
+  read. A subscriber at the tail reads the cache line the publisher writes next, and
+  how many claims waited for that line followed a build's layout and a process's
+  address space, so a claim row's p99.99 moved by a tenth or more with no instruction
+  changed. The result carries each benchmark's meetings with the tail as `held_polls`
+  ([ADR 0127](docs/decisions/0127-measure-a-claim-row-with-its-subscriber-held-behind-the-publisher.md); work item 316).
+- The latency gate's baselines for the two bench hosts are re-recorded on the harness
+  that reads a claim row with its subscriber held behind the publisher: the profiles
+  `bench-linux`, `bench-linux-unchecked`, `grip-linux` and `grip-linux-unchecked` in
+  `bench/baseline.json`, each from the eight processes its host ran at one tree on
+  2026-11-14 and 2026-11-15. The gate compares a row's p99.99 with the slowest run in
+  its baseline, and on `grip` that run is now 95 ns and 117 ns on the checked
+  `claim_commit_32_client` and `claim_commit_32_recorded` rows, where 139 ns and
+  160 ns stood since that profile was widened for one pull request, and 5,827 ns on
+  `one_way_32_udp`, where 20,639 ns stood. Of the 48 gated rows, 19 are held to a
+  slowest run more than 5 percent below the one that stood and three, all on
+  `bench`'s checked profile, to one more than 5 percent above it, each named with its
+  process in the commit. Each profile also holds the five `_at_tail` rows, which are
+  reported and never gated. The link's profile, `bench-linux-link`, is as it was
+  ([Run the bench](docs/how-to/run-the-bench.md), step 4;
+  [ADR 0127](docs/decisions/0127-measure-a-claim-row-with-its-subscriber-held-behind-the-publisher.md);
+  work item 316).
+- The latency gate's baseline for the link between the two bench hosts,
+  `bench-linux-link`, is re-recorded from the three link processes at `master`'s tree
+  on 2026-11-15, after `master`'s own run there failed `udp_round_trip_32` twice with
+  no line of the link rows changed. The row's tail had risen on the hosts: its runs
+  read 190,207 to 244,863 ns where the entry of 2026-11-04 held 188,671 to 190,591,
+  with the median where it was. The gate now fails that row above 257,106 ns, where
+  it failed it above 200,120 ns; what widened the tail is not found and is with the
+  bench hosts' other effects. `scripts/bench-compare.py --update` now writes a row
+  that the harness runs once a process, as the link pass's two `_udp_mdc` rows are,
+  with no runs list, where it refused the link's result files
+  ([Run the bench](docs/how-to/run-the-bench.md), steps 4 and 5;
+  [ADR 0033](docs/decisions/0033-record-a-bench-baseline-from-every-process-at-one-tree.md);
+  work items 316 and 198).
+- A tutorial runs a cluster in ten minutes:
+  [Run a cluster in ten minutes](docs/tutorials/run-a-cluster.md). Three members on one
+  host, a service beside each, and a client that sends numbers and reads the total. The
+  leader is stopped, another member's service answers with the same total, and the
+  stopped member comes back and reads the log to it. Its two programs are examples of
+  the `cavalry` crate, `adder-service` and `adder-client`, and `just quickstart` runs
+  the page's path after the README's
+  ([ADR 0126](docs/decisions/0126-run-the-cluster-tutorials-path-in-just-quickstart.md);
+  work item 229).
+- The durable log's format is version 4: the snapshots file is new, and no other
+  file changes (`spec/durable-log.md`, "Snapshots").
+- `cavalry-log` reads and writes the snapshots file, `snapshots` in a cluster
+  member's log directory: the list of the snapshots a start may begin from, each
+  with its recording, its log position, its term and whose state it is, kept in two
+  slots so that a write a crash tore reads as the list before it
+  (`snapshots::SnapshotsFile`). No member takes a snapshot yet or writes the file:
+  the changes that follow in work item 230 do
+  ([ADR 0128](docs/decisions/0128-list-a-members-snapshots-in-a-file-of-their-own-in-its-log-directory.md)).
+- A cluster member takes snapshots of its sessions. The leader asks for one each
+  time its log has grown by 256 MiB, with a cluster action in the log, and every
+  member writes its snapshot when it reads that entry: the open sessions and the
+  next session id, as a recording of its own, listed in the member's snapshots
+  file. The three members' snapshots are of one position and hold the same bytes.
+  The member's counter `cluster.snapshot_position` says where its newest snapshot
+  is, and `cavalry doctor` reports `cluster.snapshots_failed` above 0, a snapshot
+  that a member gave up with its log whole ([ADR 0129](docs/decisions/0129-snapshot-a-members-sessions-when-its-read-of-its-log-reaches-the-leaders-action.md);
+  [the cluster protocol](docs/reference/cluster.md)).
+- `cavalry-raft`: `ConsensusModule::snapshot()` asks for a snapshot for the leader's
+  own process, and `snapshot_position()` and `snapshot_counts()` say what a member
+  took. `cavalry-proto` reads and writes a snapshot's two messages, cluster session
+  and consensus module.
+- A cluster member starts from its newest snapshot. Its start takes its sessions
+  from the snapshot and reads its log from the snapshot's position, and no longer
+  from position 0, so a start reads the log written since that snapshot: at most
+  the 256 MiB between two snapshots and what was appended after. A member needs
+  its log from that position alone. An operator can purge the recordings of a
+  member's log that end below its newest snapshot while the member is stopped, and
+  a member whose log is in more than 1,024 recordings starts again when its newest
+  snapshot is at or above where the log it kept begins. A snapshot that a start
+  cannot read is passed over for the one listed before it, or for none:
+  `cluster.snapshots_passed_over` counts it and `cavalry doctor` reports it, and
+  `cluster.snapshot_start_position` says where the member's read began. A service
+  that starts from no snapshot reads its member's log from position 0, so purge
+  nothing above `cluster.log_purge_position`, and nothing at all beside a service
+  whose program does not call `ClusterService::restore`
+  ([ADR 0130](docs/decisions/0130-start-a-member-from-its-newest-snapshot-and-hold-its-log-to-that-position-alone.md);
+  [Run a cluster of three members](docs/how-to/run-a-cluster.md#when-it-does-not-work)).
+- A member whose log's last recordings are gone, so that its log ends below the
+  snapshot its start would read from, does not start on the shorter log: `cavalry
+  run` refuses it with `member refused (listed-recording)`, naming the recording
+  gone and both positions, as after a `purge recording` of one recording too many.
+  Recordings purged below a snapshot are not counted in
+  `cluster.truncations_finished`, which counts a truncation that a member's stop
+  cut short
+  ([Run a cluster of three members](docs/how-to/run-a-cluster.md#when-it-does-not-work)).
+- A member whose log ends below its newest snapshot with no recording gone, as
+  after a `truncate recording` of its log or a log directory put back from an older
+  copy, does not start either: `cavalry run` refuses it with `member refused
+  (log-short)`, naming both positions
+  ([Run a cluster of three members](docs/how-to/run-a-cluster.md#when-it-does-not-work)).
+- `cavalry-raft`: `ListedFound` gains `EndsBelowSnapshot`, with `end_position` and
+  `from_position`, the refusal of a start whose log's last recordings are gone, and
+  `RaftError` gains `LogShort`, with the same two positions, the refusal of one
+  whose recordings are all held.
+- `cavalry-raft`: `RaftError::LogForgotten` gains `from_position`, the position the
+  start would read the log from, beside `floor_position`, and
+  `snapshots_passed_over`, how many newer snapshots the start could not read. Its
+  message names the two positions and, above 0, the count, with what to do first.
+- A cluster's service takes a snapshot of its program's state. The leader's request
+  for a snapshot is a new entry for a service's handler, `Entry::Snapshot`, and the
+  poll that hands it over ends after it. `ClusterService::snapshot(client, state)`
+  then writes the program's state, 1 GiB at most, with the open sessions, to a
+  recording of the service's own, and tells the member, which lists the snapshot in
+  its snapshots file beside its own. `ClusterService::snapshot_due()` says when one
+  is asked for. The member's counter `cluster.service_snapshot_position` says where
+  the newest one is, and `cavalry doctor` reports a snapshot that a service gave up,
+  `cluster.service_snapshots_failed`, and one that a member could not list,
+  `cluster.service_acks_rejected`. A program that takes no snapshots changes
+  nothing. A service written in Python, Node, Go, the JVM or .NET takes none yet
+  ([ADR 0131](docs/decisions/0131-have-a-service-write-its-own-snapshot-and-its-member-list-it.md);
+  [the cluster protocol](docs/reference/cluster.md)).
+- `cavalry-client`: `ClusterError` gains `NoSnapshotDue`, `SnapshotTooLong` and
+  `SnapshotFailed`, whose `SnapshotCause` names the step. `cavalry-raft`:
+  `ConsensusModule::service_snapshot_position()` and `service_snapshot_counts()`.
+  `cavalry-proto` reads and writes the client session of a service's snapshot and
+  the service ack.
+- A cluster's service starts from its snapshot. `ClusterService::restore(client)`,
+  called before the first poll, gives the program its state back as the newest
+  snapshot of the service held it, and the service then reads its member's log
+  from that snapshot's position, with the sessions that were open there. A program
+  that does not call it reads the log from position 0, as before, and needs its
+  member's whole log. A snapshot that the service cannot take is passed over,
+  counted in `cluster.service_snapshots_passed_over` and reported by `cavalry
+  doctor`, and the service reads from position 0. A driver that refuses the start
+  for anything but the snapshot's recording, a registry at its bound among them,
+  makes `restore` return the driver's error, and the program calls it again. The
+  member's counter `cluster.log_purge_position` says from which position its log
+  is needed, the lower of its own snapshot's and its service's: when the service's
+  program calls `restore`, a recording of the member's log that stopped at or below
+  it may be purged while the member is stopped. Beside a service whose program
+  takes snapshots and never calls `restore`, purge nothing: the member cannot tell
+  it apart, and the counter rises all the same
+  ([ADR 0132](docs/decisions/0132-start-a-service-from-the-snapshot-its-member-names-when-its-program-asks.md);
+  [the cluster protocol](docs/reference/cluster.md)).
+- `cavalry-client`: `Restored`, what `restore` found, and
+  `ClusterError::RestoreTooLate`. `cavalry-raft`:
+  `ConsensusModule::log_purge_position()`.
+- A cluster member's list of snapshots keeps the newest snapshot of each state. The
+  list names 64 snapshots at most, and one more used to push out the oldest,
+  whichever state it was of: a service that took no snapshot while its member took
+  64 lost the one it had, and with a log purged below that snapshot it could not
+  start. A full list now leaves out the oldest snapshot of a state that has a newer
+  one. The file's format does not change
+  ([ADR 0133](docs/decisions/0133-keep-the-newest-snapshot-of-each-state-in-a-members-list.md);
+  [the durable log](docs/reference/durable-log.md)).
+- A cluster can hold a standby: a member that follows the log and has no vote. Mark
+  it in the members string with a seventh field, `,standby`, after its five
+  endpoints. A standby records the log, takes snapshots and redirects clients, and
+  it never leads and counts toward no quorum, so members that run with the same
+  string wait for it in no election, and the commit position waits for no
+  standby. It receives the leader's log as a follower
+  does, so a standby that runs slowly, on a loaded host or over a slow link, holds
+  the leader's log back as a slow follower does, and one that stops answering
+  holds it for up to 5 s before the leader drops it: run a standby on a host and
+  a link as fast as a voter's
+  ([ADR 0134](docs/decisions/0134-mark-a-standby-in-the-members-string-and-change-one-mark-at-a-time.md),
+  Consequences). A string names at least one voter (`members-voters`). To promote a
+  standby, or to replace a lost voter with one, change one member's mark in the
+  string and start each member again with it, the leader last:
+  [Promote a standby to a voter](docs/how-to/promote-a-standby.md). Change one mark
+  at a time, and make the next change only once every member that runs was started
+  with the new string and follows one leader, and a quorum of the new voters is
+  among them:
+  two marks changed at once can lose a committed entry, and no member refuses it.
+  A member on a host that does not answer may still run, with the older string:
+  before you replace a lost voter, make sure that its process has ended and cannot
+  come back
+  ([ADR 0134](docs/decisions/0134-mark-a-standby-in-the-members-string-and-change-one-mark-at-a-time.md);
+  [the cluster protocol](docs/reference/cluster.md)).
+- `cavalry doctor` names a standby as one, counts a quorum over the voters, and
+  reports a member that runs with other voters than the members string on its host
+  (`cluster-voters`) and a standby that was asked for a vote
+  (`cluster.standby_vote_requests`). Every member's `note cluster-member` line now
+  ends with the members that its own string gives a vote to, `its members string
+  gives a vote to members 0, 1 and 2`: read the lines of all members together to
+  find one that was started with another string. Two gauges say which string a
+  member runs: `cluster.voters` and `cluster.standby`.
+- `cavalry-proto`: `Member::standby`, `STANDBY_MARK` and `MembersError::NoVoter`.
+  `cavalry-raft`: `Consensus::with_standbys`, `Consensus::is_standby`,
+  `Consensus::voters`, `MembersRefused::NoVoter`, and in its in-memory cluster
+  `Cluster::with_standbys` and `Cluster::restart_with`.
+- A cluster member whose catch-up ended ahead of its recording of the live log runs
+  on. A follower that joins late catches up through a replay, and that replay can
+  pass what the follower's live recording has synced while a slower member paces
+  the leader's log. The member's read of its own log then asked its driver for a
+  position that the live recording had not reached, the driver refused with error
+  23, and each duty cycle failed on that refusal for as long as the live recording
+  was behind: `cavalry run` gave the member up when that lasted 10 s. There is now
+  no log at that position yet. The member waits and reads on when its live
+  recording has reached it, and `Cavalry::committed_log` and
+  `cavalry_committed_log` answer a service beside it with no log, `None` and a
+  null handle, where they returned the refusal. A position past the end of a
+  member's log is answered so too, where it was refused with error 23:
+  `cluster-service --from` with such a position now waits, and the example's last
+  line when its member has no log at its position reads `the member has no log
+  from position`, where it read `the member's log ended`. Error 23 is still the
+  answer for a position that is not a multiple of 32, for one below every recording
+  the member keeps, for one that a purge of a stopped member's log took, and,
+  beside a member of a version that writes no file of its log's recordings, for
+  one past where its live recording stopped
+  ([Read the committed log](docs/how-to/read-the-committed-log.md#when-it-does-not-work);
+  [ADR 0135](docs/decisions/0135-answer-no-log-yet-where-a-members-live-recording-has-not-reached-the-position.md);
+  work item 352).
+- A cluster can be upgraded one member at a time, and one of three voters or more
+  without stopping it. The cluster protocol moves to version 1, and `spec/cluster.md` now has the rule it lacked:
+  the versions of one major form one cluster, and no version of a major changes a
+  message's layout or what an entry does. Version 1 adds no message, field or
+  entry. A member and a client of version 1 write 256, their version in semantic
+  form, where those of version 0 wrote 0, in canvass position, request vote,
+  session connect and session event; every message's header still carries 0, so
+  a member of version 0 reads a member of version 1, and the two elect and commit
+  as one cluster. `just conformance` now runs `conformance/upgrade/`, the gate of
+  invariant 3 that no feature had needed: it builds the last tree of the version
+  before beside the tree under test, upgrades a cluster of three on the loopback
+  one member at a time, with a ballot that crosses the two versions, and holds
+  every acknowledged entry to every member's log
+  ([Upgrade a cluster one member at a time](docs/how-to/upgrade-a-cluster.md);
+  [ADR 0136](docs/decisions/0136-run-the-versions-of-one-major-as-one-cluster-and-upgrade-from-the-last-tree-of-the-version-before.md);
+  work item 231).
+- `cavalry doctor` now names the version of the cluster protocol that a cluster
+  member runs, at the end of the member's `note cluster-member` line: `it runs
+  version 1 of the cluster protocol, 0.1.0`. While a cluster is upgraded, run
+  `doctor` on each member to see which members are of the newer version. A member
+  holds its own version in a new gauge, `cluster.protocol_version`, 256 for version
+  1, and holds no other member's. A member of a build older than the gauge has
+  none: every member of version 0, and one of the first build of version 1. Of
+  such a member `doctor` says that `it has no cluster.protocol_version, so it runs
+  a build older than that counter`, and an older build's own `doctor` prints no
+  such clause at all. `WARN cluster.messages_rejected` now tells you to run every
+  member on one major of the cluster protocol, where it said one version: members
+  of one major read each other. `conformance/upgrade/` now holds what `doctor`
+  names each member to the build that member runs, after every step of the upgrade
+  ([Upgrade a cluster one member at a time](docs/how-to/upgrade-a-cluster.md);
+  [ADR 0137](docs/decisions/0137-hold-a-members-version-of-the-cluster-protocol-in-a-counter-and-no-peers.md);
+  work item 231).
+- The finish line moved. The first release, version 0.1.0, is a beta that a team can
+  use in place of Aeron's open-source Transport, Archive and Cluster, with a cluster
+  that fails over by itself and with what Brigade's server runs held by a gate. It
+  has nine conditions and twelve features, the sixth slice. Once the slice's first
+  feature lands, the latency gate runs each night as a coarse check and paces no
+  pull request, until the slice in which Cavalry is measured against Aeron. ADR 0061
+  is superseded, and the gate across three hosts runs each night and for the release
+  candidate instead of at every push. The survey page was read again at 20741de3,
+  and the README's status now says that the cluster works on one host
+  ([ADR 0138](docs/decisions/0138-draw-the-finish-line-at-a-beta-and-build-it-sixth.md);
+  [Where is Cavalry, and what is left before the beta?](docs/explanation/where-cavalry-is-and-what-is-left.md);
+  work item 360).
+- The latency gate no longer paces a change. No pull request and no push takes a bench
+  host: the gate runs each night at 07:17 UTC on `master`, and on demand for a branch
+  with `gh workflow run bench.yml -f branch=<name>`. It fails a row whose p99.99 is
+  more than 50 percent, and more than one step of the clock, above the slowest run
+  recorded, where it failed at 5 percent; it is at 5 percent again when the slice that
+  measures Cavalry against Aeron arms it. The allocation tests, the harness's own
+  refusal of an allocation in a measured loop, and the lints still run for every pull
+  request. A commit message and a pull request body carry no histograms: a change that
+  adds work per message says what and why in one sentence. `scripts/bench-needed.py`,
+  the `changes` job and `ci.yml`'s bench jobs are gone, and branch protection on
+  `master` requires `gates (linux)` alone. A run of the workflow by hand is a report:
+  it prints its comparisons and does not fail on them. A result names the commit it
+  measured, which the workflow gives the harness in `CAVALRY_BENCH_GIT`. `/next-task`
+  reads the scheduled runs, where two red nights in a row on one row are a task, and
+  takes the three chains of ADR 0138 as the slice's order
+  ([ADR 0139](docs/decisions/0139-run-the-latency-gate-each-night-as-a-coarse-check.md);
+  [Run the bench](docs/how-to/run-the-bench.md); work item 361).
+- The review loop's agent can now write a page of `spec/` when its pull request's
+  branch adds an Accepted ADR that names the page: that page, its vectors and
+  `spec/README.md`. The other files under `spec/` stay denied, and with no such ADR all
+  of `spec/` is denied, as before. A review's blocker under `spec/` then costs one fix
+  cycle, where it cost every cycle and then a person's session. The job asks `master`'s
+  copy of `scripts/fixer-spec-pages.py` right after the checkout, takes its answer only
+  when it is deny entries for `spec/`, and denies all of `spec/` without one. A run
+  that an `@claude` comment starts is still denied `spec/`
+  ([ADR 0140](docs/decisions/0140-let-the-fixer-write-a-spec-page-that-an-accepted-adr-on-its-branch-names.md);
+  [Ask the agent to make a change](docs/how-to/ask-the-agent.md); work item 340).
+- What Brigade's server runs on an embedded driver is a test of `just test`. Two test
+  programs, `crates/cavalry/tests/feed_shape.rs` and
+  `crates/cavalry/tests/feed_held_still.rs`, run the server's own use of Cavalry, call
+  for call, in the shape it is pinned to and in the one it moves to, `ssc=true` with
+  `term-length=1m`: the second holds a feed process still for 12 s and then kills it.
+  A change that breaks a call the server makes fails there. A new page lists those
+  calls and what the server relies on in each, and a how-to has the steps for a change
+  to one of them. The page also names two things that do not hold: a `start
+  recording` sent beside an earlier client that the driver has not timed out yet,
+  which is work item 372, and the server's own read of a recording that ends in
+  padding
+  ([What does Brigade's server rely on?](docs/explanation/what-brigades-server-relies-on.md);
+  [Change a call that Brigade's server makes](docs/how-to/change-a-call-that-brigades-server-makes.md);
+  [ADR 0138](docs/decisions/0138-draw-the-finish-line-at-a-beta-and-build-it-sixth.md),
+  condition 9; work item 362).
+- `just conformance` holds that a log directory written by an older build opens under
+  this one in place. `conformance/upgrade/log-directory.sh` builds the tree that
+  Brigade's servers run, 620a2e29, has it write a log directory as a server writes its
+  own, with two purges in it, once stopped and once killed, and then holds that this
+  tree's `cavalry run` starts on it, that every record is read back at its position,
+  that what was purged stays gone, and that the directory takes a new recording, in the
+  server's shape and in the one it moves to. It is the rule for every change of the
+  durable log's format: a driver opens a directory of the format before it with no step
+  by an operator
+  ([ADR 0141](docs/decisions/0141-open-in-place-a-log-directory-written-by-the-tree-that-servers-run-and-build-that-tree-on-every-run.md);
+  [conformance/README.md](conformance/README.md), "The log directory's upgrade gate";
+  work item 362).
+- Brigade's server is built against `master` each night. The new workflow
+  `.github/workflows/brigade-server.yml` runs at 06:43 UTC and by hand. It takes
+  Brigade's `master`, points its server at this repository's tree in place of the
+  commit the server pins, with the new `scripts/brigade-server-patch.py`, and runs
+  Brigade's own tests of the server, its conformance suite on the Cavalry feed among
+  them. The run is reported and not required: it is no required check and no check of
+  a pull request. It runs on a runner of GitHub's own with a read-only token, no
+  secret and no cache, since it runs another repository's code. A red night is a
+  regression here, which is fixed, or a change made on purpose, which is said in the
+  changelog and told to Brigade's sessions, or a failure of Brigade's own.
+  `/next-task` reads the newest runs on `master` and names a red one that nobody has
+  read ahead of the features. `gh workflow run brigade-server.yml --ref <branch>`
+  builds the server against a branch before it lands, and the script does the same on
+  a laptop
+  ([Read the nightly run of Brigade's server](docs/how-to/read-the-nightly-run-of-brigades-server.md);
+  [ADR 0142](docs/decisions/0142-build-brigades-server-against-master-each-night-through-a-cargo-patch.md);
+  [ADR 0138](docs/decisions/0138-draw-the-finish-line-at-a-beta-and-build-it-sixth.md),
+  feature 2; work item 362).
+- A cluster member lists a snapshot of its consensus module only once its own log has
+  synced to the snapshot's position, up to 2 s after the snapshot's recording stops,
+  so that no crash leaves it a snapshot that its log does not reach and its start
+  refuses; a log that does not sync in that time gives the snapshot up, counted in
+  `cluster.snapshots_failed`
+  ([ADR 0143](docs/decisions/0143-list-a-members-snapshot-once-its-log-has-synced-to-the-snapshots-position.md)).
+- The durable log is at version 5: a recording's time index keeps the position its
+  recorder last synced, and when the driver starts after a crash of any kind, a power
+  loss included, it cuts each recording that was being made to that position and
+  zeroes what lay past it, so that no frame a power loss left without its body is read
+  back or replicated. `recording.cut_to_synced` counts each recording cut, and
+  `cavalry doctor` explains it. A cluster member whose host lost power starts again on
+  its log directory. A directory an earlier version wrote opens in place
+  ([ADR 0144](docs/decisions/0144-keep-a-recordings-synced-position-in-its-time-index-and-cut-a-recording-a-crash-left-live-to-it.md)).
+- A cluster member started on a new log directory beside members that hold the
+  cluster's log comes back by itself. It takes a leader only once it has heard every
+  other member, so it follows no leader that a later term deposed, and
+  `cluster.leaders_withheld` counts the waits. It replicates the log, and it casts
+  no vote and seeks no leadership until its log reaches what its leader held when it
+  joined, the vote floor `cluster.vote_floor` holds. Meanwhile it votes only when
+  every voter has reported a log the candidate's is at least and no other voter has
+  named the term it is asked to vote in, and
+  `cluster.votes_withheld` counts the requests it left unanswered. A follower now
+  answers the canvass of a member whose log is empty. The rule "never start one
+  member alone on a new log directory" is gone. Two cases that the rule held now
+  lose a committed entry. In one, the member that lost its log and a member that
+  never caught up elect while the one that holds the log is stopped. In the other, a
+  new leadership term that the leader's sender held back by flow control, written
+  before an entry the member had acknowledged, gives it a vote floor below that
+  entry, and an election while it catches up loses the entry (work item 411). A
+  volume for each log directory avoids both. The durable log is at version 6, a slot of
+  the terms file's header
+  ([ADR 0145](docs/decisions/0145-withhold-the-vote-of-a-member-that-lost-its-log-until-it-holds-what-the-cluster-held.md)).
+- `cavalry doctor` names a cluster member that came back on an empty log directory.
+  `WARN cluster.vote_floor` says how far its log is below its vote floor while it
+  withholds its vote, and goes once it has caught up. `WARN cluster.votes_withheld`
+  counts the requests it answered with no vote, and `WARN cluster.leaders_withheld`
+  the leaders it passed over while its log is still empty and it has none, which
+  names a member that is stopped or cannot reach it. Each line says what to do
+  ([Run a cluster](docs/how-to/run-a-cluster.md);
+  [ADR 0145](docs/decisions/0145-withhold-the-vote-of-a-member-that-lost-its-log-until-it-holds-what-the-cluster-held.md)).
+- The C ABI is at version 6: a cluster service written in C takes a snapshot of its
+  program's state with `cavalry_cluster_service_snapshot` after a poll that ends at
+  the leader's request, now handed over as `CAVALRY_CLUSTER_ENTRY_SNAPSHOT`, and
+  starts from its last snapshot with `cavalry_cluster_service_restore` before its
+  first poll. The four ways these fail have codes of their own, 147 to 150. A program
+  or a generated client's package built against version 5 is refused by a version 6
+  library until it is rebuilt or regenerated; the five clients' packages in the
+  repository are regenerated
+  ([ADR 0146](docs/decisions/0146-take-the-c-abi-to-version-6-with-a-services-snapshot-and-its-start-from-one.md);
+  [C ABI](docs/reference/c-abi.md#a-services-snapshot-and-its-start)).
+- A cluster's leader takes a control toggle: a counter, `cluster.control_toggle`, that
+  a command on its host adds to ask it for a snapshot. The leader appends one cluster
+  action for each toggle it takes and says what it took in `cluster.control_toggle_taken`
+  and `cluster.control_toggle_snapshot_position`. The command that adds the toggle,
+  `cavalry snapshot`, is the next change
+  ([ADR 0147](docs/decisions/0147-ask-a-member-for-a-snapshot-with-a-control-toggle-that-the-asking-command-owns.md);
+  [Cluster protocol](docs/reference/cluster.md#snapshots)).
+- `cavalry snapshot` asks a cluster for a snapshot now: run on the host of the member
+  that leads, it has every member take one and prints the snapshot's log position once
+  that member lists its own. Beside a member that does not lead it asks nothing and
+  names the leader
+  ([Ask a cluster for a snapshot](docs/how-to/ask-for-a-snapshot.md);
+  [ADR 0147](docs/decisions/0147-ask-a-member-for-a-snapshot-with-a-control-toggle-that-the-asking-command-owns.md)).
+- `cavalry doctor` names a request for a snapshot that waits beside a member now, as
+  `cluster.control_toggle`: a note beside a leader that has not taken it yet, which
+  names what holds it back, and a warning beside a member that does not lead, which
+  names the leader or the election, or beside a leader of a build that takes no
+  request
+  ([Ask a cluster for a snapshot](docs/how-to/ask-for-a-snapshot.md#when-it-does-not-work);
+  [ADR 0147](docs/decisions/0147-ask-a-member-for-a-snapshot-with-a-control-toggle-that-the-asking-command-owns.md)).
+- The review loop's fixer now waits for each gate it runs, for up to 20 minutes. Before,
+  a gate that ran past the Bash tool's 120 s bound, `just test` above all, went to the
+  background, the session ended its turn and the run ended with nothing pushed and the
+  pull request body unedited. A fix run that lands nothing now says so in a comment on
+  the pull request, which hands the review's blockers to the author. And the run has a
+  step, "What the session did with the Bash tool", that lists the programs the session
+  ran or was denied, the bound it asked for and how it ended, by known names alone
+  ([Ask the agent to make a change](docs/how-to/ask-the-agent.md); work item 409).
+- A cluster's service written in Python takes a snapshot of its program's state and
+  starts from one: `service.snapshot_due()`, `service.snapshot(state)` and
+  `service.restore()`. `just conformance` holds them beside three members, with
+  `cavalry snapshot` asking for the snapshot
+  ([the Python client's README](clients/python/README.md);
+  [ADR 0149](docs/decisions/0149-give-each-clients-service-a-snapshot-and-a-start-from-one-with-the-state-copied-to-the-caller.md)).
+- A how-to shows a cluster's service that takes a snapshot of its state and starts
+  from it, in Python, and `just conformance` runs the page's program as its steps do
+  ([Take a snapshot of a service's state](docs/how-to/take-a-services-snapshot.md)).
+- A cluster's service written for Node takes a snapshot of its program's state and
+  starts from one: `service.snapshotDue()`, `service.snapshot(state)` and
+  `service.restore()`. `just conformance` holds them beside three members
+  ([the Node client's README](clients/node/README.md);
+  [ADR 0149](docs/decisions/0149-give-each-clients-service-a-snapshot-and-a-start-from-one-with-the-state-copied-to-the-caller.md)).
+- A cluster's service written for the JVM takes a snapshot of its program's state and
+  starts from one: `service.snapshotDue()`, `service.snapshot(state)` and
+  `service.restore()`. `just conformance` holds them beside three members
+  ([the JVM client's README](clients/jvm/README.md);
+  [ADR 0149](docs/decisions/0149-give-each-clients-service-a-snapshot-and-a-start-from-one-with-the-state-copied-to-the-caller.md)).
+- A cluster's service written in Go takes a snapshot of its program's state and starts
+  from one: `service.SnapshotDue()`, `service.Snapshot(state)` and
+  `service.Restore()`. `just conformance` holds them beside three members
+  ([the Go client's README](clients/go/README.md);
+  [ADR 0149](docs/decisions/0149-give-each-clients-service-a-snapshot-and-a-start-from-one-with-the-state-copied-to-the-caller.md)).
+- A cluster's service written for .NET takes a snapshot of its program's state and
+  starts from one: `service.SnapshotDue()`, `service.Snapshot(state)` and
+  `service.Restore()`. `just conformance` holds them beside three members
+  ([the .NET client's README](clients/dotnet/README.md);
+  [ADR 0149](docs/decisions/0149-give-each-clients-service-a-snapshot-and-a-start-from-one-with-the-state-copied-to-the-caller.md)).
+- The C runner of `just conformance` holds a service's snapshot and its start from one
+  over the header alone, as each client's runner does through its client. `cavalry
+  doctor`'s text for a request for a snapshot that waits names each reason a leader
+  leaves it, and the C ABI's page says that a snapshot's adds and commands wait the
+  response timeout, 10 s, not the snapshot timeout
+  ([ADR 0150](docs/decisions/0150-say-on-the-c-abis-page-that-a-snapshots-adds-and-commands-wait-the-response-timeout.md)).
+- The copy of Brigade's feed in `just test` now follows its server 0.10.0, the tag
+  `server-v0.10.0`, and its fix for a recording that ends in a term's padding: the
+  reader keeps the furthest position the replay's image stood at, so a start reads such
+  a recording to its end however late it learns that the replay ended. Two new tests
+  hold it, one on a recording a stop left and one on a recording a kill left, which
+  ends at its last record answered or at the term's end. The pages on Brigade's server
+  now tell apart server 0.9.0, which the servers in production run on 620a2e29, server
+  0.10.0 on d265af82, and what Brigade's `master` pins
+  ([What does Brigade's server rely on?](docs/explanation/what-brigades-server-relies-on.md);
+  work item 410).
+- A cluster member whose truncation of its log faults part way, on a driver's refusal,
+  a command not answered in time or a failed write, now owes that truncation. It asks
+  for it again at each duty cycle, and until it finishes it neither leads nor joins a
+  log, so it no longer stands in an election on an end it no longer holds or lists a
+  recording past the cut that its next start would refuse (`listed-recording`).
+  `cluster.truncations_faulted` counts such truncations, `cluster.truncation_owed`
+  gives the position while one is owed, and `cavalry doctor` names the member
+  ([ADR 0148](docs/decisions/0148-keep-a-member-whose-truncation-faulted-out-of-the-log-until-it-finishes-the-truncation.md);
+  [Run a cluster](docs/how-to/run-a-cluster.md); work item 277).
+- A cluster member's consensus module holds its log directory for its life, and a
+  second module on it, of any member id, is refused with `log-directory-held` and
+  writes nothing. A member whose process was killed holds nothing and starts again at
+  once. On Linux, `cavalry doctor --log-dir` names the pid of the module that holds
+  the directory. A member's `terms` file now syncs the log directory when it is
+  created, as its other two files do
+  ([ADR 0152](docs/decisions/0152-sync-the-log-directory-when-a-members-terms-file-is-created-and-hold-the-directory-for-the-consensus-modules-life.md)).
+- A cluster member that led and steps down now follows the next leader at once. Its
+  log subscription binds its own `log` endpoint, which its closed log publication held
+  through a 5 s linger: before, the subscription was refused, and the member's duty
+  cycles failed until the linger ended. The driver now ends a closed control-channel
+  publication's linger when a subscription on the same driver needs its control
+  address, counted in `subscription.lingers_ended`, and holds the subscription until
+  the socket is gone
+  ([ADR 0153](docs/decisions/0153-end-a-closed-control-publications-linger-for-a-subscription-on-its-control-address.md)).
+- A cluster member that followed and wins an election now leads at once. Its log
+  publication binds its own `log` endpoint as its control address, which its follower
+  subscription's endpoint held until the receiver closed it. Before, an election that
+  closed while the receiver was still closing that endpoint failed the new leader's
+  duty cycle. The driver now holds an `add publication` whose control address a
+  receive endpoint still holds while that endpoint closes, counted in
+  `publication.add_deferred`, and refuses one whose address a live subscription holds
+  with a message that names it
+  ([ADR 0154](docs/decisions/0154-hold-an-add-publication-while-a-receive-endpoint-that-holds-its-control-address-closes.md)).
+- The cluster protocol is at version 2, which says how a cluster's service schedules
+  and cancels a timer and how the timer's event reaches every member's service once,
+  at one position. A member of this build writes version 2, which `cavalry doctor`
+  names as `it runs version 2 of the cluster protocol, 0.2.0`, and forms one cluster
+  with members of version 1. No service has the calls yet
+  ([the cluster protocol](docs/reference/cluster.md);
+  [ADR 0151](docs/decisions/0151-give-a-clusters-service-timers-that-every-service-decides-from-the-log.md)).
+- `cavalry doctor` now reports the `add subscription` and `add publication` commands
+  the driver holds behind an endpoint that is closing
+  (`subscription.add_deferred_waiting`, `publication.add_deferred_waiting`). It says
+  what holds them and what to do, and, when `driver.registry_full` is above 0, that
+  a registry refused as full may have been full while fewer were registered, since
+  held adds take slots too, though the counters do not say whether an add was held
+  when the refusal came
+  ([Publish between two hosts](docs/how-to/publish-between-two-hosts.md)).
+- A cluster's service now ends one way when its member's driver stops.
+  `ClusterService::poll` of a closed client returns one error,
+  `ClusterError::Client(ClientError::Closed(reason))`, and
+  `cavalry_cluster_service_poll` −1 with `CAVALRY_ERR_CLOSED`, at every poll. Before,
+  the poll gave that error, a fault of the log's read (`CAVALRY_ERR_FAULT_CLOSED`),
+  the command ring's refusal, or 0 for as long as it was called, by what the service
+  held and when it polled. A command that tells its caller how it went and finds
+  the driver gone on the command ring now closes the client and returns
+  `ClientError::Closed`, where it returned `ClientError::CommandRing` until the
+  client's conductor saw the same. A service's close at a client that is closed is
+  no error, as a publication's is none. The tutorial's `adder-service` ends on the one
+  error with the line the tutorial shows, where `just quickstart` failed now and
+  then for the other endings, and the Python service of
+  `docs/how-to/take-a-services-snapshot.md` ends on a poll that failed, where it
+  polled a stopped driver for ever
+  ([ADR 0155](docs/decisions/0155-give-a-poll-of-a-closed-client-one-error-and-close-the-client-at-a-command-that-finds-the-driver-gone.md)).
+- `just conformance` holds every log directory that Brigade's servers hold or may hold,
+  since both servers moved from Brigade's server 0.9.0 to 0.10.0 on 2026-11-24.
+  `conformance/upgrade/log-directory.sh` builds both trees the servers have run,
+  620a2e29 and d265af82, where it built 620a2e29 alone. It has them write three
+  directories, each in its server's shape: 620a2e29's alone, 620a2e29's and then
+  d265af82's in place, and d265af82's alone. It writes each with its last run stopped
+  and again killed, and the one written in turn a third time, with 620a2e29's last run
+  killed. This tree then opens each in place and reads back every record left
+  ([ADR 0156](docs/decisions/0156-hold-in-the-upgrade-gate-every-directory-a-server-holds-each-trees-alone-and-the-trees-in-turn.md);
+  [conformance/README.md](conformance/README.md), "The log directory's upgrade gate";
+  work item 441). On CI's macOS runner alone, the gate writes server 0.9.0's directory
+  alone, as before: with all seven, that runner was lost in 2 of 8 jobs, and with one
+  tree in 2 of 39
+  ([ADR 0160](docs/decisions/0160-keep-the-log-directorys-gate-on-one-tree-on-cis-macos-runner-and-track-the-lost-runner-as-a-fault-of-its-own.md);
+  work item 456).
+- A cluster member holds the timers that the service beside it tells it of, and
+  its leader appends a timer event for each when it is due, the lower correlation
+  id first of two with one deadline. Four counters say what it holds and did,
+  `cluster.timers`, `cluster.timer_events`, `cluster.timers_replaced` and
+  `cluster.timers_cleared`, and `cavalry doctor` reports a member that removed
+  every timer it held. No service has the calls yet
+  ([Run a cluster](docs/how-to/run-a-cluster.md#when-it-does-not-work);
+  [ADR 0151](docs/decisions/0151-give-a-clusters-service-timers-that-every-service-decides-from-the-log.md);
+  [ADR 0158](docs/decisions/0158-append-the-timer-event-of-the-lower-correlation-id-first-of-two-timers-with-one-deadline.md)).
+- A cluster's service has timers in Rust: its program calls
+  `Replies::schedule_timer` and `Replies::cancel_timer` while it handles an entry
+  and is handed `Entry::Timer` when the timer is due, once, at one position beside
+  every member. `Entry` gains that variant, so a `match` that names every entry
+  needs an arm for it. A program schedules its first timer only once every member
+  of its cluster runs version 2 of the cluster protocol. Three counters say what a
+  service holds and did, `cluster.service_timers`,
+  `cluster.service_timer_events_passed_over` and
+  `cluster.service_timer_cancels_dropped`, and `cavalry doctor` names a leader
+  that was not told of the timers its service has pending and a service that
+  dropped a cancel. A service written through the C ABI has no timer yet
+  ([cavalry-client](crates/cavalry-client/README.md);
+  [Run a cluster](docs/how-to/run-a-cluster.md#when-it-does-not-work);
+  [ADR 0151](docs/decisions/0151-give-a-clusters-service-timers-that-every-service-decides-from-the-log.md);
+  [ADR 0159](docs/decisions/0159-report-to-the-program-a-publication-the-driver-refuses-while-a-service-tells-its-member-of-a-timer.md)).
+- `just replay-check` holds a cluster service's timers. After the cluster it already
+  checked, three more members on the loopback each run a program beside them that
+  schedules a timer at each message, 200 in all; one program starts again from its
+  snapshot, and the leader stops with its service while half the timers are pending.
+  The gate fails unless the two members left and a program that reads one member's
+  log from position 0, as a replay does, were each handed the same 200 timers, each
+  once, at the same positions and times. It prints a `timers <program> <count>
+  <hash>` line for each of the three. `examples/cluster-timers-check.rs` in `cavalry`
+  is its program
+  ([ADR 0151](docs/decisions/0151-give-a-clusters-service-timers-that-every-service-decides-from-the-log.md);
+  [Run a cluster](docs/how-to/run-a-cluster.md); work item 419).
+- The C ABI is at version 7 and gives a service's program its timers:
+  `cavalry_cluster_service_schedule_timer` and
+  `cavalry_cluster_service_cancel_timer`, for a call from inside the handler, and an
+  entry of the kind `CAVALRY_CLUSTER_ENTRY_TIMER` with the timer's id in the new
+  field `correlation_id` of `cavalry_cluster_entry_values_t`. A program built
+  against version 6 is refused at its first call until it is rebuilt against this
+  header, and a client's package of version 6 when it loads. A program of version
+  6 was handed every timer event of the log as `_OTHER`; a program of this version
+  is handed the event of a timer that is pending and due, as `_TIMER`, and no other
+  ([cavalry-ffi](crates/cavalry-ffi/README.md);
+  [ADR 0157](docs/decisions/0157-take-the-c-abi-to-version-7-with-a-services-timers.md)).
+- A cluster member no longer drops consensus messages when one of them moves it to
+  init. A message that moves the member to init in the middle of a poll, by a term
+  above its own or a step that fails its election, now ends the read there. The
+  messages the poll would have read after it, 15 at most, stay on the stream and are
+  acted on once the member has left init. Before, they were handed to the member in
+  init, which acts on nothing, and nothing counted them. The module reads its
+  consensus stream with a controlled poll
+  ([ADR 0114](docs/decisions/0114-give-a-subscription-a-controlled-poll-whose-handler-can-leave-a-fragment-unread.md); work item 282).
+- The Python client gives a cluster service's program its timers:
+  `ClusterService.schedule_timer(correlation_id, deadline)` and
+  `ClusterService.cancel_timer(correlation_id)`, for a call from inside the
+  handler, which is handed a timer that is due as an entry of the type
+  `CAVALRY_CLUSTER_ENTRY_TIMER` with the timer's id in `entry.correlation_id`. An
+  id or a deadline that is no int64 raises before the ABI is called, `TypeError`
+  for a value that is no `int` and `OverflowError` for an `int` outside the range,
+  which `ctypes` would have passed as another value. The docstring of
+  `ClusterService.poll` now says what a poll with a client its driver closed
+  answers, −1 with `CAVALRY_ERR_CLOSED` at every poll, and the Python conformance
+  runner holds it, with the timers, beside real drivers
+  ([clients/python](clients/python/README.md);
+  [ADR 0157](docs/decisions/0157-take-the-c-abi-to-version-7-with-a-services-timers.md)).
+- The Node client gives a cluster service's program its timers:
+  `service.scheduleTimer(correlationId, deadline)` and
+  `service.cancelTimer(correlationId)`, for a call from inside the handler, which
+  is handed a timer that is due as an entry of the type
+  `CAVALRY_CLUSTER_ENTRY_TIMER` with the timer's id in `entry.correlationId`, a
+  BigInt. An id and a deadline are each a BigInt or a number that is an integer
+  a number carries exactly: a number with a fraction or past the safe integers,
+  and a BigInt outside int64, throw a `RangeError` before the ABI is called, where
+  N-API would have passed another value. The docstring of `ClusterService.poll`
+  now says what a poll with a client its driver closed answers, −1 with
+  `CAVALRY_ERR_CLOSED` at every poll, and the Node conformance runner holds it,
+  with the timers, beside real drivers
+  ([clients/node](clients/node/README.md);
+  [ADR 0157](docs/decisions/0157-take-the-c-abi-to-version-7-with-a-services-timers.md)).
+- The Go client gives a cluster service's program its timers:
+  `service.ScheduleTimer(correlationID, deadline)` and
+  `service.CancelTimer(correlationID)`, for a call from inside the handler, which
+  is handed a timer that is due as an entry of the type `ClusterEntryTimer` with
+  the timer's id in `entry.CorrelationID`. The comment of `ClusterService.Poll`
+  now says what a poll with a client its driver closed answers, −1 with
+  `ErrClosed` at every poll, and the Go conformance runner holds it, with the
+  timers, beside real drivers
+  ([clients/go](clients/go/README.md);
+  [ADR 0157](docs/decisions/0157-take-the-c-abi-to-version-7-with-a-services-timers.md)).
+- The JVM client gives a cluster service's program its timers:
+  `service.scheduleTimer(correlationId, deadline)` and
+  `service.cancelTimer(correlationId)`, for a call from inside the handler, which
+  is handed a timer that is due as an entry of the type
+  `Abi.CLUSTER_ENTRY_TIMER` with the timer's id in `entry.correlationId()`. The
+  documentation of `ClusterService.poll` now says what a poll with a client its
+  driver closed answers, −1 with `Abi.ERR_CLOSED` at every poll, and the JVM
+  conformance runner holds it, with the timers, beside real drivers
+  ([clients/jvm](clients/jvm/README.md);
+  [ADR 0157](docs/decisions/0157-take-the-c-abi-to-version-7-with-a-services-timers.md)).
+- The .NET client gives a cluster service's program its timers:
+  `service.ScheduleTimer(correlationId, deadline)` and
+  `service.CancelTimer(correlationId)`, for a call from inside the handler, which
+  is handed a timer that is due as an entry of the type
+  `Abi.CLUSTER_ENTRY_TIMER` with the timer's id in `entry.CorrelationId`. The
+  documentation of `ClusterService.Poll` now says what a poll with a client its
+  driver closed answers, −1 with `Abi.ERR_CLOSED` at every poll, and the .NET
+  conformance runner holds it, with the timers, beside real drivers
+  ([clients/dotnet](clients/dotnet/README.md);
+  [ADR 0157](docs/decisions/0157-take-the-c-abi-to-version-7-with-a-services-timers.md)).
+- A how-to page, "Schedule a timer in a cluster's service": a service in Python that
+  keeps its deadlines in its own state behind one timer, run beside three members,
+  with what a reader sees at each step, the rule that every member runs version 2
+  of the cluster protocol first, what happens when the program beside the leader
+  stops, and what to do when a line does not come. `just
+  conformance` runs the page's program as its steps do
+  ([docs/how-to/schedule-a-services-timer.md](docs/how-to/schedule-a-services-timer.md)).
+- A cluster member that came back with its log empty now withholds its vote until it
+  has joined its leader's live log as well as caught up past its vote floor. This closes the case ADR 0145 left open: a new leadership term the
+  leader wrote before an entry the member had acknowledged, held back by flow control
+  and read after the member lost its log, gave a vote floor below that entry, and an
+  election while the member caught up could lose it. The member clears its floor once
+  it has both, counted in the new `cluster.vote_floors_cleared`, and a new
+  leadership term at position 0 now gives a floor too. `cavalry doctor` names a member
+  that holds a floor at or past its position and has not joined since it started
+  ([ADR 0161](docs/decisions/0161-hold-a-members-vote-floor-until-it-has-joined-the-live-log-and-then-clear-it.md);
+  work item 411).
+- The Python client now refuses an integer argument that its parameter cannot hold,
+  before the ABI is called. `ctypes` passed such an `int` as its low bits and said
+  nothing: a truncate at `2 ** 64 + 96` was a truncate at 96, and a subscription to
+  stream `2 ** 32 + 1001` one to stream 1001. An add or a command now raises
+  `ctypes.ArgumentError`, and `try_claim`, `set_reserved_value`, a poll and a service's
+  `reply` raise `OverflowError`. Each message names the parameter and its range. An
+  action a service's handler returns that is outside int32 is no action, where
+  `ctypes` passed its low 32 bits. An integer in range is passed as before, an `int`
+  or a value with an `__index__`, such as a numpy integer. A program that passed no
+  out-of-range `int` meets the change in two places. A `bool` was passed as 0 or 1
+  and is now refused. A value that is no integer, a `float`, a `str` or `None`, given
+  to one of those per-message functions, was refused with `ctypes.ArgumentError` and
+  is now refused with a `TypeError`
+  ([ADR 0162](docs/decisions/0162-refuse-in-a-generated-client-an-integer-argument-its-parameter-cannot-hold-before-the-abi-is-called.md)).
+- The Node client now reads every integer argument exactly, and refuses one its
+  parameter cannot hold before the ABI is called. N-API read a `NaN` or an infinity
+  as 0, dropped a fraction, held a number past int64 to the nearest int64 and kept the
+  low 32 bits of a stream id: `client.truncateRecording(recordingId, NaN)` truncated
+  the recording at 0. An int64 argument is a number that is an integer from
+  −(2^53 − 1) to 2^53 − 1 or a BigInt in int64, a count or a length the same from 0,
+  and a stream id a number in int32; anything else is a `RangeError`, or a `TypeError`
+  for a value of another type, with the parameter's name and its range. The types
+  say `number | bigint` for each int64 and each count, so `startReplay` takes
+  `constants.CAVALRY_FOLLOW_LENGTH` as it is; as the number `2 ** 63` it is now
+  refused. Refused too, where each was taken before: a stream id from 2^31 to
+  2^32 − 1, which wrapped the same way for a publisher and a subscriber, and a
+  number at or past 2^53 as a fragment limit. A count below zero is a `RangeError`
+  where it was a `TypeError`
+  ([ADR 0162](docs/decisions/0162-refuse-in-a-generated-client-an-integer-argument-its-parameter-cannot-hold-before-the-abi-is-called.md)).
+- The Node client now refuses a typed array of a kind its addon does not name, a
+  `Float16Array`, in `offer`, a session's `offer`, a service's `reply` and its
+  `snapshot`, with a `TypeError` that says to pass a `Uint8Array` over the same
+  bytes. The addon took such an array's elements for 8 bytes wide, and handed the
+  ABI four times a `Float16Array`'s length
+  ([the Node client](clients/node/README.md#what-it-must-never-do)).
+- Version 3 of the cluster protocol. A cluster member that came back with its log empty
+  now also waits for its leader's answer to its present run before it votes again. While
+  it holds a vote floor it asks with a bit of its append position that earlier versions
+  ignore, and a leader of version 3 answers with its append position and the session id
+  of the member's report. The member takes only an answer to its own run and clears its
+  floor once its log reaches it, so a report that its earlier run sent and that reaches
+  the leader late can no longer commit an entry the member's vote could lose. The new
+  `cluster.floor_answers_sent`, `cluster.floor_answers_ignored` and the gauge
+  `cluster.floor_answer` count it, and `cavalry doctor` names a member whose floor no
+  leader has answered, as beside a leader of an earlier version during an upgrade
+  ([ADR 0163](docs/decisions/0163-clear-a-vote-floor-only-on-a-leaders-answer-to-the-present-run.md);
+  work item 463).
+- The Go, the JVM and the .NET client now refuse a count or a length below zero before
+  the ABI is called: a claim's length, a poll's fragment limit, and the index of the
+  image at an index. The ABI takes a count as a `size_t`, and each client cast its
+  signed integer with the bits kept, so `TryClaim(-1)` was a claim of 2^64 − 1 bytes,
+  refused with a length the caller never gave, and `Poll(handler, -1)` a poll with no
+  limit. The JVM client throws `IllegalArgumentException` and the .NET client
+  `ArgumentOutOfRangeException`, each naming the parameter. The Go client returns the
+  function's own failure, the ABI's code for an error from `TryClaim` and −1 from a
+  poll, with an `Err` whose `Code` is the new `ErrNegative`, and an error from
+  `ImageAt`; it does not panic. A program that passed −1 as a fragment limit to mean
+  no limit now passes a count that says so, such as the greatest `int`: the ABI reads
+  a limit above 2^31 − 1 as 2^31 − 1
+  ([ADR 0164](docs/decisions/0164-refuse-a-count-below-zero-in-the-go-the-jvm-and-the-dotnet-client-before-the-abi-is-called.md)).
+- `spec/c-abi.md` now says that no error code of the ABI is below zero, in this
+  version or a later one, so that a client can give a failure of its own a code the
+  ABI never gives. The Go client's `ErrNegative` is −1.
+- A refusal of the Node client now names the parameter as its method names it,
+  `recordingId`, `responseChannel` and `message`, where it named the ABI's,
+  `recording_id`, `response_channel` and `buffer`
+  ([ADR 0164](docs/decisions/0164-refuse-a-count-below-zero-in-the-go-the-jvm-and-the-dotnet-client-before-the-abi-is-called.md)).
+- The list of a subscription's images, and the image at an index, are now each a
+  refusal where the ABI refuses them: from inside a handler of that subscription's own
+  poll, with the ABI's code for a call during a poll, and after the subscription's own
+  close, with its code for a null handle. The ABI answers −1 for the count there and
+  no image for an index, which is also its answer for an index past the count, so
+  each client asks the count when it is handed no image. The Go client's `Images`
+  and `ImageAt` return the ABI's `*Error`, where `Images` panicked, "makeslice: cap
+  out of range", and `ImageAt` returned no image and no error. The JVM's `images()`
+  and `imageAt` and the .NET client's `Images()` and `ImageAt` throw their
+  `CavalryException`, where the list threw a bare exception of its runtime for a
+  capacity of −1 and the image was `null`. The Python client's `images()` and
+  `image_at_index` raise `CavalryError` and the Node client's `images()` and
+  `imageAtIndex` throw it, where they returned an empty list and no image. So a
+  handler that asked for its own subscription's images and went on now fails at that
+  line, and its `poll` raises `HandlerError`, or throws `HandlerException`, once the
+  ABI has returned: a Python or a Node handler for the list or the image, a JVM or a
+  .NET handler for the image at an index. The image count itself still returns −1
+  there. Each client's README has the rule, in "What it
+  must never do"
+  ([the Go client's](clients/go/README.md#what-it-must-never-do)).
+- The book's search now finds a decision by its number, its title and the text of its
+  Decision section, on pages under "Decisions, by what each decided" that the build
+  makes from the decisions, 25 to a page, and it no longer indexes the decisions' own
+  pages. A word that a decision has only in its context, its alternatives, its
+  evidence or its consequences is found in the files instead, with `git grep`. The
+  search index was 24 KB under the size at which mdBook warns and `just docs` fails,
+  and is now under half of it; one more decision adds about a sixth of what it did
+  ([Decisions, by what each decided](docs/reference/decisions.md);
+  [ADR 0165](docs/decisions/0165-index-the-decisions-in-the-books-search-by-what-each-decided-and-leave-their-pages-out.md)).
+- `just docs` now checks the built book's index of the decisions: each decision reads
+  on its generated page as its Decision section reads on its own page, text and
+  links, the search holds those pages, and the search index's file is under an early
+  bound of 7,000,000 bytes, whose failure says what to do.
+- A page's "edit" link in the book now opens the page's file: the link had `docs/`
+  twice in its path.
+- `cavalry doctor` now names a cluster leader beside which no service runs, as
+  `cluster-no-service`. Where the leader holds timers, the program beside it has
+  stopped, and the line is a warning: where the program runs beside the other
+  members, its timers wait until the program beside the leader runs again. Where
+  the leader holds none, the line is a note, which a cluster that runs no program
+  yet may pass over. `spec/cluster.md` had said that doctor reports this, and doctor
+  had no such line
+  ([ADR 0167](docs/decisions/0167-have-doctor-name-a-leader-beside-which-no-service-runs.md)).
+- The Python client now has a package a user installs: a wheel named `cavalry-client`
+  that holds the shared library beside the client, so a program that uses it needs no
+  checkout and no Rust toolchain. `python3 clients/python/cavalry_package.py
+  target/package`, or `pip wheel clients/python`, builds it from a checkout with
+  nothing from a package index, and the wheel's platform tag is read from the library
+  itself. No wheel is published yet
+  ([The package](clients/python/README.md#the-package);
+  [ADR 0166](docs/decisions/0166-carry-the-native-library-inside-a-clients-package-and-look-for-it-there-first.md)).
+- The Python client now looks for the shared library in its own package's directory
+  first, then at `CAVALRY_FFI_LIBRARY`, then in the checkout it sits in. A
+  `CAVALRY_FFI_LIBRARY` that is a path with no file at it is now an error where the
+  client looks for the library, not a failure of the loader; a bare name, with no
+  directory in it, is still the system loader's to find. The error for a library that
+  is found nowhere names every path that was tried and what to do.
+- `just package` builds the Python client's wheel, installs it into a new environment
+  outside the checkout and runs the client README's example there. CI runs it on
+  Linux for every pull request and every commit on `master`, and on macOS each week.
+- `cavalry doctor` names a cluster member whose start failed under `cavalry run`:
+  `run.member_refused` counts it in the driver's counters file before `cavalry run`
+  closes the driver, and `doctor` reports `WARN run.member_refused` from the directory
+  the closed driver left, with where the reason was printed and what to do.
+  [Run a cluster of three members](docs/how-to/run-a-cluster.md), "When it does not
+  work".
+- Commit messages and pull request bodies no longer end with Claude Code's attribution
+  lines: no `Co-Authored-By:` line that names Claude, no `Claude-Session:` link and no
+  "Generated with Claude Code" line. The `/commit` and `/pr` skills say so, `/pr` has
+  the check of a pull request's body, and a new `.claude/settings.json` turns the
+  lines off for every session in the repository. Commits already on `master` keep
+  theirs ([Implement a feature](docs/how-to/implement-a-feature.md), step 4).
+- CI runs the macOS gates once a week at `master`'s head, each Monday at 04:23 UTC,
+  by hand, and at a release, and no longer for every commit on `master`. A new
+  workflow, `macos`, runs them, and `ci` runs the gates on Linux alone, a run by hand
+  included: `gh workflow run macos.yml --ref <branch>` is how the macOS gates are
+  started at a branch, and in such a run `just lint-docs` reads the branch's whole
+  change against `master`, as a pull request's run does
+  ([ADR 0170](docs/decisions/0170-run-the-macos-gates-each-week-and-at-a-release-and-not-for-every-commit.md);
+  [Read the weekly run of the macOS gates](docs/how-to/read-the-weekly-run-of-the-macos-gates.md)).
+- A cluster member whose read of the consensus stream fails after a message of the
+  same read faulted in the election now reports both faults, the message's first:
+  `ConsensusModule::do_work` returns the message's fault from that call and the
+  read's, `RaftError::Poll`, from the next. Before, it returned the read's error and
+  dropped the message's, so the member's end named the wrong cause
+  ([`cavalry-raft`'s README](crates/cavalry-raft/README.md)).
+- A cluster service now adds its five counters and its publication to its member when
+  it first opens its member's log, and no longer in the poll in which its program
+  first schedules a timer. That poll waited tens of milliseconds, with the entries
+  behind it waiting too: the publication's log is 192 MiB, and the driver and then
+  the service's client touch every page of it. A program's first timer now costs what
+  a later one costs: its event was stamped 15 to 27 ms after its message in ten runs
+  of each client's round on a laptop, where it was 38 to 68 ms. Every service holds
+  those counters and that log from its first open, a program that schedules no timer
+  and takes no snapshot included: about 240 MiB of logs in the driver's directory for
+  such a service, where it was about 48 MiB. A driver that refuses one of the six,
+  as where its directory has no room for the log, is the error of the poll that first
+  opens the log, and of one poll each second after it while the refusal lasts, where
+  it was the error of the polls after a program's first schedule
+  ([ADR 0168](docs/decisions/0168-add-a-services-counters-and-its-publication-to-its-member-when-it-first-opens-its-members-log.md)).
+- A driver's stop and a client's close no longer wait on a thread's idle wait to
+  time out: the idle loops park where they slept, for the same 1 µs to 1 ms, and a
+  stop wakes every thread it joins. On one Mac a timed wait of 1 ms in about 40
+  million was never ended by its timer, and a test run or a `cavalry run` then hung
+  in its stop. A loop of your own that idles with `Idler` and is stopped from another
+  thread needs the same: store its flag, then unpark its thread
+  ([ADR 0171](docs/decisions/0171-park-the-idle-loops-where-a-stop-can-wake-them-and-wake-every-thread-at-a-stop.md);
+  [Find a wait that does not return](docs/how-to/find-a-wait-that-does-not-return.md)).
+- `just conformance`'s C quickstart and the bench harness's multi-destination rows
+  take the ports a step needs together, so that no two of them can be the same.
+  Each used to take them one at a time, and the system could give one port twice:
+  the C quickstart's step 2b then failed with `ChannelEndpointError`, about two runs
+  in ten thousand. `quickstart-c --pick-ports <draws>` tests the picker alone
+  ([`conformance/README.md`](conformance/README.md)).
+- A log that the driver cannot create now leaves no file in its directory. Where the
+  directory's filesystem had no room for a log, each refused publication or image
+  left a file as long as the log, under a new name each time, and the first kept
+  whatever room was left until the driver's next start: 249 files after 25 seconds of
+  an image asked for ten times a second, in a container whose `/dev/shm` is 64 MiB.
+  The driver now removes the file before it refuses, so the room is the filesystem's
+  again however often it is asked. And a `start replay` whose correlation id is a
+  live publication's no longer removes that publication's log when it is refused
+  ([ADR 0172](docs/decisions/0172-remove-the-file-of-a-log-that-could-not-be-created.md)).
+- On macOS a driver now has a sixth thread, the watch, which ends a park of one of
+  its five threads that outlived its timeout by more than 200 ms, and counts it in
+  the new counter `driver.parks_overdue`, which `cavalry doctor` explains. On one
+  Mac the system loses about one timer wake-up in 40 million, and a driver left
+  running there went silent one thread at a time: a lost wake-up now costs a stall of
+  at most 300 ms past its timeout. Drivers on other systems have no watch and are unchanged
+  ([ADR 0176](docs/decisions/0176-watch-the-drivers-parks-and-end-one-that-outlived-its-timeout.md);
+  [Find a wait that does not return](docs/how-to/find-a-wait-that-does-not-return.md)).
+- On macOS a client now has a second thread, its watch: the client's conductor and
+  the watch each end a park of the other that outlived its timeout by more than
+  200 ms. On one Mac the system loses about one timer wake-up in 40 million, and a
+  client whose conductor was held sent no keepalive and was timed out by its driver
+  after 10 s. A park so ended is counted in a counter the client adds for itself at
+  the first one, `client.conductor_parks_overdue`, which `cavalry doctor` explains
+  with the client's id; `doctor`'s `checks run:` count is one higher for that check.
+  Clients on other systems have no watch and are unchanged
+  ([ADR 0177](docs/decisions/0177-watch-a-clients-conductor-and-count-its-overdue-parks-in-a-counter-the-client-adds.md)).
+- The Go client's conformance runner tests the library it has just built. cgo links
+  `libcavalry_ffi.a` by its path, Go's build cache does not see that file change, and
+  with no Go source changed `go run` ran the program it had linked with the library of
+  an earlier build: after a change to the C ABI's Rust alone, `conformance/go/run.sh`
+  on a machine whose Go cache is on its disk ran its quickstart against the old
+  library and passed. The runner now names the contents of the library and of the
+  header in its build's flags, and each of its programs that links the library stops
+  unless it was linked with the one just built. CI's Linux runner was measured and was
+  not affected: its Go cache is a cache program's, set in `GOCACHEPROG`, and Go keeps
+  a `go run` program only in a cache on its own disk. A program of
+  your own has the same cache, and the Go client's README says what `go run`,
+  `go test` and `go build` each need after the library is rebuilt
+  ([the Go client's README](clients/go/README.md#example)).
+- The Node client's TypeScript declarations say where a subscription's `imageCount`
+  answers −1 and where `imageAtIndex` and `images` throw `CavalryError`: from inside a
+  handler of that subscription's own poll, and after its own `close()`. `index.js` said
+  so since the three became a refusal there, and `index.d.ts`, which a TypeScript
+  reader's editor shows, declared them with no comment. No method changes. The
+  quickstart runner of each of the five clients now also asks a subscription for its
+  images after its close, which until now only the generators' tests held
+  ([the Node client's README](clients/node/README.md#what-it-must-never-do)).
+- Every native file of Cavalry for Linux, the `cavalry` binary and the clients'
+  library, is now built for glibc 2.28, the C library of RHEL 8, and no longer for
+  the glibc of the machine that linked it, which on CI's runner was 2.34 for the
+  library: it loads on RHEL 8 and its rebuilds,
+  Debian 10, Ubuntu 20.04 and every later release of the three. The Python client's
+  wheel is `manylinux_2_28_x86_64`, and its build backend tags no library below that
+  floor. `just package` on Linux now runs in a container of glibc 2.28 and needs
+  Docker; `scripts/floor.sh` runs any command there, and `scripts/glibc-floor.py`
+  fails a file that needs a newer glibc
+  ([ADR 0178](docs/decisions/0178-build-every-native-artefact-for-glibc-2-28-in-an-image-of-it-and-run-it-there.md);
+  [Build a native artefact at the floor](docs/how-to/build-a-native-artefact-at-the-floor.md)).
+- A new cluster now elects its first leader only once every one of its members has
+  started. Two members that run while the third has never started wait for it, where
+  before they elected one of the two after the 60 s startup canvass timeout. A member
+  that holds nothing, its log empty and no candidate term stored, beside members
+  whose logs are empty too, votes only once it has heard every member, so a member
+  that lost its log directory during the cluster's first ballot can no longer vote a
+  second time in that term and leave two leaders of one term. Start every member of
+  a new cluster. The gauge `cluster.voters_unheard` counts the members such a member
+  waits for, and `cavalry doctor`'s `cluster-no-leader` says how many there are and
+  to start them.
+  [Run a cluster of three members](docs/how-to/run-a-cluster.md), step 3.
+- The Python, JVM and .NET clients' conformance runners test the library they have just
+  built whatever `CAVALRY_FFI_LIBRARY` holds in the caller's shell. Each client takes
+  that variable's path before the checkout's library, and no runner set it, so a value
+  left from trying a packaged library by hand was what `just conformance` tested for
+  those three clients. Each runner now sets it to the library it built, and the Python
+  runner stops where a library is packaged beside the module, which that client loads
+  before either. The README's example alone still runs without the variable, as a
+  reader runs it, so the client's own search for the checkout's library stays tested
+  ([the suite's page](conformance/README.md)).
+- The counters file is at version 1 and the client protocol at version 11, and a
+  client and a driver of the two sides of this change do not attach to each other:
+  each refuses with `counters file rejected (version)` and says which side is the
+  older. On one host, stop the driver and every client of it together and start
+  them from the newer build, the driver first. Between hosts nothing changes
+  ([Upgrade a cluster one member at a time](docs/how-to/upgrade-a-cluster.md);
+  [ADR 0179](docs/decisions/0179-give-a-record-a-client-writes-to-another-owner-only-when-its-writer-has-let-it-go.md)).
+- The name `cavalry-client` is held on PyPI, Python's package index, by one development
+  build of the Python client, version 0.0.0 for Linux on x86-64. It is not a release
+  and is not to be installed: PyPI holds a name for nobody until a version is published
+  under it ([The package](clients/python/README.md#the-package)).
+- A subscriber no longer loses messages when its client's conductor is not run for
+  more than a second while one publication of its stream ends and the next begins,
+  and a client that was stopped past the driver's timeout no longer stores into a
+  counter another client owns. In both, a thread stored a position into a record of
+  the counters file that the driver had given to another owner after a second. In the
+  first case a publisher was let 256 MiB past its window and its subscriber lost
+  98,304 messages with no fault reported. The driver now gives a record that a client
+  writes to another owner only when the thread that writes it has stored the record's
+  release word, or when the client is gone, which a lock the client holds on
+  `clients/<client id>.lock` says. `counters.held` counts the records held meanwhile
+  ([ADR 0179](docs/decisions/0179-give-a-record-a-client-writes-to-another-owner-only-when-its-writer-has-let-it-go.md)).
+- A driver whose directory has no room for a log refuses the log on a Linux kernel
+  without the populate advice too. On a kernel before 5.14, the ones under RHEL 8,
+  Ubuntu 20.04, Debian 11 and Amazon Linux 2, such a driver was killed by a bus error
+  at its first touch of the log's pages, and the file stayed. The driver now asks the
+  filesystem for a new file's room before it maps it. On a tmpfs, which the default
+  directory is on wherever `/dev/shm` exists, a refused ask is also cheap again: 0.13
+  to 0.41 ms in a container, where it took 20 to 55 ms, since the filesystem is no
+  longer filled and emptied by it. The refusal's message says "could not give the
+  file its room", and gives the file's length and the free room where a tmpfs has
+  less than the file. On macOS a full volume is still not refused
+  ([ADR 0175](docs/decisions/0175-give-a-new-shared-file-its-room-before-it-is-mapped.md)).
+- `cavalry doctor` names a client that closed or was timed out and whose process still
+  holds its lock, with the file in the driver's directory that says so, once it has
+  held it for 2 s while the driver runs: the driver gives that client's counters'
+  records to nobody until then. And for a counters file of a newer build than its own, `doctor` says to run
+  that build's `cavalry doctor`, where it said to restart the driver
+  ([ADR 0179](docs/decisions/0179-give-a-record-a-client-writes-to-another-owner-only-when-its-writer-has-let-it-go.md)).
+- CI runs on GitHub's own runners, `ubuntu-24.04` and `macos-15`, and no longer on
+  Blacksmith's, which billed each minute with no spending cap. What runs, and when, is
+  unchanged; the gates job's bound was 70 minutes, from a 34-minute Linux run there,
+  until ADR 0183 made it 60
+  ([ADR 0180](docs/decisions/0180-run-every-job-on-githubs-own-runners-and-none-on-blacksmiths.md)).
+- The macOS gates run once a week at `master`'s head and no longer at a release
+  ([ADR 0182](docs/decisions/0182-run-the-macos-gates-each-week-and-not-at-a-release.md)).
+- CI's hosted runners no longer run the heavy tests, the tests that start cluster
+  members on drivers, whose verdicts came and went with a hosted runner's memory and
+  disk. `just test-light` runs every other test there, for every pull request and
+  every commit on `master`; `just test` still runs every test, on a developer's
+  machine before a commit and on the host `kip` each night at `master`'s head;
+  `heavy-tests.txt` lists the heavy tests and `just lint` holds the list. Before a
+  release, the release's commit is given every test on `kip` and `just pre-release`
+  on a Mac
+  ([ADR 0183](docs/decisions/0183-run-the-heavy-tests-on-kip-each-night-and-the-light-tests-on-the-hosted-runners.md),
+  which supersedes ADR 0181;
+  [Read the nightly run of the heavy tests](docs/how-to/read-the-nightly-run-of-the-heavy-tests.md);
+  [Check a commit before a release](docs/how-to/check-a-commit-before-a-release.md)).
+- `cavalry replay` no longer ends with nothing read when it sees the replay's end before
+  the replay's image has joined its subscription, which a short replay did about once
+  in three runs of the upgrade gate on CI. It now reads the end before it polls, as
+  `CommittedLog` does, and an unread replay's message says whether the image joined
+  and went or never joined
+  ([Replay a recording](docs/how-to/replay-a-recording.md#when-it-does-not-work)).
+- `dispatch review`, the workflow that starts the reviewer, runs only because an
+  Actions policy of the repository allows its `pull_request_target` trigger. GitHub
+  restricts that event on public repositories by default, and from 2026-12-05 every
+  run ended in `startup_failure` until the policy was made. A fork, or a repository
+  made again from this one, makes the policy too: the workflow's header has the
+  command, and [Ask the agent to make a change](docs/how-to/ask-the-agent.md), "When it does not work",
+  says how to recognise its absence
+  ([ADR 0184](docs/decisions/0184-allow-pull-request-target-for-dispatch-review-by-an-actions-policy.md)).
+- The beta's finish line is redrawn by the owner's rulings of 2026-12-13. Version
+  0.1.0 is still a beta, and it ships the cluster's failover as it is: a leader whose
+  process or host is lost is replaced in about 11 s. A leader replaced however it
+  stops, a lost member replaced from a peer's snapshot, more than 10 sessions, a
+  session message longer than one frame, a whole message handed to a subscriber, a
+  list of recordings, `cavalry counters` and a term length on `cavalry:ipc` follow the
+  beta, and so do the fault suite over processes, the job across three hosts and a
+  soak of a release candidate. The release is proved by the gates at its commit and
+  one read of the soak that has run since 2026-10-31
+  ([ADR 0187](docs/decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md),
+  which supersedes ADR 0138 in part;
+  [Where is Cavalry, and what is left before the beta?](docs/explanation/where-cavalry-is-and-what-is-left.md);
+  work item 562).
+- [Run a cluster of three members](docs/how-to/run-a-cluster.md) now states the rule
+  that holds a committed entry when one member id could run on two hosts: run each
+  member id on one host at a time, end its process before you start it on another
+  host, and do not start it again on the log directory of the host before. No member
+  checks this rule yet; its check follows the beta (work item 470,
+  [ADR 0187](docs/decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md)).
+- [Run a cluster of three members](docs/how-to/run-a-cluster.md) now says that about
+  1 start in 100 takes one leader heartbeat timeout more, about 11 s. An election after
+  a lost leader can take about 21 s in place of 11 s. In both, a follower handed a log
+  image of a term its leader gave up waits out the timeout and then elects again, and
+  nothing is lost. The fix follows the beta
+  ([ADR 0187](docs/decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md);
+  work item 510).
+- A client stopped across a driver's restart no longer writes into, or reads as its
+  own, the next driver's log of another stream that has its log's registration id.
+  After each open of a log or file by its name, the client looks for its own lock
+  file through its handle on `clients/`. It closes with `client-timeout` when that
+  file is gone, before anything it opened reaches it. A cluster member does the same
+  look before it renames or removes its file of its log's recordings.
+  [ADR 0186](docs/decisions/0186-look-for-the-clients-lock-file-after-each-open-by-name.md)
+- `cavalry doctor` warns on Linux, before the driver refuses anything and before a
+  driver has run, when the filesystem under the driver directory has less room than the
+  log of one `cavalry:ipc` publication, 192 MiB and 4 KiB, as the 64 MiB that Docker
+  gives a container's `/dev/shm` has (`driver-directory-room`). For a driver directory
+  in memory it warns when the memory limit of the driver's control group is below that
+  (`driver-memory-limit`). Each says what to change. The driver's refusal of a log
+  for want of room now names `driver-directory-room` and links the entry that says what
+  to do, where it named `driver-directory-backing`, which is silent on a tmpfs. Doctor
+  reads a filesystem's room in its own process and no longer runs `df`
+  ([ADR 0185](docs/decisions/0185-have-doctor-say-when-the-driver-directory-or-its-memory-limit-has-no-room-for-a-log.md),
+  [Run a driver and read doctor](docs/how-to/run-the-driver.md#when-it-does-not-work)).
+- A driver starts only in a directory that is empty or a driver's. Any other is refused
+  with `driver refused (not-driver-directory)`, which names the directory and what is in
+  it, and nothing there changes. A mistyped `--dir` or `CAVALRY_DIR` used to remove
+  everything in the directory it named. In a driver's directory the starter now removes
+  only the names a driver or its clients make, so a log directory kept inside the driver
+  directory keeps its recordings across a restart
+  ([ADR 0188](docs/decisions/0188-start-a-driver-only-in-an-empty-directory-or-a-drivers.md);
+  [Run the driver](docs/how-to/run-the-driver.md)).
+- The .NET client now has a package a program adds: `AppShapes.Cavalry`, a NuGet
+  package that holds the shared library under `runtimes/<rid>/native/`, so a program
+  that uses it needs no checkout and no Rust toolchain. `dotnet pack
+  clients/dotnet/Cavalry.csproj` with `-p:CavalryNativeLibrary=<path>` and
+  `-p:CavalryRid=<rid>` builds it from a checkout with nothing from a package registry.
+  No package is published yet
+  ([The package](clients/dotnet/README.md#the-package);
+  [ADR 0166](docs/decisions/0166-carry-the-native-library-inside-a-clients-package-and-look-for-it-there-first.md)).
+- The .NET client now looks for the shared library first in the directories the
+  runtime lists for native libraries, where a restored package puts it, then at
+  `CAVALRY_FFI_LIBRARY`, then in the checkout it sits in. A `CAVALRY_FFI_LIBRARY` that
+  is a path with no file at it is now the client's error, not a failure of the loader.
+  The error for a library that is found nowhere names every path that was tried and
+  what to do.
+- `just package` also packs the .NET client's package, restores it from a folder into
+  a new project outside the checkout and runs the client README's example there, then
+  shows that the same package without its library fails. On Linux it runs at the
+  floor, glibc 2.28, with the host's .NET SDK.
+- `just lint-docs` reads a pull request's change from where its branch left the
+  base, the merge base, and no longer from the base's newest commit. A change that
+  landed on `master` while a pull request's run waited was read, backwards, as the
+  pull request's own, and failed it with a finding that was not its own: a page
+  under `spec/` with no accepted ADR, for a pull request that touched neither.
+- The JVM client now has a jar a program depends on: `com.appshapes:cavalry`, which
+  holds the shared library beside the client's classes, so a program that uses it needs
+  no checkout and no Rust toolchain. `python3 scripts/package-jvm.py build
+  target/package` builds it from a checkout with the JDK's `javac` and `jar` alone, and
+  the jar carries a generated `pom.xml`. No jar is published yet
+  ([The package](clients/jvm/README.md#the-package);
+  [ADR 0166](docs/decisions/0166-carry-the-native-library-inside-a-clients-package-and-look-for-it-there-first.md)).
+- The JVM client now looks for the shared library first in its own jar, then at
+  `CAVALRY_FFI_LIBRARY`, then in the checkout it sits in. It copies the jar's library to
+  a new directory of its own under `java.io.tmpdir` and removes the copy as soon as it
+  is loaded. A `java.io.tmpdir` on a filesystem mounted `noexec` is refused with an error
+  that says to give another. A `CAVALRY_FFI_LIBRARY` that is a path with no file at it is
+  now the client's error. The error for a library that is found nowhere names every
+  place that was tried and what to do. `Abi.library()` returns the path it loaded.
+- `just package` also builds the JVM client's jar, runs the client README's example
+  with the jar alone on the class path outside the checkout, and shows that the same jar
+  without its library fails.
+- A driver refuses to start, with `driver refused (log-in-driver-directory)`, when its
+  log directory is the driver directory or lies under a name the driver removes at
+  each start, such as `--log-dir <dir>/publications/log`. Each start used to remove
+  such a log's recordings. The refusal makes nothing in either directory, and two
+  paths to one place, through `.`, `..` or a link, count as one. A driver's
+  `publications/`, `images/` or `clients/` now counts as the driver's only when it
+  holds what a driver makes there, so a person's `images/` beside a `pid` of another
+  program's is refused instead of removed
+  ([ADR 0191](docs/decisions/0191-refuse-a-log-directory-a-drivers-start-would-remove.md);
+  [Run the driver](docs/how-to/run-the-driver.md)).
+- The nine crates are publishable to crates.io, with the metadata crates.io shows:
+  description, licence, repository, documentation at docs.rs, README, keywords and
+  categories. Each depends on the others at exactly the workspace's version, so the
+  family is always used together. `just package` dry-runs their publish in dependency
+  order, with `cargo publish --workspace --dry-run`, and fails when crates.io would
+  refuse one. It also builds their documentation as docs.rs does, for Linux x86-64 and
+  macOS on Apple silicon. Nothing is published, and no account is needed
+  ([ADR 0192](docs/decisions/0192-make-the-nine-crates-publishable-and-dry-run-their-publish-in-ci.md);
+  [Check that the crates would publish](docs/how-to/check-that-the-crates-would-publish.md)).
+- The Node client is now the npm package `@appshapes/cavalry`, which holds the addon
+  already built for Linux on x86-64 (glibc 2.28 or later) and macOS on Apple silicon, so
+  installing it runs no compiler and downloads nothing. The client looks for the addon
+  first in the package, then in the checkout it sits in, and its error names both
+  places. No package is published yet
+  ([The package](clients/node/README.md#the-package);
+  [ADR 0166](docs/decisions/0166-carry-the-native-library-inside-a-clients-package-and-look-for-it-there-first.md)).
+- In a checkout, the Node client's addon is now built with `npm run build` in
+  `clients/node`, not `npm install`.
+- `just package` also packs the Node client's package, installs it from the tarball
+  into a new project outside the checkout, runs the client README's example there, and
+  shows that the same package without its addon fails.
+- `spec/client-protocol.md` now says what a reader does with a string's padding, or a
+  bytes field's, when the padding is not zero. The reader passes over it without
+  reading it, and the field's value is the same as with zero padding. A writer still
+  writes zeros, and the page's version is still 11. The test vectors gain an optional
+  key, `encoded`: the bytes a valid vector's fields encode to, where they differ from
+  the vector's own. Four new vectors pin the rule, and an implementation in another
+  language can check itself against them
+  ([ADR 0189](docs/decisions/0189-let-a-reader-pass-over-a-strings-padding.md)).
+- A subscription is now told when the driver could not make one of its images: its
+  next poll returns `Fault::ImageRefused`, `image-refused`, with how many images were
+  refused since the poll before and the driver's latest code. Until now the client
+  dropped the driver's `error`, and that publisher's messages never reached the
+  subscription with nothing said. The subscription's other images and the client go
+  on. Code 10 means the driver's 2,048 images or its counters file were full. Remove
+  the subscriptions and publications nobody reads, then remove the subscription and
+  add it again. In the C ABI the fault is code 123, `CAVALRY_ERR_FAULT_IMAGE_REFUSED`,
+  and the ABI is now version 8. The five clients have the code under their own names,
+  and a program built against version 7 is refused at its first call. A cluster's
+  consensus module passes a refusal over and does not stop its member. A committed
+  log ends on a refusal only when its replay's image has still not joined at the
+  replay's end or 5 s after the log was opened. It used to end at that moment with no
+  fault, or, when another reader on the driver kept its replay playing, never. Its
+  polls after that end return 0, even when the replay's image arrives later or fails
+  to join. A
+  cluster session's connect fails with the fault where it waited for its timeout.
+  `spec/client-protocol.md` and `spec/log-buffer.md` now say which event evicts a
+  client: a subscriber position out of its bound removes the client and sends `client
+  timeout`
+  ([ADR 0190](docs/decisions/0190-make-an-image-the-driver-refuses-a-fault-on-its-subscriptions-poll.md)).
+- `spec/cluster.md`, "A member's start", now states the rule that keeps a cluster from
+  losing a committed entry when one member id runs in two places. A member id runs
+  on one host and one log directory at a time. Once it has run on another log
+  directory, it never starts on the one before again, or on an older copy of it. No
+  member checks this in this version, and no counter names the breach that loses an
+  entry. The page
+  says which forms of endpoint let two hosts run one member id, and how the entry is
+  then lost. [Run a cluster of three members](docs/how-to/run-a-cluster.md) and [Promote a
+  standby to a voter](docs/how-to/promote-a-standby.md) point at it. The page's
+  version is still 3
+  ([ADR 0173](docs/decisions/0173-state-that-a-member-id-runs-on-one-host-and-one-log-directory-at-a-time.md)).
+- `spec/client-protocol.md` now says which driver a client works with. A client
+  attaches to a driver only when each of the driver's three files is of the version
+  the client reads; it reads them as it attaches, before it sends a command, and
+  refuses a driver whose files are of another version with an error. The counters
+  file's error says which side is the older build and what to do. The pairs Cavalry
+  supports are a release's clients and that release's driver: for 0.1.0, the driver
+  of 0.1.0. Every client's conformance runner now shows the refusal in its own error
+  form, `cavalry_init`'s `CAVALRY_ERR_COUNTERS`, for a driver of an older build and for
+  one of a newer build. Nothing a client does changes. The Python client's README and
+  its ABI-version error now say that a process keeps the first library that loads,
+  and that a library refused for its ABI version is not kept
+  ([ADR 0194](docs/decisions/0194-state-which-driver-a-client-works-with-and-show-its-refusal-in-every-client.md)).
+- The publish dry run in `just package` (`scripts/publish-dry-run.py`) no longer checks a
+  crate against a build of a sibling left from an earlier run. Its verify build now
+  starts from nothing every time, with a target directory and a cargo home of its own.
+  Before, on a machine that keeps its target directory and cargo home, the check could
+  fail on a change that the sibling's source explains, or pass while a crate would not
+  build against the sibling that would be published.
+  [Check that the crates would publish](docs/how-to/check-that-the-crates-would-publish.md)
+- Release 0.1.0's surfaces are named. The ADR states the version of each of the ten
+  `spec/` pages it ships, the C ABI at version 8 among them, and what 0.1.x promises.
+  A 0.1.x release moves the version of no `spec/` page, so of no wire format,
+  shared-memory layout or on-disk format, nor the C ABI's. It breaks no public API of
+  the `cavalry` crate or of a client. The nine crates and the five clients of a 0.1.x
+  release are released together, at one version. A change that moves one of those
+  versions, or breaks one of those APIs, is released as 0.2.0, with its upgrade rule in
+  its own ADR. The ADR also says how each registry spells 0.1.0, what two later
+  changes may still refine, and what 0.1.0 does not hold
+  ([ADR 0195](docs/decisions/0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md)).
+- The Go client now builds with `go get github.com/appshapes/cavalry/clients/go` and no
+  checkout beside it, from a release's version on: a release's tag of the module holds
+  the static library for Linux on x86-64 (glibc 2.28 or later) and macOS on Apple
+  silicon, and the program needs Go and a C compiler alone. No tag is pushed yet
+  ([The module](clients/go/README.md#the-module);
+  [ADR 0193](docs/decisions/0193-hold-the-go-modules-static-libraries-in-its-release-tags-commit.md)).
+- In a checkout, every `go` command for the Go client now takes `-tags
+  cavalry_checkout`, which links the library `cargo` built. Without it, a guard stops
+  the build with a message that names the README.
+- `just package` also makes a release's tagged commit of the Go module on `HEAD`, never
+  pushed to origin, and builds the client README's example from that commit's module
+  alone; it shows that the module without its library fails to link.
+- The Python, Node, .NET and Java packages and the Go module's release tag now carry
+  `THIRD-PARTY-NOTICES.txt`: the licence notices of the 17 crates the native library
+  and the driver's binary are built from, of Rust's standard library, and of Node's
+  N-API headers. It is in the wheel's `.dist-info`, at the root of the npm and NuGet
+  packages, under the jar's `META-INF`, and under `clients/go/` in the Go module's
+  tagged commit. `scripts/notices.py` writes the file from `Cargo.lock`. `just lint`
+  fails when the file is out of step, and `just package` fails when a package lacks
+  it. Packing the .NET client by hand now takes `-p:CavalryNotices=`, naming the file.
+  The driver's release file carries it too
+  ([ADR 0196](docs/decisions/0196-ship-the-driver-as-one-release-file-for-each-platform.md)).
+  [ADR 0195](docs/decisions/0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md)
+- The driver runs without a Rust toolchain: from a release's version on, each release
+  attaches `cavalry-<version>-<target>.tar.gz` and its `.sha256` to its GitHub
+  Release, for Linux on x86-64 (glibc 2.28 or later) and macOS 11 or later on Apple
+  silicon, holding the `cavalry` binary, `LICENSE`, `THIRD-PARTY-NOTICES.txt` and a
+  `README.md`. No
+  release is published yet ([Without Rust](README.md#without-rust);
+  [ADR 0196](docs/decisions/0196-ship-the-driver-as-one-release-file-for-each-platform.md)).
+- `just quickstart` also runs the README's path without Rust, with `cargo`, `rustc` and
+  `rustup` answering as commands that are not installed: the driver from its release
+  file, and the Python client's example from its wheel in a new environment.
+- `just package` also packs the driver's release file and checks it as a download: its
+  sum, its files, the floor, and the unpacked driver started, checked by `cavalry
+  doctor` and stopped
+  ([Check the driver's release files](docs/how-to/check-the-drivers-binaries.md)).
+- Two how-to pages for a user with a package and no checkout:
+  [Install Cavalry](docs/how-to/install-cavalry.md) installs the driver and the client
+  for each of the six languages and checks them together, and
+  [Report a problem](docs/how-to/report-a-problem.md) says what to attach to an issue:
+  the report of `cavalry doctor` and the driver's counters file. The README's status
+  now says what 0.1.0 does not have: the transport is neither encrypted nor
+  authenticated, a cluster's leader is replaced within a stated bound only when its
+  process or host is lost, 0.1.0 makes no claim against Aeron's numbers, and what an
+  Aeron user reaches for first and 0.1.0 lacks.
+- [SECURITY.md](SECURITY.md) says how to report a vulnerability: privately, through
+  the repository's "Report a vulnerability", never in an issue.
+- The .NET client's pack takes `CavalryNatives`, a directory of each platform's library
+  under its runtime identifier, and packs every one of them into `runtimes/`, as a
+  release does ([The .NET client](clients/dotnet/README.md)).
+- The JVM, .NET and Node package scripts each have `gather <natives> <directory>`, which
+  packs one package that holds the Linux and the macOS native files, and every package
+  script has `check <package>`, which runs the README's example from that package on this
+  platform against a running driver. A release publishes those packages, checked on each
+  platform; no release is published yet
+  ([ADR 0198](docs/decisions/0198-release-from-a-tag-through-one-approval-and-read-every-registry-before-each-publish.md)).
+- Every error message and every `cavalry doctor` finding names the section that
+  explains it by its URL in the book of its own version,
+  `https://appshapes.github.io/cavalry/<version>/<page>.html#<section>`, where it
+  named a path in a checkout. Each release's book is held by its GitHub Release and
+  put on that site by a workflow
+  ([ADR 0197](docs/decisions/0197-publish-each-versions-book-at-a-url-and-name-its-pages-by-it-in-every-message.md);
+  [Publish the book](docs/how-to/publish-the-book.md)).
+- The book's first page names the page to start at for each kind of page, and the
+  links of the reference pages that hold a spec page reach the glossary.
+- `.github/workflows/release.yml` publishes a version under its fifteen names from a tag
+  `v<version>`, after the owner's one approval, and reads every registry before each
+  publish; run by hand, it is a dry run that builds and checks every file on Linux and
+  macOS and publishes nothing ([Cut a release](docs/how-to/cut-a-release.md)). The
+  Release it publishes holds the version's book, `cavalry-book-<version>.tar.gz`, for
+  the book's site. The JVM
+  package script has `maven <directory>`, which writes the pom, the sources jar and the
+  javadoc jar that Maven Central requires. No release is published yet.
+- The path without Rust of `just quickstart` now requires `cavalry doctor` to exit 0, as
+  the README says it does.
+- A work item's scratch is removed when the work item lands. `CLAUDE.md`'s working
+  rules say where scratch goes (`.ignored/` or the session's scratchpad, named for the
+  work item's number), that nothing depends on a path there, what is moved out before
+  the landing and how the rest is removed. `/work-item-start` has the step, before its
+  landing comment, and its leader tells a follower to remove its own
+  ([Implement a feature](docs/how-to/implement-a-feature.md), step 4).

@@ -117,7 +117,7 @@ pub struct cavalry_header_values_frame_t {
     pub reserved_value: i64,
 }
 
-/// What `cavalry_header_values` fills: the frame's fields, nested as Aeron's.
+/// What `cavalry_header_values` fills: the frame's fields, nested in it.
 #[repr(C)]
 pub struct cavalry_header_values_t {
     /// The frame's fields.

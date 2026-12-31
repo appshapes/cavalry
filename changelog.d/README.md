@@ -33,7 +33,12 @@ what landed since, one change each. `git log --first-parent --diff-filter=A
 
 `python3 scripts/changelog.py fold` puts the entries at the end of `CHANGELOG.md`'s
 Unreleased section, in the order they landed on `master`, and removes the files.
-Commit both with the release. A second run changes nothing. It needs the repository's
+Then put `## <version> - <date>` on the line below `## Unreleased`, with an empty line
+on each side, so that every entry is under the release and Unreleased is empty again.
+Commit `CHANGELOG.md` and the removed files together, in the release's own change,
+which lands on `master` before the commit that is tagged
+([Cut a release](../docs/how-to/cut-a-release.md), "Prerequisites").
+A second run of `fold` changes nothing. It needs the repository's
 history, so it refuses in a shallow checkout. It folds the files as `HEAD` holds them,
 so it refuses a file that `git status` shows: commit the entry, then fold.
 

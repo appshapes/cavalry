@@ -346,9 +346,6 @@ The client API implementation, re-exported by the `cavalry` crate. Data plane.
   when the client closes or is timed out, and a `Counter` stores nothing once its
   client is closed, since the record may be another counter's by then
   (`spec/client-protocol.md`, "Commands"; ADR 0062).
-
-In Aeron, this is the client, with `tryClaim` and `commit`
-([glossary](../../docs/glossary.md)).
 - Keeps its conductor working on a machine that loses a timer's wake-up. A client
   has one thread of its own, its conductor, which idles in a park of at most 1 ms. On
   macOS a client starts a second thread, its watch, which parks a tenth of a second
@@ -465,7 +462,7 @@ client refused (not-found): no driver at /tmp/nowhere; start one with `cavalry r
 
 - [`spec/client-protocol.md`](../../spec/client-protocol.md): how a client attaches, the
   commands it sends, the events it reads, and the timeouts its conductor keeps; and
-  [ADR 0021](../../docs/decisions/0021-shape-the-client-api-after-aerons.md), the shape
+  [ADR 0021](../../docs/decisions/0021-shape-the-client-api-with-a-conductor-thread-and-no-lock.md), the shape
   of this API and why its two threads share no lock.
 - [`spec/log-buffer.md`](../../spec/log-buffer.md), "Claim, commit and abort" and
   "Reading": what a publication and a subscription do with a log.

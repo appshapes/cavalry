@@ -1,23 +1,23 @@
 # Where is Cavalry, and what is left before the beta?
 
 This page answers one question: where is Cavalry now, measured from where it started,
-and what work is left before a team can use it in place of Aeron. It was read again
+and what work is left before a team can run its own work on it. It was read again
 for work item 360 on 2026-11-21, against `master` at commit 20741de3. Every state on
 this page is the state at that commit, but for a state that a feature changed when it
 landed, which gives the date. The line itself is decided in
-[ADR 0138](../decisions/0138-draw-the-finish-line-at-a-beta-that-is-an-alternative-to-aeron-and-build-it-sixth.md);
+[ADR 0138](../decisions/0138-draw-the-finish-line-at-a-beta-and-build-it-sixth.md);
 this page is the reading of the repository behind that decision, and the order of the
 work that reaches the line. On 2026-12-13 [ADR 0187](../decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md) redrew that line by the owner's
 rulings of that day: the cluster's high availability beyond the failover on `master`,
-what a user from Aeron reaches for first, and the soak of a release candidate follow the
+part of what a user reaches for first, and the soak of a release candidate follow the
 beta. Where this page names a feature or a condition, the state it gives for 0.1.0 is
 ADR 0187's. The page was first written on 2026-11-09 for the line of
 [ADR 0061](../decisions/0061-draw-the-finish-line-for-early-testers-at-the-first-release.md),
 which ADR 0138 supersedes.
 
 Three terms. A *slice* is a part of the product that works from end to end, decided
-by one ADR, with its own acceptance test. A *beta user* is a team that would otherwise
-run Aeron: it installs Cavalry on its own hosts, writes its service in one of six
+by one ADR, with its own acceptance test. A *beta user* is a team that brings its own
+work: it installs Cavalry on its own hosts, writes its service in one of six
 languages, runs it for weeks on a network it trusts, and reports what it finds, with
 nobody to ask. The *finish line* is the state in which Cavalry is ready for beta
 users: version 0.1.0, published.
@@ -33,7 +33,7 @@ users: version 0.1.0, published.
   loopback so far. The fifth slice has seven of its eight features. The eighth, a
   gate across three hosts, has not started.
 - **The finish line.** Version 0.1.0 as a beta. ADR 0138 drew it with nine
-  conditions under three milestones: it is an alternative to Aeron, its cluster is
+  conditions under three milestones: a team can run its own work on it, its cluster is
   highly available and fails over by itself, and Brigade's server keeps working.
   Since 2026-12-13, ADR 0187 holds conditions 2, 7 and 8 after the line and others in
   a smaller form: the beta's cluster fails over as it does on `master`, in about 11 s
@@ -58,13 +58,13 @@ users: version 0.1.0, published.
   a candidate are not asked for. The table below has each.
 - **What the plan no longer does.** It measures no pull request on the bench hosts.
   The latency gate runs each night as a coarse check until the slice after the line,
-  in which Cavalry is measured against Aeron.
+  in which the numbers are worked on.
 
 ## Where it started
 
 The first commit, 1100d76 on 2026-10-10, held `CLAUDE.md` with its six invariants and
 the gates that enforce them, the documentation rules, the ADR template, and
-[the brief](why-cavalry.md), which says what the product must beat and keep. By
+[the brief](why-cavalry.md), which says what the product promises. By
 2026-10-11 the repository had "its invariants, four of its twelve gates, an agent loop
 and nine empty crates", and of the promise, transports over shared memory and UDP, a
 durable log, Raft replication, a C ABI and clients in five languages, "none of it
@@ -137,10 +137,9 @@ Across the cable between the two bench hosts, at 1 Gb/s, the round trip
 processes. Work item 358 holds the evidence that most of that round trip is the two
 network cards' interrupt moderation and not Cavalry's path; it is parked.
 
-No condition of the line names one of these numbers, and none compares them with
-Aeron's. The owner ruled on 2026-11-15 and again on 2026-11-21 that features come
-first and that the numbers are worked on when Cavalry must meet or beat Aeron's. The
-reading behind that ruling:
+No condition of the line names one of these numbers. The owner ruled on 2026-11-15 and
+again on 2026-11-21 that features come first and that the numbers are worked on later,
+when they have a target to meet. The reading behind that ruling:
 
 - Of the 253 commits since 2026-10-28, 29 are about the bench, a baseline or a bench
   host by their subject, 53 name a re-record of a baseline in their message, and 14
@@ -159,11 +158,11 @@ allocation tests in `just test-light`, the bench's own refusal of an allocation 
 measured loop, which `gates (linux)` runs on a hosted runner, and the lints of `just
 lint` for `async`, locks, the dependency allowlist and the padded slots.
 
-## What a team that comes from Aeron would find
+## What a team finds, and what is absent
 
-Read on 2026-11-21 against Aeron's open-source Transport, Archive and Cluster. "Feature
-n" is a feature of the roadmap below. "Out" is the list in ADR 0138 of what is after
-the line. "After the beta" is what ADR 0187 moved after it on 2026-12-13. By 0.1.0
+Read on 2026-11-21 against what a team needs from a transport, a durable log and a
+cluster. "Feature n" is a feature of the roadmap below. "Out" is the list in ADR 0138 of
+what is after the line. "After the beta" is what ADR 0187 moved after it on 2026-12-13. By 0.1.0
 the README's status paragraph is to name each such row as absent, with its
 workaround where there is one: work item 370 writes that paragraph, and at the
 commit of ADR 0187 it does not yet name them.
@@ -197,7 +196,7 @@ commit of ADR 0187 it does not yet name them.
 | A log purged below a snapshot | By hand, with the member stopped | After the beta |
 | Dynamic membership, authentication, suspend and resume | Absent | Out |
 | Encryption, a metrics export, a console, discovery, Kubernetes, kernel bypass, Windows | Absent | Out |
-| Packages | None is released, and a client is used from a checkout. The nine crates are publishable, and `just package` dry-runs their publish to crates.io in dependency order (ADR 0192). The Python client's wheel, the .NET client's NuGet package, `AppShapes.Cavalry`, the JVM client's jar, `com.appshapes:cavalry`, and the Node client's npm package, `@appshapes/cavalry`, are built, installed and run in CI by `just package` (ADR 0166, ADR 0178). So is the Go module as a release's tag will hold it, with the static library of each platform in the tag's commit alone, which `just package` makes on `HEAD` and never pushes to origin (ADR 0193). So is the driver's release file for each platform, the `cavalry` binary a release attaches to its GitHub Release for a user without Rust, which `just package` packs and runs unpacked outside the checkout (ADR 0196). One development build of the Python wheel, version 0.0.0, is on PyPI to hold the name `cavalry-client`: it is not to be installed. On npm, version 0.0.0 of `@appshapes/cavalry`, a manifest and a README with no code, holds that name the same way and is not to be installed either | Feature 10 |
+| Packages | 0.1.0 is the first version to install, as [Install Cavalry](../how-to/install-cavalry.md) says. The nine crates are publishable, and `just package` dry-runs their publish to crates.io in dependency order (ADR 0192). The Python client's wheel, the .NET client's NuGet package, `AppShapes.Cavalry`, the JVM client's jar, `com.appshapes:cavalry`, and the Node client's npm package, `@appshapes/cavalry`, are built, installed and run in CI by `just package` (ADR 0166, ADR 0178). So is the Go module as a release's tag will hold it, with the static library of each platform in the tag's commit alone, which `just package` makes on `HEAD` and never pushes to origin (ADR 0193). So is the driver's release file for each platform, the `cavalry` binary a release attaches to its GitHub Release for a user without Rust, which `just package` packs and runs unpacked outside the checkout (ADR 0196). One development build of the Python wheel, version 0.0.0, is on PyPI to hold the name `cavalry-client`: it is not to be installed. On npm, version 0.0.0 of `@appshapes/cavalry`, a manifest and a README with no code, holds that name the same way and is not to be installed either | Feature 10 |
 
 ## What the cluster does when something fails
 
@@ -206,7 +205,7 @@ commit of ADR 0187 it does not yet name them.
 | The leader's process ends, or its host is lost | Replaced in about 11 s: a timeout of 10 s, then an election of under 1 s. Tests over three drivers on the loopback | The bound stated, and held with processes ended | The beta ships this; the rest after it |
 | The leader is stopped on purpose | The same 11 s | It hands the lead over at once | After the beta |
 | The leader's consensus module is silent while its driver runs | Replaced after 10.3 s to 52.2 s in 17 runs (work item 280) | Within the bound | After the beta |
-| The leader's service is gone, or its recorder cannot sync | Nothing detects a service that is gone (ADR 0118), and no test holds what a member does whose recorder cannot sync | It gives the lead up | After the beta |
+| The leader's service is gone, or its recorder cannot sync | Nothing detects a service that is gone (ADR 0118), and no test holds what a member does whose recorder cannot sync. Seen on 2026-12-31 (work item 808): a leader whose log directory has no room stays leader, and the cluster commits nothing until that member is stopped. Nothing committed was lost, and `cavalry doctor` on that member reports `recording-write-failed` | It gives the lead up | After the beta |
 | A follower is cut off or started again | It rejoins about 10 s after the cut is mended; tests over drivers | As today | Done |
 | A member takes the log slowly | It paces the whole cluster under `fc=min`; `doctor` has no finding | `doctor` names the member | After the beta |
 | A host loses power | Since 2026-11-22, held by work item 287, three pull requests on `master`: the driver cuts each recording a crash left live to what it had synced, and the member starts on its directory again (ADR 0143, ADR 0144). A test over three drivers has all three hosts lose power together. A member that lost power under a driver of an earlier version, a build of `master` before commit dfbbe930 of 2026-11-22 that no release carries, is not started on its directory, which nothing refuses: it is started on a new one, as the next row says | A check at the start | Done |
@@ -282,7 +281,7 @@ form, or not:
 | Condition | What 0.1.0 holds, by ADR 0187 |
 | --- | --- |
 | 1. Installed, not cloned | As written, but for where its proof runs: CI's Linux runner, `just pre-release` on a Mac and the release workflow's builds |
-| 2. What an Aeron user reaches for first is there, or is named as absent | Not held: timers and snapshots are there in six languages; the rest is to be named as absent in the README's status paragraph by 0.1.0 (work item 370) |
+| 2. What a user reaches for first is there, or is named as absent | Not held: timers and snapshots are there in six languages; the rest is to be named as absent in the README's status paragraph by 0.1.0 (work item 370) |
 | 3. Nothing known lies about delivery | Smaller: issues 17, 14 and 16 and work items 506, 509 and 496 (work item 368). Issues 252 and 274 and work items 279, 283, 285 and 334 follow the beta |
 | 4. The frozen surfaces are named and an upgrade across them has run | Smaller: the release ADR names every page's version and what 0.1.x promises ([ADR 0195](../decisions/0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md)), and a client refuses a driver whose files are of a version it does not read ([ADR 0194](../decisions/0194-state-which-driver-a-client-works-with-and-show-its-refusal-in-every-client.md)); the upgrade gates at the release's commit, with no candidate |
 | 5. Honest and explainable to a stranger | Smaller: no generated latency page |
@@ -296,7 +295,7 @@ Their state as it was read for ADR 0138:
 | Condition | State at 20741de3 |
 | --- | --- |
 | 1. Installed, not cloned | Not started |
-| 2. What an Aeron user reaches for first is there, or is named as absent | The table above: ten rows wait on features 5, 6 and 7; no page for the reader who comes from Aeron |
+| 2. What a user reaches for first is there, or is named as absent | The table above: ten rows wait on features 5, 6 and 7; the README does not name them yet |
 | 3. Nothing known lies about delivery | Issues 14, 16 and 17 are open; issues 245, 252 and 274 and work items 334 and 338 are tests that failed with no cause found yet |
 | 4. The frozen surfaces are named and an upgrade across them has run | The upgrade gate runs a cluster across two trees; nothing is frozen, and a client and a driver of different builds have never met |
 | 5. Honest and explainable to a stranger | The README's status is corrected with this page; no page for reporting a problem, no `SECURITY.md`, no generated latency page; errors name pages by a path in the repository |
@@ -327,11 +326,11 @@ beta. A feature after the beta is closed on the Board and is not work for 0.1.0.
 | 4 | Replace a leader however it stops. **After the beta (ADR 0187)** | 364 | Work items 280, 343, 355 | 11 | Cluster |
 | 5 | Restore a cluster's redundancy while it runs. **After the beta (ADR 0187)** | 365 | | 13 | Cluster |
 | 6 | Finish the service and the session in every language. **Ten of fifteen parts done, and work item 325's fault closed by work item 460; the rest, work item 322 among it, after the beta (ADR 0187)** | 366 | Work items 335, 322, 325 | 18 | Client |
-| 7 | Give an Aeron user what they reach for first. **After the beta (ADR 0187)** | 367 | Work item 478 | 12 | Client |
+| 7 | Give a user what they reach for first. **After the beta (ADR 0187)** | 367 | Work item 478 | 12 | Client |
 | 8 | Clear the debts a beta user would meet. **For 0.1.0: issues 17, 14 and 16, work items 506, 509 and 496; issues 252 and 274 and work items 279, 283, 285 and 334 after the beta (ADR 0187)** | 368 | Issues 14, 16, 17, 238, 245, 252, 274; work items 279, 283, 285, 334, 338 | 10 | Any |
 | 9 | Prove the cluster under faults, on one host and across three. **After the beta (ADR 0187)** | 232 | The gate across three hosts of ADR 0052, changed | 6 | Cluster |
 | 10 | Freeze the surfaces and package the release | 369 | | 13 | Release |
-| 11 | Write for the stranger who comes from Aeron. **In part for 0.1.0 (ADR 0187)** | 370 | | 8 | Release |
+| 11 | Write for the stranger. **In part for 0.1.0 (ADR 0187)** | 370 | | 8 | Release |
 | 12 | Cut the candidate, soak it, and release 0.1.0. **In part for 0.1.0, with no candidate and no soak of it; work item 525 reads the old soak (ADR 0187)** | 371 | | 5 | Last |
 
 What has landed:
@@ -408,12 +407,14 @@ ADR 0138 recommends the first two items and decides none. The others keep the or
 this page gave under ADR 0061. Each item is a slice with its own ADR, written when
 the one before it ends. The parts that [ADR 0187](../decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md) moved after the line, its section
 "Left for after the beta", are taken up by the slice after the line as well: the
-cluster's high availability beyond the failover on `master`, what a user from Aeron
-reaches for first, and the proof across hosts and over days.
+cluster's high availability beyond the failover on `master`, what a user reaches for
+first, and the proof across hosts and over days.
 
-1. **Meet or beat Aeron's numbers.** The latency gate is armed again, with what work
-   items 198 and 358 found about the two hosts settled first. Cavalry and Aeron are
-   measured on the same hardware, and the result is the public benchmark page.
+1. **Bring the numbers to their target, and publish them.** The latency gate is armed
+   again, with what work items 198 and 358 found about the two hosts settled first. ADR
+   0138 has the target and how it is measured. The public benchmark page gives Cavalry's
+   own numbers, on hardware it names
+   ([ADR 0203](../decisions/0203-name-no-other-product-in-what-cavalry-publishes.md)).
 2. **Wire encryption and authentication, on by default.** It is the largest promise
    the release does not keep, and it is what moves a beta user from a network it
    trusts to a real one.
@@ -489,7 +490,7 @@ Revisit fires, and this page becomes the survey for the slice after it.
 
 ## Decisions behind this page
 
-- [ADR 0138](../decisions/0138-draw-the-finish-line-at-a-beta-that-is-an-alternative-to-aeron-and-build-it-sixth.md),
+- [ADR 0138](../decisions/0138-draw-the-finish-line-at-a-beta-and-build-it-sixth.md),
   the finish line and the sixth slice.
 - [ADR 0187](../decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md), the finish line redrawn by the owner's rulings of 2026-12-13, and what
   it leaves for after the beta.

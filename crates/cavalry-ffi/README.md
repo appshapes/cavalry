@@ -106,9 +106,7 @@ The `extern "C"` ABI and its cbindgen header. Data plane, and the other crate wh
   prints: the `CAVALRY_PUBLICATION_*` define, what to do next, the thread's error
   after `CAVALRY_PUBLICATION_ERROR`, and the page's anchor.
 
-In Aeron, this is the C client, which re-implements the Java one; here the Rust core is
-the only implementation and the C ABI is a thin layer over it
-([glossary](../../docs/glossary.md)).
+The Rust core is the only implementation, and the C ABI is a thin layer over it.
 
 ## What it must never do
 
@@ -384,7 +382,7 @@ unsafe {
 
 - [`spec/c-abi.md`](../../spec/c-abi.md): the ABI, every rule a C caller holds, and
   what a reader of the header rejects; `include/cavalry.h` is its artefact.
-- [ADR 0051](../../docs/decisions/0051-expose-the-client-api-as-a-c-abi-with-aerons-names.md):
+- [ADR 0051](../../docs/decisions/0051-expose-the-client-api-as-a-c-abi.md):
   why the ABI has this shape, and the alternatives that lost; [ADR 0046](../../docs/decisions/0046-build-the-c-abi-and-the-clients-fourth.md)
   for the slice and the boundary's three parts.
 - [`crates/cavalry-client`](../cavalry-client/README.md): the Rust API this crate

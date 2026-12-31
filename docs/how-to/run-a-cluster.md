@@ -391,6 +391,13 @@ committed once a quorum, two of three, has it on disk.
 
   `cavalry run` tries the member's cycle again every 100 ms and stops the member
   after 10 s of failures on end. The other two elect a leader meanwhile.
+- The cluster commits nothing, every member runs, and `cavalry doctor` on the
+  leader's driver directory reports `recording-write-failed`: the leader could not
+  write its log, normally because the file system of its log directory is full. It
+  stays leader, and `cavalry run` prints nothing. Nothing committed is lost. Stop
+  that member with `SIGTERM`: the other two elect a leader and commit the entries they
+  hold. Room on the disk alone does not mend it, since the stopped recording does not
+  start again by itself. Free space before you start the member again.
 - `cavalry run: member refused (log-forgotten)`: the member's log no longer reaches
   back to where its start reads it from. A member that starts takes its sessions
   from its newest snapshot and reads its log from that snapshot's position, or from

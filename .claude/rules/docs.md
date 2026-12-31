@@ -9,7 +9,7 @@ paths:
 
 # Writing documentation for Cavalry
 
-The reader is a competent engineer who has never seen Aeron, works in another time
+The reader is a competent engineer who has never used a transport of this kind, works in another time
 zone, and has nobody to ask. Many readers are not native English speakers. Everything
 below follows from that.
 
@@ -47,9 +47,9 @@ at, and for the decisions their list; it holds no step, no command and no code (
 - Name the exact command, flag, file or counter. "Configure the driver" is not an
   instruction; `cavalry run --shm-size 1g` is.
 - Say what the reader will see after a step, so they know whether it worked.
-- When a thing has an Aeron equivalent, say so once, in a sentence beginning "In
-  Aeron, this is …", and link the glossary entry. Then never mention Aeron again on
-  that page.
+- Name no product that Cavalry is compared with or modelled on, and no phrase that stands
+  in for one. Say what Cavalry does, and why (ADR 0203). A platform, tool, registry,
+  library or standard that Cavalry runs on or uses is named where a reader needs it.
 
 ## Code in docs
 
@@ -61,8 +61,8 @@ at, and for the decisions their list; it holds no step, no command and no code (
 
 ## Glossary
 
-`docs/glossary.md` is one table: Cavalry term, one-sentence definition, Aeron term
-(or "none"), link to the reference page. Every term that appears in a public API, a
+`docs/glossary.md` is one table: term, one-sentence definition, link to the reference
+page. Every term that appears in a public API, a
 counter name, a config key or an error message has a row. `just lint-docs` checks
 that.
 
@@ -72,7 +72,8 @@ that.
   `0000-template.md`.
 - Status is one of Accepted, Superseded by NNNN, Rejected. A file is never
   Proposed: an ADR lands Accepted, with the change it explains, on the evidence that
-  informed it. Accepted ADRs are not edited except to change Status.
+  informed it. Accepted ADRs are not edited except to change Status, and to follow a
+  record's new file name in a path (ADR 0203).
 - A decision that waits on someone, the owner's own hand, another session, or
   evidence not yet measured, is a work item on the Brigade Board tagged `decision`
   beside `cavalry` until it is ruled: the question, the options and the evidence in
