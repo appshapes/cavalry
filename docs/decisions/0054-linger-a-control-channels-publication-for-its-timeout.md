@@ -33,15 +33,6 @@ for a status message with the flag from a receiver it did not hold, so a receive
 five status messages with the flag (step 5) added, dropped and counted it five times
 once the publication lingers. The same review found this, blocker 3.
 
-What Aeron does, read on 2026-11-06 at `master`, version 1.55.0-SNAPSHOT.
-`NetworkPublication.onStatusMessage` sets `hasReceivedUnicastEos`, which ends the
-linger early, only when the channel endpoint is neither multicast nor multi-destination
-cast; a multi-destination publication lingers for the full linger timeout and answers
-NAKs throughout. `AbstractMinMulticastFlowControl.processStatusMessage` adds a receiver
-only when the status message does not carry end of stream (`!isEos`), and its idle path
-removes a receiver whose last status message carried end of stream as it removes one
-that timed out. Aeron keeps no counter of either removal.
-
 ## Decision
 
 On a control channel a status message with the end-of-stream flag does not end the
@@ -63,8 +54,8 @@ changes, and no driver of version 1 has been released.
 - **End the linger once every destination's receiver has sent the flag.** Lost: the
   sender does not know how many receivers a destination has, or whether a destination
   has any. Under `max` it keeps no table of receivers at all. A destination with no
-  subscription would hold the linger for its full timeout anyway, so the rule costs
-  the sender a table and gains nothing over the timeout. Aeron does not do it either.
+  subscription would hold the linger for its full timeout anyway, so the rule costs the
+  sender a table and gains nothing over the timeout.
 - **Keep the rule, and leave the tail to the image liveness timeout.** Lost: the image
   ends with frames missing that the sender still held, which breaks invariant 1: a
   message is delivered once, or its absence is reported.
@@ -78,24 +69,24 @@ changes, and no driver of version 1 has been released.
   a publication is live.** Lost: a counter that mixes the normal case with the fault
   cannot show the fault. `doctor` reads one sample of the counters file and cannot
   tell when the counter rose.
-- **Add an entry for a status message with the flag, as the table did.** Lost: the
-  entry is dropped on the next cycle in any case. While the publication lingers, each
-  of a receiver's five status messages with the flag would add it again, which is
-  churn with no use; Aeron adds none.
+- **Add an entry for a status message with the flag, as the table did.** Lost: the entry
+  is dropped on the next cycle in any case. While the publication lingers, each of a
+  receiver's five status messages with the flag would add it again, which is churn with
+  no use.
 
 ## Evidence
 
-None measured: two rules for a case version 0 did not have, with Aeron's sources
-named in Context. The change that accepts this ADR carries the page and the sender.
+None measured: two rules for a case version 0 did not have. The change that accepts this
+ADR carries the page and the sender.
 `a_control_channel_lingers_past_one_destinations_end_of_stream` in
 `crates/cavalry-driver/src/conductor.rs`: two destinations, a status message with the
 flag from one after the close, the publication still held and answering the other
 destination's NAK, and closed only once the linger timeout has passed. The test that
-already covered a channel with an endpoint, where the flag ends the linger, still
-passes unchanged. `min_flow_control_follows_the_slowest_receiver_and_drops_one_that_times_out`
+already covered a channel with an endpoint, where the flag ends the linger, still passes
+unchanged. `min_flow_control_follows_the_slowest_receiver_and_drops_one_that_times_out`
 drops a receiver whose status message carried the flag with
-`sender.flow_control_receivers_timed_out` unmoved, and at a full table adds no entry
-for the flag from a receiver the table does not hold, counting nothing in
+`sender.flow_control_receivers_timed_out` unmoved, and at a full table adds no entry for
+the flag from a receiver the table does not hold, counting nothing in
 `sender.flow_control_receivers_full`.
 `a_clean_close_of_a_min_publication_counts_no_receiver_timed_out`: a receiver's five
 status messages with the flag after the close drop it once and add it back never, and
@@ -115,9 +106,8 @@ that long, which the send endpoints registry of 64 already bounds; a client that
 removes and adds a publication on the channel within that time gets the endpoint that
 is still open.
 
-Revisit: when a cluster needs a control channel's publication to close in less than
-the linger timeout, for a linger of its own with a `why_not_default`; when Aeron
-changes the rule for a multi-destination publication.
+Revisit: when a cluster needs a control channel's publication to close in less than the
+linger timeout, for a linger of its own with a `why_not_default`.
 
 ## References
 
@@ -125,7 +115,5 @@ changes the rule for a multi-destination publication.
   ADR 0053
 - `crates/cavalry-driver/src/sender.rs`, `on_status_message` and `serve`;
   `crates/cavalry-control/src/doctor.rs`, `udp_checks`
-- Aeron, read 2026-11-06 at `master` (1.55.0-SNAPSHOT):
-  `aeron-driver/src/main/java/io/aeron/driver/{NetworkPublication,AbstractMinMulticastFlowControl}.java`
 - The review of pull request 152, 2026-11-06, blockers 1 and 3; AppShapes Trello card
   225

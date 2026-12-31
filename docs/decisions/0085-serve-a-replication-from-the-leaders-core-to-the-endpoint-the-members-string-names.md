@@ -38,14 +38,12 @@ the core has, the follower's last reported append position and whether the
 follower canvassed, and one that only the I/O has, the driver's `replay stopped`
 event with its position and its reason.
 
-**The follower's `catchup` endpoint is in two places.** The members string gives
-every member's (`spec/cluster.md`, "Members and streams"). The catch-up position
-carries the sender's too. Aeron's leader reads the message's:
-`ConsensusModuleAgent.onCatchupPosition` puts the message's endpoint into the
-replay channel. The core holds no endpoint. It names a member by its id, and
-`Io::send` takes that id. A request that is kept until an older replay has stopped
-would have to keep the endpoint's bytes with it, up to eight of them in the core,
-or in a table of the I/O's that the core fills.
+**The follower's `catchup` endpoint is in two places.** The members string gives every
+member's (`spec/cluster.md`, "Members and streams"). The catch-up position carries the
+sender's too. The core holds no endpoint. It names a member by its id, and `Io::send`
+takes that id. A request that is kept until an older replay has stopped would have to
+keep the endpoint's bytes with it, up to eight of them in the core, or in a table of the
+I/O's that the core fills.
 
 ## Decision
 
@@ -112,17 +110,16 @@ appointed and its core never calls them.
   canvass position, which the I/O would have to be told. The module and the
   in-memory cluster would each implement the page's rule, and no test on one core
   could pin it.
-- **Read the endpoint from the message, as Aeron does.** Lost. The core would hold
-  the bytes of up to eight endpoints for requests it starts later, or the I/O a
-  table the core fills. It would also give a follower two addresses, one for the
-  live log, from the leader's string, and one for a replay, from its own. A
-  follower whose own string names another `catchup` endpoint is misconfigured, and
-  with one source its replication fails where its join would.
-- **Leave a replay running when the leader holds an election.** Lost. It would end
-  by itself, at its end. But row 0 of the page says init stops any replay, and
-  Aeron's election stops every catch-up replay when it begins again (`Election.init`
-  calls `ConsensusModuleAgent.stopAllCatchups`). A member that replicates under a
-  leader that no longer leads waits for a commit position that never comes.
+- **Read the endpoint from the message.** Lost. The core would hold the bytes of up to
+  eight endpoints for requests it starts later, or the I/O a table the core fills. It
+  would also give a follower two addresses, one for the live log, from the leader's
+  string, and one for a replay, from its own. A follower whose own string names another
+  `catchup` endpoint is misconfigured, and with one source its replication fails where
+  its join would.
+- **Leave a replay running when the leader holds an election.** Lost. It would end by
+  itself, at its end. But row 0 of the page says init stops any replay. A member that
+  replicates under a leader that no longer leads waits for a commit position that never
+  comes.
 - **Count a request, not a replay.** Lost. The page's row says once a replay, and a
   replication that needs three recordings is three starts an operator can see.
 - **Serve from the appointed leader too.** Lost. No member beside it asks, and the
@@ -201,8 +198,3 @@ appointed and its core never calls them.
   leader that holds an election gives up in init.
 - [ADR 0063](0063-run-the-consensus-module-as-a-client-and-lead-by-appointment.md),
   the two layers of a member.
-- Aeron's `ConsensusModuleAgent.onCatchupPosition` and `stopAllCatchups`, and
-  `Election.init`, read on 2026-11-11:
-  <https://github.com/aeron-io/aeron/blob/master/aeron-cluster/src/main/java/io/aeron/cluster/ConsensusModuleAgent.java>
-  and
-  <https://github.com/aeron-io/aeron/blob/master/aeron-cluster/src/main/java/io/aeron/cluster/Election.java>

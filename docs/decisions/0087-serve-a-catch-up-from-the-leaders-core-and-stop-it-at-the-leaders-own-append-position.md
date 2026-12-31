@@ -27,14 +27,11 @@ position.
 
 Building it found three things the page did not settle.
 
-**Which position is "the leader's log position".** A member's append position is
-what its recordings have synced (ADR 0060), and a leader's is its own, the same
-way. A leader's log publication is ahead of that by whatever it has appended and
-not yet synced. Aeron ends a catch-up at the publication's position:
-`ConsensusModuleAgent.trackCatchupCompletion` compares the follower's log position
-with `logPublisher.position()`. The page's new leadership term calls its field `log
-position` "the leader's append position". The core knows its own append position
-and not its publication's.
+**Which position is "the leader's log position".** A member's append position is what
+its recordings have synced (ADR 0060), and a leader's is its own, the same way. A
+leader's log publication is ahead of that by whatever it has appended and not yet
+synced. The page's new leadership term calls its field `log position` "the leader's
+append position". The core knows its own append position and not its publication's.
 
 **What a position above the leader's own asks for.** A member can report a log that
 ends above its leader's: the page counts such a member in leader ready, and does
@@ -99,10 +96,9 @@ brings the in-memory one.
 
 ## Alternatives considered
 
-- **End the catch-up at the publication's position, as Aeron does.** Lost, on the
-  trade-off below, and because it needs an operation of `Io` that reads a position
-  no other rule of the core uses. Its merit is real, and this decision pays for
-  losing it.
+- **End the catch-up at the publication's position.** Lost, on the trade-off below, and
+  because it needs an operation of `Io` that reads a position no other rule of the core
+  uses. Its merit is real, and this decision pays for losing it.
   - A replay of a live recording reads only up to the recording's synced position,
     and waits for that position to move (`spec/client-protocol.md`, "Commands",
     start replay; `spec/cluster.md`, "The service", says the same). So until a
@@ -216,5 +212,3 @@ brings the in-memory one.
   the electing path and its steps.
 - [ADR 0060](0060-replicate-the-log-with-an-appointed-leader.md), a member's append
   position as what its recordings have synced.
-- Aeron's `ConsensusModuleAgent.trackCatchupCompletion`, read on 2026-11-11:
-  <https://github.com/aeron-io/aeron/blob/master/aeron-cluster/src/main/java/io/aeron/cluster/ConsensusModuleAgent.java>

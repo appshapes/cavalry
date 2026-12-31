@@ -200,14 +200,13 @@ the replay has brought the log to where it joined.
 - **Keep the catch-up subscription until the member leaves follower catch-up.**
   Lost. The page has stop catch-up remove it, and the leader has stopped the replay
   by then.
-- **End the catch-up at the leader's publication's position, as Aeron does.** Lost.
-  It is the other way ADR 0087's Revisit names, and it is safe: the publication's
-  position is never below where the member's live image joined. But a member's
-  append position is a synced position, which under a steady load trails the
-  leader's publication by the member's own sync, so the member stays in the
-  catch-up, its replay running and its recordings written twice, until the leader's
-  appends pause. It also needs an operation of `Io` that reads a position no other
-  rule of the core uses. The member's word needs neither.
+- **End the catch-up at the leader's publication's position.** Lost. It is the other way
+  ADR 0087's Revisit names, and it is safe: the publication's position is never below
+  where the member's live image joined. But a member's append position is a synced
+  position, which under a steady load trails the leader's publication by the member's
+  own sync, so the member stays in the catch-up, its replay running and its recordings
+  written twice, until the leader's appends pause. It also needs an operation of `Io`
+  that reads a position no other rule of the core uses. The member's word needs neither.
 - **Keep ADR 0087's comparison beside the member's word.** Lost. It would be a
   second condition that makes nothing safer and leaves follower catch-up with no
   bound under load, as "The leader stops on that word" says.
@@ -215,15 +214,13 @@ the replay has brought the log to where it joined.
   tell a replay stopped short from one that is slow, and ask from a position the
   leader may by then have passed with a new term. Not being stopped short needs no
   second request.
-- **Wait for the commit position the leader goes on sending, as Aeron does.** Lost.
-  In Aeron, this is `Election.followerCatchup`, which waits for the notified commit
-  position, and `onCommitPosition` raises it. It leaves the state with no bound
-  under load, as "The commit position a member must reach is fixed at the stop"
-  says, to hold back an election whose close changes nothing a commit depends on.
-- **Mark every report of follower catch-up with the flag, as Aeron does, and add a
-  second bit for "on the live log".** Lost. The leader has no use for the first
-  meaning: it counts a member's append position toward a commit by its term and its
-  position, with or without the flag. One bit with one meaning is less to get wrong.
+- **Wait for the commit position the leader goes on sending.** Lost. It leaves the state
+  with no bound under load, as "The commit position a member must reach is fixed at the
+  stop" says, to hold back an election whose close changes nothing a commit depends on.
+- **Mark every report of follower catch-up with the flag, and add a second bit for "on
+  the live log".** Lost. The leader has no use for the first meaning: it counts a
+  member's append position toward a commit by its term and its position, with or without
+  the flag. One bit with one meaning is less to get wrong.
 
 ## Evidence
 
@@ -301,12 +298,8 @@ the replay has brought the log to where it joined.
   live one overlap from where the live image joined, and `Io::append_position` is
   the end of what the two hold together, which is the module's to keep when its I/O
   for the election is built.
-- The catch-up flag means less than Aeron's and more: not "this position was
-  appended in a catch-up" but "this follower, in a catch-up, is on the live log".
-  In Aeron, this is `APPEND_POSITION_FLAG_CATCHUP`, set on every append position a
-  follower sends while it catches up, and the leader ends the catch-up when the
-  follower's position reaches its log publication's. A capture of the two
-  protocols differs in which reports carry the bit.
+- The catch-up flag does not mean "this position was appended in a catch-up". It means
+  "this follower, in a catch-up, is on the live log".
 - Follower catch-up is bounded under load: by the replay reaching the member's live
   recording's start, then one report and its answer, then the commit position the
   member had been told at that answer, which the live log brings it to. One case
@@ -339,11 +332,3 @@ the replay has brought the log to where it joined.
   reads up to the synced position and waits for it to move.
 - The first review of pull request 229, which found the case:
   <https://github.com/appshapes/cavalry/pull/229>
-- Aeron's `ConsensusModuleAgent.trackCatchupCompletion`, which stops a follower's
-  catch-up replay when the follower's log position is at or past
-  `logPublisher.position()`, read on 2026-11-12:
-  <https://github.com/aeron-io/aeron/blob/master/aeron-cluster/src/main/java/io/aeron/cluster/ConsensusModuleAgent.java>
-- Aeron's `Election.followerCatchup`, which adds the live destination when the
-  member is near the greater of the catch-up join position and the notified commit
-  position, read on 2026-11-11:
-  <https://github.com/aeron-io/aeron/blob/master/aeron-cluster/src/main/java/io/aeron/cluster/Election.java>

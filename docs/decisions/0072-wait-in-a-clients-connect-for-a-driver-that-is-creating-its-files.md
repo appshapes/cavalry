@@ -68,13 +68,11 @@ refused at once, as before, with `not-found` and `driver-gone`.
 - **Have `cavalry doctor` read the broadcast buffer too, and the test wait longer.**
   Lost: `doctor` would be right and a client started in that moment still refused,
   and the test is not the only client that starts right after its driver (the card).
-- **Wait for a driver that has not begun: a missing command ring, or the ring a
-  stopped driver left.** Aeron does: its client waits the driver timeout for the
-  driver's file to be created and for a heartbeat that is not stale. Lost: a
-  directory with no command ring, or with a stopped driver's, cannot be told from no
-  driver, and a connect to nothing would take 10 s to say so where it now says at once
-  what to start. A program that starts a driver and a client together waits for
-  `cavalry doctor` to pass; after that the client connects.
+- **Wait for a driver that has not begun: a missing command ring, or the ring a stopped
+  driver left.** Lost: a directory with no command ring, or with a stopped driver's,
+  cannot be told from no driver, and a connect to nothing would take 10 s to say so
+  where it now says at once what to start. A program that starts a driver and a client
+  together waits for `cavalry doctor` to pass; after that the client connects.
 - **A bound of its own, shorter than the driver timeout.** Lost: a second number to
   explain where one already means "a driver silent this long is dead", to a starting
   driver and to a client alike, and a driver whose CPU is throttled while it brings
@@ -118,14 +116,8 @@ refused at once, as before, with `not-found` and `driver-gone`.
   comparison of the two heartbeats taken out, the same test reads it as the buffer's
   `not-ready`. A running driver whose broadcast buffer reads `not-ready` is refused
   at the bound with the buffer's check.
-- Aeron, `aeron-client`, `CommonContext.awaitCncFileCreation` and
-  `Aeron.Context.connectToDriver`, read at commit 54a40fae47: the client waits while
-  the driver's file is missing, shorter than its metadata, or has a version of zero
-  ("CnC file is created but not initialised"), and then for a heartbeat, all up to
-  `driverTimeoutMs`, 10 s by default, sleeping 1 ms or 16 ms between reads, and throws
-  `DriverTimeoutException` at the deadline. Cavalry keeps Aeron's bound and its three
-  states, and reads again every 10 ms, the interval a starting driver uses, because a
-  read maps the files it finds whole anew.
+- Cavalry reads again every 10 ms, the interval a starting driver uses, because a read
+  maps the files it finds whole anew.
 
 ## Consequences
 
