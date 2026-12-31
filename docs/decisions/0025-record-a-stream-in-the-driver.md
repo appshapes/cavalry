@@ -38,53 +38,54 @@ not a decision until it is an ADR.
 
 ## Decision
 
-`spec/client-protocol.md` moves to version 1 with two commands and two events, whose
-type ids come from second ranges that the ids of ADR 0019 do not reach. ADR 0019 numbers
-its commands up from 1 and its events up from `0x0F01`, and keeps every id in those two
-runs for its feature. The page reserves commands 1 to 255 (`0x01` to `0xFF`) and events
-3841 to 4095 (`0x0F01` to `0x0FFF`) for the ids of those runs, present and future, and
-gives the second ranges commands 257 to 511 (`0x0101` to `0x01FF`) and events 4097 to
-4351 (`0x1001` to `0x10FF`), each taken in order from the bottom of its range. This
-record gives no further reason for these values. An id outside a range a version
-specifies stays code 6 for the driver and `type` for the client, as the page already
-says. A second range that fills is a new ADR. `start recording` (type id 257, `0x0101`:
-client id, correlation id, stream id, channel) asks the driver to record a live
-publication on that stream id and channel from its producer position, loaded afresh as a
-join loads it (ADR 0022): of the live publications on the stream, a concurrent one and
-any exclusive ones, the one with the lowest registration id that is not yet being
-recorded, so that each command records one more and code 22 comes only when every one is
-recorded. The driver answers `recording ready` (type id 4097, `0x1001`: correlation id,
-recording id, session id, the `recording.position` counter id, the
-`recording.synced_position` counter id) once the catalog slot is valid and synced, the
-first segment file and the time index exist, and the two counters are allocated; the
-session id says which publication the recording holds. The counters are keyed by the
-recording id, which only the recorder's reply gives, so the conductor allocates them on
-that reply and hands the recorder their handles in an attach request; until then the
-limit respects the start position, and `recording ready` goes out only after the
-counters exist, since it carries their ids. No live publication matches: error code 20.
-Every one already being recorded: code 22, with the recording id in the message. The
-catalog's slots used up, the recordings registry at capacity or the counters file with
-no free record: code 10. A segment or index file that cannot be created: code 12,
-counted in `recording.start_failed`. The new codes sit past 13 and 14, which the page
-keeps reserved. `stop recording` (type id 258, `0x0102`: client id, correlation id,
-recording id) stops a recording and is answered with `operation success` once the stop
-fields are written and synced; a recording id the catalog does not hold is code 21, and
-one already stopped is `operation success` with nothing written, since a recording id is
-never reused. A recording belongs to the driver, not to the client that started it: it
-outlives that client, and any client may stop it. The driver stops a recording by itself
-when its publication closes, at the end of stream position, once the recorder has
-written up to it; the log of a recorded publication is removed only then, and the
-recorder's lag is bounded by the window. It also stops a recording whose block scan
-finds a committed frame that fails a check of `spec/frame.md`, at that frame, counting
-`log_buffer.rejected_frame` as a subscriber's report is counted, so the recording ends
-at the last frame that checked. Every stop, by command, by close or by failure, is
-announced to every client with `recording stopped` (type id 4098, `0x1002`: recording
-id, stop position), and the recording's two counters are freed after the counter reuse
-timeout. A version 0 client never sends the new commands; a version 1 client that sends
-them to a version 0 driver gets code 6, as the page already says of a type the driver
-does not know. ADR 0019's Revisit names the UDP slice's channel status and destination
-commands as version 1; this ADR takes version 1, so they come in a later version, under
-the numbers kept for them, which this version leaves free.
+`spec/client-protocol.md` moves to version 1 with two commands and two events, the first
+of Cavalry's own, so their type ids come from ranges of Cavalry's own that the ids of
+ADR 0019 do not reach. ADR 0019 numbers its commands up from 1 and its events up from
+`0x0F01`, and keeps every id in those two runs for its feature. The page reserves
+commands 1 to 255 (`0x01` to `0xFF`) and events 3841 to 4095 (`0x0F01` to `0x0FFF`) for
+the ids of those runs, present and future, and gives Cavalry commands 257 to 511
+(`0x0101` to `0x01FF`) and events 4097 to 4351 (`0x1001` to `0x10FF`), each taken in
+order from the bottom of its range. This record gives no further reason for these
+values. An id outside a range a version specifies stays code 6 for the driver and `type`
+for the client, as the page already says. A Cavalry range that fills is a new ADR.
+`start recording` (type id 257, `0x0101`: client id, correlation id, stream id, channel)
+asks the driver to record a live publication on that stream id and channel from its
+producer position, loaded afresh as a join loads it (ADR 0022): of the live publications
+on the stream, a concurrent one and any exclusive ones, the one with the lowest
+registration id that is not yet being recorded, so that each command records one more
+and code 22 comes only when every one is recorded. The driver answers `recording ready`
+(type id 4097, `0x1001`: correlation id, recording id, session id, the
+`recording.position` counter id, the `recording.synced_position` counter id) once the
+catalog slot is valid and synced, the first segment file and the time index exist, and
+the two counters are allocated; the session id says which publication the recording
+holds. The counters are keyed by the recording id, which only the recorder's reply
+gives, so the conductor allocates them on that reply and hands the recorder their
+handles in an attach request; until then the limit respects the start position, and
+`recording ready` goes out only after the counters exist, since it carries their ids. No
+live publication matches: error code 20. Every one already being recorded: code 22, with
+the recording id in the message. The catalog's slots used up, the recordings registry at
+capacity or the counters file with no free record: code 10. A segment or index file that
+cannot be created: code 12, counted in `recording.start_failed`. The new codes sit past
+13 and 14, which the page keeps reserved. `stop recording` (type id 258, `0x0102`:
+client id, correlation id, recording id) stops a recording and is answered with
+`operation success` once the stop fields are written and synced; a recording id the
+catalog does not hold is code 21, and one already stopped is `operation success` with
+nothing written, since a recording id is never reused. A recording belongs to the
+driver, not to the client that started it: it outlives that client, and any client may
+stop it. The driver stops a recording by itself when its publication closes, at the end
+of stream position, once the recorder has written up to it; the log of a recorded
+publication is removed only then, and the recorder's lag is bounded by the window. It
+also stops a recording whose block scan finds a committed frame that fails a check of
+`spec/frame.md`, at that frame, counting `log_buffer.rejected_frame` as a subscriber's
+report is counted, so the recording ends at the last frame that checked. Every stop, by
+command, by close or by failure, is announced to every client with `recording stopped`
+(type id 4098, `0x1002`: recording id, stop position), and the recording's two counters
+are freed after the counter reuse timeout. A version 0 client never sends the new
+commands; a version 1 client that sends them to a version 0 driver gets code 6, as the
+page already says of a type the driver does not know. ADR 0019's Revisit names the UDP
+slice's channel status and destination commands as version 1; this ADR takes version 1,
+so they come in a later version, under the numbers kept for them, which this version
+leaves free.
 
 The recorder is a thread of the driver named `recorder`, with the conductor's idle
 strategy, and the conductor never touches the disk: it hands the recorder each start,
@@ -176,7 +177,7 @@ ten-minute path publishes.
   codes past the ones kept.
 - **The recording commands inside ADR 0019's runs, at command 19 and event `0x0F0E`.**
   Lost: a later feature that adds an id to a run would want the number Cavalry had
-  shipped; a second range, with room between it and the run, never collides.
+  shipped; a range of Cavalry's own, with room between it and the run, never collides.
 - **Ids numbered from 1 in a space of their own.** Lost: in the client protocol they
   would land among the ids kept for the driver commands.
 - **A separate archive process with its own control protocol.** Lost in ADR 0023; it
@@ -280,20 +281,20 @@ bounded queue.
 Harder: the limit and cleaning have a third input; a second data-plane thread to idle; a
 closed publication's log lives until the recorder has written it; the catalog's
 transitions each cost a sync on the recorder's thread; the client protocol is at version
-1, with second type id ranges beside the first; the Rust floor is 1.89, so the four
-releases 1.85 to 1.88, from February to June 2025, no longer build the workspace. A
-start costs five syncs before `recording ready`, so a disk whose sync takes seconds can
-time the client out while the recording exists unnamed to it; `cavalry doctor` lists it.
-A version 0 client closes on the first recording event a version 1 driver broadcasts, so
-an upgrade restarts the clients before the driver. To maintain: the recorder's state
-machine and its queues, the block scan's `loom` model, the recovery counters, and the
-doctor checks.
+1, with Cavalry's own type id ranges beside the earlier runs; the Rust floor is 1.89,
+so the four releases 1.85 to 1.88, from February to June 2025, no longer build the
+workspace. A start costs five syncs before `recording ready`, so a disk whose sync takes
+seconds can time the client out while the recording exists unnamed to it; `cavalry
+doctor` lists it. A version 0 client closes on the first recording event a version 1
+driver broadcasts, so an upgrade restarts the clients before the driver. To maintain:
+the recorder's state machine and its queues, the block scan's `loom` model, the recovery
+counters, and the doctor checks.
 
 Revisit: when the bench shows the recorder's writes on the raw rows, for the separate
 process; when a user needs no sync or a sync per write, for the `log.sync` key with its
 doctor check; when UDP records a channel with a source location; when card 94's replay
 needs a recording's extent while it is live, which the two gauges give it; before the
-first release, for the client's rule on an unknown event type in the second range, which
+first release, for the client's rule on an unknown event type in Cavalry's range, which
 becomes skip-with-counter so that mixed versions run through an upgrade (invariant 3).
 
 ## References
