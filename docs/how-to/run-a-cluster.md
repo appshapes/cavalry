@@ -71,7 +71,9 @@ committed once a quorum, two of three, has it on disk.
   with the lowest id was the leader casts no vote, so the two are not one cluster,
   and a log directory that version wrote is refused here. To move a cluster from
   that version, stop every member and start the cluster again as a new one, every
-  member on a new log directory.
+  member on a new log directory. That gives up everything the cluster has committed:
+  the new cluster holds none of it. Keep the old log directories, which hold the only
+  copies.
 
 ## Steps
 
@@ -285,8 +287,15 @@ committed once a quorum, two of three, has it on disk.
   and `cluster.leaders_withheld` on its host rises: start the stopped member on the
   log directory it kept. It catches up only while
   the leader's log begins at position 0. Where the other members' recordings were
-  purged below a snapshot, start the cluster again as a new cluster: stop every
-  member, give every member a new log directory, and start them together.
+  purged below a snapshot, this member cannot come back to this cluster in this
+  version. You have two choices:
+  - Leave this member stopped. The cluster goes on with the two members that run, and
+    keeps everything it has committed. It has none to spare: when one of the two stops,
+    the cluster commits nothing until that one runs again on the log directory it kept.
+  - Start the cluster again as a new cluster, to have three members: stop every member,
+    give every member a new log directory, and start them together. That gives up
+    everything the cluster has committed: the new cluster holds none of it. Keep the
+    old log directories, which hold the only copies.
 - `cavalry run: member stopped (recordings)` with any other message. Read the
   message, since three causes share the prefix:
   - It begins `could not` and names the file and the operating system's reason. The
@@ -385,7 +394,9 @@ committed once a quorum, two of three, has it on disk.
     It starts on the log directory it had.
   - `max-position-exceeded`: the cluster's log is at the largest position its term
     length allows, and no leader can append past it. Stop every member and start a
-    new cluster, as step 6 does.
+    new cluster, every member on a new log directory, as step 6 does. That gives up
+    everything the cluster has committed: the new cluster holds none of it. Keep the
+    old log directories, which hold the only copies.
   - `too-long`: the consensus module appended an entry longer than its own bound.
     That is a fault of Cavalry: report it, with the message.
 
@@ -680,8 +691,17 @@ committed once a quorum, two of three, has it on disk.
     a leader before version 3 would wait for an answer that never comes.
 
   If the bytes short stay the same while the cluster appends, its leader's log
-  no longer begins at position 0, and it cannot catch up: start the cluster again as a
-  new cluster, every member on a new log directory
+  no longer begins at position 0, and this member cannot catch up in this version. You
+  have two choices:
+  - Go on without it. The cluster goes on with the two other members, and keeps
+    everything it has committed. It has none to spare: when one of the two stops, the
+    cluster commits nothing until that one runs again on the log directory it kept.
+  - Start the cluster again as a new cluster, to have three members: stop every member,
+    give every member a new log directory, and start them together. That gives up
+    everything the cluster has committed: the new cluster holds none of it. Keep the
+    old log directories, which hold the only copies.
+
+  The reasons for the vote floor are in three decisions
   ([ADR 0145](../decisions/0145-withhold-the-vote-of-a-member-that-lost-its-log-until-it-holds-what-the-cluster-held.md),
   [ADR 0161](../decisions/0161-hold-a-members-vote-floor-until-it-has-joined-the-live-log-and-then-clear-it.md),
   [ADR 0163](../decisions/0163-clear-a-vote-floor-only-on-a-leaders-answer-to-the-present-run.md)).
