@@ -288,8 +288,13 @@ committed once a quorum, two of three, has it on disk.
   log directory it kept. It catches up only while
   the leader's log begins at position 0. A member's log no longer does once you purged
   recordings of it, or once `cluster.log_recordings_forgotten` on that member was above
-  0. When neither of the other two has a log that begins at position 0, this member
-  cannot come back to this cluster in this version. You then have two choices:
+  0. When the log of one of the other two does begin there, this member can catch up
+  once that one leads. Do not stop the leader to bring that about: while it is stopped,
+  this member withholds its vote, so the cluster elects no leader and commits nothing.
+  Once the leader runs again, either of the two can be elected.
+
+  When neither of the other two has a log that begins at position 0, this member cannot
+  come back to this cluster in this version. You then have two choices:
   - Leave this member stopped. The cluster goes on with the two members that run, and
     keeps everything it has committed. It then tolerates no failed member: when one of
     the two stops, the cluster commits nothing until that one runs again on the log
@@ -702,7 +707,11 @@ committed once a quorum, two of three, has it on disk.
     endpoints, as `note cluster-joining` above says.
   - The leader's log may no longer begin at position 0. That is so once you purged
     recordings of it, or once `cluster.log_recordings_forgotten` on the leader was above
-    0. This member then cannot catch up while that member leads.
+    0. This member then cannot catch up while that member leads. When the log of the
+    other member does begin at position 0, this member can catch up once that one leads.
+    Do not stop the leader to bring that about: while it is stopped, this member
+    withholds its vote, so the cluster elects no leader and commits nothing. Once the
+    leader runs again, either of the two can be elected.
 
   When neither of the other two has a log that begins at position 0, this member cannot
   catch up in this version. You then have two choices:
