@@ -239,7 +239,7 @@ the usual runner.
 ## References
 
 - Work item 362 on the Brigade Board, whose third part this is
-- [ADR 0138](0138-draw-the-finish-line-at-a-beta-that-is-an-alternative-to-aeron-and-build-it-sixth.md),
+- [ADR 0138](0138-draw-the-finish-line-at-a-beta-and-build-it-sixth.md),
   condition 9 and feature 2; [ADR 0139](0139-run-the-latency-gate-each-night-as-a-coarse-check.md),
   the other nightly run; ADR 0004, the runners
 - `.github/workflows/brigade-server.yml`; `scripts/brigade-server-patch.py`;

@@ -47,7 +47,9 @@ Checks:
   change  over the range: a change to a public item (a line with `pub ` in a crate's
           src/), to spec/, counters.toml or config.toml needs a change under docs/ or to
           a README; a change to spec/ needs an ADR in the same change whose Status is
-          Accepted; an ADR that was already Accepted may change only its Status line;
+          Accepted; an ADR that was already Accepted may change only its Status line,
+          its own file name, and in a path a record's file name before the change for
+          the same record's after it (ADR 0203);
           and CHANGELOG.md gains no entry line, one that begins `- ` or two spaces,
           but a fold's, which moves it out of the entry files under changelog.d/ in
           the same change, and a correction's, which replaces a line where it
@@ -93,6 +95,8 @@ STATUSES = re.compile(r"^- \*\*Status:\*\* (Accepted|Superseded by \d{4}|Rejecte
 # to do with it.
 PROPOSED = re.compile(r"^- \*\*Status:\*\* Proposed\s*$")
 ADR_NAME = re.compile(r"^(\d{4})-[a-z0-9-]+\.md$")
+# What may be a record's file name inside a path. `followed` asks whether it is one.
+RECORD_FILE = re.compile(r"(?<![\w-])\d{4}-[a-z0-9-]+\.md\b")
 LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 REF_DEF = re.compile(r"^\s*\[[^\]]+\]:\s*(\S+)", re.M)
 PUB_LINE = re.compile(r"^[+-]\s*pub\s")
@@ -596,6 +600,35 @@ def content_at(rev: str | None, path: str) -> str | None:
     return p.stdout if p.returncode == 0 else None
 
 
+def record_names(rev: str | None) -> set[str]:
+    """The file names of the decision records that `rev` holds; the working tree's for None."""
+    if rev is None:
+        return {p.name for p in (ROOT / "docs/decisions").glob("*.md") if ADR_NAME.match(p.name)}
+    names = git("ls-tree", "--name-only", rev, "docs/decisions/", check=False).split()
+    return {n for n in (Path(name).name for name in names) if ADR_NAME.match(n)}
+
+
+def followed(text: str, records: set[str]) -> list[str]:
+    """The lines of a record that may not change: all but its Status, with the file name of
+    a record in `records` read as its number alone, so that a path may follow a rename and
+    a name that only looks like a record's may not change (ADR 0203)."""
+    name = lambda m: m.group(0)[:4] if m.group(0) in records else m.group(0)
+    return [RECORD_FILE.sub(name, line) for line in text.splitlines() if not STATUSES.match(line)]
+
+
+def record_at(rev: str, path: str) -> str | None:
+    """The decision record at `path` as `rev` holds it, under the name it has there: a
+    record that is renamed keeps its number (ADR 0203)."""
+    text = content_at(rev, path)
+    if text is not None:
+        return text
+    number = Path(path).name[:4]
+    for name in sorted(record_names(rev)):
+        if name.startswith(number + "-"):
+            return content_at(rev, "docs/decisions/" + name)
+    return None
+
+
 @functools.lru_cache(maxsize=None)
 def changelog():
     """scripts/changelog.py, which holds the rule on what CHANGELOG.md may gain, loaded
@@ -648,13 +681,13 @@ def check_change() -> tuple[str, int]:
     for f in files:
         if not (f.startswith("docs/decisions/") and ADR_NAME.match(Path(f).name)):
             continue
-        before = content_at(base, f)
+        before = record_at(base, f)
         after = content_at(head, f)
         if before is None or after is None or adr_status(before) != "Accepted":
             continue
-        strip = lambda t: [l for l in t.splitlines() if not STATUSES.match(l)]
-        if strip(before) != strip(after):
-            find(f"change: {f} was Accepted at {base} and changed beyond its Status line; "
+        if followed(before, record_names(base)) != followed(after, record_names(head)):
+            find(f"change: {f} was Accepted at {base} and changed beyond its Status line and the "
+                 "new file name of a record in a path; "
                  "accepted ADRs are immutable, write a new one (.claude/rules/docs.md)")
     return label, len(files)
 

@@ -258,7 +258,7 @@ left after the line is needed before they can run, for the ADR that brings it ba
   334 and GitHub issues 252 and 274, which it leaves for after the beta; work item 325,
   whose fault work item 460 closed (ADR 0162); work item 561 and ADR 0184, the owner's
   first ruling
-- [ADR 0138](0138-draw-the-finish-line-at-a-beta-that-is-an-alternative-to-aeron-and-build-it-sixth.md),
+- [ADR 0138](0138-draw-the-finish-line-at-a-beta-and-build-it-sixth.md),
   the line this decision redraws in part
 - ADR 0134, ADR 0143, ADR 0144, ADR 0145, ADR 0146, ADR 0147, ADR 0148, ADR 0149,
   ADR 0151, ADR 0152, ADR 0153, ADR 0154, ADR 0157, ADR 0162, ADR 0167, ADR 0168,

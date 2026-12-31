@@ -3,7 +3,9 @@
 request's nor a push's: at a branch it is the branch's own change, and at the default
 branch or a tag the last commit (work item 479). And of a pull request's: it begins
 at the merge base, so a change that lands on the base during the run is not read as
-the pull request's (work item 568). In a made-up repository with a made-up origin.
+the pull request's (work item 568). And of what an Accepted record may change: its
+file name and another record's in a path, and no word (ADR 0203). In a made-up
+repository with a made-up origin.
 
 Run by `just test` through `test-scripts`. Python 3.9 standard library and `git`
 (ADR 0003).
@@ -155,6 +157,59 @@ class Range(unittest.TestCase):
     def test_a_set_range_is_read_as_given(self):
         os.environ["LINT_DOCS_RANGE"] = "HEAD~1..HEAD"
         self.assertEqual(self.picked("workflow_dispatch", "refs/heads/work"), ("HEAD~1", "HEAD"))
+
+    RECORD = "# 0001. One\n\n- **Status:** Accepted\n\nSee [ADR 0002](0002-%s.md).\n"
+
+    def changed_record(self, first, second):
+        """The findings on a change of one Accepted record, each side a (path, text)."""
+        self.git("rm", "-q", "--ignore-unmatch", "docs/decisions/0001-one.md")
+        self.commit("docs/decisions/" + first[0], first[1])
+        if first[0] != second[0]:
+            self.git("rm", "-q", "docs/decisions/" + first[0])
+        self.commit("docs/decisions/" + second[0], second[1])
+        os.environ["LINT_DOCS_RANGE"] = "HEAD~1..HEAD"
+        self.lint.findings.clear()
+        self.lint.check_change()
+        return self.lint.findings
+
+    def renamed(self, text, after, old="0002-old.md", new="0002-new.md"):
+        """The findings when 0001 goes from `text` to `after` in the change that renames 0002."""
+        self.git("rm", "-q", "-r", "--ignore-unmatch", "docs/decisions")
+        self.git("commit", "-q", "--allow-empty", "-m", "none")
+        self.commit("docs/decisions/0001-one.md", text)
+        self.commit("docs/decisions/" + old, "# 0002. Two\n\n- **Status:** Accepted\n")
+        self.git("mv", "docs/decisions/" + old, "docs/decisions/" + new)
+        self.commit("docs/decisions/0001-one.md", after)
+        os.environ["LINT_DOCS_RANGE"] = "HEAD~1..HEAD"
+        self.lint.findings.clear()
+        self.lint.check_change()
+        return self.lint.findings
+
+    def test_an_accepted_record_may_follow_another_records_new_file_name(self):
+        self.assertEqual(self.renamed(self.RECORD % "old", self.RECORD % "new"), [])
+
+    def test_a_name_that_is_no_records_file_may_not_change(self):
+        for before, after in (("bench/results/2026-11-08-ipc.md", "bench/results/2026-12-30-udp.md"),
+                              ("`0002-do-it.md`", "`0002-do-not-do-it.md`"), ("0002-old.md", "0002-other.md")):
+            with self.subTest(before=before):
+                found = self.renamed(self.RECORD % "old" + before + "\n", self.RECORD % "new" + after + "\n")
+                self.assertEqual(len(found), 1)
+
+    def test_an_accepted_record_may_not_name_another_record_or_change_a_word(self):
+        text = self.RECORD % "old"
+        for after in (text.replace("0002-old", "0003-old"), text.replace("See", "Read")):
+            with self.subTest(after=after):
+                found = self.changed_record(("0001-one.md", text), ("0001-one.md", after))
+                self.assertEqual(len(found), 1)
+                self.assertIn("was Accepted at HEAD~1 and changed beyond its Status line", found[0])
+
+    def test_a_renamed_record_is_still_read_against_its_own_words(self):
+        text = self.RECORD % "old"
+        self.assertEqual(self.changed_record(("0001-one.md", text), ("0001-uno.md", text)), [])
+        self.git("rm", "-q", "docs/decisions/0001-uno.md")
+        found = self.changed_record(("0001-one.md", text), ("0001-uno.md", text.replace("See", "Read")))
+        self.assertEqual(len(found), 1)
+        self.assertIn("docs/decisions/0001-uno.md was Accepted", found[0])
 
 
 if __name__ == "__main__":

@@ -5,7 +5,7 @@ server rely on, so that a change to one of them is made knowingly. Brigade is a
 messaging service for coding sessions, `github.com/appshapes/brigade`. Its server is a
 Rust program that embeds a Cavalry driver. It takes Cavalry as a git dependency pinned
 to one commit
-([ADR 0138](../decisions/0138-draw-the-finish-line-at-a-beta-that-is-an-alternative-to-aeron-and-build-it-sixth.md),
+([ADR 0138](../decisions/0138-draw-the-finish-line-at-a-beta-and-build-it-sixth.md),
 condition 9). Three builds of the server matter here, and they pin different commits:
 
 - **Server 0.9.0**, Brigade's tag `server-v0.9.0`, pins Cavalry at 620a2e29. Two teams'
@@ -287,7 +287,7 @@ copy in the same way.
 
 ## The decisions behind this page
 
-- [ADR 0138](../decisions/0138-draw-the-finish-line-at-a-beta-that-is-an-alternative-to-aeron-and-build-it-sixth.md):
+- [ADR 0138](../decisions/0138-draw-the-finish-line-at-a-beta-and-build-it-sixth.md):
   the beta's ninth condition, "What Brigade's server runs is a gate here", and feature
   2 of its twelve, which is work item 362.
 - [ADR 0141](../decisions/0141-open-in-place-a-log-directory-written-by-the-tree-that-servers-run-and-build-that-tree-on-every-run.md):
