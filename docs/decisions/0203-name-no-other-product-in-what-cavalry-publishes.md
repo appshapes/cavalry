@@ -44,9 +44,17 @@ commit message, a pull request's title and body, and a branch's name.
 - The promise is "industry-leading latency without specialist expertise".
 
 **What may be named** is a platform, tool, registry, library or standard that Cavalry
-runs on or uses, where a reader needs the name. A notice that a licence asks for is not a
-description of Cavalry. It stays where the licence wants it, whatever it names. This
-record does not say whether any notice is owed beyond those in `THIRD-PARTY-NOTICES.txt`.
+runs on or uses, where a reader needs the name.
+
+**One exception: a licence's notice.** A notice that a licence asks for is not a
+description of Cavalry. It stays where the licence wants it, whatever it names. Release
+0.1.0 carries one for six functions that follow, step for step, functions of two
+Apache-2.0 projects whose source was read when the buffers were designed. No text was
+taken from them. Whether the notice is owed is a lawyer's question, and the owner chose to
+carry it either way: it costs some lines, and a published crate cannot be withdrawn. The
+notice is an entry in `THIRD-PARTY-NOTICES.txt` and three lines at the top of each source
+file that holds such a function. Its text and the list of those files have one home,
+`scripts/notices.py`. Nothing else in those files names the projects.
 
 **The two steps**
 
@@ -58,8 +66,9 @@ record does not say whether any notice is owed beyond those in `THIRD-PARTY-NOTI
 2. **After the tag** (work item 811): the text of the decision records. This is the one
    edit of their words that this record allows. It takes the names out of their text and
    titles and changes nothing that was decided, measured or turned down. `just lint-docs`
-   refuses a changed word in an Accepted record, so the change that makes this edit adds
-   an exception for the records it edits, and the change after it removes the exception.
+   refuses a changed word in an Accepted record, so the first pull request of that work
+   item adds an exception to the gate, which lists the records it is for, and the last
+   one removes it.
 
 **No `spec/` version moves.** The pages change words and no field, layout, encoding or
 rule. ADR 0195 ("What frozen means in a beta") lets such a change land without a new
@@ -72,8 +81,10 @@ elsewhere. The vocabulary in `CLAUDE.md` is a list that stands alone.
 
 **A check in `just lint` holds it,** which the next change of work item 810 adds. It reads
 every tracked file and fails on such a name. It holds the names as digests, so that its
-own file names none. It leaves out `docs/decisions/` until the second step has landed,
-and `THIRD-PARTY-NOTICES.txt` and the `LICENSE` files for good.
+own file names none. It leaves out `docs/decisions/` until the second step has landed.
+For good it passes over the licence's notice alone: `THIRD-PARTY-NOTICES.txt` and its
+copies, the `LICENSE` files, the notice's text in `scripts/notices.py`, and the three
+lines at the top of a file on that script's list.
 
 ## Alternatives considered
 
@@ -86,11 +97,18 @@ and `THIRD-PARTY-NOTICES.txt` and the `LICENSE` files for good.
 - **One new record that supersedes the 103, with the old ones removed.** Lost: each holds
   its own evidence and the alternatives that lost, which is what a reader opens it for.
 - **The check's names in plain words, in a file it skips.** Lost: that file is public too.
+- **No licence's notice until a lawyer has answered, or no tag until then.** Lost: the
+  first leaves a release that can lack a notice it owes, and the second holds the release
+  for an answer that the notice makes unnecessary.
 
 ## Evidence
 
-- The two rulings are decisions `c6d2cb70` and `87814931` on the Brigade Board, on the
-  project Cavalry, with the question that was asked and the options turned down.
+- The rulings are decisions `c6d2cb70` and `87814931`, and for the licence's notice
+  `151fea08`, on the Brigade Board, on the project Cavalry, each with the question that
+  was asked and the options turned down.
+- The six functions were found on 2026-12-31 by comparing Cavalry's source with the two
+  projects'. They are in the command ring, the broadcast buffer, the log buffer and the
+  cluster's commit position.
 - The files and lines were counted on 2026-12-31 for the second question.
 - `just lint-docs` reads each of the eight renamed records against its own text before
   the rename. In any Accepted record it passes a path that had a record's old file name
@@ -107,6 +125,9 @@ and `THIRD-PARTY-NOTICES.txt` and the `LICENSE` files for good.
   gave no reason but the comparison, the reason has to be written or the sentence goes.
 - Between the two steps the records still carry names that the rest of the tree does not.
 - The history of the repository keeps the old words. Nothing rewrites it.
+- The explanation page that judged another project's design is removed with the first
+  step. Five records name its path as the place of the comparison, 0010, 0011, 0013, 0014
+  and 0015. What it changed is in 0010 and 0011, and the page is in the history.
 - A link from outside to one of the eight pages of the book breaks. No version of the
   book had been released, so none was promised.
 - A new product to leave unnamed is one more digest in the check.
