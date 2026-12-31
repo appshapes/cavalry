@@ -178,6 +178,7 @@ class Range(unittest.TestCase):
         self.git("commit", "-q", "--allow-empty", "-m", "none")
         self.commit("docs/decisions/0001-one.md", text)
         self.commit("docs/decisions/" + old, "# 0002. Two\n\n- **Status:** Accepted\n")
+        self.commit("docs/decisions/0003-three.md", "# 0003. Three\n\n- **Status:** Accepted\n")
         self.git("mv", "docs/decisions/" + old, "docs/decisions/" + new)
         self.commit("docs/decisions/0001-one.md", after)
         os.environ["LINT_DOCS_RANGE"] = "HEAD~1..HEAD"
@@ -191,6 +192,13 @@ class Range(unittest.TestCase):
     def test_a_name_that_is_no_records_file_may_not_change(self):
         for before, after in (("bench/results/2026-11-08-ipc.md", "bench/results/2026-12-30-udp.md"),
                               ("`0002-do-it.md`", "`0002-do-not-do-it.md`"), ("0002-old.md", "0002-other.md")):
+            with self.subTest(before=before):
+                found = self.renamed(self.RECORD % "old" + before + "\n", self.RECORD % "new" + after + "\n")
+                self.assertEqual(len(found), 1)
+
+    def test_a_path_may_not_go_to_another_record(self):
+        """Both names are records' at both ends, so the number alone tells them apart."""
+        for before, after in (("0002-old.md", "0003-three.md"), ("0003-three.md", "0002-new.md")):
             with self.subTest(before=before):
                 found = self.renamed(self.RECORD % "old" + before + "\n", self.RECORD % "new" + after + "\n")
                 self.assertEqual(len(found), 1)

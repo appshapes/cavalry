@@ -116,7 +116,7 @@ conformance/          protocol conformance suite and upgrade tests
 - `docs/` has four kinds of page and they do not mix: tutorial (learn by doing), how-to (one task), reference (generated, exhaustive), explanation (why). A page that is two kinds gets split. Detail in `.claude/rules/docs.md`.
 - Write for the reader in invariant 6. Define a term on first use or link it to `docs/glossary.md`.
 - Every crate README answers four questions: what this does, what it must never do, a twenty-line example that is also a doctest, and what to read next.
-- Decisions live in `docs/decisions/` as numbered ADRs, immutable once accepted and superseded by a new one. A decision made in chat, a call or a commit message does not exist until it is an ADR.
+- Decisions live in `docs/decisions/` as numbered ADRs, immutable once accepted, except that a path in one follows a renamed record (ADR 0203), and superseded by a new one. A decision made in chat, a call or a commit message does not exist until it is an ADR.
 - Every error message and every `doctor` finding names the docs anchor that explains it, so the first search result is ours.
 
 ## Working rules for agents
