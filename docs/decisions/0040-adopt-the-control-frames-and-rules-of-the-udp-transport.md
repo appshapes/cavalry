@@ -471,7 +471,7 @@ message naming card 180 until the sender lands.
 - **Gap detection and NAKs in the client, from the subscriber's poll.** Lost: a client
   never holds a socket (`CLAUDE.md`: one daemon per host owns the sockets), and the
   subscriber's poll must stay free of syscalls (invariant 2).
-- **Frames split across datagrams to fill the MTU.** Lost: frames are sent whole,
+- **Frames split across datagrams to fill the MTU.** Lost:
   the receiver inserts by term offset, and a frame that fits a datagram today is what
   the MTU bound in `spec/log-buffer.md` was for.
 - **A send burst of one datagram per cycle.** Lost: with `sendmmsg` a burst of up to 16

@@ -84,6 +84,16 @@ holds. The images a poll reads from are those the subscription lists after a pol
 a fragment limit of 0, which joins the images the driver announced and reads no frame;
 a poll with a limit above 0 also joins, at its start, the images announced since.
 
+The tools. cbindgen 0.29.4 (crates.io, 2026-06-09) writes a C header from a crate's
+`extern "C"` items and `#[repr(C)]` types; the workspace's floor is Rust 1.89. Since
+Rust 1.81 an `extern "C"` function that unwinds aborts the process, so no panic crosses
+the boundary. The gates' runners, `blacksmith-4vcpu-ubuntu-2404` and
+`blacksmith-6vcpu-macos-latest`, carry a C compiler, since Rust links through it, and
+install pinned tools through `taiki-e/install-action`, as `mdbook@0.5.4` is for `just
+docs`; a laptop installs them with `cargo install --locked`. The data-plane lint
+(`scripts/lint-workspace.py`) holds a data-plane crate's normal and build dependencies
+to its `allowed-dependencies`, and exempts dev-dependencies.
+
 ## Decision
 
 `cavalry-ffi` exposes the client API as it stands, every public item and nothing the
@@ -744,7 +754,7 @@ the borrow checker; debug builds make the common mistakes loud, and the generate
 clients hold the rules for their users.
 
 Revisit: when a client needs image handlers, the invoker mode, counters, the channel
-status, `offerv`, a controlled poll or a frame's position from its header alone, each
+status, a vectored offer, a controlled poll or a frame's position from its header alone, each
 a new version of the page; when the first
 release freezes version 0 (ADR 0003's Revisit); when a generated client's runtime
 needs a calling convention the C header cannot give it.

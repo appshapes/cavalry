@@ -129,7 +129,8 @@ subscribers see `unavailable image` once they have reached it or the linger pass
 `stop replay` ends it at the position reached, with reason 1 and `operation success` to
 the command; a replay whose publication had no subscriber for the connect timeout,
 5 s, ends with reason 2; one whose publication lost its
-last subscriber ends the same way after the same timeout. Every end adds one to
+last subscriber ends the same way after the same timeout. This record gives no further
+reason for that value. Every end adds one to
 `replay.stopped`, and the reason to `replay.ended`, `replay.failed` or
 `replay.not_connected`; a start adds one to `replay.started`; the registry holds 64
 live replays, and the counters file one counter per replay, 64, within its 8192

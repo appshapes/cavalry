@@ -46,7 +46,7 @@ never allocates per message; its example is "Not yet".
 were Python through PyO3 and Node through napi-rs beside .NET through P/Invoke, the
 JVM through Panama FFM and Go through cgo, until this ADR's commit (Consequences);
 "Stable ABI only at the C boundary"; the FFI-lifetimes risk; and the beachhead,
-teams that work in Python, TypeScript or Go. Raft:
+whose languages are Python, TypeScript and Go. Raft:
 `CLAUDE.md`'s first sentence, "a durable log and Raft replication";
 `crates/cavalry-raft/README.md`: a durable log replicated across a cluster of drivers,
 a deterministic state machine fed from the committed log, a leader elected in under a
@@ -79,6 +79,15 @@ replay over UDP (ADR 0043), and the ten-minute path runs the same program over s
 memory and over UDP with nothing changed but the channel. Nothing on the list is
 waiting for a transport to change it: what Raft adds is a client of its own on top,
 below.
+
+The hosts. ADR 0044's Consequences: every isolated core of both bench hosts is taken by
+the UDP rows, and a fifth measured thread needs a host change. `kip` is the soak host
+(ADR 0034) and carries card 159's week-long run, which has not run yet; card 159's
+brief says the soak host "joins the cluster slice later as its third member, which is
+a card of its own when that ADR is written". A cluster is three members. A cluster of
+three drivers on one host's loopback runs anywhere, as the UDP tests run two endpoints
+on one host; a gate across hosts, which is the promise a cluster makes, has no third
+host today, as UDP had no second host when ADR 0023 held it for the slice after.
 
 ## Decision
 

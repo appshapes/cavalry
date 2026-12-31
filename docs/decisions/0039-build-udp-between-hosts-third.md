@@ -38,7 +38,8 @@ source identity because "an image names where it came from under both transports
 reserves error codes 4 and 9. The glossary's rows for NAK, status message, flow
 control and fragment point at reference pages that do not exist yet.
 
-The transport to build is this. Every frame begins with the data frame header's
+The transport has this shape, and the Decision says which part of it the slice builds.
+Every frame begins with the data frame header's
 first eight bytes, length, version, flags and type, with the types PAD 0, DATA 1, NAK 2,
 SM 3, ERR 4, SETUP 5, RTTM 6 and RES 7. A sender sends a setup frame (term offset,
 session id, stream id, initial term id, active term id, term length, MTU, TTL) until a
