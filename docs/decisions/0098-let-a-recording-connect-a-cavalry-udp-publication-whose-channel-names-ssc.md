@@ -28,10 +28,9 @@ program must keep reading, since a receiver that never reads holds the sender at
 window. Measured on Linux on 2026-11-12, five such servers that follow each other
 hold ten logs each, 488 MiB, and one of the ten is that subscription's image.
 
-Aeron has the same rule and a key for the exception. Its channel parameter `ssc`,
-spies simulate connection, lets a publication be connected while only spies read it.
-A spy is a subscription that reads a publication's log on the publisher's own driver,
-and Aeron's archive records a publication on its own host through one.
+A spy is a reader of a publication's log on the publisher's own driver. A key `ssc`,
+spies simulate connection, would let a publication be connected while only spies read
+it.
 
 The rule ADR 0097 added matters here: a recorded `cavalry:udp` publication's limit is
 a window past the lesser of the sender position and the recorder's, so a recorder
@@ -39,35 +38,32 @@ already holds its publisher back.
 
 ## Decision
 
-A `cavalry:udp` publication's channel may name `ssc=true` or `ssc=false`, Aeron's key
-and Aeron's meaning, with the driver's recorder as the one spy. Under `ssc=true` a live
-recording of the publication connects it whether or not a receiver answers; one that
-is starting or whose stop has been asked connects nothing. While it has a live
-recording and no receiver answers, the publication is alone with its recording: the
-sender sends no data frame of it, moves its sender position up to the recording's
-position on every duty cycle, and counts the bytes it passed in `sender.bytes_unsent`;
-the publisher's limit is then a window past the recorder, as over `cavalry:ipc`. A
-receiver joins where its own image begins: when its first status message names a
-position at most a term behind the sender position, the sender goes back to it and
-sends from there, and one further behind is rejected. What a receiver's image begins
-after is in the recording, for a replay. `ssc=false` is the default and is today's
-behaviour, byte for byte. The key is a publication's: a
-subscription's, a destination's and a replay's channel refuse it, a recording's reads
-past it, and a second `add publication` that would join a live publication under
-another `ssc` is refused. `spec/udp.md` goes to version 3 and `spec/client-protocol.md`
-to version 9; no frame changes.
+A `cavalry:udp` publication's channel may name `ssc=true` or `ssc=false`, with the
+driver's recorder as the one spy. Under `ssc=true` a live recording of the publication
+connects it whether or not a receiver answers; one that is starting or whose stop has
+been asked connects nothing. While it has a live recording and no receiver answers,
+the publication is alone with its recording: the sender sends no data frame of it,
+moves its sender position up to the recording's position on every duty cycle, and
+counts the bytes it passed in `sender.bytes_unsent`; the publisher's limit is then a
+window past the recorder, as over `cavalry:ipc`. A receiver joins where its own image
+begins: when its first status message names a position at most a term behind the
+sender position, the sender goes back to it and sends from there, and one further
+behind is rejected. What a receiver's image begins after is in the recording, for a
+replay. `ssc=false` is the default and is today's behaviour, byte for byte. The key is
+a publication's: a subscription's, a destination's and a replay's channel refuse it, a
+recording's reads past it, and a second `add publication` that would join a live
+publication under another `ssc` is refused. `spec/udp.md` goes to version 3 and
+`spec/client-protocol.md` to version 9; no frame changes.
 
 ## Alternatives considered
 
 - **Connect every recorded `cavalry:udp` publication by its recording, with no key,
   as over `cavalry:ipc`.** One rule for both transports, and nothing to learn. Lost,
-  for three reasons. A publisher over UDP reads `not connected` to learn that no host
+  for two reasons. A publisher over UDP reads `not connected` to learn that no host
   receives, and a recording on its own host would take that away from every publisher
   whose stream happens to be recorded. The cluster leader's log is a recorded
   `cavalry:udp` publication, and a leader that appended with no follower connected
-  would change what the election cards build on while they are being built. And Aeron,
-  whose names and semantics this project copies where they are good, makes it the
-  publisher's choice.
+  would change what the election cards build on while they are being built.
 - **Keep the subscription to its own feed as the answer, and document it.** No change
   to the wire page. Lost: it costs a log and a socket for a stream that crosses no
   wire, the program must read a subscription whose content it wrote, and a stranger
@@ -94,8 +90,8 @@ to version 9; no frame changes.
   stopping ends at what the recorder has written. A message accepted on the strength
   of either could be in no recording and at no receiver, with the publisher told it
   was taken. Over UDP the publication waits until the recording is live.
-- **A name of Cavalry's own for the key.** Lost: `ssc` is what an Aeron user searches
-  for, and the concept matches. The glossary says what a spy is here.
+- **Another name for the key.** Lost: `ssc` stands for *spies simulate connection*,
+  and the concept matches. The glossary says what a spy is here.
 
 ## Evidence
 
@@ -131,12 +127,6 @@ to version 9; no frame changes.
 - **The recorder's position is a safe place to stand.** The recorder takes whole
   committed frames, so `recording.position` is a frame boundary at most the producer
   position. A setup frame there names the start of a frame.
-- **Aeron documents the same behaviour.** Its wiki's "Channel Configuration" page
-  gives `ssc` as a publication's parameter by which the publication behaves as
-  connected while a spy subscription is attached and no receiver is; its "Flow And
-  Congestion Control" page says the publication is then connected whatever the size of
-  the receiver group; and it describes the stream as advancing with no subscriber
-  active when spies simulate connection.
 
 ## Consequences
 
@@ -185,6 +175,4 @@ publisher should be told apart "recorded alone" from "received", beyond the coun
   is read like.
 - [ADR 0097](0097-count-the-recorder-among-a-cavalry-udp-publications-readers.md), the
   recorder as a reader of a `cavalry:udp` publication.
-- Aeron's wiki, "Channel Configuration" and "Flow And Congestion Control"
-  (`github.com/aeron-io/aeron/wiki`), read on 2026-11-12.
 - AppShapes Trello card 271.

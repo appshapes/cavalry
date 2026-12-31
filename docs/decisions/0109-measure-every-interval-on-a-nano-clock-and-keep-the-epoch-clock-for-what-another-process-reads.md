@@ -48,13 +48,13 @@ three files' start timestamps. Every other use is an interval one process measur
 by itself. A client's liveness is one of them: a command carries no time, and the
 driver stamps a client with its own reading when it reads the client's command.
 
-Aeron reads two clocks for this reason, and the cluster protocol already measures
-its timeouts on a clock that does not step (ADR 0058).
+The cluster protocol already measures its timeouts on a clock that does not step
+(ADR 0058).
 
 ## Decision
 
-A process that speaks the client protocol reads two clocks, named as Aeron names
-them. Its **epoch clock** is the host's wall clock, nanoseconds since the Unix
+A process that speaks the client protocol reads two clocks.
+Its **epoch clock** is the host's wall clock, nanoseconds since the Unix
 epoch. Its **nano clock** counts nanoseconds from the process's first reading of
 it, never goes back, and is not moved when the host's clock is set; a reading of
 it means nothing to another process. Every interval in the tables of
@@ -150,10 +150,8 @@ millisecond old would leave them the stale heartbeat for that long.
   upgrade (invariant 3), so the driver keeps the epoch clock in this one timeout.
   The cost is the old behaviour in one case: a client that stopped is found the
   length of a step back later.
-- **Aeron's own split, which measures a client's liveness on the epoch clock
-  alone.** In Aeron the time of a client's last keepalive is a counter in the
-  counters file, which the client also writes with its own epoch clock. In Cavalry
-  only the driver stamps a client, so the epoch clock alone would keep the fault of
+- **A client's liveness on the epoch clock alone.**
+  Only the driver stamps a client, so the epoch clock alone would keep the fault of
   a step forward for nothing.
 - **A nano clock that starts at the epoch clock's reading**, so that its values
   look like wall times and code that mixes the two keeps working. That is why it
@@ -181,20 +179,6 @@ millisecond old would leave them the stale heartbeat for that long.
 - The sizes of the effects in Context are the table's values: client liveness 10 s
   with a keepalive every 500 ms; publication linger 5 s; counter reuse 1 s;
   recording sync 1 s; heartbeat interval 1 s.
-- Aeron 1.54.2 (commit 481d427). `DriverConductor.trackTime` takes the nano
-  clock's reading every duty cycle and refreshes a cached epoch clock once per
-  millisecond, which is the recorder's cadence here. `heartbeatAndCheckTimers` stores
-  the cached epoch clock in the consumer heartbeat. Linger, unblocking and image
-  liveness are differences of nano readings (`NetworkPublication.onTimeEvent`,
-  `IpcPublication`, `PublicationImage`), and so is the command ring's unblock
-  (`checkForBlockedToDriverCommands`). A client's liveness is
-  `timeMs > heartbeatTimestamp.get() + clientLivenessTimeoutMs` in
-  `AeronClient.onTimeEvent`, on the epoch clock, against a counter that
-  `ClientConductor.checkLiveness` also writes. That method measures the keepalive
-  interval on the nano clock and the driver timeout as
-  `nowMs > lastKeepAliveMs + driverTimeoutMs` on the epoch clock, which is the
-  comparison this decision keeps. The archive stamps a recording's stop with
-  `epochClock.time()`.
 - The standard library's `Instant` reads `CLOCK_MONOTONIC` on Linux and
   `CLOCK_UPTIME_RAW` on macOS (`std/src/sys/time/unix.rs`, Rust 1.99). Neither is
   set by a step, and neither counts the time a host is suspended.
@@ -222,8 +206,8 @@ millisecond old would leave them the stale heartbeat for that long.
   the epoch clock.
 - The driver timeout still follows the epoch clock. A step forward of more than
   10 s, or a host suspended for longer, closes the clients that load the heartbeat
-  before the driver's next duty cycle stores the next one, as it did before
-  and as it does in Aeron. Nothing counts a step yet, so `cavalry doctor` cannot
+  before the driver's next duty cycle stores the next one, as it did before.
+  Nothing counts a step yet, so `cavalry doctor` cannot
   explain those closes: card 273. **Revisit** when a deployment reports
   `driver-timeout` after a step or a suspended host: the remedy is the third
   alternative.
@@ -250,5 +234,3 @@ millisecond old would leave them the stale heartbeat for that long.
   a heartbeat that was not stored again, measured on a clock that never goes back.
 - [ADR 0079](0079-hold-the-driver-directory-by-a-lock-for-the-drivers-life.md): a
   starting driver goes by the lock, and by the heartbeat only where no `pid` is.
-- Aeron: <https://github.com/aeron-io/aeron/tree/1.54.2>, `aeron-driver`,
-  `aeron-client` and `aeron-archive`, the classes named under Evidence.

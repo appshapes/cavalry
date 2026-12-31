@@ -70,8 +70,7 @@ second.
   of a driver, where the need is per stream: a feed of a few kilobytes a second beside
   a stream that needs the default. A configuration key also needs a reason why the
   default cannot be right (invariant 5), and the default is right for a stream that
-  names nothing. In Aeron, this is the `term-length` channel parameter, and the name
-  and the place are copied.
+  names nothing.
 - **A shorter default.** It would change the back-pressure and the join of every
   deployment that names nothing, and the cluster's log channel counts its positions in
   the 16 MiB term (`log_channel_at` in `cavalry-raft`). The default has to carry the
@@ -80,7 +79,7 @@ second.
   made for the tail (invariant 2): a page fault on the first write of each page is a
   latency the publisher cannot bound.
 - **Bytes only, no suffix.** `term-length=1048576` is read wrong more easily than
-  `term-length=1m`, and Aeron's parameter takes the suffixes.
+  `term-length=1m`.
 - **An upper bound of 1 GiB**, which is the longest term a reader of
   `spec/log-buffer.md` accepts. A 1 GiB term is a 3 GiB resident log, and nothing
   measured needs one. Raising a bound later is compatible; lowering one is not.

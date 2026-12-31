@@ -7,12 +7,10 @@
 
 ## Context
 
-Cavalry is built by a widely distributed team working asynchronously, with a large
-share of the code written by coding agents. Neither group can walk over to a desk
-and ask why something is the way it is. Aeron, the system Cavalry displaces, keeps
-much of its reasoning in the heads of a small team and sells it back as training and
-consulting. Cavalry's position is that a stranger can understand the system from the
-repository alone (`CLAUDE.md`, invariant 6).
+Cavalry is built by a widely distributed team working asynchronously, with a large share
+of the code written by coding agents. Neither group can walk over to a desk and ask why
+something is the way it is. Cavalry's position is that a stranger can understand the
+system from the repository alone (`CLAUDE.md`, invariant 6).
 
 ## Decision
 

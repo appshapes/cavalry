@@ -19,11 +19,10 @@ driver process yet (feature 4) and no client (feature 5), so the harness has to 
 `cavalry-shm` itself and play the driver's part.
 
 Every number a benchmark reports is read by the rule in `CLAUDE.md`: judged at p99.99
-and max, never at a mean. `docs/explanation/should-zigbolt-inform-cavalry.md` recorded
-what a harness must not do: time batches and report a percentile of batch means, run
-publisher and subscriber on one thread and call it a round trip, or leave the hardware
-unnamed. The repository's rule on `unsafe` is that only `cavalry-shm` and `cavalry-ffi`
-carry it, and a counting global allocator needs it.
+and max, never at a mean. A harness must not time batches and report a percentile of
+batch means, run publisher and subscriber on one thread and call it a round trip, or
+leave the hardware unnamed. The repository's rule on `unsafe` is that only `cavalry-shm`
+and `cavalry-ffi` carry it, and a counting global allocator needs it.
 
 ## Decision
 
@@ -131,7 +130,6 @@ it needs or a crate that carries it; when the runners change.
   `bench-compare` recipes in `justfile`, the gates job in `.github/workflows/ci.yml`
 - `CLAUDE.md`: invariant 2; Gates; When in doubt. `.claude/rules/data-plane.md`
 - ADR 0007, ADR 0010, ADR 0011, ADR 0013
-- `docs/explanation/should-zigbolt-inform-cavalry.md`, "Benchmarks"
 - HdrHistogram: <https://github.com/HdrHistogram/HdrHistogram_rust>; stats_alloc:
   <https://github.com/neoeinstein/stats_alloc>
 - AppShapes Trello card 83, "Build the log buffer, the ring buffers and the bench"

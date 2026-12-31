@@ -18,23 +18,19 @@ out of range. The driver runs for months and outlives every client; a client may
 a buggy binding, a process of another user with access to the file, or an attacker.
 `docs/explanation/why-cavalry.md` sells memory safety as a compliance feature.
 
-Aeron's model trusts its peers. It checks the term length and the page size when a
-log is mapped, caps an unpacked term offset at the term length, and stops reading
-at a non-positive frame length, and otherwise assumes the client and the driver were
-deployed by the same team (`LogBufferDescriptor.checkTermLength`, `checkPageSize`,
-`termOffset`; `TermReader.read`).
+One way to read a layout is to trust its peers. That way checks the term length and the
+page size when a log is mapped, caps an unpacked term offset at the term length, and
+stops reading at a non-positive frame length, and otherwise assumes the client and the
+driver were deployed by the same team.
 
-ZigBolt's IPC channel shows both the failure class and a discipline that closes it.
-A test in its tree forges a reader position in the last seven bytes of a term and a
-frame length near the maximum; before the fix, a subtraction wrapped to about 4 GiB
-and the consumer was handed a slice reaching about 2 GiB past the mapping
-(`src/channel/ipc.zig:323-332`, test at `544-588`, commit b7eeb6b). Its fix
-validates the header when attaching, checks the object's size before mapping it,
-re-reads the header through the final mapping, and validates both positions before
-every pointer derivation (`ipc.zig:61-75`, `124-166`, `186-192`, `290-296`). Its
-flaw is the failure path: a corrupt header makes a poll return zero frames, the
-answer an empty channel gives, with no error and no counter (`ipc.zig:293-296`).
-`docs/explanation/should-zigbolt-inform-cavalry.md` records the comparison.
+A forged field shows the failure class. With a reader position forged in the last seven
+bytes of a term and a frame length near the maximum, a subtraction wraps to about 4 GiB
+and the consumer is handed a slice reaching about 2 GiB past the mapping. The discipline
+that closes it validates the header when attaching, checks the object's size before
+mapping it, re-reads the header through the final mapping, and validates both positions
+before every pointer derivation. The failure path can still be a flaw: when a corrupt
+header makes a poll return zero frames, that is the answer an empty channel gives, with
+no error and no counter.
 
 ## Decision
 
@@ -59,16 +55,15 @@ the code copies them from the spec, never the other way round.
 
 ## Alternatives considered
 
-- **Trust peers, as Aeron does.** Lost: Cavalry's driver is a shared service that
-  outlives its clients and is marketed on memory safety; a client bug must not be a
-  driver crash or an out-of-bounds read of another client's stream.
+- **Trust peers.** Lost: Cavalry's driver is a shared service that outlives its clients
+  and is marketed on memory safety; a client bug must not be a driver crash or an
+  out-of-bounds read of another client's stream.
 - **Validate in debug builds only.** Lost: the cost is a handful of compares, and
   the forged value arrives in production.
-- **Validate at attach only.** Lost: positions and lengths change on every message;
-  the ZigBolt bug above was a position, not a header field.
-- **Report corruption as "no data", as ZigBolt does.** Lost: a reader would spin
-  forever with nothing in the counters file to explain it, against invariants 1
-  and 4.
+- **Validate at attach only.** Lost: positions and lengths change on every message; the
+  forged field above is a position, not a header field.
+- **Report corruption as "no data".** Lost: a reader would spin forever with nothing in
+  the counters file to explain it, against invariants 1 and 4.
 - **Abort the driver on the first bad value.** Lost: invariant 3 says the driver
   degrades and does not fall over; the conductor evicts the client instead.
 - **Checksums over the header.** Lost as a substitute: a checksum detects
@@ -78,11 +73,6 @@ the code copies them from the spec, never the other way round.
 
 ## Evidence
 
-- ZigBolt commit b7eeb6b, `src/channel/ipc.zig`: the validation at `61-75`,
-  `124-166`, `186-192`, `290-296` and `323-332`; the tests at `544-588`, `643-684`
-  and `686-725`; and the comment at `326-330` recording the pre-fix bug.
-- Aeron commit 32e531c, `LogBufferDescriptor.java` and `TermReader.java`: the
-  checks Aeron does make.
 - Measured on 2026-10-11 with `just bench` against `just bench-unchecked` (ADR 0015),
   the same harness with the tail check and the frame checks built out, on both CI
   runners at commit a2fe613, run 38170750453, 1,000,000 messages after 100,000 warm-up,
@@ -124,14 +114,9 @@ can express.
 
 - `CLAUDE.md`: invariants 1 to 4; Unsafe; Data plane
 - `.claude/rules/data-plane.md`: Memory and layout; Unsafe
-- `docs/explanation/should-zigbolt-inform-cavalry.md`
 - `docs/explanation/why-cavalry.md`, Build
 - ADR 0007 (the log buffer feature that applies this decision)
 - ADR 0008 and `spec/frame.md`: the data frame header the log buffer's terms
   hold, whose reader checks run in the same order this decision asks of every
   layout
-- ZigBolt `src/channel/ipc.zig` and `src/platform/memory.zig` at b7eeb6b:
-  <https://github.com/suenot/zigbolt>
-- Aeron `LogBufferDescriptor.java`, `TermReader.java` at 32e531c:
-  <https://github.com/aeron-io/aeron>
 - AppShapes Trello card 78
