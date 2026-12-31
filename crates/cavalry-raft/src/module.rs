@@ -968,6 +968,10 @@ struct ClientIo {
     list_counts: ListCounts,
     /// Whether that record names `log_recording`, as [`Held::listed`].
     log_listed: bool,
+    /// Whether the driver refused to start this member's recording of the log it leads,
+    /// for want of room: the member leads that term with no recording, passes on what
+    /// it holds, and gives up (ADR 0201). `remove_log` forgets it.
+    recording_refused: bool,
     /// The replay this member started for each peer and has not yet said the end of,
     /// by the peer's place in `peers`.
     replays: Vec<Option<Replay>>,
@@ -1910,13 +1914,32 @@ impl Io for ClientIo {
                 .add_destination(publication.registration_id(), &peer.log_destination)?;
             self.destinations_added += 1;
         }
-        if self.log_recording.is_none() {
-            self.log_recording = Some(
-                self.client
-                    .start_recording(&self.log_control_channel, LOG_STREAM_ID)?,
-            );
-            self.sync_asked_at = NO_SYNC_ASKED;
+        if self.log_recording.is_none() && !self.recording_refused {
             self.log_listed = false;
+            match self
+                .client
+                .start_recording(&self.log_control_channel, LOG_STREAM_ID)
+            {
+                Ok(recording) => {
+                    self.log_recording = Some(recording);
+                    self.sync_asked_at = NO_SYNC_ASKED;
+                }
+                // The log directory has no room for the recording's files, or the
+                // catalog no slot. It is a recording that has stopped before its first
+                // byte, and no fault to try again: the member would win one election
+                // after another and lead none of them (ADR 0201).
+                Err(ClientError::Refused {
+                    code: Some(ErrorCode::StorageSpace | ErrorCode::ResourceTemporarilyUnavailable),
+                    ..
+                }) => self.recording_refused = true,
+                Err(error) => return Err(error.into()),
+            }
+        }
+        if self.recording_refused {
+            return Ok(Some(Log {
+                session_id: publication.session_id(),
+                recording_id: -1,
+            }));
         }
         // The recording is part of the member's log once the record of the log's
         // recordings names it, and the leader appends nothing before (ADR 0108). A
@@ -2088,6 +2111,7 @@ impl Io for ClientIo {
         }
         self.log_term = None;
         self.destinations_added = 0;
+        self.recording_refused = false;
         Ok(true)
     }
 
@@ -2173,9 +2197,11 @@ impl Io for ClientIo {
     }
 
     fn log_recording_stopped(&mut self) -> bool {
-        self.log_recording
-            .as_ref()
-            .is_some_and(|recording| recording.stop_position().is_some())
+        self.recording_refused
+            || self
+                .log_recording
+                .as_ref()
+                .is_some_and(|recording| recording.stop_position().is_some())
     }
 
     fn append_position(&mut self) -> i64 {
@@ -3506,6 +3532,7 @@ impl ConsensusModule {
                 recordings,
                 list_counts,
                 log_listed: false,
+                recording_refused: false,
                 replays,
                 log_subscription: None,
                 armed: None,

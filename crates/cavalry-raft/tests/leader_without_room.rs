@@ -234,3 +234,94 @@ fn a_new_clusters_leader_without_room_waits_until_a_quorum_can_vote() {
     }
     println!("it gave up at most {longest} ms after its answers arrived");
 }
+
+/// The leader has no room even for the files a recording begins with, and its log is the
+/// longest. The term it leads next has no recording at all: it passes its log on all
+/// the same, before it gives that term up, appends nothing in it, and the others then
+/// elect one of themselves. A leader that gave up at once would win every election and
+/// lead no term, and the cluster would never commit again.
+#[test]
+fn a_member_whose_recording_is_refused_passes_its_log_on_before_it_gives_up() {
+    for seed in 1..=10 {
+        let mut safety = Safety::new(&[0, 1, 2]);
+        let (mut cluster, leader) = elected(seed, &mut safety);
+        cluster.offer(b"before").expect("the leader appends");
+        safety.run(&mut cluster, 500);
+        let sent = cluster.append_position(leader);
+        cluster.hold_sender(leader, sent);
+        for _ in 0..5 {
+            cluster.offer(b"its own").expect("the leader appends");
+        }
+        safety.run(&mut cluster, 5);
+        let tail = cluster.append_position(leader);
+        assert!(tail > sent);
+        cluster.fill(leader);
+        cluster.refuse_recordings(leader, true);
+        cluster.offer(b"no room").expect("the publication takes it");
+
+        let took = commits_without(&mut safety, &mut cluster, leader, 60_000)
+            .unwrap_or_else(|| panic!("seed {seed}: the cluster is stuck"));
+        println!("seed {seed}: committed again after {took} ms");
+        let member = cluster.member(leader).expect("a member");
+        assert_eq!(member.leader_recordings_stopped(), 2, "it led once more");
+        assert_eq!(cluster.append_position(leader), tail, "with no recording");
+        for other in others(leader) {
+            assert!(
+                cluster.append_position(other) >= tail,
+                "the tail was passed on"
+            );
+        }
+    }
+}
+
+/// Five voters. Three of them hold a vote floor and are still on their way to the live
+/// log when the leader's recording stops: two that started late, and one whose log
+/// directory was replaced. The live log goes on past where the recording ends, since
+/// the fifth follows it, so no replay can bring the three to it: they never clear their
+/// floors behind this leader. It sees that an election in which every voter reports
+/// could make a leader, gives up once that has held for the leader heartbeat timeout,
+/// and the fifth, whose log is the longest, leads.
+#[test]
+fn voters_that_can_no_longer_join_do_not_hold_a_leader_without_room() {
+    let ids = [0, 1, 2, 3, 4];
+    for seed in 1..=3 {
+        let mut safety = Safety::new(&ids);
+        let mut cluster = Cluster::with_election(&ids, seed).expect("five members");
+        // Every voter reports before the first leader, and then two are held.
+        safety.run_until(&mut cluster, 10_000, "a leader", |cluster| {
+            cluster.leader().is_some()
+        });
+        let leader = cluster.leader().expect("a leader");
+        let mut rest = ids.into_iter().filter(|&id| id != leader);
+        let [follows, replaced, late, later] = [(); 4].map(|()| rest.next().expect("five"));
+        safety.run(&mut cluster, 3_000);
+        cluster.set_replay_rate(1);
+        for _ in 0..400 {
+            let _ = cluster.offer(b"before");
+            safety.run(&mut cluster, 1);
+        }
+        safety.run(&mut cluster, 500);
+        for member in [late, later, replaced] {
+            safety.wipe(&mut cluster, member);
+        }
+        safety.run_until(&mut cluster, 5_000, "three catch up", |cluster| {
+            [replaced, late, later]
+                .iter()
+                .all(|&id| cluster.election_state(id) == Some(ElectionState::FollowerCatchup))
+        });
+        cluster.fill(leader);
+        for _ in 0..5 {
+            cluster.offer(b"no room").expect("the publication takes it");
+        }
+        safety.run(&mut cluster, 5);
+        assert!(cluster.append_position(follows) > cluster.append_position(leader));
+        let member = cluster.member(leader).expect("a member");
+        assert!(member.leader_waits_for_voters(), "seed {seed}");
+
+        let took = commits_without(&mut safety, &mut cluster, leader, 120_000)
+            .unwrap_or_else(|| panic!("seed {seed}: the cluster is stuck"));
+        println!("seed {seed}: committed again after {took} ms");
+        let member = cluster.member(leader).expect("a member");
+        assert_eq!(member.leader_recordings_stopped(), 1, "seed {seed}");
+    }
+}

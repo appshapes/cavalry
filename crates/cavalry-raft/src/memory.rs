@@ -259,6 +259,8 @@ struct Disk {
     /// A write to its recording of the log failed, so that the recording has stopped:
     /// nothing more reaches its log until it has left that log or replay.
     recording_stopped: bool,
+    /// The recording of a term this member leads is refused (`Cluster::refuse_recordings`).
+    refuses_recordings: bool,
     /// Where one of its recordings of the log ends and the next begins, below where
     /// its log ends: what [`Cluster::end_recording`] marked. A replication's replay
     /// of its log ends at the first of these above where the replay began.
@@ -313,6 +315,7 @@ impl Disk {
             sync_paused: false,
             full: false,
             recording_stopped: false,
+            refuses_recordings: false,
             recording_ends: Vec::new(),
             cut_since_ns: None,
             image_lost: false,
@@ -698,6 +701,9 @@ impl Io for MemberIo<'_> {
     fn add_log(&mut self, term: i64, base: i64) -> Result<Option<Log>, Self::Fault> {
         if let Some(disk) = self.world.disks.get_mut(self.own) {
             disk.took_a_log_cut_short |= disk.cut_short;
+        }
+        if let Some(disk) = self.world.disks.get_mut(self.own) {
+            disk.recording_stopped = disk.refuses_recordings;
         }
         let session_id = 1_000 + i32::try_from(term).unwrap_or(0);
         self.world.publications.push(Publication {
@@ -2224,6 +2230,16 @@ impl Cluster {
     pub fn fill(&mut self, member: i32) {
         if let Some(disk) = self.disk_mut(member) {
             disk.full = true;
+        }
+    }
+
+    /// Leaves the member's log directory with no room even for the files a recording
+    /// begins with, with `on`: the recording of a term it leads from now on is refused,
+    /// and counts as stopped at the term's base. Without `on` recordings start again
+    /// (ADR 0201).
+    pub fn refuse_recordings(&mut self, member: i32, on: bool) {
+        if let Some(disk) = self.disk_mut(member) {
+            disk.refuses_recordings = on;
         }
     }
 

@@ -2378,12 +2378,6 @@ counter = "cluster.leader_quorum_losses"
 
 [[transition]]
 machine = "cluster_election"
-from = "leader_log_replication"
-to = "init"
-counter = "cluster.leader_recordings_stopped"
-
-[[transition]]
-machine = "cluster_election"
 from = "leader_ready"
 to = "init"
 counter = "cluster.elections_failed"

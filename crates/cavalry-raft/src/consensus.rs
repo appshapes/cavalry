@@ -21,8 +21,8 @@ use cavalry_proto::cluster::{
     LEADER_HEARTBEAT_TIMEOUT_NS, LIVE_ADD_MAX_WINDOW, LogReport, MAX_MEMBERS, MemberPosition,
     Message, PROTOCOL_VERSION, STARTUP_CANVASS_TIMEOUT_NS, TermAction, TermFields, TermSpan,
     TimeUnit, Vote, VoteRequest, ballot, candidacy_term, candidate, canvass_position_action,
-    clears_vote_floor, commit_position, new_leadership_term_action, next_fields, quorum,
-    request_vote, takes_leader, votes_in_term, withheld_vote, withholds,
+    clears_vote_floor, commit_position, log_at_least, new_leadership_term_action, next_fields,
+    quorum, request_vote, takes_leader, votes_in_term, withheld_vote, withholds,
 };
 use cavalry_shm::counters::CounterId;
 use cavalry_shm::counters::generated::{
@@ -1103,8 +1103,16 @@ pub struct Consensus {
     /// recording of its log had stopped (ADR 0201).
     recordings_stopped: u64,
     /// Whether this member's recording of its log had stopped at its last duty cycle as
-    /// leader, with too few members able to vote for another (ADR 0201).
+    /// leader, and it led on (ADR 0201).
     waits_for_voters: bool,
+    /// Since when, as a leader whose recording has stopped, it has found on every cycle
+    /// that an election in which every voter reports could make a leader, and `None`
+    /// when it did not find so on the last (ADR 0201).
+    could_elect_since_ns: Option<u64>,
+    /// Whether this member asked for the log publication of a term and has not given
+    /// it up since: a call that faulted half way can have left one, which init gives
+    /// up as it does one that is whole (ADR 0201).
+    log_asked: bool,
     /// Whether its last election began for that, its election before having closed.
     began_recording_stopped: bool,
     role: Role,
@@ -1288,6 +1296,8 @@ impl Consensus {
             aside_until_ns: 0,
             recordings_stopped: 0,
             waits_for_voters: false,
+            could_elect_since_ns: None,
+            log_asked: false,
             began_recording_stopped: false,
             role: Role::Follower,
             state: ElectionState::Init,
@@ -1403,9 +1413,8 @@ impl Consensus {
     }
 
     /// Whether this member leads with its recording of its log stopped, and commits
-    /// nothing, because too few members could vote for another leader: the value of the
-    /// `cluster.leader_waits_for_voters` gauge. It gives up leadership in the cycle in
-    /// which a quorum can vote, or once its active members fall below a quorum
+    /// nothing, because it knows of no quorum that holds its log and could elect
+    /// another leader: the value of the `cluster.leader_waits_for_voters` gauge
     /// (`spec/cluster.md`, "The commit position"; ADR 0201).
     pub fn leader_waits_for_voters(&self) -> bool {
         self.role == Role::Leader && self.waits_for_voters
@@ -2725,12 +2734,14 @@ impl Consensus {
         // A leader that began again holds the log publication of the term it led. It
         // gives it up, so that no follower's image of it goes on and the term it leads
         // next has a publication of its own, at that term's base (ADR 0082).
-        if self.log.is_some() {
+        if self.log_asked {
             if !io.remove_log()? {
                 return Ok(0);
             }
             self.log = None;
+            self.log_asked = false;
         }
+        self.could_elect_since_ns = None;
         // And it serves no member from here: a replay it runs is stopped, and it
         // asks no more about one it had stopped already. A fault leaves the rest for
         // the next cycle.
@@ -3324,20 +3335,68 @@ impl Consensus {
     /// leadership on this cycle, before it reads the members' positions
     /// (`spec/cluster.md`, "The commit position"; ADR 0201). Counted here, and the
     /// member stands aside from now. It leads on, and commits nothing above where its
-    /// recording stopped, while too few members could vote for another: a member that
-    /// holds a vote floor clears it only behind a leader, so a cluster whose leader
-    /// left it with such members would elect nobody again.
+    /// recording stopped, until one of two things holds. A quorum has shown it that it
+    /// holds no vote floor. Or, for the leader heartbeat timeout on end, an election in
+    /// which every voter reports could make a leader: a voter that holds a floor and
+    /// can no longer join this leader's log, which goes on past where the recording
+    /// ends, clears its floor only behind another leader.
     fn recording_stopped<I: Io>(&mut self, clock: Clock, io: &mut I) -> bool {
         let stopped = io.log_recording_stopped();
-        self.waits_for_voters = stopped && !self.quorum_can_vote(clock);
-        let stopped = stopped && !self.waits_for_voters;
-        if stopped {
+        self.could_elect_since_ns = if stopped && self.all_could_elect(clock) {
+            Some(self.could_elect_since_ns.unwrap_or(clock.now_ns))
+        } else {
+            None
+        };
+        let leaves = stopped
+            && (self.quorum_can_vote(clock)
+                || self.could_elect_since_ns.is_some_and(|since| {
+                    clock.now_ns.saturating_sub(since) >= LEADER_HEARTBEAT_TIMEOUT_NS
+                }));
+        self.waits_for_voters = stopped && !leaves;
+        if leaves {
             count(&mut self.recordings_stopped);
             self.aside_until_ns = clock
                 .now_ns
                 .saturating_add(aside_ns(self.recordings_stopped));
         }
-        stopped
+        leaves
+    }
+
+    /// Whether an election in which every voter reports could make a leader, as far as
+    /// this leader knows. A voter that holds a vote floor votes in it, by the case that
+    /// `spec/cluster.md` gives under "A member that lost its log", for a candidate
+    /// whose log no other's is ahead of, and does not stand itself (ADR 0145). So every
+    /// other voter is active; each that has not shown that it holds no floor is off
+    /// this leader's live log, canvassing or fed by a replay alone, where its log does
+    /// not pass this leader's own; and none of those is ahead of the longest log among
+    /// the rest, this leader's own with them.
+    fn all_could_elect(&self, clock: Clock) -> bool {
+        let others = || {
+            self.peers
+                .iter()
+                .take(self.count)
+                .enumerate()
+                .filter(|&(index, _)| index != self.own)
+                .map(|(_, peer)| peer)
+        };
+        let own = self.own_report();
+        let (term, position) = others()
+            .filter(|peer| peer.floorless)
+            .map(|peer| (peer.term, peer.position))
+            .fold((own.term, own.position), |longest, log| {
+                if log_at_least(log.0, log.1, longest.0, longest.1) {
+                    log
+                } else {
+                    longest
+                }
+            });
+        others().all(|peer| {
+            peer.reported
+                && clock.now_ns.saturating_sub(peer.at_ns) < LEADER_HEARTBEAT_TIMEOUT_NS
+                && (peer.floorless
+                    || (!peer.appended || peer.catching)
+                        && log_at_least(term, position, peer.term, peer.position))
+        })
     }
 
     /// Whether a quorum of the voters, this leader among them, could vote in an election
@@ -3472,11 +3531,15 @@ impl Consensus {
         clock: Clock,
         io: &mut I,
     ) -> Result<usize, I::Fault> {
+        // A recording that has stopped, or never began, ends nothing here: the member
+        // may hold the longest log, and it passes that on before it gives up (ADR 0201).
+        self.waits_for_voters = io.log_recording_stopped();
         if self.log.is_none() {
+            self.log_asked = true;
             self.log = io.add_log(self.term, self.term_base)?;
             return Ok(1);
         }
-        if self.recording_stopped(clock, io) || self.report_own(clock) {
+        if self.report_own(clock) {
             self.fail(clock);
             return Ok(1);
         }
@@ -3503,7 +3566,8 @@ impl Consensus {
     /// entry catches up with it, states 11 to 13. It fails its election when its
     /// active members fall below a quorum, as in state 5.
     fn leader_ready<I: Io>(&mut self, clock: Clock, io: &mut I) -> Result<usize, I::Fault> {
-        if self.recording_stopped(clock, io) || self.report_own(clock) {
+        self.waits_for_voters = io.log_recording_stopped();
+        if self.report_own(clock) {
             self.fail(clock);
             return Ok(1);
         }
@@ -3525,6 +3589,16 @@ impl Consensus {
         // Row 8 of the page. No member's log is ahead of this leader's: a report of a
         // term above its own has already failed this election.
         if counted < quorum(self.count) {
+            return Ok(work);
+        }
+        // A quorum holds this leader's log. With a recording that has stopped it appends
+        // nothing, so that its log goes on nowhere past where the recording ends, and
+        // gives up as a leader whose election has closed does (ADR 0201).
+        if io.log_recording_stopped() {
+            if self.recording_stopped(clock, io) {
+                self.fail(clock);
+                return Ok(1);
+            }
             return Ok(work);
         }
         let Some(log) = self.log else {

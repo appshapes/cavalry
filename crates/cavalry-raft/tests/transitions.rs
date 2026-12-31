@@ -874,18 +874,11 @@ fn every_transition_of_the_election_and_the_role_adds_one_to_a_counter_registere
     assert_eq!(leader.election_state(), ElectionState::Init);
     assert_eq!(leader.role(), Role::Follower);
 
-    // Its recording of its log has stopped, in each of the same three states: it gives
-    // up leadership, once a member that can vote has reported (ADR 0201).
+    // Its recording of its log has stopped, its election closed or in leader ready: it
+    // gives up leadership, once a quorum has its log and can vote (ADR 0201).
     let mut io = Stub::new();
     let mut leader = elector(18);
     let ms = to_closed_leader(&mut watch, &mut leader, &mut io, 1);
-    io.recording_stopped = true;
-    watch.work(&mut leader, &mut io, ms);
-    assert_eq!(leader.election_state(), ElectionState::Init);
-    let mut io = Stub::new();
-    let mut leader = elector(19);
-    let ms = to_leader_log_replication(&mut watch, &mut leader, &mut io, 1);
-    watch.read(&mut leader, &mut io, ms, &append_position(1, 0));
     io.recording_stopped = true;
     watch.work(&mut leader, &mut io, ms);
     assert_eq!(leader.election_state(), ElectionState::Init);

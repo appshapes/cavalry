@@ -46,6 +46,9 @@ pub struct Stub {
     pub image: Option<i64>,
     /// Whether `record_term` fails.
     pub fail_record: bool,
+    /// Whether `add_log` fails, having made the publication, as a module's does whose
+    /// recording could not be named in the log directory (ADR 0201).
+    pub fail_add: bool,
     /// Whether `remove_log` fails.
     pub fail_remove: bool,
     /// How many more times a call that stops a recording, `leave_log`, `remove_log`
@@ -127,6 +130,7 @@ impl Stub {
             append_position: 0,
             image: None,
             fail_record: false,
+            fail_add: false,
             fail_remove: false,
             stops_pending: 0,
             truncating: false,
@@ -327,6 +331,9 @@ impl Io for Stub {
 
     fn add_log(&mut self, term: i64, base: i64) -> Result<Option<Log>, Self::Fault> {
         self.call(Call::AddLog(term, base));
+        if self.fail_add {
+            return Err("the recording cannot be named");
+        }
         Ok(Some(Log {
             session_id: 77,
             recording_id: 5,

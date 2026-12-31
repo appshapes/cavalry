@@ -39,7 +39,7 @@ fn sends(io: &Stub, template: Template) -> usize {
 /// Takes `member` from init to leader log replication as the leader of term 0, its log
 /// added: both other members report in canvass, neither ahead, and both vote for it.
 /// Returns the next millisecond.
-fn to_leader_log_replication(member: &mut Consensus, io: &mut Stub) -> u64 {
+fn to_the_ballot_won(member: &mut Consensus, io: &mut Stub) -> u64 {
     work(member, io, 1);
     for other in [1, 2] {
         read(member, io, 2, &canvass_position(other, -1, 0));
@@ -63,6 +63,12 @@ fn to_leader_log_replication(member: &mut Consensus, io: &mut Stub) -> u64 {
     work(member, io, 505);
     assert_eq!(member.election_state(), ElectionState::LeaderLogReplication);
     assert_eq!(member.role(), Role::Leader);
+    506
+}
+
+/// To leader log replication, the term's log publication added.
+fn to_leader_log_replication(member: &mut Consensus, io: &mut Stub) -> u64 {
+    to_the_ballot_won(member, io);
     // The log publication of term 0, at base 0.
     work(member, io, 506);
     assert_eq!(io.count(|call| *call == Call::AddLog(0, 0)), 1);
@@ -622,28 +628,40 @@ fn a_leader_whose_recording_stopped_gives_up_leadership_in_that_cycle() {
     assert_eq!(leader.leader_recordings_stopped(), 1, "once");
 }
 
-/// The same before its election has closed: in leader log replication and leader ready
-/// the election fails, counted in both counters, as for a lost quorum.
+/// Before its election has closed it gives up once a quorum holds its log, and not
+/// before: it can be the only member with that log. It appends nothing in the term, and
+/// its election fails, counted in both counters, as for a lost quorum (ADR 0201).
 #[test]
-fn a_leader_whose_recording_stopped_before_its_election_closed_fails_it() {
-    for reach in [to_leader_log_replication, to_leader_ready] {
-        let mut io = Stub::new();
-        let mut leader = elector(1);
-        let ms = reach(&mut leader, &mut io);
-        // A member that has recorded the term and holds no vote floor can vote.
-        read(&mut leader, &mut io, ms, &append_position(1, 0));
-        let before = leader.counts();
-        io.recording_stopped = true;
+fn a_leader_whose_recording_stopped_before_its_election_closed_passes_its_log_on_first() {
+    let mut io = Stub::new();
+    let mut leader = elector(1);
+    let mut ms = to_leader_log_replication(&mut leader, &mut io);
+    io.append_position = 96;
+    io.recording_stopped = true;
+    let before = leader.counts();
+    // A member that holds no vote floor and still lacks the log.
+    for _ in 0..5 {
+        read(&mut leader, &mut io, ms, &append_position(1, 32));
         work(&mut leader, &mut io, ms);
-        assert_eq!(leader.election_state(), ElectionState::Init);
-        assert_eq!(leader.role(), Role::Follower);
-        assert_eq!(leader.election_cause(), ElectionCause::ElectionFailed);
-        assert_eq!(leader.leader_recordings_stopped(), 1);
-        assert_eq!(
-            leader.counts().elections_failed,
-            before.elections_failed + 1
-        );
+        assert_eq!(leader.election_state(), ElectionState::LeaderLogReplication);
+        assert!(leader.leader_waits_for_voters());
+        ms += 1;
     }
+    // Now it holds it.
+    for _ in 0..4 {
+        read(&mut leader, &mut io, ms, &append_position(1, 96));
+        work(&mut leader, &mut io, ms);
+        ms += 1;
+    }
+    assert_eq!(leader.election_state(), ElectionState::Init);
+    assert_eq!(leader.role(), Role::Follower);
+    assert_eq!(leader.election_cause(), ElectionCause::ElectionFailed);
+    assert_eq!(leader.leader_recordings_stopped(), 1);
+    assert_eq!(
+        leader.counts().elections_failed,
+        before.elections_failed + 1
+    );
+    assert_eq!(leader.counts().elections_closed, before.elections_closed);
 }
 
 /// The member stands aside for twice the leader heartbeat timeout after it gave up:
@@ -912,4 +930,32 @@ fn a_leader_whose_recording_stopped_does_not_count_a_voter_whose_catch_up_goes_o
     work(&mut leader, &mut io, ms + 2);
     assert_eq!(leader.role(), Role::Follower);
     assert_eq!(leader.leader_recordings_stopped(), 1);
+}
+
+/// The term's log publication is made and the step after it faults. The member gives
+/// that publication up in init all the same, as one that is whole: held on, it would
+/// refuse every later term that the member is elected to (ADR 0201).
+#[test]
+fn a_leader_gives_up_a_log_publication_that_was_half_made() {
+    let mut io = Stub::new();
+    let mut leader = elector(1);
+    let ms = to_leader_log_replication(&mut leader, &mut io);
+    // As far as that, and once more, with the step that faults.
+    let higher = canvass_position(1, 7, 0);
+    read(&mut leader, &mut io, ms, &higher);
+    work(&mut leader, &mut io, ms);
+    let removed = io.count(|call| *call == Call::RemoveLog);
+
+    let mut io = Stub::new();
+    let mut leader = elector(1);
+    io.fail_add = true;
+    let ms = to_the_ballot_won(&mut leader, &mut io);
+    leader
+        .do_work(at(ms), &mut io)
+        .expect_err("the step faults");
+    read(&mut leader, &mut io, ms + 1, &higher);
+    work(&mut leader, &mut io, ms + 1);
+    assert_eq!(leader.election_state(), ElectionState::Canvass);
+    assert_eq!(io.count(|call| *call == Call::RemoveLog), removed);
+    assert_eq!(removed, 1);
 }

@@ -372,7 +372,6 @@ States: `init`, `canvass`, `nominate`, `candidate_ballot`, `follower_ballot`, `l
 | `closed` | `init` | `cluster.leader_recordings_stopped` |
 | `leader_log_replication` | `init` | `cluster.elections_failed` |
 | `leader_log_replication` | `init` | `cluster.leader_quorum_losses` |
-| `leader_log_replication` | `init` | `cluster.leader_recordings_stopped` |
 | `leader_ready` | `init` | `cluster.elections_failed` |
 | `leader_ready` | `init` | `cluster.leader_quorum_losses` |
 | `leader_ready` | `init` | `cluster.leader_recordings_stopped` |

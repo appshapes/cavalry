@@ -5602,3 +5602,57 @@ fn a_leader_whose_own_recording_stops_is_replaced_and_the_cluster_commits_again(
         driver.close().expect("the driver closes");
     }
 }
+
+/// A member whose log directory has no room even for the files a recording begins with,
+/// here one it may not write in: the driver refuses the recording of the term it leads.
+/// Its duty cycles do not fail for that. It gives the term up, counted, and stands aside
+/// for 20 s, and once a recording can start it leads and commits (ADR 0201).
+#[cfg(unix)]
+#[test]
+fn a_leader_whose_recording_is_refused_gives_up_and_leads_once_it_can_record() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TestDir::new("recording-refused");
+    let ports = free_ports(5);
+    let endpoints: Vec<String> = ports
+        .iter()
+        .map(|port| format!("127.0.0.1:{port}"))
+        .collect();
+    let members = format!("0,{}", endpoints.join(","));
+    let (driver_dir, log_dir) = (dir.0.join("member-0"), dir.0.join("member-0-log"));
+    let driver = Driver::start(&driver_dir, &log_dir).expect("the driver starts");
+    let mut module =
+        ConsensusModule::start(&driver_dir, &log_dir, &members, 0).expect("the member starts");
+    let writable = std::fs::metadata(&log_dir)
+        .expect("the log directory")
+        .permissions();
+    std::fs::set_permissions(&log_dir, std::fs::Permissions::from_mode(0o555))
+        .expect("the log directory is closed to writes");
+
+    let began = Instant::now();
+    while module.leader_recordings_stopped() == 0 {
+        module.do_work().expect("a refused recording is no fault");
+        assert!(
+            began.elapsed() < Duration::from_secs(10),
+            "it never gave up"
+        );
+    }
+    assert_eq!(module.role(), Role::Follower);
+    assert_eq!(module.commit_position(), 0);
+    std::fs::set_permissions(&log_dir, writable).expect("writable again");
+
+    let gave_up = Instant::now();
+    while module.commit_position() == 0 {
+        module.do_work().expect("the member's duty cycle");
+        assert!(
+            gave_up.elapsed() < Duration::from_secs(40),
+            "it did not commit once it could record"
+        );
+    }
+    assert!(
+        gave_up.elapsed() >= Duration::from_secs(19),
+        "it stood aside"
+    );
+    assert_eq!(module.leader_recordings_stopped(), 1);
+    module.close().expect("the member closes");
+    driver.close().expect("the driver closes");
+}
