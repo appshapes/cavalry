@@ -152,8 +152,17 @@ feature that followed this page, commit by commit.
      ignores. What must outlast the work item has left it by then, committed with the
      feature (`CLAUDE.md`, Working rules for agents). Then comment the commit hashes on
      the work item (`brigade work-item comment <number>`, the text on stdin) and move it
-     to Done (`brigade work-item move <number> done`). Do not close it: a finished work
-     item stays in Done, and closing it is the owner's word. Then run `just tidy`: it
+     to Done (`brigade work-item move <number> done`). Then put it into the release to
+     come, `brigade work-item release <number> Cavalry <version>`. The release to come
+     is the lowest version that `brigade release Cavalry` lists as not out and whose tag
+     `v<version>` is not pushed: `git ls-remote origin refs/tags/v<version>` prints
+     nothing for it. From a release's tag to its publish on the board, two releases are
+     not out, and the tagged one takes no more work. A work item that changes
+     nothing a user of the release gets, a test, a gate, a workflow, a rule or a
+     decision, goes into none. The comment says which release, or none
+     ([ADR 0199](../decisions/0199-keep-the-release-to-come-on-the-board-with-the-landed-work-that-waits-for-it.md)).
+     Do not close the work item: it stays in Done, until its release is out when
+     it has one, and closing it is the owner's word. Then run `just tidy`: it
      retires every branch whose pull request merged, locally and on origin, with its worktree; `just tidy <branch>`
      retires a working branch that never needed a pull request. It matches a merged
      pull request to what is here by the head's name, and by the upstream of a local
