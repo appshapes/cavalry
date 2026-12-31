@@ -78,8 +78,9 @@ pub struct Cluster {
     down: [bool; 3],
     /// The member that the test has told to stop.
     stopping: Option<usize>,
-    /// Whether a member that ends by itself is started again, as an operator does it.
-    starts_again: bool,
+    /// The member that the fault may lead to end by itself, which is then started again,
+    /// as an operator does it. Any other member that ends by itself fails the test.
+    starts_again: Option<usize>,
     said: Vec<String>,
 }
 
@@ -119,7 +120,7 @@ impl Cluster {
             clocks: Vec::new(),
             down: [false; 3],
             stopping: None,
-            starts_again: false,
+            starts_again: None,
             said: Vec::new(),
             dir,
         };
@@ -244,15 +245,15 @@ impl Cluster {
     }
 
     /// Finds a member whose process ended with nobody ending it: it is started again on
-    /// its log directory where the fault may do that to a member, and fails the test
-    /// where it may not.
+    /// its log directory where it is the member the fault may do that to, and fails the
+    /// test where it is not.
     fn tend(&mut self) {
         for id in 0..3 {
             let ended = self.members[id].process.as_mut().and_then(Process::ended);
             let Some(status) = ended else { continue };
             self.members[id].process = None;
             assert!(
-                self.starts_again || self.down[id],
+                self.starts_again == Some(id) || self.down[id],
                 "{}: member {id}'s process ended by itself with {status}",
                 self.name
             );
@@ -460,9 +461,10 @@ impl Cluster {
         self.rooms[id].free();
     }
 
-    /// Lets a member that ends by itself be started again from here on.
-    pub fn starts_again(&mut self) {
-        self.starts_again = true;
+    /// Lets the member `id`, the one the fault is made in, end by itself from here on and
+    /// be started again. Another member that ends by itself still fails the test.
+    pub fn starts_again(&mut self, id: usize) {
+        self.starts_again = Some(id);
     }
 
     /// Sets the clock of the member's host `seconds` from this one's.
