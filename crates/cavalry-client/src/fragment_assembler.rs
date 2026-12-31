@@ -1,6 +1,5 @@
 //! [`FragmentAssembler`]: hands a subscriber each message whole, however many frames
-//! carried it (`spec/log-buffer.md`, "Reassembling a message"; ADR 0200). In Aeron, this
-//! is `FragmentAssembler` and `ControlledFragmentAssembler` (`docs/glossary.md`).
+//! carried it (`spec/log-buffer.md`, "Reassembling a message"; ADR 0200).
 //!
 //! What it knows of an image is in the slot the subscription gave that image, so a poll
 //! finds it with no search. A buffer is in a slot while a message is being put together
@@ -189,8 +188,7 @@ impl Pool {
 }
 
 /// The header of a message of `length` bytes, from its first fragment's and its last's,
-/// as Aeron's `BufferBuilder` completes it: what the one frame that held it all would
-/// have carried at the first's place.
+/// what the one frame that held it all would have carried at the first's place.
 fn whole_header(first: &DataFrameHeader, last: &DataFrameHeader, length: usize) -> DataFrameHeader {
     // Never refused: a message is at most 16 MiB.
     DataFrameHeader::new(
@@ -233,9 +231,7 @@ impl Slot {
 /// Reads a subscription and hands its program each message whole, however many frames
 /// carried it (`spec/log-buffer.md`, "Reassembling a message"; ADR 0200). A message
 /// longer than [`Publication::max_payload_length`](crate::Publication::max_payload_length)
-/// is sent as several fragments, and [`Subscription::poll`] hands over each by itself. In
-/// Aeron, this is `FragmentAssembler`, and `ControlledFragmentAssembler` for
-/// [`controlled_poll`](Self::controlled_poll).
+/// is sent as several fragments, and [`Subscription::poll`] hands over each by itself.
 ///
 /// Make one assembler for a subscription and poll through it, and through nothing else.
 /// Fragments that a poll of the subscription's own reads are not the assembler's, and an
@@ -289,7 +285,7 @@ impl Slot {
 /// the message.
 ///
 /// **A message that cannot be whole** is dropped, and the poll that finds it out returns
-/// [`AssemblyFault::MessageDropped`]. Aeron's assembler drops it and tells nobody. A
+/// [`AssemblyFault::MessageDropped`]. A
 /// program that polls on after that fault is handed every whole message.
 ///
 /// **Memory** has a bound: one buffer for each image that is inside a long message, so

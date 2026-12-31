@@ -234,9 +234,9 @@ cannot append yet unread, so that the log's back pressure reaches the client
 
 A reader hands on each data frame by itself, as "Reading" says, and with that it
 conforms to this page. A client may offer a second reader above it, one that *reassembles*:
-it hands its program each message whole, however many fragments carried it. In Aeron,
-this is `FragmentAssembler`. This section says what such a reader does, and asks
-nothing of a reader that hands on frames (ADR 0200).
+it hands its program each message whole, however many fragments carried it.
+This section says what such a reader does, and asks nothing of a reader that hands on
+frames (ADR 0200).
 
 A frame whose flags hold BEGIN and END is a message, and is handed on as it is. Any
 other message begins at a frame with BEGIN, goes on in the data frames that follow it in

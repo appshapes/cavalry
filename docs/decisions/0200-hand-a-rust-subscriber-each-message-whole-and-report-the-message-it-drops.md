@@ -10,18 +10,15 @@
 
 A message longer than the MTU less 32 bytes is sent as fragments, each a data frame.
 `Subscription::poll` calls its handler once for each frame, so a program that sends long
-messages must join them itself. ADR 0138 counts that among what an Aeron user reaches
-for first (condition 2, feature 7), and ADR 0187 left it for after the beta. It is
+messages must join them itself. ADR 0138 counts a whole message among what a user
+reaches for first (condition 2, feature 7), and ADR 0187 left it for after the beta. It is
 requirement R3 of Cavalry's page on the Brigade Board. This is its first part, for Rust.
 ADR 0195 binds it: a 0.1.x release moves no version, adds no variant to a public enum
 and breaks no call.
 
-Aeron's `FragmentAssembler` wraps the program's handler. It passes a message in one
-frame through. It copies a longer one into a buffer for its session, which grows, and
-hands it on at its END flag. `ControlledFragmentAssembler` does the same for a controlled
-poll. When a fragment does not follow the one before, or the
-first was never seen, it drops the message and tells nobody. Invariant 1 does not allow
-that: a message is delivered once, or its absence is reported.
+A reader that joins them can find that it was not given all of a message. To drop what
+it has and say nothing would break invariant 1: a message is delivered once, or its
+absence is reported to the subscriber.
 
 What a reader can meet, read in the driver and tried in
 `crates/cavalry-client/tests/fragment_assembler.rs`:
@@ -49,11 +46,10 @@ fragment_limit)`, with the handler that `Subscription::poll` takes, or
 **What the handler is given.** A message in one frame, as the view into the log it is. A
 longer one once, from the assembler's buffer, with the header that one frame holding all
 of it would have: the first fragment's place, ids and reserved value, 32 bytes and the
-message's length, and the BEGIN and END flags. That is Aeron's `completeHeader`. Work
-item 805 says that Aeron hands on the last fragment's header, and its source says
-otherwise. The position that the header names is where the message begins, so a replay
-from it gives the message whole; one from the last fragment's would begin inside it. An
-abort leaves the whole message, and the next read hands it over again.
+message's length, and the BEGIN and END flags. The position that the header names is
+where the message begins, so a replay from it gives the message whole; one from the last
+fragment's would begin inside it. An abort leaves the whole message, and the next read
+hands it over again.
 
 **How a dropped message is reported.** The poll that finds the break returns
 `AssemblyFault::MessageDropped`, with the session id, the position of the first fragment
@@ -102,8 +98,7 @@ conforms, as the five other clients' do, so no conformance vector or test change
 
 ## Alternatives considered
 
-- **A closure that wraps the handler, for `Subscription::poll` to call, as in Aeron.**
-  Lost: a handler sees frames alone. It learns neither that padding ended a message nor
+- **A closure that wraps the handler, for `Subscription::poll` to call.** Lost: a handler sees frames alone. It learns neither that padding ended a message nor
   that an image has gone, so it would report late or never, and would hold the buffer.
 - **A second handler, or a `Result` in the handler, for the report.** Lost: every other
   fault of a subscriber is the poll's own answer (ADR 0021), which `?` carries and a
@@ -124,7 +119,7 @@ conforms, as the five other clients' do, so no conformance vector or test change
   the message with it, unreported (invariant 1).
 - **The same limit, with the message dropped and reported.** Lost: it drops messages that
   the subscriber had the means to read, to save a small part of what its logs take.
-- **A buffer that grows from small, as Aeron's.** Lost: it copies the message again at
+- **A buffer that grows from small.** Lost: it copies the message again at
   each growth, inside a poll, and unwritten pages cost nothing.
 - **A counter in the counters file.** Lost for now: the client would add it through a
   command, which every assembler would then wait for, and the program that polls is told
@@ -174,5 +169,3 @@ caller's buffer; or when an operator needs dropped messages from the counters fi
 - `spec/log-buffer.md`, "Reassembling a message" and "Reading"; `spec/frame.md`, "Flags"
 - ADRs 0021, 0114, 0138, 0145, 0187 and 0195
 - [Read messages longer than one frame](../how-to/read-messages-longer-than-one-frame.md)
-- Aeron, `aeron-client/src/main/java/io/aeron/{FragmentAssembler,
-  ControlledFragmentAssembler,BufferBuilder}.java`, read at `master` on 2026-12-31

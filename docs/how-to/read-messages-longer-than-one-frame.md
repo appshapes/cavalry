@@ -5,7 +5,6 @@ with all of it, when a message is longer than one frame. What the reader does is
 [the log buffer page, "Reassembling a message"](../reference/log-buffer.md#reassembling-a-message);
 why it works so is
 [ADR 0200](../decisions/0200-hand-a-rust-subscriber-each-message-whole-and-report-the-message-it-drops.md).
-In Aeron, this is `FragmentAssembler` ([glossary](../glossary.md)).
 
 A publication sends a message longer than `publication.max_payload_length()`, 1,376 bytes
 by default, as several fragments, each in a frame of its own. `Subscription::poll` calls
