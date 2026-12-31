@@ -57,6 +57,33 @@ class Names(unittest.TestCase):
         self.lint.WAITS = ()
         self.assertEqual(self.read(title, "docs/SUMMARY.md"), ["docs/SUMMARY.md:1 names `blorpo`"])
 
+    def test_a_phrase_is_found_as_its_words_in_a_row(self):
+        self.lint.PHRASES = ((3, self.lint.digest("plain words limited")),)
+        self.assertEqual(self.read("by Plain Words, Limited."), ["a.md:1 names `plain words limited`"])
+        self.assertEqual(self.read("plain words are limited"), [])
+
+    NOTICE = ('X = 1\nSOURCE_NOTICE = (\n    "// From Blorpo.",\n    "// Changed.",\n)\n'
+              'SOURCE_NOTICE_FILES = ("src/a.rs",)\nSOURCE_NOTICE_ENTRY = "Blorpo"\nY = "Blorpo"\n')
+
+    def test_the_notice_passes_at_the_top_of_a_listed_file_and_nowhere_else(self):
+        notice = self.lint.Notice(self.NOTICE)
+        found = lambda path, text: self.lint.read(path, text, self.find, notice.passes(path, text))
+        top = "// From Blorpo.\n// Changed.\n"
+        self.assertEqual(found("src/a.rs", top + "\nfn a() {}\n"), [])
+        self.assertEqual(found("src/a.rs", top + "// as Blorpo does\n"), ["src/a.rs:3 names `blorpo`"])
+        self.assertEqual(found("src/a.rs", "\n" + top), ["src/a.rs:2 names `blorpo`"])
+        self.assertEqual(found("src/b.rs", top), ["src/b.rs:1 names `blorpo`"])
+
+    def test_the_notices_script_may_hold_the_text_and_no_more(self):
+        notice = self.lint.Notice(self.NOTICE)
+        path = self.lint.Notice.PATH
+        self.assertEqual(self.lint.read(path, self.NOTICE, self.find, notice.passes(path, self.NOTICE)),
+                         [f"{path}:8 names `blorpo`"])
+
+    def test_a_script_with_no_notice_passes_nothing(self):
+        notice = self.lint.Notice("X = 1\n")
+        self.assertEqual((notice.passes("src/a.rs", "// a\n"), notice.files), (set(), ()))
+
     def test_what_waits_is_a_directory_or_one_file(self):
         self.assertTrue(self.lint.held("spec/a.md", ("spec/",)))
         self.assertFalse(self.lint.held("specs.md", ("spec/",)))
