@@ -48,12 +48,12 @@ Checks:
   change  over the range: a change to a public item (a line with `pub ` in a crate's
           src/), to spec/, counters.toml or config.toml needs a change under docs/ or to
           a README; a change to spec/ needs an ADR in the same change whose Status is
-          Accepted; an ADR that was already Accepted may change only its Status line,
-          its own file name, and in a path a record's file name before the change for
-          the same record's after it (ADR 0203). For the records of `REWORDED`, and until
-          work item 811's last share takes that list away, the words may change once
-          more, so that a record names no other product: `reworded` says what of such a
-          record is still held;
+          Accepted and that was not there before the change; an ADR that was already
+          Accepted may change only its Status line, its own file name, and in a path a
+          record's file name before the change for the same record's after it (ADR
+          0203). For the records of `REWORDED`, and as long as that list is there, the
+          words may change once more, so that a record names no other product (ADR 0209):
+          `reworded` says what of such a record is still held;
           and CHANGELOG.md gains no entry line, one that begins `- ` or two spaces,
           but a fold's, which moves it out of the entry files under changelog.d/ in
           the same change, and a correction's, which replaces a line where it
@@ -108,11 +108,12 @@ REF_DEF = re.compile(r"^\s*\[[^\]]+\]:\s*(\S+)", re.M)
 PUB_LINE = re.compile(r"^[+-]\s*pub\s")
 SCHEME = re.compile(r"^[a-z][a-z0-9+.-]*:")
 
-# The Accepted records whose words may change once more, so that they name no other
-# product (ADR 0203, "The two steps"; work item 811): the records in which
-# scripts/lint-names.py found a name at `UNWORDED`, the commit whose text each is read
-# against. `reworded` holds the rest of each. The last share of work item 811 takes all of
-# this away, with `blocks`, `reworded`, their tests and scripts/reworded.py.
+# The records whose words may change once more, so that they name no other product (ADR
+# 0203, "The two steps"; ADR 0209): those in which scripts/lint-names.py found a name at
+# `UNWORDED`, the commit whose text each is read against. The gate reads the Accepted ones,
+# with `reworded`, and scripts/reworded.py reads all of them. When the last is reworded, a
+# change of its own takes all of this away, with `blocks`, `reworded`, their tests and
+# scripts/reworded.py (work item 811): a change that rewords a record needs the list.
 UNWORDED = "93666d0"
 REWORDED = frozenset("""
     0001 0007 0008 0009 0010 0011 0012 0013 0014 0015 0016 0018 0019 0020 0021 0022 0023
@@ -127,7 +128,9 @@ REWORDED = frozenset("""
 ALSO_REWORDED = frozenset({
     ("0051", "073a3b7edcb5"),  # Revisit: the name of a function
 })
-STARTS = re.compile(r"\s*(?:[-*+] |\d+[.)] |\||#{1,6} )")
+STARTS = re.compile(r"[-*+] |\d+[.)] |\||#{1,6}(?: |$)|>|(?:=+|-+|(?:\* ?){3,}|(?:_ ?){3,})$")
+MARK = re.compile(r"#{1,6}(?= |$)|[-*+](?= )|\d+[.)](?= )|\||>|```|~~~|[-=*_ ]+$|")
+TAG = re.compile(r"<(?!https?:)[A-Za-z/!?][\w-]*|\{\{")
 LABEL = re.compile(r"^- \*\*([^*]+):\*\*", re.M)
 NUMBER = re.compile(r"(?<![A-Za-z\d])\d+(?:[.,]\d+)*")  # not the 64 of `i64`
 
@@ -683,21 +686,84 @@ def changelog():
 def blocks(text: str) -> list[str]:
     """A record's paragraphs, list items, table rows and headings, in order, each with its
     indent and with its line breaks read as spaces, so that a text may be wrapped again. A
-    line inside a fence is a block as it stands."""
+    line inside a fence is a block as it stands, and so is a line of a quote, and a line
+    of `-` or `=`, which makes a heading of the paragraph above it. A wrapped line that
+    begins with a number and a full stop is no item, unless the number is 1 or the block
+    above it is of a list that it can go on with: Markdown reads it so."""
     out, fence, open_block = [], False, False
     for line in text.splitlines():
-        mark = line.lstrip().startswith(("```", "~~~"))
-        if mark or fence:
+        words = " ".join(line.split())
+        indent = len(line) - len(line.lstrip())
+        if line.lstrip().startswith(("```", "~~~")) or fence:
             out.append(line)
-            fence, open_block = fence != mark, False
-        elif not line.strip():
+            fence, open_block = fence != line.lstrip().startswith(("```", "~~~")), False
+        elif not words:
             open_block = False
-        elif open_block and not STARTS.match(line):
-            out[-1] += " " + " ".join(line.split())
+        elif open_block and not (STARTS.match(words) and goes_on(kind(out[-1]), indent, words)):
+            out[-1] += " " + words
         else:
-            out.append(line[:len(line) - len(line.lstrip())] + " ".join(line.split()))
-            open_block = not line.startswith("#")
+            out.append(line[:indent] + words)
+            open_block = not words.startswith(("#", ">"))
     return out
+
+
+def goes_on(above: tuple[int, str], indent: int, words: str) -> bool:
+    """Whether a line with a mark begins a block right under the open block `above`."""
+    number = re.match(r"\d+(?=[.)] )", words)
+    return (number is None or int(number[0]) == 1 or indent < above[0]
+            or (indent == above[0] and above[1][:1].isdigit()))
+
+
+def kind(block: str) -> tuple[int, str]:
+    """A block's indent and its mark: the `##` of a heading, the `-` or the `2.` of a list
+    item, the mark of a table row, a quote, a fence or a line of `-`, `=`, `*` or `_`, and
+    none for a paragraph."""
+    text = block.lstrip()
+    return len(block) - len(text), MARK.match(text)[0]
+
+
+def miscounted(some: list[str]) -> int:
+    """How many numbered items the page shows under another number than the text has: a list
+    counts on from its first item, whatever the numbers after it are."""
+    count, wrong = {}, 0
+    for block in some:
+        indent, mark = kind(block)
+        number = int(mark[:-1]) if mark[:1].isdigit() else None
+        count = {i: n for i, n in count.items() if i < indent or (i == indent and number is not None)}
+        if number is not None:
+            count[indent] = count.get(indent, number - 1) + 1
+            wrong += count[indent] != number
+    return wrong
+
+
+def parent(run: list[str], block: str | None) -> tuple[int, str] | None:
+    """The kind of the block in `run` that `block`, which follows the run, stands under."""
+    under = [kind(b) for b in run if block and kind(b)[0] < kind(block)[0]]
+    return under[-1] if under else None
+
+
+def in_order(few: list, many: list) -> bool:
+    """`few` is `many` with some left out."""
+    rest = iter(many)
+    return all(one in rest for one in few)
+
+
+def stretches(path: str, before: str, after: str, named) -> tuple[list[tuple], list[str]]:
+    """The two texts of a record side by side: each run of blocks that named a product, with
+    the blocks in its place now and the block that stands after it, None at the end; and the
+    blocks that named none and do not stand where they stood."""
+    old, new = blocks(before), blocks(after)
+    pairs, lost, at, gap = [], [], 0, []
+    for block in old:
+        if named(block) or (Path(path).name[:4], digest(block)) in ALSO_REWORDED:
+            gap.append(block)
+        elif block in new[at:]:
+            here = new.index(block, at)
+            pairs.append((gap, new[at:here], block))
+            at, gap = here + 1, []
+        else:
+            lost.append(block)
+    return pairs + [(gap, new[at:], None)], lost
 
 
 def by_number(text: str, records: set[str]) -> str:
@@ -713,39 +779,44 @@ def reworded(path: str, before: str, after: str, records: set[str]) -> list[str]
 
     A block that named no product stands as it stood and where it stood, a heading and a
     line of the list at the top among them. A block that named one may change its words or
-    go; none is added, and it has no number that the blocks in its place did not have. The
-    list at the top keeps every label, the record cites the records it cited, and no name
-    is left.
+    go; there are no more than there were, and none has a number that the blocks it stands
+    for did not have. What is left is of the kinds there were, in their order, and has no
+    HTML tag, comment or `{{` that was not there: a new heading, an item that becomes a
+    paragraph or a `<!--` would change how the blocks after it read, and those stand. So
+    would an item that goes when a block that stands is indented under it, or when the items
+    after it in a numbered list would count on from another number. The list at the top
+    keeps every label, the record cites the records it cited, and no name is left.
 
     It does not hold the meaning: in a block that named a product, a sentence can come to
-    say something else and pass. A second session reads each record against the one before
-    it for that."""
+    say something else and pass, and so can the one that says what a list under it is of. A
+    second session reads each record against the one before it for that."""
     names = script("lint-names")
     find = names.finder(names.NAMES)
     named = lambda text: bool(names.read("", " ".join(text.split()), find))
-    old, new = blocks(before), blocks(after)
-    broke, at, gap = [], 0, []
+    broke = []
     if before.split(". ", 1)[0] != after.split(". ", 1)[0]:
         broke.append("its number in the title changed")
-
-    def compare(was: list[str], now: list[str]) -> None:
+    pairs, lost = stretches(path, before, after, named)
+    for block in lost:
+        broke.append(f"a passage that named no product changed, moved or went: {block.strip()[:60]!r} "
+                     f"(digest {digest(block)})")
+    if miscounted(blocks(after)) > miscounted(blocks(before)):
+        broke.append("a numbered item is gone, so the page gives the ones after it other numbers: keep the item in "
+                     "other words")
+    for was, now, then in pairs:
+        if parent(now, then) != parent(was, then):
+            broke.append(f"the item is gone that this passage stands under: {then.strip()[:60]!r}")
         if len(now) > len(was):
             broke.append(f"it gained a passage: {now[len(was)].strip()[:60]!r}")
+        elif not in_order([kind(b) for b in now], [kind(b) for b in was]):
+            broke.append("a passage became one of another kind, a heading, a list item, a table row or a paragraph, "
+                         f"or has another indent: {' / '.join(b.strip()[:40] for b in now)!r}")
         gained = set(NUMBER.findall(" ".join(now))) - set(NUMBER.findall(" ".join(was)))
         if gained:
             broke.append(f"a passage gained a number: {' '.join(sorted(gained))}")
-
-    for block in old:
-        if named(block) or (Path(path).name[:4], digest(block)) in ALSO_REWORDED:
-            gap.append(block)
-        elif block in new[at:]:
-            here = new.index(block, at)
-            compare(gap, new[at:here])
-            at, gap = here + 1, []
-        else:
-            broke.append(f"a passage that named no product changed, moved or went: {block.strip()[:60]!r} "
-                         f"(digest {digest(block)})")
-    compare(gap, new[at:])
+        tags = set(TAG.findall(" ".join(now))) - set(TAG.findall(" ".join(was)))
+        if tags:
+            broke.append(f"a passage gained an HTML tag or comment: {' '.join(sorted(tags))}")
     labels = lambda text: LABEL.findall(text.split("\n## ", 1)[0])
     if labels(before) != labels(after):
         broke.append("a label of the list at its top changed")
@@ -789,10 +860,12 @@ def check_change() -> tuple[str, int]:
              "to a README (CLAUDE.md, invariant 6: docs ship in the same commit)")
     if any(f.startswith("spec/") for f in files):
         accepted = [f for f in files if f.startswith("docs/decisions/") and f.endswith(".md")
-                    and (content_at(head, f) or "") and adr_status(content_at(head, f) or "") == "Accepted"]
+                    and adr_status(content_at(head, f) or "") == "Accepted"
+                    and ADR_NAME.match(Path(f).name) and adr_status(record_at(base, f) or "") is None]
         if not accepted:
             find("change: spec/ changed with no ADR in the same change whose Status is Accepted "
-                 "(CLAUDE.md, Protocol: spec first, with an accepted ADR)")
+                 "(CLAUDE.md, Protocol: spec first, with an accepted ADR); a record that was there before the "
+                 "change does not count")
     # ADR 0075, ADR 0076: a change's changelog entry is a file under changelog.d/, and
     # CHANGELOG.md grows by entry lines only as a fold moves them out of entry files.
     # scripts/changelog.py has the rule and scripts/changelog-test.py its tests.
