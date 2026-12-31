@@ -258,9 +258,12 @@ impl std::fmt::Display for TermsError {
                                 only once it has heard every other member, and waits while \
                                 one is stopped. It catches up only \
                                 while its leader's log begins at position 0; where it no \
-                                longer does, leave the member stopped, and start the \
-                                cluster again as a new cluster, every member on a new log \
-                                directory, to have every member again. Do not put an older \
+                                longer does, leave the member stopped: the cluster goes on \
+                                while a quorum of the others runs. To have every member \
+                                again then, start the cluster again as a new cluster, every \
+                                member on a new log directory: that gives up everything the \
+                                cluster has committed. Keep the old log directories, which \
+                                hold the only copies. Do not put an older \
                                 copy of the file in its place: the member would vote with \
                                 an older record than the votes it cast";
         match self {
