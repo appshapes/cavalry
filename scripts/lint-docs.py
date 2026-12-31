@@ -125,6 +125,11 @@ REWORDED = frozenset("""
 # The passages of those records that name no product and give one away, such as the name of
 # a function of its API: the record's number and the passage's `digest`.
 ALSO_REWORDED = frozenset({
+    ("0011", "6db0d89c0b35"),  # "Keep 64 bytes": two other products, called systems
+    ("0018", "a0f9eddf2405"),  # Decision: "the design this copies"
+    ("0018", "ee9fd8715a94"),  # Easier: a comparison with the design it copies
+    ("0021", "4e2a9f05cf8c"),  # "A callback for events": the name of a class
+    ("0023", "3ebb3d038e7f"),  # Context: the names of two parts, in a quotation
     ("0051", "073a3b7edcb5"),  # Revisit: the name of a function
 })
 STARTS = re.compile(r"\s*(?:[-*+] |\d+[.)] |\||#{1,6} )")

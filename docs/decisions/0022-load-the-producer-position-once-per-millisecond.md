@@ -101,9 +101,9 @@ once the band has closed in the recorded runs.
 - **A configuration key for the cadence.** Lost: no `why_not_default` survives. 1 ms is
   the backoff strategy's longest park, and a reader of `publication.position` that
   needs it fresher than that has a publication of its own to ask.
-- **Have the publisher store its position into the counter itself.** Lost: another
-  store per message on the publisher, into a line the conductor and `doctor` read
-  (invariant 2), and a departure from Aeron, whose driver owns the counter.
+- **Have the publisher store its position into the counter itself.** Lost: another store
+  per message on the publisher, into a line the conductor and `doctor` read (invariant
+  2), and into a counter the driver owns.
 - **Bound the subscriber position loads the same way.** Deferred: the measurement
   throttled only the producer load, and the subscriber's line sees the same traffic from
   the conductor, which may be why `one_way` fell less than `claim_commit`. Its own

@@ -97,9 +97,9 @@ failing an unchanged commit.
   on one core stay there and starve each other; the harness refuses `--pin` with a
   repeated CPU for the same reason.
 - **Pre-touching the log in `cavalry-shm`.** Deferred: touching every page at creation
-  is the driver's duty, as Aeron's pre-touch option does, and the driver does not exist
-  yet (ADR 0007, feature 4). Until it does, the harness's warm-up covers one rotation,
-  and the gate measures what a driver that pre-touches would see.
+  is the driver's duty, and the driver does not exist yet (ADR 0007, feature 4). Until
+  it does, the harness's warm-up covers one rotation, and the gate measures what a
+  driver that pre-touches would see.
 - **Keeping the shared runners' baselines, and comparing.** Lost: a comparison that
   fails on noise trains everyone to ignore the gate, which is worse for invariant 2 than
   no comparison; the shared runners' tables stay in the logs as reports.
