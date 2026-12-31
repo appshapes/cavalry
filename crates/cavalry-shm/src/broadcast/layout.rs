@@ -1,3 +1,7 @@
+// Parts of this file follow algorithms in Aeron and Agrona, Copyright 2014-2025 Real
+// Logic Limited, licensed under the Apache License, Version 2.0. They were rewritten in
+// Rust and changed. The NOTICE file has the whole notice.
+
 //! The bytes and the arithmetic of `spec/broadcast-buffer.md`, version 0, on plain
 //! values: the constants, the header encoding and its checks, the record header, the
 //! trailer's bounds, and the transmit and receive arithmetic, each as a function a caller

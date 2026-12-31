@@ -19,10 +19,8 @@ committed log beside a member; a `ClusterSession` is a client's session with a c
 a `ClusterService` is a cluster's service beside a member, handed each committed entry
 and answering the sessions (all three below). Every message the client sends or receives goes
 through one `extern "C"` call on the caller's thread, as the ABI's page promises
-(ADR 0046's boundary; ADR 0051). In Aeron, this is the Java client's `Publication`,
-`Subscription` and `FragmentHandler`, which this one copies in shape: the handler
-receives a buffer it must not keep, and `tryClaim` and `offer` return a position or a
-code below zero.
+(ADR 0046's boundary; ADR 0051). The handler receives a buffer it must
+not keep, and `tryClaim` and `offer` return a position or a code below zero.
 
 The foreign function and memory API is the card's choice over JNI (ADR 0046, the JVM
 client): JNI would need a C shim compiled per platform and a build tool to build it,

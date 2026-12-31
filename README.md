@@ -2,7 +2,8 @@
 
 [![ci](https://github.com/appshapes/cavalry/actions/workflows/ci.yml/badge.svg)](https://github.com/appshapes/cavalry/actions/workflows/ci.yml)
 
-Send in the cavalry. Aeron-class latency without Aeron-class expertise.
+Send in the cavalry. Industry-leading low latency, without the specialist
+expertise it usually takes.
 
 Cavalry is a brokerless, low-latency message transport with a durable log and Raft
 replication, written in Rust. One daemon per host; clients map shared-memory log
@@ -53,17 +54,17 @@ and 0.1.0 does not keep all of it:
   not by a new member on a new host
   ([ADR 0187](docs/decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md),
   conditions 7 and 8, and its "Left for after the beta").
-- **No claim against Aeron's numbers.** 0.1.0 publishes no comparison with Aeron's
-  latency. The nightly gate measures Cavalry against its own baseline
+- **No latency comparison.** 0.1.0 publishes no measurement of its latency beside
+  another transport's. The nightly gate measures Cavalry against its own baseline
   ([ADR 0139](docs/decisions/0139-run-the-latency-gate-each-night-as-a-coarse-check.md)).
-- **What an Aeron user reaches for first, and 0.1.0 lacks**
+- **What a program may need, and 0.1.0 lacks**
   ([ADR 0187](docs/decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md), condition 2):
   a whole message handed to a subscriber when it was sent in fragments, which Rust has
   from the release after it ([how](docs/how-to/read-messages-longer-than-one-frame.md)) and the other
   five languages do not; a list and a
   description of recordings; `cavalry counters`; more than 10 sessions of a cluster; a
-  session message longer than one frame; a term length on `cavalry:ipc`; and a page
-  for the reader who comes from Aeron, with a reference of the channel parameters.
+  session message longer than one frame; a term length on `cavalry:ipc`; and a
+  reference of the channel parameters.
 - **What 0.1.0 does not hold of its own promise** is in
   [ADR 0195, "What 0.1.0 does not hold"](docs/decisions/0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md#what-010-does-not-hold).
 
@@ -71,7 +72,7 @@ and 0.1.0 does not keep all of it:
 
 | If you want to | Read |
 | --- | --- |
-| Understand why Cavalry exists and what it must beat | [`docs/explanation/why-cavalry.md`](docs/explanation/why-cavalry.md) |
+| Understand why Cavalry exists, what it promises and why it is built so | [`docs/explanation/why-cavalry.md`](docs/explanation/why-cavalry.md) |
 | Know what works today, and what is left before the beta | [`docs/explanation/where-cavalry-is-and-what-is-left.md`](docs/explanation/where-cavalry-is-and-what-is-left.md) |
 | Install the driver and a client, without a checkout | [`docs/how-to/install-cavalry.md`](docs/how-to/install-cavalry.md) |
 | Report a problem, with what its reader needs | [`docs/how-to/report-a-problem.md`](docs/how-to/report-a-problem.md) |

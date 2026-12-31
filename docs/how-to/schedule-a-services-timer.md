@@ -14,8 +14,6 @@ shape: see "A service's timers" in the README of `clients/python`, `node`, `go`,
 (`crates/cavalry-client/README.md`). What a service and its member do is
 [`spec/cluster.md`](../reference/cluster.md), "Timers"
 ([ADR 0151](../decisions/0151-give-a-clusters-service-timers-that-every-service-decides-from-the-log.md)).
-In Aeron, these are a service's `scheduleTimer` and `cancelTimer`, and its
-`onTimerEvent`.
 
 ## Prerequisites
 

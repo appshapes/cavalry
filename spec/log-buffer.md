@@ -3,9 +3,8 @@
 The log buffer is the shared-memory file that carries one publication's stream between
 processes on one host: three term buffers that publishers fill with frames and
 subscribers read in place, and a metadata page that says where the stream is. The
-driver creates it and keeps it healthy; publishers write it; subscribers read it. In
-Aeron, this is the log buffer, the `.logbuffer` file that `LogBufferDescriptor`
-describes (ADR 0013; `docs/glossary.md`). Every field below names its writer, its readers
+driver creates it and keeps it healthy; publishers write it; subscribers read it
+(ADR 0013; `docs/glossary.md`). Every field below names its writer, its readers
 and the bound a reader checks (ADR 0010), and every field that one party writes and
 another reads in its hot loop has a 128-byte slot of its own (ADR 0011). The frames
 inside a term are `spec/frame.md`. Version 1 adds a third type, the image, whose terms
@@ -211,7 +210,7 @@ A read may be bounded by a limit position: it stops, as at a length of 0, before
 first frame that begins at or past the limit, whether that frame is committed or not. A
 frame that begins below the limit is delivered whole, wherever it ends. A limit at or
 below the subscriber's position reads nothing, and the position is stored as it was; a
-limit never moves the position back. In Aeron, this is `Image.boundedPoll`. The cluster's
+limit never moves the position back. The cluster's
 service reads its log so, bounded by the commit position (`spec/cluster.md`, "The
 service"; ADR 0066).
 
@@ -224,9 +223,8 @@ once it has decided to take it. A padding frame below a frame that is not taken 
 passed, and a limit position bounds a controlled read as it bounds any other. The
 position is stored after the read, as after a batch, and never moves back. A
 subscriber that reads several images ends the read of one image at a break or an
-abort and goes on to the next. In Aeron, this is `Image.controlledPoll` with a
-`ControlledFragmentHandler`, whose `COMMIT` action is not in this version. The
-leader of a cluster reads its ingress stream so, and leaves a session message it
+abort and goes on to the next. No action stores the position before the read
+ends. The leader of a cluster reads its ingress stream so, and leaves a session message it
 cannot append yet unread, so that the log's back pressure reaches the client
 (`spec/cluster.md`, "Sessions"; ADR 0114).
 
@@ -384,8 +382,8 @@ limit and the cleaning in the same way (`spec/udp.md`, "The sender"; ADR 0041, A
   ("Closing"), and evicts no client. A frame a subscriber reported adds one to
   `log_buffer.rejected_frame`.
 
-The unblock timeout and the linger are the driver's to specify; Aeron's are 15 s and
-5 s.
+The unblock timeout and the linger are the driver's to specify: 15 s and 5 s
+(`spec/client-protocol.md`, "Liveness and timeouts").
 
 ## Counters
 

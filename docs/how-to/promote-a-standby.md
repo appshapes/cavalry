@@ -8,7 +8,6 @@ does and the rules of the change are
 [`spec/cluster.md`](../reference/cluster.md), "Standbys" and "Changing a standby's
 mark"; why they are these rules is
 [ADR 0134](../decisions/0134-mark-a-standby-in-the-members-string-and-change-one-mark-at-a-time.md).
-In Aeron, this is Cluster Standby ([glossary](../glossary.md)).
 
 The page runs four members on one host: voters 0, 1 and 2, and member 3, a standby.
 It promotes member 3. Then it shows the two changes that replace a lost voter.

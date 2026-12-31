@@ -979,8 +979,8 @@ impl Sessions {
                     self.counts.timed_out = self.counts.timed_out.saturating_add(1);
                     work += 1;
                 }
-                // The close event first, as Aeron's `SessionManager.checkSessions`
-                // does: the client is told of a timeout only once the log holds it.
+                // The close event first: the client is told of a timeout only once the
+                // log holds it.
                 if let Some(close_reason) = closing
                     && !close_appended
                     && io.append(&Message::SessionCloseEvent {

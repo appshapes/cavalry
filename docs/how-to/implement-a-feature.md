@@ -58,8 +58,8 @@ feature that followed this page, commit by commit.
       book, listed in `docs/SUMMARY.md`. Add a row to `docs/glossary.md` for every new
       term and the change's changelog entry, a file of its own under `changelog.d/`
       ([how](../../changelog.d/README.md)).
-   3. Commit (step 4), with the decision as the subject: `80: Adopt Aeron's data frame
-      header`.
+   3. Commit (step 4), with the decision as the subject: `80: Specify the data
+      frame header`.
 
 3. **Write the example, then the code.**
    1. Write the crate README's Example section first: a complete program of about
@@ -243,11 +243,14 @@ feature that followed this page, commit by commit.
 - `just lint` reports a dependency that is not on the allowlist: a data-plane crate's
   dependencies are listed in its `Cargo.toml` metadata, and a new one needs the entry,
   a justification in the commit message and an ADR (step 2).
+- `just lint` says `lint-names: <file>:<line> names`: say what Cavalry does, and why,
+  without the name ([ADR 0203](../decisions/0203-name-no-other-product-in-what-cavalry-publishes.md),
+  "What a sentence becomes").
 - A gate prints `not built yet`: step 3.6.
 
 ## The worked example
 
-Trello card 80, "Adopt Aeron's data frame header", is the first feature that followed
+Trello card 80, which specified the data frame header, is the first feature that followed
 this page. A feature was a Trello card then; it is a work item now (ADR 0113). It was
 chosen because it is the smallest spec-first change in the first slice (ADR 0007).
 `git log --oneline --grep '^80:'` lists its commits.

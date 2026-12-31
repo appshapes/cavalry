@@ -167,8 +167,7 @@ const DOC_UDP_VALUES: &str = cavalry_proto::doc_url!("reference/udp", "values");
 const INTERFACE_MTU_LEAST: u32 = MTU_LENGTH_DEFAULT + 20 + 8;
 
 /// The least send buffer a send endpoint's socket needs: one datagram of the MTU,
-/// Aeron's rule (`UdpChannelTransport` refuses an `SO_SNDBUF` below the MTU), and on
-/// Linux a burst, the sixteen datagrams one `sendmmsg` hands the socket in one call
+/// and on Linux a burst, the sixteen datagrams one `sendmmsg` hands the socket in one call
 /// (`spec/udp.md`, "Values"; ADR 0041). Elsewhere the sender sends one `sendmsg` per
 /// datagram, so a burst never meets the buffer, and macOS's default, 9216 bytes from
 /// `net.inet.udp.maxdgram`, holds one datagram: it is not a cap, and a burst as the

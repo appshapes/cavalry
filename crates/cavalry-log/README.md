@@ -88,9 +88,6 @@ The durable log: recording and replay. Data plane.
 - Carries the headline promise: replaying the same log produces the same state, byte for
   byte. `just replay-check` replays a recorded log twice and diffs the state.
 
-In Aeron, this is Archive, with its recordings and replay
-([glossary](../../docs/glossary.md)).
-
 ## What it must never do
 
 - Produce a different state from the same log (invariant 1). A bug here blocks a

@@ -3,7 +3,6 @@
 A how-to page: one task, start a driver on this host, see that it is running, and stop
 it. The driver is the one daemon per host that clients attach to through shared memory;
 what it keeps in its directory is [`spec/client-protocol.md`](../reference/client-protocol.md).
-In Aeron, this is the media driver ([glossary](../glossary.md)).
 
 ## Prerequisites
 

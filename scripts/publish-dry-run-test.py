@@ -14,6 +14,7 @@ import importlib.util
 import io
 import os
 import subprocess
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -148,6 +149,43 @@ class Output(unittest.TestCase):
         self.assertLess(P.cargo_version("cargo 1.89.0 (c24e10642 2025-06-23)"), P.LEAST_CARGO)
         self.assertGreaterEqual(P.cargo_version("cargo 1.99.0 (5f94df478 2026-08-27)"), P.LEAST_CARGO)
         self.assertIsNone(P.cargo_version("not cargo"))
+
+
+class Carried(unittest.TestCase):
+    """The licence and the notice in a packaged crate."""
+
+    def findings(self, held, link=False):
+        with tempfile.TemporaryDirectory() as directory:
+            crate = Path(directory) / "cavalry-shm-0.1.0.crate"
+            with tarfile.open(crate, "w:gz") as archive:
+                for name, content in held.items():
+                    member = tarfile.TarInfo(f"cavalry-shm-0.1.0/{name}")
+                    if link:
+                        member.type, member.linkname = tarfile.SYMTYPE, f"../../{name}"
+                        archive.addfile(member)
+                    else:
+                        member.size = len(content)
+                        archive.addfile(member, io.BytesIO(content))
+            return P.check_carried(crate, "cavalry-shm", "0.1.0", {"LICENSE": b"licence", "NOTICE": b"notice"})
+
+    def test_a_package_with_both_files_has_no_finding(self):
+        self.assertEqual(self.findings({"LICENSE": b"licence", "NOTICE": b"notice"}), [])
+
+    def test_a_missing_file_another_text_and_a_link_are_each_named(self):
+        missing = self.findings({"LICENSE": b"licence"})
+        self.assertEqual(len(missing), 1, missing)
+        self.assertIn("cavalry-shm's package holds no NOTICE", missing[0])
+        other = self.findings({"LICENSE": b"licence", "NOTICE": b"edited"})
+        self.assertEqual(len(other), 1, other)
+        self.assertIn("a NOTICE that is not the repository's", other[0])
+        self.assertEqual(len(self.findings({"LICENSE": b"", "NOTICE": b""}, link=True)), 2)
+
+    def test_the_crates_asked_for_the_notice_are_the_ones_it_names(self):
+        files = P.carried(HERE.parent)
+        self.assertEqual(sorted(files), sorted(P.FAMILY))
+        self.assertTrue(all("LICENSE" in held for held in files.values()))
+        self.assertEqual(sorted(name for name, held in files.items() if "NOTICE" in held),
+                         ["cavalry-driver", "cavalry-log", "cavalry-proto", "cavalry-raft", "cavalry-shm"])
 
 
 class FromNothing(unittest.TestCase):

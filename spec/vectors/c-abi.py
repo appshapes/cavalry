@@ -257,7 +257,7 @@ DEFINES = {
     "CAVALRY_NULL_POSITION": -1,
     "CAVALRY_NULL_LENGTH": -1,
     "CAVALRY_FOLLOW_LENGTH": 9223372036854775807,  # INT64_MAX
-    # the six result codes of a claim or an offer, Aeron's values
+    # the six result codes of a claim or an offer
     "CAVALRY_PUBLICATION_NOT_CONNECTED": -1,
     "CAVALRY_PUBLICATION_BACK_PRESSURED": -2,
     "CAVALRY_PUBLICATION_ADMIN_ACTION": -3,
@@ -360,7 +360,7 @@ DEFINES = {
     "CAVALRY_CLUSTER_REPLY_DROPPED": 4,
     "CAVALRY_CLUSTER_REPLY_NO_SESSION": 5,
     "CAVALRY_CLUSTER_REPLY_TOO_LONG": 6,
-    # what a service's handler does with its entry: Aeron's values, without its COMMIT, 3
+    # what a service's handler does with its entry; 3 is left free (spec/c-abi.md)
     "CAVALRY_ACTION_ABORT": 1,
     "CAVALRY_ACTION_BREAK": 2,
     "CAVALRY_ACTION_CONTINUE": 4,

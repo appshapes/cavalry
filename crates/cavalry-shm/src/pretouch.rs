@@ -2,9 +2,9 @@
 //! made, so that the data plane never takes a page fault
 //! ([ADR 0027](../../../docs/decisions/0027-pre-touch-shared-mappings-at-map-time.md)).
 //! A page fault is a kernel entry, and two mappings faulting the same fresh page race on
-//! its lock, so the loser sleeps and the winner wakes it with an interrupt. Aeron calls
-//! this `aeron.pre.touch.mapped.memory` and defaults it off; Cavalry does it always, for
-//! every mapping it makes, on the control plane, where `create` and `open` run.
+//! its lock, so the loser sleeps and the winner wakes it with an interrupt. Cavalry
+//! pre-touches always, with no setting that turns it off, for every mapping it makes, on
+//! the control plane, where `create` and `open` run.
 
 use std::io;
 

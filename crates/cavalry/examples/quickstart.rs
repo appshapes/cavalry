@@ -12,8 +12,7 @@
 //! 0044). The wait is the client's: `stop recording` stops at the position the recorder
 //! has written (`spec/client-protocol.md`), and the recorder is a thread of the
 //! driver's, so a stop sent the moment the subscriber has read the last message would
-//! race it. `CAVALRY_DIR`
-//! names the driver's directory when it is not the default
+//! race it. `CAVALRY_DIR` names the driver's directory when it is not the default
 //! (`docs/reference/config.md`).
 
 use std::process::ExitCode;

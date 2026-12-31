@@ -31,7 +31,7 @@ Zero configuration is the supported configuration. The two keys that exist, `dir
 
 - ADR 0023: the durable log and replay are the second slice, built as four features.
 - ADR 0024: on disk, the durable log is a fixed-slot catalog, segment files of raw term bytes and a time index; `spec/durable-log.md` version 0 is the format. [Read the decision →](https://github.com/appshapes/cavalry/blob/master/docs/decisions/0024-lay-out-the-durable-log.md)
-- ADR 0025, proposed: the driver records a stream to the durable log, with Aeron Archive's commands in the client protocol.
+- ADR 0025, proposed: the driver records a stream to the durable log, with commands of the client protocol.
 
 ## Before you update
 

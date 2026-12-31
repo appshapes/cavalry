@@ -8,7 +8,6 @@ command writes and what the leader does with it are
 [`spec/cluster.md`](../reference/cluster.md), "Snapshots", "The control toggle"; why
 it is a counter that the command owns is
 [ADR 0147](../decisions/0147-ask-a-member-for-a-snapshot-with-a-control-toggle-that-the-asking-command-owns.md).
-In Aeron, this is `ClusterTool snapshot` ([glossary](../glossary.md)).
 
 ## Prerequisites
 

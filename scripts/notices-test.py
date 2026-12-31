@@ -9,6 +9,7 @@ import contextlib
 import importlib.util
 import io
 import os
+import re
 import tempfile
 import unittest
 
@@ -165,17 +166,43 @@ class Render(unittest.TestCase):
         self.assertIn("[LICENSE-MIT]\nThe same text as cfg-if 1.0.0's LICENSE-MIT, above.\n", text)
         self.assertIn("[MIT, the licence's standard text: the crate's source holds no licence file]\n"
                       "MIT License\n\nCopyright (c) Mads Marquart\n", text)
-        self.assertEqual(text.count(notices.RULE), 2 + 3)
+        self.assertEqual(text.count(notices.RULE), 3 + 3)
         self.assertIn("and its Node client's addon", text)
 
-    def test_keeps_the_two_fixed_entries_first(self):
+    def test_keeps_the_three_fixed_entries_first(self):
         with tempfile.TemporaryDirectory() as directory:
             text = notices.render(self.metas(directory))
         rust = text.index(f"{notices.RULE}\nRust's standard library\n")
         node = text.index(f"{notices.RULE}\nNode.js's N-API headers\n")
         first_crate = text.index(f"{notices.RULE}\ncfg-if 1.0.0\n")
+        source = text.index(f"{notices.RULE}\nWorks whose algorithms parts of Cavalry's source follow\n")
         self.assertLess(rust, node)
-        self.assertLess(node, first_crate)
+        self.assertLess(node, source)
+        self.assertLess(source, first_crate)
+
+    def test_holds_the_whole_of_notice_and_of_the_licence_it_names(self):
+        with tempfile.TemporaryDirectory() as directory:
+            text = notices.render(self.metas(directory))
+        for name in ("NOTICE", "LICENSE"):
+            with open(os.path.join(ROOT, name), encoding="utf-8") as handle:
+                self.assertIn(handle.read().strip("\n"), text)
+
+    def test_notice_and_the_list_of_source_files_name_the_same_files(self):
+        with open(os.path.join(ROOT, "NOTICE"), encoding="utf-8") as handle:
+            notice = " ".join(handle.read().split())
+        named = [f"crates/{crate}/src/{file}" for crate, files in re.findall(r"(cavalry-[a-z]+) \(([^)]*)\)", notice)
+                 for file in files.split(", ")]
+        self.assertEqual(sorted(named), sorted(notices.SOURCE_NOTICE_FILES))
+
+    def test_stops_and_names_the_file_when_notice_is_gone(self):
+        saved = notices.ROOT
+        with tempfile.TemporaryDirectory() as directory:
+            notices.ROOT = directory
+            try:
+                with self.assertRaisesRegex(notices.NoticesError, "^NOTICE is not at the repository's root"):
+                    notices.source_entry()
+            finally:
+                notices.ROOT = saved
 
     def test_writes_the_same_bytes_each_time(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -209,7 +236,7 @@ class Main(unittest.TestCase):
             metas = Render().metas(directory)
             code, out, _, written = self.run_main([], None, metas)
             self.assertEqual(code, 0)
-            self.assertIn("wrote THIRD-PARTY-NOTICES.txt, 5 entries", out)
+            self.assertIn("wrote THIRD-PARTY-NOTICES.txt, 6 entries", out)
             self.assertEqual(self.run_main(["--check"], written, metas)[0], 0)
             code, _, err, _ = self.run_main(["--check"], written + "edited\n", metas)
             self.assertEqual(code, 1)
