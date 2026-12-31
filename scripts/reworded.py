@@ -10,9 +10,17 @@ A line that begins `BROKEN` is a finding that the gate, `reworded` in scripts/li
 has too: a passage that named no product changed or went, say. The gate reads an Accepted
 record alone, and this script reads one of any status. It ends with 1 when there is one.
 
-The other lines are for whoever writes the edit and for the second reader. In a passage
-that named a product, a sentence of Cavalry's own can go with the others, and no check can
-say whether it had to. They do not fail the script.
+The other lines are for whoever writes the edit and for the second reader, and they do not
+fail the script. In a passage that named a product, a sentence of Cavalry's own can go
+with the others, and no check can say whether it had to. So the script prints
+
+    fewer      where a run of passages that named a product has fewer passages now: how
+               many there were and are, and how each that there was begins
+    numbers    the numbers of such a run that are not in its place now
+    gone       a sentence that named no product and is gone
+
+A decision whose own sentence named the product, "Wait 5 s, as X does.", shows in the
+first two alone.
 
 A sentence is listed when less than 6 in 10 of its runs of four words are in the record
 now. Each record is read against its text at `UNWORDED`, as the gate reads it. The last
@@ -57,6 +65,21 @@ def gone(before: list[str], after: str, named) -> list[str]:
     return out
 
 
+def left(pairs: list[tuple[list[str], list[str]]], number) -> list[str]:
+    """For each run of blocks that named a product and what stands in its place: that it has
+    fewer blocks, and the numbers that left it, each once and in the order they stood."""
+    out = []
+    for was, now in pairs:
+        if len(now) < len(was):
+            out.append(f"fewer: {len(was)} passage(s), now {len(now)}: "
+                       + " / ".join(repr(block.strip()[:70]) for block in was))
+        have = set(number.findall(" ".join(now)))
+        went = [n for n in dict.fromkeys(number.findall(" ".join(was))) if n not in have]
+        if went:
+            out.append(f"numbers: {' '.join(went)}: from {was[0].strip()[:70]!r}")
+    return out
+
+
 def main(argv: list[str]) -> int:
     lint = load()
     names = lint.script("lint-names")
@@ -77,8 +100,13 @@ def main(argv: list[str]) -> int:
         for broke in lint.reworded_since(lint.rel(path), after, lint.record_names(None)):
             print(f"{number}: BROKEN: {broke}")
             broken += 1
+        then = lint.record_names(lint.UNWORDED)
+        pairs, _ = lint.stretches(lint.rel(path), lint.by_number(before, then),
+                                  lint.by_number(after, lint.record_names(None)), named)
+        for line in left(pairs, lint.NUMBER):
+            print(f"{number}: {line}")
         for sentence in gone(lint.blocks(before), after, named):
-            print(f"{number}: {sentence}")
+            print(f"{number}: gone: {sentence}")
             count += 1
     print(f"reworded: {len(numbers)} record(s), {broken} broken rule(s), {count} sentence(s) gone that named no "
           "product: each must have been about the other product")

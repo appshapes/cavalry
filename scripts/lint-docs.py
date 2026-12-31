@@ -48,7 +48,7 @@ Checks:
   change  over the range: a change to a public item (a line with `pub ` in a crate's
           src/), to spec/, counters.toml or config.toml needs a change under docs/ or to
           a README; a change to spec/ needs an ADR in the same change whose Status is
-          Accepted; an ADR that was already Accepted may change only its Status line,
+          Accepted and was not before the change; an ADR that was already Accepted may change only its Status line,
           its own file name, and in a path a record's file name before the change for
           the same record's after it (ADR 0203). For the records of `REWORDED`, and until
           work item 811's last share takes that list away, the words may change once
@@ -127,7 +127,8 @@ REWORDED = frozenset("""
 ALSO_REWORDED = frozenset({
     ("0051", "073a3b7edcb5"),  # Revisit: the name of a function
 })
-STARTS = re.compile(r"\s*(?:[-*+] |\d+[.)] |\||#{1,6} )")
+STARTS = re.compile(r"\s*(?:[-*+] |\d+[.)] |\||#{1,6} |>|(?:=+|-+|(?:\* *){3,}|(?:_ *){3,})$)")
+TAG = re.compile(r"<(?!https?:)[A-Za-z/!?][\w-]*")
 LABEL = re.compile(r"^- \*\*([^*]+):\*\*", re.M)
 NUMBER = re.compile(r"(?<![A-Za-z\d])\d+(?:[.,]\d+)*")  # not the 64 of `i64`
 
@@ -683,7 +684,8 @@ def changelog():
 def blocks(text: str) -> list[str]:
     """A record's paragraphs, list items, table rows and headings, in order, each with its
     indent and with its line breaks read as spaces, so that a text may be wrapped again. A
-    line inside a fence is a block as it stands."""
+    line inside a fence is a block as it stands, and so is a line of a quote, and a line
+    of `-` or `=`, which makes a heading of the paragraph above it."""
     out, fence, open_block = [], False, False
     for line in text.splitlines():
         mark = line.lstrip().startswith(("```", "~~~"))
@@ -696,8 +698,41 @@ def blocks(text: str) -> list[str]:
             out[-1] += " " + " ".join(line.split())
         else:
             out.append(line[:len(line) - len(line.lstrip())] + " ".join(line.split()))
-            open_block = not line.startswith("#")
+            open_block = not line.startswith(("#", ">"))
     return out
+
+
+def kind(block: str) -> tuple[int, str]:
+    """What a block is on the page, its indent and its mark: a heading of its level, a list
+    item, numbered or not, a table row, a line of a quote, of a fence or of `-` or `=`, or
+    a paragraph, which has none."""
+    text = block.lstrip()
+    mark = re.match(r"#{1,6}(?= )|[-*+](?= )|\d+[.)](?= )|\||>|```|~~~|[-=*_ ]+$|", text)[0]
+    return len(block) - len(text), "1." if mark[:1].isdigit() else mark
+
+
+def in_order(few: list, many: list) -> bool:
+    """`few` is `many` with some left out."""
+    rest = iter(many)
+    return all(one in rest for one in few)
+
+
+def stretches(path: str, before: str, after: str, named) -> tuple[list[tuple[list[str], list[str]]], list[str]]:
+    """The two texts of a record side by side: each run of blocks that named a product, with
+    the blocks in its place now, and the blocks that named none and do not stand where they
+    stood."""
+    old, new = blocks(before), blocks(after)
+    pairs, lost, at, gap = [], [], 0, []
+    for block in old:
+        if named(block) or (Path(path).name[:4], digest(block)) in ALSO_REWORDED:
+            gap.append(block)
+        elif block in new[at:]:
+            here = new.index(block, at)
+            pairs.append((gap, new[at:here]))
+            at, gap = here + 1, []
+        else:
+            lost.append(block)
+    return pairs + [(gap, new[at:])], lost
 
 
 def by_number(text: str, records: set[str]) -> str:
@@ -713,9 +748,11 @@ def reworded(path: str, before: str, after: str, records: set[str]) -> list[str]
 
     A block that named no product stands as it stood and where it stood, a heading and a
     line of the list at the top among them. A block that named one may change its words or
-    go; none is added, and it has no number that the blocks in its place did not have. The
-    list at the top keeps every label, the record cites the records it cited, and no name
-    is left.
+    go; none is added, and it has no number that the blocks in its place did not have. What
+    is left is of the kinds there were, in their order, and has no HTML tag or comment that
+    was not there: a new heading, an item that becomes a paragraph or a `<!--` would change
+    how the blocks after it read, and those stand. The list at the top keeps every label,
+    the record cites the records it cited, and no name is left.
 
     It does not hold the meaning: in a block that named a product, a sentence can come to
     say something else and pass. A second session reads each record against the one before
@@ -723,29 +760,25 @@ def reworded(path: str, before: str, after: str, records: set[str]) -> list[str]
     names = script("lint-names")
     find = names.finder(names.NAMES)
     named = lambda text: bool(names.read("", " ".join(text.split()), find))
-    old, new = blocks(before), blocks(after)
-    broke, at, gap = [], 0, []
+    broke = []
     if before.split(". ", 1)[0] != after.split(". ", 1)[0]:
         broke.append("its number in the title changed")
-
-    def compare(was: list[str], now: list[str]) -> None:
+    pairs, lost = stretches(path, before, after, named)
+    for block in lost:
+        broke.append(f"a passage that named no product changed, moved or went: {block.strip()[:60]!r} "
+                     f"(digest {digest(block)})")
+    for was, now in pairs:
         if len(now) > len(was):
             broke.append(f"it gained a passage: {now[len(was)].strip()[:60]!r}")
+        elif not in_order([kind(b) for b in now], [kind(b) for b in was]):
+            broke.append("a passage became one of another kind, a heading, a list item, a table row or a paragraph, "
+                         f"or has another indent: {' / '.join(b.strip()[:40] for b in now)!r}")
         gained = set(NUMBER.findall(" ".join(now))) - set(NUMBER.findall(" ".join(was)))
         if gained:
             broke.append(f"a passage gained a number: {' '.join(sorted(gained))}")
-
-    for block in old:
-        if named(block) or (Path(path).name[:4], digest(block)) in ALSO_REWORDED:
-            gap.append(block)
-        elif block in new[at:]:
-            here = new.index(block, at)
-            compare(gap, new[at:here])
-            at, gap = here + 1, []
-        else:
-            broke.append(f"a passage that named no product changed, moved or went: {block.strip()[:60]!r} "
-                         f"(digest {digest(block)})")
-    compare(gap, new[at:])
+        tags = set(TAG.findall(" ".join(now))) - set(TAG.findall(" ".join(was)))
+        if tags:
+            broke.append(f"a passage gained an HTML tag or comment: {' '.join(sorted(tags))}")
     labels = lambda text: LABEL.findall(text.split("\n## ", 1)[0])
     if labels(before) != labels(after):
         broke.append("a label of the list at its top changed")
@@ -789,10 +822,12 @@ def check_change() -> tuple[str, int]:
              "to a README (CLAUDE.md, invariant 6: docs ship in the same commit)")
     if any(f.startswith("spec/") for f in files):
         accepted = [f for f in files if f.startswith("docs/decisions/") and f.endswith(".md")
-                    and (content_at(head, f) or "") and adr_status(content_at(head, f) or "") == "Accepted"]
+                    and adr_status(content_at(head, f) or "") == "Accepted"
+                    and adr_status(record_at(base, f) or "") != "Accepted"]
         if not accepted:
             find("change: spec/ changed with no ADR in the same change whose Status is Accepted "
-                 "(CLAUDE.md, Protocol: spec first, with an accepted ADR)")
+                 "(CLAUDE.md, Protocol: spec first, with an accepted ADR); a record that was Accepted before the "
+                 "change does not count")
     # ADR 0075, ADR 0076: a change's changelog entry is a file under changelog.d/, and
     # CHANGELOG.md grows by entry lines only as a fold moves them out of entry files.
     # scripts/changelog.py has the rule and scripts/changelog-test.py its tests.

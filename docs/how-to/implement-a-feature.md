@@ -209,7 +209,7 @@ feature that followed this page, commit by commit.
 ## When it does not work
 
 - `just lint-docs` says `spec/ changed with no ADR in the same change whose Status is
-  Accepted`: step 2.1.
+  Accepted`: step 2.1. A record that was Accepted before your change does not count.
 - `just lint-docs` says `changed with no change under docs/ or to a README`: a public
   item, counter, configuration key or `spec/` page needs its documentation in the same
   commit (step 3.5).
