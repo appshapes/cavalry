@@ -15,10 +15,9 @@ end of a line too, and is reported at the line of its first word. A line with no
 ends a row.
 A file that is not UTF-8 text is read by its path alone.
 
-    python3 scripts/lint-names.py              every tracked file but those in LEAVES and WAITS
-    python3 scripts/lint-names.py <path>...    these files or directories, WAITS or not;
-                                               LEAVES, and a record's title in
-                                               docs/SUMMARY.md, are still passed over
+    python3 scripts/lint-names.py              every tracked file but those in LEAVES
+    python3 scripts/lint-names.py <path>...    these files or directories, and LEAVES are
+                                               still passed over
     python3 scripts/lint-names.py --digest     the entry for the word on stdin, for NAMES,
                                                or for the words on it, for PHRASES
 
@@ -80,16 +79,8 @@ ORDINARY = {
 # wants it, whatever it names (ADR 0203).
 LEAVES = ("NOTICE", "THIRD-PARTY-NOTICES.txt", "LICENSE")
 
-# Not read yet. The entry goes with the change that takes the names out of it. The records
-# in `docs/decisions/` and their titles in docs/SUMMARY.md are the second step of ADR 0203
-# (work item 811); the first step, everything else, is done (work item 810).
-WAITS = (
-    "docs/decisions/",
-)
-
 RUN = re.compile(r"[a-z0-9]+")
 WHOLE = 5  # a name shorter than this is found only as a whole run
-RECORD_TITLE = re.compile(r"^- \[\d{4}\. .*\]\(decisions/\d{4}-[a-z0-9-]+\.md\)$")
 
 
 def digest(word: str) -> str:
@@ -185,8 +176,6 @@ def read(path: str, text: str | None, find, passed: set[int] = frozenset()) -> l
     for number, line in enumerate((text or "").splitlines(), 1):
         if number in passed:
             continue
-        if path == "docs/SUMMARY.md" and "docs/decisions/" in WAITS and RECORD_TITLE.match(line):
-            continue
         lines.append((number, RUN.findall(line.lower())))
     own = [(0, RUN.findall(path.lower()))]
     rows = {**phrases(own), **phrases(lines)}
@@ -197,10 +186,6 @@ def read(path: str, text: str | None, find, passed: set[int] = frozenset()) -> l
             where = f"{path}:{number}" if number else f"{path}: its file name"
             out.append(f"{where} names `{name}`")
     return out
-
-
-def held(path: str, entries: tuple[str, ...]) -> bool:
-    return any(path.startswith(e) if e.endswith("/") else path == e for e in entries)
 
 
 def main(argv: list[str]) -> int:
@@ -219,7 +204,7 @@ def main(argv: list[str]) -> int:
     find, notice = finder(NAMES), Notice((ROOT / Notice.PATH).read_text(encoding="utf-8"))
     findings, count = [], 0
     for path in filter(None, tracked):
-        if Path(path).name in LEAVES or (not argv and held(path, WAITS)) or not (ROOT / path).is_file():
+        if Path(path).name in LEAVES or not (ROOT / path).is_file():
             continue
         try:
             text = (ROOT / path).read_text(encoding="utf-8")
@@ -243,11 +228,10 @@ def main(argv: list[str]) -> int:
               "(docs/decisions/0203-name-no-other-product-in-what-cavalry-publishes.md, \"What a sentence becomes\")",
               file=sys.stderr)
         return 1
-    waits = "" if argv or not WAITS else f", {len(WAITS)} paths wait"
     if not count:
         print("lint-names: read no file: a path given is one that this check always passes over", file=sys.stderr)
         return 2
-    print(f"lint-names: {count} files name no such product{waits}, ok")
+    print(f"lint-names: {count} files name no such product, ok")
     return 0
 
 
