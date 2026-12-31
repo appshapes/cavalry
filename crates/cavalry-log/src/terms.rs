@@ -260,7 +260,8 @@ impl std::fmt::Display for TermsError {
                                 from a leader whose log begins at position 0. Where no \
                                 other member's log does, leave the member stopped: the \
                                 cluster goes on while a quorum of the others runs. To \
-                                have every member again then, start the cluster again as a \
+                                have every member again then, stop every member and \
+                                start the cluster again as a \
                                 new cluster, every member on a new log directory: that \
                                 gives up everything the \
                                 cluster has committed. Keep the old log directories, which \

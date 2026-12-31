@@ -287,13 +287,14 @@ committed once a quorum, two of three, has it on disk.
   and `cluster.leaders_withheld` on its host rises: start the stopped member on the
   log directory it kept. It catches up only while
   the leader's log begins at position 0. A member's log no longer does once you purged
-  recordings of it, or once `cluster.log_recordings_forgotten` on that member was above
+  or deleted recordings of it (`cavalry record --purge` or `--delete`), or once `cluster.log_recordings_forgotten` on that member was above
   0. That count begins again at 0 when the member starts, so 0 proves nothing. When the
   log of one of the other two does begin there, this member can catch up once that one
   leads. Do not stop the leader to bring that about: while it is stopped, this member
   withholds its vote, so the cluster elects no leader and commits nothing. Once the
   leader runs again, it can be elected again. The other member can be elected only if
-  its log holds everything that the leader's log does.
+  its log holds everything that the leader's log does. Leave all three running: this
+  member catches up if the other one comes to lead.
 
   When neither of the other two has a log that begins at position 0, this member cannot
   come back to this cluster in this version. You then have two choices:
@@ -302,7 +303,10 @@ committed once a quorum, two of three, has it on disk.
     tolerates no failed member: when one of the two stops, the cluster commits nothing
     until that one runs again on the log directory it kept. If one of the two loses its
     log directory, that one cannot come back either, and the cluster commits nothing
-    more in this version.
+    more in this version. Before you stop either of the two,
+    [ask the cluster for a snapshot](ask-for-a-snapshot.md): without one, that member
+    can be refused with `log-forgotten` when it starts. If you do not know where a log
+    begins, take this choice: it gives up nothing that the cluster has committed.
   - Start the cluster again as a new cluster, to have three members: stop every member,
     give every member a new log directory, and start them together. That gives up
     everything the cluster has committed: the new cluster holds none of it. Keep the
@@ -577,8 +581,10 @@ committed once a quorum, two of three, has it on disk.
   same log directory once the directory can be written. A count that no longer
   rises is a fault that has passed.
 - `WARN cluster.log_recordings_forgotten`: the member's log is in more than 1,024
-  recordings, and it has forgotten the oldest. It runs on, and there is nothing to
-  do while it runs. Two requests fail meanwhile. A member that asks it for the log
+  recordings, and it has forgotten the oldest. It runs on. Do not stop it before it
+  has a snapshot that it can start from: [ask the cluster for
+  one](ask-for-a-snapshot.md), and `cluster.snapshot_position` on this member then
+  rises to the position that the command prints. Two requests fail meanwhile. A member that asks it for the log
   below the oldest recording it kept receives none, and counts
   `cluster.log_replications_unavailable` when its wait ends. A service that asks
   for that part of the log is refused by start replay with code 23. The member
@@ -586,7 +592,8 @@ committed once a quorum, two of three, has it on disk.
   is of a position at or above where its log now begins. When it is not, `cavalry
   run` refuses the member with `member refused (log-forgotten)`, above, and the
   cluster goes on with the other two. To have three members again then, do as that
-  entry says.
+  entry says, for one member at a time: wait until `cluster.vote_floor` on it reads −1
+  before you stop another.
 - `WARN cluster.snapshots_failed`: the member gave up a snapshot of its sessions
   that the leader's log asked for, and the count says how many times. The member's
   log is whole, nothing committed is lost, and the member runs on. Read three
@@ -709,14 +716,15 @@ committed once a quorum, two of three, has it on disk.
   - The leader's host may not reach this member. Check this member's `log` and `catchup`
     endpoints, as `note cluster-joining` above says.
   - The leader's log may no longer begin at position 0. That is so once you purged
-    recordings of it, or once `cluster.log_recordings_forgotten` on the leader was above
+    or deleted recordings of it (`cavalry record --purge` or `--delete`), or once `cluster.log_recordings_forgotten` on the leader was above
     0. That count begins again at 0 when the leader starts, so 0 proves nothing. This
     member then cannot catch up while that member leads. When the log of the
     other member does begin at position 0, this member can catch up once that one leads.
     Do not stop the leader to bring that about: while it is stopped, this member
     withholds its vote, so the cluster elects no leader and commits nothing. Once the
     leader runs again, it can be elected again. The other member can be elected only if
-    its log holds everything that the leader's log does.
+    its log holds everything that the leader's log does. Leave all three running: this
+    member catches up if the other one comes to lead.
 
   When neither of the other two has a log that begins at position 0, this member cannot
   catch up in this version. You then have two choices:
@@ -725,7 +733,10 @@ committed once a quorum, two of three, has it on disk.
     tolerates no failed member: when one of the two stops, the cluster commits nothing
     until that one runs again on the log directory it kept. If one of the two loses its
     log directory, that one cannot come back either, and the cluster commits nothing
-    more in this version.
+    more in this version. Before you stop either of the two,
+    [ask the cluster for a snapshot](ask-for-a-snapshot.md): without one, that member
+    can be refused with `log-forgotten` when it starts. If you do not know where a log
+    begins, take this choice: it gives up nothing that the cluster has committed.
   - Start the cluster again as a new cluster, to have three members: stop every member,
     give every member a new log directory, and start them together. That gives up
     everything the cluster has committed: the new cluster holds none of it. Keep the

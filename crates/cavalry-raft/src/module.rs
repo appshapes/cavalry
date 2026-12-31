@@ -130,7 +130,8 @@ const ON_A_NEW_LOG_DIRECTORY: &str = "start the member on a new log directory: i
      waits, and cluster.leaders_withheld rises: start the stopped member on the log \
      directory it kept. It catches up only from a leader whose log begins at position 0. \
      Where no other member's log does, leave the member stopped: the cluster goes on while a \
-     quorum of the others runs. To have every member again then, start the cluster again as \
+     quorum of the others runs. To have every member again then, stop every member and \
+     start the cluster again as \
      a new cluster, every member on a new log directory: that gives up everything the \
      cluster has committed. Keep the old log directories, which hold the only copies, and \
      start no member of the new cluster on one of them";
