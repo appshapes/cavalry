@@ -1,4 +1,4 @@
-# 0030. Replay a recording into a subscription, with Aeron Archive's replay commands
+# 0030. Replay a recording into a subscription, with commands to start and stop it
 
 - **Status:** Accepted
 - **Date:** 2026-10-29
@@ -18,16 +18,16 @@ handled the live stream handles the replay, and the hash of what it saw is the s
 
 A replay is a wire change: two commands and two events in the client protocol, which is
 a change to `spec/`, a conformance test and a version bump before any code, and a
-decision CLAUDE.md says to ask about first (Working rules for agents). Aeron Archive's
-shape is the reference (`ReplaySession.java`, `AeronArchive.startReplay`): a replay is a
-publication the archive drives from the recording's segment files onto a replay stream,
-paced by the subscriber's window, ending at a length, at the recording's extent, or
-following a live recording; the client's `startReplay(recordingId, position, length,
-replayChannel, replayStreamId)` returns a replay session id, and `stopReplay(replaySessionId)`
-ends it. The frames go out as recorded, with the replay publication's session id and
+decision CLAUDE.md says to ask about first (Working rules for agents). The shape
+is this: a replay is a publication the driver drives from the recording's segment files
+onto a replay stream, paced by the subscriber's window, ending at a length, at the
+recording's extent, or following a live recording; the client's command to start one,
+with a recording id, a position, a length, a replay channel and a replay stream id,
+returns a replay session id, and its command to stop one, with that id, ends it. The
+frames go out as recorded, with the replay publication's session id and
 stream id in their headers, so the subscriber's image is an ordinary image. This ADR
-takes that shape, Cavalry's own type ids in the ranges ADR 0025 gave it, and names what
-is Cavalry's own: the end rule, the pacing, the thread that does the disk work, the
+takes that shape, with type ids in the ranges ADR 0025 gave it, and names the rest: the
+end rule, the pacing, the thread that does the disk work, the
 counters and the gate.
 
 ## Decision
@@ -39,16 +39,16 @@ order from the bottom of Cavalry's ranges (ADR 0025):
   (i64), position (i64), length (i64), replay stream id (i32), replay channel (string,
   `cavalry:ipc` in this version). `position` is the start position of the replay: a
   multiple of 32 at or after the recording's start position and at or before its
-  extent, or −1 for the recording's start position, as Aeron's `NULL_POSITION`.
+  extent, or −1, `NULL_POSITION`, for the recording's start position.
   `length` is how many bytes of the recording to replay from that position: 0 or more;
-  −1, Aeron's `NULL_LENGTH`, for everything up to the recording's extent when the
+  −1, `NULL_LENGTH`, for everything up to the recording's extent when the
   replay starts, the stop position of a stopped recording or
-  `recording.synced_position` of a live one, the bytes a replay may read; `i64::MAX`,
-  as Aeron's `Long.MAX_VALUE`, to follow a live recording until it stops. The replay
+  `recording.synced_position` of a live one, the bytes a replay may read; `i64::MAX`
+  to follow a live recording until it stops. The replay
   ends at the earlier of its end position, the position plus the length, and the
   recording's stop position, so a length past a live recording's extent follows it; a
   replay plays whole frames, so an end position inside a frame plays that frame whole
-  and the replay ends at the first frame boundary at or after it, Aeron's rule, and the
+  and the replay ends at the first frame boundary at or after it, and the
   position `replay stopped` carries is a frame boundary. A client that wants "between two instants" resolves both through the time
   index, as `spec/durable-log.md` says, and sends positions; the driver never reads the
   time index for a replay.
@@ -128,8 +128,9 @@ publication does, the conductor sends `replay stopped` with reason 0, and the
 subscribers see `unavailable image` once they have reached it or the linger passes.
 `stop replay` ends it at the position reached, with reason 1 and `operation success` to
 the command; a replay whose publication had no subscriber for the connect timeout,
-5 s, Aeron's replay connect timeout, ends with reason 2; one whose publication lost its
-last subscriber ends the same way after the same timeout. Every end adds one to
+5 s, ends with reason 2; one whose publication lost its
+last subscriber ends the same way after the same timeout. This record gives no further
+reason for that value. Every end adds one to
 `replay.stopped`, and the reason to `replay.ended`, `replay.failed` or
 `replay.not_connected`; a start adds one to `replay.started`; the registry holds 64
 live replays, and the counters file one counter per replay, 64, within its 8192
@@ -184,16 +185,15 @@ conformance vector of its own.
   one kind; the CLI and the client resolve instants.
 - **The replay's frames rewritten with new term ids and offsets, as a fresh
   publication.** Lost: the card and ADR 0023 say headers as recorded but for the session
-  and stream ids, which is what Aeron does, and what makes a replay's positions the
+  and stream ids, which is what makes a replay's positions the
   recording's positions, so a subscriber can relate what it sees to the catalog and the
   index; the replay log takes the recording's term length and initial term id for that.
-- **A replay that follows a live recording by default.** Lost: Aeron's default, length
-  −1, is the extent at the start, and a follow is an explicit `Long.MAX_VALUE`; a
+- **A replay that follows a live recording by default.** Lost: the default, length
+  −1, is the extent at the start, and a follow is an explicit `i64::MAX`; a
   reader asking "what did the stream see" gets an answer that ends.
 - **The replay session id as a new id the driver mints.** Lost: the command's
   correlation id is unique per driver and already names the publication's log file, as
-  a registration id does; Aeron returns a separate id because its control protocol runs
-  over a network.
+  a registration id does.
 - **Reading past `recording.synced_position` for a live replay.** Lost: a replay would
   then play bytes a power loss could take back, and a second replay after a restart
   would differ from the first, which invariant 1 forbids; the cost is at most a second
@@ -208,9 +208,6 @@ conformance vector of its own.
   bytes from a base position, so a block of a recording is a block of a term, and the
   recorder scans blocks of whole committed frames (ADR 0025), which is what the replayer
   copies back.
-- Aeron's `ReplaySession.java` and `AeronArchive.startReplay`: the replay publication,
-  the length conventions, the connect timeout, and the end at the length or the
-  recording's extent.
 - ADR 0023's Decision, feature 3, and card 94's brief: the commands, the API, the CLI
   and the gate named here.
 - The conformance vectors of version 2, 84 in `spec/vectors/client-protocol.py`, 26
@@ -263,5 +260,3 @@ conformance vector of its own.
 - Card 94; ADR 0019, ADR 0021, ADR 0023, ADR 0024, ADR 0025.
 - `spec/client-protocol.md`, `spec/durable-log.md`, `spec/log-buffer.md`,
   `spec/frame.md`.
-- Aeron: `io.aeron.archive.ReplaySession`, `io.aeron.archive.client.AeronArchive`
-  (`startReplay`, `stopReplay`), and the wiki page "Aeron Archive".

@@ -39,10 +39,7 @@ four dedicated threads linked to the conductor by bounded SPSC queues (ADR 0025,
 0030, ADR 0041), and the sender's shape, a thread built on its own thread because the
 headers its batched calls fill are not `Send`, requests and replies with a bounded
 list of replies held back when the reply queue is full, and a park while it holds
-nothing, is the shape this thread copies. Aeron's receiver side, read on 2026-10-31
-(ADR 0040, Context) and again on 2026-11-02 for this ADR: `Receiver`,
-`ReceiveChannelEndpoint`, `DataPacketDispatcher` with its `SessionInterest` map,
-`PublicationImage`, `LossDetector`, `TermGapScanner` and `TermRebuilder`.
+nothing, is the shape this thread copies.
 
 ## Decision
 
@@ -209,12 +206,11 @@ rejects", codes 20 and 22. `docs/glossary.md`'s `receiver window` row moves with
   per image that is not a counter of `spec/udp.md`; the receiver loads the counters
   itself, as the conductor loads them for a publication, one pass per cycle.
 - **A list of session records searched in order.** Lost: 4096 compares per datagram on
-  the message path, where a hash finds the record in a handful; Aeron's
-  `DataPacketDispatcher` keeps a map per stream for the same reason.
+  the message path, where a hash finds the record in a handful.
 - **Scanning the rebuild with `TermReader::block_from`, which checks every frame.**
   Lost: it would check every frame again on every cycle that scans it, and a frame the
   writer inserted was checked once as the datagram was; the scan reads the length word
-  alone, as Aeron's `TermGapScanner` does.
+  alone.
 - **A NAK for the whole gap, scanned to its end on one cycle.** Lost: a gap may be half
   a term, eight million bytes of zero words to read on one cycle while the other images
   on the thread wait; the bound keeps every cycle bounded (invariant 3), and the sender
@@ -224,8 +220,8 @@ rejects", codes 20 and 22. `docs/glossary.md`'s `receiver window` row moves with
   shared by its subscriptions, and a log per subscription would insert every frame as
   many times.
 - **Binding a receive endpoint's socket to the interface's address at the endpoint's
-  port.** Lost: the endpoint is the address a unicast receiver binds, which is what
-  Aeron's `ReceiveChannelEndpoint` binds for unicast; the interface is multicast's and
+  port.** Lost: the endpoint is the address a unicast receiver binds; the interface is
+  multicast's and
   returns with it (ADR 0039, Revisit).
 - **The receiver inside the conductor's duty cycle, no fifth thread.** Lost: ADR 0039
   decided the thread, and a poll of 16 datagrams inserted into an image is work the
@@ -301,9 +297,5 @@ publication.
   `src/sender.rs` (the thread's shape), `src/socket.rs`;
   `crates/cavalry-shm/src/log/file.rs` (`ImageWriter`); `bench/src/main.rs`
   (`DriverPins`); `crates/cavalry-control/src/doctor.rs`
-- Aeron, read 2026-11-02 at `master`:
-  `aeron-driver/src/main/java/io/aeron/driver/{Receiver,ReceiverProxy,DataPacketDispatcher,PublicationImage,LossDetector,DriverConductor}.java`;
-  `aeron-driver/src/main/java/io/aeron/driver/media/{ReceiveChannelEndpoint,UdpChannelTransport}.java`;
-  `aeron-client/src/main/java/io/aeron/logbuffer/{TermGapScanner,TermRebuilder}.java`
 - AppShapes Trello card 181, "Receive a UDP stream into an image on the driver's
   receiver thread"; card 182 for the rows

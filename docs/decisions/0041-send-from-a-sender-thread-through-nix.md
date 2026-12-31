@@ -31,14 +31,9 @@ denied outside `cavalry-shm` and `cavalry-ffi` (`CLAUDE.md`, Unsafe), so the dri
 cannot call `libc` itself, and a dependency of a data-plane crate needs this ADR, an
 `allowed-dependencies` entry and a justification in the commit message (ADR 0001, ADR
 0003), and Rjae's approval before it exists (`CLAUDE.md`, Working rules for agents).
-Aeron's C driver makes the same split
-(`aeron_udp_channel_transport.c`): `sendmmsg` under `HAVE_SENDMMSG`, `sendmsg_x` under
-`HAVE_SENDMSG_X`, a per-datagram loop otherwise; `recvmmsg` under `HAVE_RECVMMSG` when
-more than one datagram is asked for; `SO_SNDBUF` and `SO_RCVBUF` set in
-`aeron_udp_channel_transport_init` and `SO_RCVBUF` read back; and `EAGAIN`,
-`EWOULDBLOCK`, `ECONNREFUSED` and `EINTR` on a batched send or receive returned as
-nothing sent, not as an error, which is the rule `spec/udp.md` states for a live
-socket.
+`EAGAIN`, `EWOULDBLOCK`, `ECONNREFUSED` and `EINTR` on a batched
+send or receive mean nothing sent and are no error, which is the rule `spec/udp.md`
+states for a live socket.
 
 The driver already runs three dedicated threads, the conductor, the recorder and the
 replayer (`crates/cavalry-driver/src/lib.rs`, `DriverThread`), each started by
@@ -126,7 +121,7 @@ error codes 4 and 9, the counters' allocation and release, the events to clients
   host, and one `sendmsg` per datagram there keeps the rule that no message triggers its
   own syscall. Revisited if a macOS gate host appears.
 - **The sender inside the conductor's duty cycle, no fourth thread.** Lost: ADR 0039
-  decided the thread, and Aeron separates them for the reason that holds here: a
+  decided the thread, and a
   `sendmmsg` of 16 datagrams of 1408 bytes is tens of microseconds the conductor's
   clients would wait through on every command and every limit update.
 - **Shared state between conductor and sender behind a lock.** Lost: no lock on the
@@ -191,8 +186,8 @@ of microseconds" of the alternative that kept the sender inside the conductor's 
 has no source and is withdrawn, that alternative losing on ADR 0039 alone. Four points
 of the Decision and of `spec/udp.md`, "The sender", as ADR 0040 accepted it were
 implemented differently, with the reason: the log is cleaned only
-up to a term length behind the sender position, Aeron's rule in
-`NetworkPublication.cleanBufferTo`, and not up to the sender position as `spec/udp.md`,
+up to a term length behind the sender position, and not up to the sender position as
+`spec/udp.md`,
 "The sender" said, since the resend window the same page keeps for a NAK lies in that
 term, so the page's sentence is amended; `sendmsg` and `recvmsg` run per datagram on
 every platform but Linux, with `std`'s `send` and `recv` used nowhere, so that one audit
@@ -210,8 +205,7 @@ cycle, and not the whole range at once as step 4 of the page said: a NAK may nam
 half a term, some six thousand datagrams at the MTU, and a cycle that sent them all would
 hold the stream and every other publication on the thread for that long, where one burst
 per cycle keeps every cycle bounded (invariant 3) and the stream moving beside the
-recovery; Aeron's `NetworkPublication.resend` sends the range in one call and bounds it
-by the receiver's NAK length instead. The retransmit is outstanding from the NAK until
+recovery. The retransmit is outstanding from the NAK until
 the range is covered and for the retransmit linger after that, which is what the
 receiver (card 181) sets its NAK retry from, and step 4 of the page is amended to say
 so. One
@@ -271,9 +265,5 @@ the socket.
   (`DriverPins`); `crates/cavalry-control/src/doctor.rs`
 - nix: <https://crates.io/crates/nix>, <https://github.com/nix-rust/nix>
   (`src/sys/socket/mod.rs` at v0.31.3); socket2: <https://crates.io/crates/socket2>
-- Aeron, read 2026-10-31 at `master`:
-  `aeron-driver/src/main/c/media/aeron_udp_channel_transport.c`;
-  `aeron-driver/src/main/java/io/aeron/driver/{Sender,SenderProxy,NetworkPublication}.java`;
-  `aeron-driver/src/main/java/io/aeron/driver/media/SendChannelEndpoint.java`
 - AppShapes Trello card 180, "Send a UDP publication's stream from the driver's sender
   thread"; card 182 for the rows

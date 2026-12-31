@@ -13,7 +13,7 @@ message whose aligned frame length does not divide it leaves a tail at the end o
 term that the next frame does not fit: the publisher writes a padding frame over the tail
 and rotates (`spec/log-buffer.md`, "Claim, commit and abort", step 3). The driver's sender
 puts that padding frame on the wire as its 32-byte header alone, carrying the padding's
-full length in the header, as Aeron's sender does (`TermReader::block` in
+full length in the header (`TermReader::block` in
 `crates/cavalry-shm/src/log/file.rs`; the burst in `crates/cavalry-driver/src/sender.rs`;
 ADR 0041). The receiver checks a datagram's frames against the bytes present
 (`cavalry_proto::udp::Datagram::check`, `spec/udp.md`, "What a reader rejects",
@@ -57,8 +57,7 @@ rejections.
 ## Alternatives considered
 
 - **Carry the padding frame whole, its zeros included.** Lost: a tail is up to
-  16 MiB − 32 bytes of zeros, twelve thousand datagrams of nothing per term at the MTU,
-  and Aeron's sender carries the header alone.
+  16 MiB − 32 bytes of zeros, twelve thousand datagrams of nothing per term at the MTU.
 - **Accept both shapes, the header alone and the whole frame.** Lost: one frame, one
   shape; a reader that accepts bytes after a padding header has no check for them, and
   the sender has produced one shape since ADR 0041.
