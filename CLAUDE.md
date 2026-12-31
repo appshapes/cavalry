@@ -1,8 +1,8 @@
 # Cavalry
 
-Cavalry is a brokerless, low-latency message transport with a durable log and Raft replication, written in Rust. One daemon per host; clients map shared-memory log buffers; IPC and UDP share one API. The promise: Aeron-class latency without Aeron-class expertise.
+Cavalry is a brokerless, low-latency message transport with a durable log and Raft replication, written in Rust. One daemon per host; clients map shared-memory log buffers; IPC and UDP share one API. The promise: industry-leading latency without specialist expertise.
 
-Aeron (github.com/aeron-io/aeron) is the reference competitor. Where its behaviour is good, copy it and use its names. Where it is hard to operate, that is the product. Invariants come first because they decide conflicts. Everything here is a rule.
+The specification says how Cavalry behaves, and the decisions say why. That it takes no expert to run is the product. What Cavalry publishes, commit messages and pull requests included, names no product that it is compared with or modelled on (ADR 0203). Invariants come first because they decide conflicts. Everything here is a rule.
 
 ## Invariants, in priority order
 
@@ -13,7 +13,7 @@ When two conflict, the higher one wins. Never trade down.
 3. **Bounded everything.** Every queue, buffer, map and retry has a fixed bound and a documented behaviour when full. Back-pressure is explicit and returned to the caller, never absorbed by growth. The driver degrades under cgroup CPU throttling, shm pressure or packet loss; it does not fall over. Mixed versions run during an upgrade.
 4. **Explainable from counters.** Every state transition increments a counter in the shared-memory counters file. `cavalry doctor` can explain any latency or loss problem from counters alone. Logs and traces live on the control plane and are zero-cost when disabled.
 5. **Correct by default.** `cavalry` with no arguments works on a laptop and on a cloud VM. A new configuration key needs a written reason why the default cannot be right, plus a `doctor` check that fires when it is set wrong.
-6. **Understandable by a stranger.** A competent engineer who has never seen Aeron, in another time zone, with nobody to ask, can run Cavalry in ten minutes, find why any behaviour happens, and find why any decision was made, from the repository alone. Documentation never overrides the invariants above, but code without its documentation does not merge.
+6. **Understandable by a stranger.** A competent engineer who has never used a transport of this kind, in another time zone, with nobody to ask, can run Cavalry in ten minutes, find why any behaviour happens, and find why any decision was made, from the repository alone. Documentation never overrides the invariants above, but code without its documentation does not merge.
 
 Observability yields to latency. Latency yields to boundedness. Everything yields to correctness. Documentation wins no conflicts and blocks every merge.
 
@@ -94,7 +94,7 @@ conformance/          protocol conformance suite and upgrade tests
 
 - Spec first. A wire change is a change to `spec/`, a conformance test and a version bump, in that order, before any implementation.
 - Unspecified behaviour is a bug in the spec, not a freedom in the code.
-- Keep Aeron's vocabulary where the concept matches: publication, subscription, image, term, position, NAK, status message, flow control (max, min, tagged), stream id, session id, channel URI. Do not invent synonyms for Aeron's names.
+- Cavalry's vocabulary is fixed: publication, subscription, image, term, position, NAK, status message, flow control (max, min, tagged), stream id, session id, channel URI, and the terms of `docs/glossary.md`. Do not invent a synonym for one. A new concept gets a glossary row of its own.
 
 ### Configuration and defaults
 
@@ -114,9 +114,9 @@ conformance/          protocol conformance suite and upgrade tests
 
 - Docs ship in the same commit as the code they describe. A commit whose message says "docs to follow" gets reverted.
 - `docs/` has four kinds of page and they do not mix: tutorial (learn by doing), how-to (one task), reference (generated, exhaustive), explanation (why). A page that is two kinds gets split. Detail in `.claude/rules/docs.md`.
-- Write for the reader in invariant 6. Define a term on first use or link it to `docs/glossary.md`, which also maps every Cavalry term to Aeron's.
+- Write for the reader in invariant 6. Define a term on first use or link it to `docs/glossary.md`.
 - Every crate README answers four questions: what this does, what it must never do, a twenty-line example that is also a doctest, and what to read next.
-- Decisions live in `docs/decisions/` as numbered ADRs, immutable once accepted and superseded by a new one. A decision made in chat, a call or a commit message does not exist until it is an ADR.
+- Decisions live in `docs/decisions/` as numbered ADRs, immutable once accepted, except that a path in one follows a renamed record (ADR 0203), and superseded by a new one. A decision made in chat, a call or a commit message does not exist until it is an ADR.
 - Every error message and every `doctor` finding names the docs anchor that explains it, so the first search result is ours.
 
 ## Working rules for agents
@@ -137,7 +137,7 @@ conformance/          protocol conformance suite and upgrade tests
 
 ## When in doubt
 
-- Copy Aeron's semantics and name.
+- Read what `spec/` says of the nearest case, and do the same under the same names. Where it has none, decide, and write the decision in `spec/` with its ADR.
 - Make it bounded first, then fast. Measure at p99.99. Never quote a mean.
 - A counter beats a log line. A `doctor` check beats a documentation page.
 - If a decision cannot be undone (wire format, on-disk log format, C ABI), write it up as an ADR, then act on it.

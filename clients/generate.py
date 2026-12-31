@@ -575,7 +575,7 @@ from ._abi import *  # noqa: F401,F403  the header's constants, as the ABI names
 ABI_VERSION = @ABI_VERSION@
 
 # The result codes a message path returns instead of raising (spec/c-abi.md, "Result
-# codes"), under the names Aeron's C client uses without the prefix.
+# codes"), under the C names without their prefix.
 NOT_CONNECTED = _abi.CAVALRY_PUBLICATION_NOT_CONNECTED
 BACK_PRESSURED = _abi.CAVALRY_PUBLICATION_BACK_PRESSURED
 ADMIN_ACTION = _abi.CAVALRY_PUBLICATION_ADMIN_ACTION
@@ -585,8 +585,7 @@ ERROR = _abi.CAVALRY_PUBLICATION_ERROR
 NULL_POSITION = _abi.CAVALRY_NULL_POSITION
 
 # What a cluster service's handler returns for the entry it was handed (spec/c-abi.md,
-# "Constants"), under the names Aeron's C client uses without the prefix. Returning
-# nothing is CONTINUE.
+# "Constants"), under the C names without their prefix. Returning nothing is CONTINUE.
 ABORT = _abi.CAVALRY_ACTION_ABORT
 BREAK = _abi.CAVALRY_ACTION_BREAK
 CONTINUE = _abi.CAVALRY_ACTION_CONTINUE

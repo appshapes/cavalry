@@ -1,7 +1,6 @@
 //! A cluster's service, as a program writes one (`spec/cluster.md`, "The service"; ADR
 //! 0118): the committed log of the member on this client's driver, each entry handed
-//! over as what it is, and a reply to a session. In Aeron, this is the
-//! `ClusteredService` and its `ClientSession` (`docs/glossary.md`).
+//! over as what it is, and a reply to a session.
 //!
 //! [`ClusterService::poll`] reads the member's committed log through a
 //! [`CommittedLog`], across the member's recordings, and no further than the commit
@@ -1334,8 +1333,7 @@ impl ClusterService {
     /// member's log from position 0, and needs the whole of it. The member's
     /// `cluster.log_purge_position`, from which an operator purges, assumes a
     /// program that calls it: beside a service that takes snapshots and never calls
-    /// it, nothing may be purged. In Aeron, this is the snapshot image of
-    /// `ClusteredService.onStart`.
+    /// it, nothing may be purged.
     ///
     /// [`Restored::State`] is the program's state as the program gave it. The
     /// service then holds the sessions that were open at the snapshot's position,
@@ -2054,7 +2052,7 @@ impl ClusterService {
     /// [`snapshot_due`](Self::snapshot_due): the bytes are the program's own, and
     /// the service reads nothing in them. It is called after a poll whose last entry
     /// was an [`Entry::Snapshot`], and before the next poll (`spec/cluster.md`,
-    /// "Snapshots"; ADR 0131). In Aeron, this is `ClusteredService.onTakeSnapshot`.
+    /// "Snapshots"; ADR 0131).
     ///
     /// The service writes a recording through its member's driver: a marker, the
     /// sessions that are open at that position, a marker, `state`, 1,024 bytes to a

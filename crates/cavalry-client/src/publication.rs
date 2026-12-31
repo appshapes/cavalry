@@ -1,6 +1,5 @@
 //! [`Publication`]: a client's handle for writing one stream (`spec/log-buffer.md`,
-//! "Claim, commit and abort"; ADR 0021). In Aeron, this is `Publication` and
-//! `ExclusivePublication`, with `tryClaim` and `offer` (`docs/glossary.md`).
+//! "Claim, commit and abort"; ADR 0021).
 
 use std::fmt;
 use std::sync::Arc;
@@ -13,7 +12,7 @@ use cavalry_shm::log::{BufferClaim, ClaimError, LogBuffers, TermAppender};
 use crate::conductor::{Shared, epoch_time};
 use crate::error::ClientError;
 
-/// Why a claim or an offer did not write: Aeron's result codes, as a type the caller
+/// Why a claim or an offer did not write: the result codes, as a type the caller
 /// cannot drop by mistake. Nothing was written. The caller decides: wait on
 /// `BackPressured` and `NotConnected`, try again at once on `AdminAction`, close on
 /// `MaxPositionExceeded`, and stop on `Closed`.
@@ -31,10 +30,10 @@ pub enum Offer {
     MaxPositionExceeded,
     /// The client this publication belongs to is closed, by [`crate::Cavalry::close`]
     /// or by what its conductor found, and [`crate::Cavalry::closed`] says which. Every
-    /// claim and offer after the close is refused so before anything is reserved, as
-    /// Aeron's offer checks `isClosed` before the limit: the driver ends the stream at
-    /// the producer position it loads on `client close`, and a frame reserved past it
-    /// would be one no subscriber is told of (`spec/log-buffer.md`, "Closing").
+    /// claim and offer after the close is refused so before anything is reserved and
+    /// before the limit is looked at: the driver ends the stream at the producer position
+    /// it loads on `client close`, and a frame reserved past it would be one no
+    /// subscriber is told of (`spec/log-buffer.md`, "Closing").
     Closed,
     /// The message is longer than this log allows.
     TooLong {

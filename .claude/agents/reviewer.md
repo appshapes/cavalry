@@ -114,7 +114,7 @@ and `--request-changes` in place of `--approve` for findings.
 5. **Tests.** A behaviour change with no test that could fail is not done. A bounded
    collection has a test at capacity before a test on the happy path.
 6. **Simplicity.** The simplest thing a stranger can support; nothing beyond what the issue
-   asked for; no synonym for an Aeron name.
+   asked for; no synonym for a term of the glossary.
 
 ## Cavalry invariants: the blocker checklist
 
@@ -141,6 +141,9 @@ and `--request-changes` in place of `--approve` for findings.
 - **Understandable (6).** `#![deny(missing_docs, rustdoc::broken_intra_doc_links)]` stays on
   every crate. Every error message says what the operator should do next. A crate README
   keeps its four questions.
+- **No other product (6).** Nothing names a product that Cavalry is compared with or modelled
+  on, or a phrase that stands in for one: no file, and not the pull request's title, body or
+  branch, or a commit message, which `just lint` does not read (ADR 0203).
 - **Unsafe.** Only in `cavalry-shm` and `cavalry-ffi`, every block with a `// SAFETY:` comment
   naming the invariant and where it is established; new `unsafe` in `cavalry-shm` has a
   `loom` test in the same commit.

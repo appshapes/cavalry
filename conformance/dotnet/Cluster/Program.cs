@@ -250,7 +250,7 @@ public static class ClusterRound
             bool first = positions.Count == 1;
             if (payload == NoActionOn && first)
             {
-                return 3; // Aeron's COMMIT, which Cavalry has no action for
+                return 3; // no action has this value
             }
             ClusterService service = Service;
             if (payload == EdgesOn && Edges == null)

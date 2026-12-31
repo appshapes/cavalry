@@ -164,4 +164,7 @@ what the list below denies stays denied. Everything else, do and show the eviden
   changelog entry, and the ADR when CLAUDE.md requires one. The entry is a file of its
   own, `changelog.d/<work item>-<a few words>.md` (`changelog.d/README.md`; ADR 0075): never
   a line appended to `CHANGELOG.md`, which two pull requests cannot both append to.
-- **A synonym for an Aeron name.** Use Aeron's vocabulary where the concept matches.
+- **A synonym for a term of the glossary.** Use the vocabulary of `CLAUDE.md`, Protocol, and
+  `docs/glossary.md`.
+- **The name of a product that Cavalry is compared with or modelled on,** in a file, a commit
+  message or a pull request. `just lint` fails on one in a tracked file (ADR 0203).

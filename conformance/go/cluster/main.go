@@ -214,7 +214,7 @@ func (s *served) onEntry(body []byte, entry *cavalry.ClusterEntryValues, service
 	s.handed[payload] = append(s.handed[payload], entry.Position)
 	first := len(s.handed[payload]) == 1
 	if s.noActionOn == payload && first {
-		return 3 // Aeron's COMMIT, which Cavalry has no action for
+		return 3 // no action has this value
 	}
 	if s.edgesOn == payload && s.edges == nil {
 		tooLong := service.Reply(entry.SessionID, make([]byte, 1345))
