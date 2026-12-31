@@ -600,8 +600,7 @@ tools on macOS (`xcode-select --install`). The program is linked statically with
 library, so nothing of Cavalry is installed beside it. The module does not hold the
 driver: the driver comes from [its release file](../../README.md#without-rust), one for
 each platform, which a release attaches to its GitHub Release (ADR 0196), or from a
-checkout. No release's tag is pushed yet; the release pushes the first,
-`clients/go/v0.1.0` (work item 491).
+checkout. The first release's tag is `clients/go/v0.1.0`.
 
 ### Where it builds
 

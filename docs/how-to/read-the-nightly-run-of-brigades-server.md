@@ -39,7 +39,7 @@ the workflow `.github/workflows/brigade-server.yml` does five things:
 
 The run is reported and not required. It is no required check and no check of a pull
 request, so a red night stops no merge. Condition 9 and feature 2 of
-[ADR 0138](../decisions/0138-draw-the-finish-line-at-a-beta-that-is-an-alternative-to-aeron-and-build-it-sixth.md)
+[ADR 0138](../decisions/0138-draw-the-finish-line-at-a-beta-and-build-it-sixth.md)
 are why it exists, and
 [ADR 0142](../decisions/0142-build-brigades-server-against-master-each-night-through-a-cargo-patch.md)
 is why it is built this way.

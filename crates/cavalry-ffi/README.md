@@ -384,7 +384,7 @@ unsafe {
 
 - [`spec/c-abi.md`](../../spec/c-abi.md): the ABI, every rule a C caller holds, and
   what a reader of the header rejects; `include/cavalry.h` is its artefact.
-- [ADR 0051](../../docs/decisions/0051-expose-the-client-api-as-a-c-abi-with-aerons-names.md):
+- [ADR 0051](../../docs/decisions/0051-expose-the-client-api-as-a-c-abi.md):
   why the ABI has this shape, and the alternatives that lost; [ADR 0046](../../docs/decisions/0046-build-the-c-abi-and-the-clients-fourth.md)
   for the slice and the boundary's three parts.
 - [`crates/cavalry-client`](../cavalry-client/README.md): the Rust API this crate

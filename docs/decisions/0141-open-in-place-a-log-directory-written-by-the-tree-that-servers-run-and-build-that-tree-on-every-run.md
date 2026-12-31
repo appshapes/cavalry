@@ -140,7 +140,7 @@ exists; or a change touches a segment file's layout or name.
 ## References
 
 - Work item 362 on the Brigade Board, which carried this decision.
-- [ADR 0138](0138-draw-the-finish-line-at-a-beta-that-is-an-alternative-to-aeron-and-build-it-sixth.md),
+- [ADR 0138](0138-draw-the-finish-line-at-a-beta-and-build-it-sixth.md),
   condition 9 and features 2 and 3;
   [ADR 0136](0136-run-the-versions-of-one-major-as-one-cluster-and-upgrade-from-the-last-tree-of-the-version-before.md),
   the cluster's half of the gate and how it builds an older tree;

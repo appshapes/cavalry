@@ -72,7 +72,8 @@ that.
   `0000-template.md`.
 - Status is one of Accepted, Superseded by NNNN, Rejected. A file is never
   Proposed: an ADR lands Accepted, with the change it explains, on the evidence that
-  informed it. Accepted ADRs are not edited except to change Status.
+  informed it. Accepted ADRs are not edited except to change Status, and to follow a
+  record's new file name in a path (ADR 0203).
 - A decision that waits on someone, the owner's own hand, another session, or
   evidence not yet measured, is a work item on the Brigade Board tagged `decision`
   beside `cavalry` until it is ruled: the question, the options and the evidence in
