@@ -83,10 +83,6 @@ LEAVES = ("NOTICE", "THIRD-PARTY-NOTICES.txt", "LICENSE")
 # and the records' titles in docs/SUMMARY.md are the second step (work item 811).
 WAITS = (
     "docs/decisions/",
-    # 810, part 2
-    "README.md", "CHANGELOG.md", "changelog.d/", "docs/tutorials/", "docs/how-to/", "docs/README.md",
-    "scripts/", ".github/", "crates/cavalry/Cargo.toml", "clients/python/README.md", "clients/node/README.md",
-    "clients/go/README.md", "clients/jvm/README.md", "clients/dotnet/README.md",
     # 810, part 5
     "spec/",
 )
