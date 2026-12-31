@@ -17,7 +17,7 @@ Until then the newest entries are there.
 ### Added
 
 - Repository scaffold: `CLAUDE.md` invariants and gates, documentation rules, ADR
-  template and ADR 0001, glossary, and the competitive brief
+  template and ADR 0001, glossary, and the page on why Cavalry exists
   (`docs/explanation/why-cavalry.md`).
 - ADR 0002: `cavalry` is the one crate users add and install; `cavalry-cli` is
   removed from the crate map; the crate family is reserved on crates.io.
@@ -71,8 +71,8 @@ Until then the newest entries are there.
   order, the data frame header first; UDP, the durable log, Raft and the language
   clients wait for the next slice.
 - `spec/` exists. `spec/README.md` states the conventions, and `spec/frame.md`
-  specifies the 32-byte data frame header at version 0, Aeron's layout field for
-  field, with the checks a reader runs and the reason it reports. Its 18 test
+  specifies the 32-byte data frame header at version 0, every field with its
+  place and type, with the checks a reader runs and the reason it reports. Its 18 test
   vectors are written by a reference encoder, `spec/vectors/frame.py`, and the book
   includes the page as its first reference page (ADR 0008).
 - ADR 0009: `cavalry-proto` reads and writes wire structs through `zerocopy`, its
@@ -94,7 +94,7 @@ Until then the newest entries are there.
   example, commit by commit. The README's "Start here" table and the writer agent's
   brief point at it.
 - `spec/counters-file.md` specifies the counters file at version 0: a 128-byte header
-  written magic-last, Aeron's counter metadata records at 256 bytes, a 128-byte value
+  written magic-last, a counter metadata record of 256 bytes, a 128-byte value
   slot per counter, a writer, reader and bound for every field, the checks a reader
   runs in order, and what happens when the file is full. Its 21 vectors come from
   `spec/vectors/counters-file.py`, and the book includes the page (ADR 0012).
@@ -114,8 +114,8 @@ Until then the newest entries are there.
   Rust constants from `counters.toml`; `just lint-counters` fails when they are stale and
   is part of `just lint`. `just loom` checks the publish protocols and `just miri` the
   layout layer (ADR 0012).
-- `spec/log-buffer.md` specifies the log buffer at version 0: Aeron's three term
-  buffers and metadata page, with Cavalry's magic-last header, a 128-byte slot for every
+- `spec/log-buffer.md` specifies the log buffer at version 0: three term
+  buffers and a metadata page, with a magic-last header, a 128-byte slot for every
   field written after creation, the claim, commit, abort, rotation and reading
   protocols, the driver's duties, and the eleven checks a reader runs in order. Its
   vectors come from `spec/vectors/log-buffer.py`, and the book includes the page
@@ -209,8 +209,8 @@ Until then the newest entries are there.
   `just test`, on Linux and macOS, with the nightly toolchain and Miri installed by the
   pinned toolchain action; a pull request now proves the three cavalry-shm gates
   instead of claiming them (GitHub issue 9).
-- The client protocol is specified: `spec/client-protocol.md` version 0 is Aeron's
-  control protocol as command ring and broadcast buffer records, with the driver
+- The client protocol is specified: `spec/client-protocol.md` version 0 is a
+  control protocol of command ring and broadcast buffer records, with the driver
   directory, the seven commands and eight events of IPC publish/subscribe, their
   bounds and rejections, the timeouts, the file sizes and the registries' capacities,
   and 36 vectors; five counters, `client.timed_out`, `client_protocol.rejected_command`,
@@ -274,8 +274,8 @@ Until then the newest entries are there.
 - `cavalry-client` publishes: `add_publication` and `add_exclusive_publication` wait for
   the driver's answer up to the response timeout and return a `Publication`, whose
   `try_claim` writes a frame in place and `offer` copies a message in, each against the
-  limit the driver maintains with one acquire load; the refusals are `Offer`, Aeron's
-  codes as a result (`not-connected`, `back-pressured`, `admin-action`,
+  limit the driver maintains with one acquire load; the refusals are `Offer`,
+  one code for each reason (`not-connected`, `back-pressured`, `admin-action`,
   `max-position-exceeded`, `closed`, `too-long`); `close` sends `remove publication`.
   After the client closes, `is_closed` is true and a refusal is `closed`. A command the
   driver refuses is `ClientError::Refused` with the error code and message (ADR 0021).
@@ -303,7 +303,7 @@ Until then the newest entries are there.
   example, start a driver, publish 1,000 messages and read them back, read doctor and
   stop the driver, and `just quickstart` runs them end to end in CI on Linux and macOS;
   `docs/tutorials/publish-and-subscribe.md` is the tutorial (ADR 0007's acceptance test).
-- ADR 0021, the client API shaped after Aeron's with a conductor thread and no lock, is
+- ADR 0021, the client API with a conductor thread and no lock, is
   Accepted on `master`'s evidence: the README doctest, fourteen end-to-end tests against
   a real driver, zero allocations per message on the client rows, `just quickstart` green
   on both runners, and the public API within 10 to 40 ns of the raw log on the bench
@@ -346,8 +346,8 @@ Until then the newest entries are there.
   index is the recording id, never reused, with a state written last, one CRC32 over the
   fields written once and another over the stop fields, and a recovery rule for a crash
   that rebuilds only the stop fields, stops an empty recording at its start and never
-  re-signs damage; Aeron's segment files of raw term bytes with no header, aligned as
-  Aeron aligns them; and a time index of one entry per
+  re-signs damage; segment files of raw term bytes
+  with no header; and a time index of one entry per
   millisecond for `cavalry replay --from <instant>`. The spec page and its vectors land
   with the acceptance, which is a person's, since the format cannot be undone.
 - ADR 0024 is Accepted and `spec/durable-log.md` version 0 is the durable log's on-disk
@@ -367,15 +367,15 @@ Until then the newest entries are there.
   bytes a crash left past its last whole slot.
 - ADR 0025, Proposed: the driver records a stream to the durable log. `start recording`
   and `stop recording` join the client protocol as version 1 with `recording ready` and
-  `recording stopped`, under type ids from ranges of Cavalry's own that keep Aeron's
-  numbers free for Aeron's features; a recorder thread writes committed frames in blocks
+  `recording stopped`, under type ids from ranges of
+  their own; a recorder thread writes committed frames in blocks
   straight from the log buffer into segment files, holds a `recording.position` the publisher's limit
   respects so that a slow disk back-pressures and never loses, and syncs once per second
   behind a `recording.synced_position`; the log directory is the key `log.dir`, with an
   absolute per-user default and an advisory lock on the catalog that moves the Rust floor
   to 1.89; a recording belongs to the driver and outlives the client that started it.
 - `cavalry-shm`: `TermReader::block` scans a block of committed frames with their
-  headers, up to a limit, as Aeron's `TermBlockScanner` does, taking a padding frame as
+  headers, up to a limit, taking a padding frame as
   a block of its own with its header alone, so that the recorder writes each block from
   the log buffer into a segment file with one positional write (ADR 0025); a loom model
   checks the one read the scan adds, of the frame word's own bytes after its acquire.
@@ -420,8 +420,8 @@ Until then the newest entries are there.
   are counted and allocations minus freed is the gauge, as invariant 4 asks of every state
   transition (`spec/counters-file.md`, Metadata record).
 - `spec/client-protocol.md` version 1: `start recording` (type id `0x0101`) and `stop
-  recording` (`0x0102`), the first commands of Cavalry's own, in a type id range beside
-  Aeron's; `recording ready` (`0x1001`) with the recording id, the session id and the two
+  recording` (`0x0102`), the first recording commands, in a type id range of
+  their own; `recording ready` (`0x1001`) with the recording id, the session id and the two
   position counter ids, and `recording stopped` (`0x1002`) with the stop position, sent to
   every client; error codes 20 (no publication to record), 21 (unknown recording) and 22
   (already recording); a `recordings` registry of 1024; 22 new vectors, among them one
@@ -673,7 +673,7 @@ Until then the newest entries are there.
   one-way `_recorded` rows by two, and the two client claim rows hold
   ([ADR 0033](docs/decisions/0033-record-a-bench-baseline-from-every-process-at-one-tree.md)).
 - ADR 0031, Proposed: a stopped recording is truncated to a position, purged of the
-  whole segments before a position, or deleted, with Aeron Archive's three commands,
+  whole segments before a position, or deleted, with three commands,
   `truncate recording`, `purge segments` and `purge recording`, as the client protocol's
   version 3, answered with `operation success` or a new error, `recording busy`; the
   catalog moves to version 1 for a retained position in the descriptor, which a purge
@@ -821,7 +821,7 @@ Until then the newest entries are there.
   159).
 - ADR 0039, Proposed: the third slice is publish/subscribe over UDP unicast between two
   hosts on the same API as IPC, in four features (cards 179 to 182): the transport
-  specified first, Aeron's control frames, log buffer version 1 and client protocol
+  specified first, its control frames, log buffer version 1 and client protocol
   version 4 under an ADR a person accepts; the sender thread; the receiver thread and
   the image, with the fault-injection gate for loss, reordering and duplication; then
   the UDP rows on the two bench hosts, a cross-host round trip in the gate, and the
@@ -841,9 +841,9 @@ Until then the newest entries are there.
   lint-docs` runs over CI's range, the whole branch. `docs/how-to/implement-a-feature.md`
   and the `/pr` skill say when a card's change is more than one pull request: about a
   thousand changed lines (card 178).
-- ADR 0040, Proposed: the UDP transport's wire format, Aeron's control frames field for
+- ADR 0040, Proposed: the UDP transport's wire format, its control frames field by
   field (setup, status message, NAK, RTT measurement, the heartbeat as a data frame of
-  length 0) with the sender's and the receiver's rules and Aeron's values, the channel
+  length 0) with the sender's and the receiver's rules and their values, the channel
   URI `cavalry:udp?endpoint=<host>:<port>` with `interface` as its one option, log
   buffer version 1 with the image type and the receiver window, and client protocol
   version 4 with the `cavalry:udp` channel, the channel status indicator id and error
@@ -851,9 +851,9 @@ Until then the newest entries are there.
   ([ADR 0040](docs/decisions/0040-adopt-the-control-frames-and-rules-of-the-udp-transport.md);
   card 179).
 - ADR 0040 Accepted: the UDP transport's wire format is specified. `spec/udp.md`
-  version 0 has Aeron's control frames field for field, the setup frame, the status
+  version 0 has the control frames field by field, the setup frame, the status
   message, the NAK, the RTT measurement and the heartbeat, the sender's and the
-  receiver's rules with Aeron's values, the channel URI `cavalry:udp?endpoint=<host>:<port>`
+  receiver's rules with their values, the channel URI `cavalry:udp?endpoint=<host>:<port>`
   with `interface` as its one option, and 96 vectors; `spec/log-buffer.md` version 1
   adds the image type and the receiver window length; `spec/client-protocol.md` version
   4 accepts a `cavalry:udp` channel, adds the channel status indicator id to the three
@@ -908,7 +908,7 @@ Until then the newest entries are there.
 - `cavalry doctor` names a `cavalry:udp` publication no receiver has answered
   (`udp-publication-not-connected`, from a `sender.limit` of 0 and the endpoint the
   label names) and a send endpoint's socket buffer the host capped
-  (`udp-socket-buffers`: a send buffer below one datagram of the MTU, Aeron's rule, or
+  (`udp-socket-buffers`: a send buffer below one datagram of the MTU, or
   below a burst on Linux, where one `sendmmsg` hands the socket sixteen; a receive
   buffer reading back less than a host that granted the 131072 asked reads back, twice
   that on Linux), each naming the sysctl of the driver's platform that moves it,
@@ -1180,7 +1180,7 @@ Until then the newest entries are there.
   (card 185, issue 88).
 - ADR 0046, Proposed: the fourth slice is the C ABI and the five language clients over
   it, in six features (cards 204 to 209): the ABI specified first under an ADR a person
-  accepts, with Aeron's C client's names and result codes, a committed cbindgen header
+  accepts, with its names and result codes, a committed cbindgen header
   held by `just lint`, a C conformance runner that starts `conformance/`, and two ABI
   rows in the bench; then the Python, Node, Go, JVM and .NET clients, each generated
   from the header and run by `just conformance` on both runners. Invariant 2's
@@ -1226,10 +1226,10 @@ Until then the newest entries are there.
   how-to and the pull request skill say a review takes up to thirty minutes and
   when to add the `review` label (`.github/workflows/review-pull-request.yml`;
   card 213).
-- ADR 0051, Proposed: the C ABI, version 0, is the client API as it stands under
-  Aeron's C client's names, seven opaque handles, one publication type for both kinds,
+- ADR 0051, Proposed: the C ABI, version 0, is the client API as it stands,
+  with seven opaque handles, one publication type for both kinds,
   a caller-owned buffer claim that names its publication and its position, so that a
-  stale one commits nothing, synchronous adds, Aeron's six result codes with
+  stale one commits nothing, synchronous adds, six result codes with
   `TooLong` as `ERROR` and `CAVALRY_ERR_TOO_LONG`, one table of error codes with the
   driver's on their values from 1 to 99, an error message that keeps its docs anchor
   when it is cut, a refusal of a channel that is not UTF-8 and of an empty directory,
@@ -1547,7 +1547,7 @@ Until then the newest entries are there.
   (issue 147; card 222).
 - ADR 0052, Accepted: the fifth slice is Raft on the durable log, in eight features,
   one card each: multi-destination cast on `cavalry:udp` as the fan-out, decided over
-  one publication per follower; the cluster protocol page under Aeron Cluster's names;
+  one publication per follower; the cluster protocol page;
   the replicated log with a commit at a quorum and the service a subscriber in any
   language; the election with gate 3's fault injection; the cluster client through the
   ABI and the five clients; catch-up, snapshots and standby in the open core; a rolling
@@ -1562,7 +1562,7 @@ Until then the newest entries are there.
   `fc=max|min` on a publication's channel with `min` the slowest receiver's pace and a
   receiver dropped after 5 s without a status message, and the counters for both;
   `spec/client-protocol.md` moves to version 5 with `add destination` and `remove
-  destination` under Aeron's type ids 7 and 8; every frame's version byte stays 0.
+  destination` under type ids 7 and 8; every frame's version byte stays 0.
   31 channel vectors and 13 client protocol vectors pin the grammar and the layouts,
   `cavalry-proto` parses and encodes them, and the driver answers a control channel,
   `fc=min` and the two commands with error code 11 naming card 225 until its sender
@@ -1628,7 +1628,7 @@ Until then the newest entries are there.
   the members string and the four streams, the message header with schema 1 and
   version 0, the log's entries, the eight consensus messages, the session protocol, the
   snapshot marker, the election's eighteen states, the quorum and commit position rules,
-  the sessions, Aeron's timeouts as constants and what a reader rejects, with 181 vectors
+  the sessions, the timeouts as constants and what a reader rejects, with 181 vectors
   from `spec/vectors/cluster.py` and a glossary row per term
   ([ADR 0058](docs/decisions/0058-specify-the-cluster-protocol.md);
   `docs/reference/cluster.md`; card 226).
@@ -1699,8 +1699,8 @@ Until then the newest entries are there.
   `not-connected` lasts until the subscription's image joins; they now say it lasts
   until the driver has made the image, which the subscription takes on a later poll.
 - `spec/client-protocol.md` version 7 adds a client's counter: `add counter` and
-  `remove counter`, Aeron's commands 9 and 10, answered with `counter ready` and
-  `unavailable counter`, Aeron's events 3848 and 3849, and error code 5, `unknown
+  `remove counter`, commands 9 and 10, answered with `counter ready` and
+  `unavailable counter`, events 3848 and 3849, and error code 5, `unknown
   counter`. A client adds a counter of a type `counters.toml` gives the new scope
   `client`, with a key of at most 112 bytes and a label of at most 124, owns it and
   alone writes its value; the driver frees it when the client removes it, closes or
@@ -2547,8 +2547,8 @@ Until then the newest entries are there.
   zero when a receiver comes back behind what it was sent. A receiver that joins is
   sent the stream from where its own image begins, the sender going back up to a term
   for it, and what came before that is in the recording, for a replay. Without the
-  key nothing changes: a publication is connected by a receiver. In Aeron, this is
-  the channel parameter `ssc`, spies simulate connection. `spec/udp.md` is at version
+  key nothing changes: a publication is connected by a receiver. The key's
+  name is short for spies simulate connection. `spec/udp.md` is at version
   3 and `spec/client-protocol.md` at version 9; a subscription's, a destination's and
   a replay's channel refuse the key with code 1, and a join under another `ssc` is
   refused
@@ -2621,8 +2621,8 @@ Until then the newest entries are there.
   11.8 MiB of driver directory each with the key and 248 MiB without it. The longest
   message is the term ÷ 8 and the publication window half the term, so name a term
   that holds what the publisher writes in 16 milliseconds at its fastest. A channel
-  that names none has the 16 MiB term, as before. In Aeron, this is the `term-length`
-  channel parameter. A publication on `ssc=true` has a new counter,
+  that names none has the 16 MiB term, as before.
+  A publication on `ssc=true` has a new counter,
   `sender.joins_refused`: the status messages of receivers that could not join it while
   it was alone with its recording, because the publisher wrote more than a term before
   they answered, which a longer term ends, or while they were away. The refusal of a
@@ -2852,9 +2852,8 @@ Until then the newest entries are there.
   it at the image's position, so that the next read hands the same fragment over
   again. A reader that cannot use a fragment yet, because the publication it would
   offer it on is back-pressured, leaves it unread, and its own publisher is held at
-  its window with nothing buffered between them. In Aeron, this is
-  `Subscription.controlledPoll` with a `ControlledFragmentHandler`, without its
-  `COMMIT` action. `TermReader::controlled_poll` is the same read of one log in
+  its window with nothing buffered between them.
+  `TermReader::controlled_poll` is the same read of one log in
   `cavalry-shm`. `spec/log-buffer.md` stays at version 1: no byte of the file changes
   ([ADR 0114](docs/decisions/0114-give-a-subscription-a-controlled-poll-whose-handler-can-leave-a-fragment-unread.md);
   work item 229).
@@ -3313,11 +3312,11 @@ Until then the newest entries are there.
   [ADR 0137](docs/decisions/0137-hold-a-members-version-of-the-cluster-protocol-in-a-counter-and-no-peers.md);
   work item 231).
 - The finish line moved. The first release, version 0.1.0, is a beta that a team can
-  use in place of Aeron's open-source Transport, Archive and Cluster, with a cluster
+  use for its transport, its durable log and its cluster, with a cluster
   that fails over by itself and with what Brigade's server runs held by a gate. It
   has nine conditions and twelve features, the sixth slice. Once the slice's first
   feature lands, the latency gate runs each night as a coarse check and paces no
-  pull request, until the slice in which Cavalry is measured against Aeron. ADR 0061
+  pull request, until a later slice arms it again. ADR 0061
   is superseded, and the gate across three hosts runs each night and for the release
   candidate instead of at every push. The survey page was read again at 20741de3,
   and the README's status now says that the cluster works on one host
@@ -3328,8 +3327,8 @@ Until then the newest entries are there.
   host: the gate runs each night at 07:17 UTC on `master`, and on demand for a branch
   with `gh workflow run bench.yml -f branch=<name>`. It fails a row whose p99.99 is
   more than 50 percent, and more than one step of the clock, above the slowest run
-  recorded, where it failed at 5 percent; it is at 5 percent again when the slice that
-  measures Cavalry against Aeron arms it. The allocation tests, the harness's own
+  recorded, where it failed at 5 percent; it is at 5 percent again when a later
+  slice arms it. The allocation tests, the harness's own
   refusal of an allocation in a measured loop, and the lints still run for every pull
   request. A commit message and a pull request body carry no histograms: a change that
   adds work per message says what and why in one sentence. `scripts/bench-needed.py`,
@@ -4294,8 +4293,8 @@ Until then the newest entries are there.
   the report of `cavalry doctor` and the driver's counters file. The README's status
   now says what 0.1.0 does not have: the transport is neither encrypted nor
   authenticated, a cluster's leader is replaced within a stated bound only when its
-  process or host is lost, 0.1.0 makes no claim against Aeron's numbers, and what an
-  Aeron user reaches for first and 0.1.0 lacks.
+  process or host is lost, 0.1.0 publishes no comparison of its latency, and what a
+  program may need and 0.1.0 lacks.
 - [SECURITY.md](SECURITY.md) says how to report a vulnerability: privately, through
   the repository's "Report a vulnerability", never in an issue.
 - The .NET client's pack takes `CavalryNatives`, a directory of each platform's library

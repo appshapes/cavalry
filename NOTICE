@@ -1,0 +1,6 @@
+Parts of cavalry-shm (command_ring/layout.rs, command_ring/cells.rs, log/file.rs,
+log/layout.rs, broadcast/layout.rs, broadcast/cells.rs, spsc.rs), of cavalry-proto
+(cluster.rs), of cavalry-log (layout.rs), of cavalry-raft (consensus.rs) and of
+cavalry-driver (sender.rs) follow algorithms in Aeron and Agrona, Copyright 2014-2025
+Real Logic Limited, licensed under the Apache License, Version 2.0. They were
+rewritten in Rust and changed.

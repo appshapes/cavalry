@@ -13,10 +13,15 @@ it gives the name, the version, the licence expression, and the text of every li
 notice or copyright file in the crate's published source. A crate whose source holds
 none is given the standard text of its licence from STANDARD_TEXTS below, with its
 authors, by name, as the copyright holders; a licence the table lacks stops the script,
-which names the crate. Two entries are fixed here, not read from a directory, so that
-the check does not move with the toolchain or with Node's headers: Rust's standard
+which names the crate. Three entries are fixed here, not read from a crate. Two are so
+that the check does not move with the toolchain or with Node's headers: Rust's standard
 library, which every artefact links, and Node.js's N-API headers, whose `NAPI_MODULE`
-macro puts Node's registration code in the Node client's addon.
+macro puts Node's registration code in the Node client's addon. The third is the notice
+in the repository's `NOTICE`, of the works whose algorithms parts of Cavalry's own
+source follow, with the licence's text from `LICENSE`. `NOTICE` is that text's one home:
+the crates it names carry it as a link, and `scripts/publish-dry-run.py` fails when a
+packaged crate lacks it. SOURCE_NOTICE below is the short form that stands at the top of
+each source file the notice names, and SOURCE_NOTICE_FILES the files that have it.
 
 The Python, Node, .NET and Java packages carry the file, and so does the Go module's
 release tag, as `clients/go/THIRD-PARTY-NOTICES.txt` beside the libraries; each
@@ -97,11 +102,47 @@ FIXED = (
     ),
 )
 
+# The lines at the top of a source file that `NOTICE` names, and the files that begin
+# with them, by path from the repository's root. Plain literals: a lint reads them.
+SOURCE_NOTICE = (
+    "// Parts of this file follow algorithms in Aeron and Agrona, Copyright 2014-2025 Real",
+    "// Logic Limited, licensed under the Apache License, Version 2.0. They were rewritten in",
+    "// Rust and changed. The NOTICE file has the whole notice.",
+)
+SOURCE_NOTICE_FILES = (
+    "crates/cavalry-driver/src/sender.rs",
+    "crates/cavalry-log/src/layout.rs",
+    "crates/cavalry-proto/src/cluster.rs",
+    "crates/cavalry-raft/src/consensus.rs",
+    "crates/cavalry-shm/src/broadcast/cells.rs",
+    "crates/cavalry-shm/src/broadcast/layout.rs",
+    "crates/cavalry-shm/src/command_ring/cells.rs",
+    "crates/cavalry-shm/src/command_ring/layout.rs",
+    "crates/cavalry-shm/src/log/file.rs",
+    "crates/cavalry-shm/src/log/layout.rs",
+    "crates/cavalry-shm/src/spsc.rs",
+)
+
 RULE = "-" * 80
 
 
 class NoticesError(Exception):
     """What stops the script, said so that the reader knows what to do next."""
+
+
+def source_entry():
+    """The entry of the works that Cavalry's own source follows, in the shape of FIXED's:
+    the text of `NOTICE`, then the licence it names, from `LICENSE`."""
+    texts = []
+    for name in ("NOTICE", "LICENSE"):
+        try:
+            with open(os.path.join(ROOT, name), encoding="utf-8") as handle:
+                texts.append(handle.read().strip("\n"))
+        except FileNotFoundError:
+            raise NoticesError(f"{name} is not at the repository's root, and {NAME} holds its text; restore it "
+                               f"with `git checkout -- {name}`") from None
+    return ("Works whose algorithms parts of Cavalry's source follow",
+            "in the source of the crates the notice names", "Apache-2.0", "\n\n".join(texts))
 
 
 def metadata(target):
@@ -175,6 +216,7 @@ def standard_text(package):
 
 def render(metas):
     """The file's text, from each target's `cargo metadata`: {target: metadata}."""
+    fixed = FIXED + (source_entry(),)
     crates = {}
     for target in TARGETS:
         for package in crates_of(metas[target]).values():
@@ -193,13 +235,13 @@ def render(metas):
         "binary, procedural macros included.",
         "",
     ]
-    for name, what, expression, _ in FIXED:
+    for name, what, expression, _ in fixed:
         lines.append(f"- {name}: {expression}; {what}")
     for (name, version), (package, targets) in sorted(crates.items()):
         on = "both targets" if len(targets) == len(TARGETS) else " and ".join(targets)
         lines.append(f"- {name} {version}: {package['license']}; {on}")
     lines.append("")
-    for name, _, expression, text in FIXED:
+    for name, _, expression, text in fixed:
         lines += [RULE, name, f"Licence: {expression}", "", text.rstrip(), ""]
     texts = {}
     for (name, version), (package, _) in sorted(crates.items()):

@@ -83,18 +83,6 @@ LEAVES = ("NOTICE", "THIRD-PARTY-NOTICES.txt", "LICENSE")
 # and the records' titles in docs/SUMMARY.md are the second step (work item 811).
 WAITS = (
     "docs/decisions/",
-    # 810, part 2
-    "README.md", "CHANGELOG.md", "changelog.d/", "docs/tutorials/", "docs/how-to/", "docs/README.md",
-    "scripts/", ".github/", "crates/cavalry/Cargo.toml", "clients/python/README.md", "clients/node/README.md",
-    "clients/go/README.md", "clients/jvm/README.md", "clients/dotnet/README.md",
-    # 810, parts 2 and 4: they begin with a licence's notice, and each goes from here to
-    # SOURCE_NOTICE_FILES in scripts/notices.py when part 2 brings that list
-    "crates/cavalry-driver/src/sender.rs", "crates/cavalry-log/src/layout.rs",
-    "crates/cavalry-proto/src/cluster.rs", "crates/cavalry-raft/src/consensus.rs",
-    "crates/cavalry-shm/src/broadcast/cells.rs", "crates/cavalry-shm/src/broadcast/layout.rs",
-    "crates/cavalry-shm/src/command_ring/cells.rs", "crates/cavalry-shm/src/command_ring/layout.rs",
-    "crates/cavalry-shm/src/log/file.rs", "crates/cavalry-shm/src/log/layout.rs",
-    "crates/cavalry-shm/src/spsc.rs",
 )
 
 RUN = re.compile(r"[a-z0-9]+")

@@ -13,8 +13,7 @@ A release file is `cavalry-<version>-<target>.tar.gz`, a gzip-compressed tar fil
 with `cavalry-<version>-<target>.tar.gz.sha256` beside it. It holds one directory,
 `cavalry-<version>-<target>/`, and in it four files: the `cavalry` binary, `LICENSE`,
 `THIRD-PARTY-NOTICES.txt` and a short `README.md`. These pages call it a release file
-and never an archive: in Cavalry, as in Aeron, the archive is the driver's
-recordings. There are two targets:
+and never an archive: in Cavalry the archive is the driver's recordings. There are two targets:
 
 | Target | Built | Runs on |
 | --- | --- | --- |

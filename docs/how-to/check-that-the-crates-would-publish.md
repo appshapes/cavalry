@@ -64,8 +64,9 @@ the nine and their dependencies in every run (work item 573).
    - the docs.rs targets;
    - the exact version on each dependency between the nine.
 
-   Then it runs the dry run, checks that each packaged crate is under crates.io's 10
-   MiB, and builds each crate's documentation as docs.rs does: one crate at a time,
+   Then it runs the dry run and checks that each packaged crate is under crates.io's 10
+   MiB. It checks that each holds `LICENSE`, and that a crate which the repository's
+   `NOTICE` names holds `NOTICE`, each with the repository's bytes. Last, it builds each crate's documentation as docs.rs does: one crate at a time,
    with its own features alone, `--cfg docsrs` and warnings denied, for the two
    platforms of 0.1.0.
 
@@ -78,7 +79,7 @@ It exits 0 and prints three lines:
 
 ```text
 publish: the nine crates' manifests give crates.io what it asks for, at version 0.1.0, each dependency between them at =0.1.0; nothing else is publishable
-publish: cargo packaged and verified the nine, each against the ones before it, and stopped at each upload, in this order: cavalry-proto, cavalry-log, cavalry-shm, cavalry-client, cavalry-driver, cavalry-control, cavalry-ffi, cavalry-raft, cavalry; the largest is ... bytes, under 10485760; the verify build started from nothing, with a target directory and a cargo home of its own
+publish: cargo packaged and verified the nine, each against the ones before it, and stopped at each upload, in this order: cavalry-proto, cavalry-log, cavalry-shm, cavalry-client, cavalry-driver, cavalry-control, cavalry-ffi, cavalry-raft, cavalry; the largest is ... bytes, under 10485760; each holds LICENSE, and cavalry-proto, cavalry-log, cavalry-shm, cavalry-driver, cavalry-raft hold NOTICE; the verify build started from nothing, with a target directory and a cargo home of its own
 publish: the documentation of the nine builds as docs.rs builds it, for x86_64-unknown-linux-gnu, aarch64-apple-darwin
 ```
 
@@ -103,6 +104,11 @@ The order in the second line is the order the release publishes them in.
   Its own output, printed above the line, names the crate and why. A crate that does
   not build from its packaged files usually reads a file outside its own directory,
   which the package does not hold.
+- **`<crate>'s package holds no LICENSE`, or `no NOTICE`.** The crate would be published
+  without its licence, or without the notice of the works that parts of its source
+  follow, and a published crate cannot be changed. Both are links in the crate's
+  directory to the repository's own file, and cargo packages the file. The line gives
+  the command that makes the link.
 - **`cargo ... is older than 1.90`.** Run the check with a newer toolchain:
   `rustup run stable python3 scripts/publish-dry-run.py`.
 - **`not for <target>, whose standard library is not installed here`.** Not a

@@ -31,8 +31,10 @@ It does four things, in order, and reports every finding before it fails:
    the dependencies again is what the certainty costs. It links no credentials,
    `credentials.toml` or `credentials`, on purpose: the dry run uploads nothing, and a
    gate that every pull request runs keeps no token in reach.
-3. It checks that each packaged crate is under crates.io's limit of 10 MiB, and
-   prints the order the nine would be uploaded in.
+3. It checks that each packaged crate is under crates.io's limit of 10 MiB, and holds
+   the licence, and the notice where the repository's `NOTICE` names the crate, as
+   regular files with the bytes of the repository's. In the checkout they are links.
+   It prints the order the nine would be uploaded in.
 4. It builds each crate's documentation as docs.rs does, alone, with its own
    features, `--cfg docsrs` and warnings denied, for each of the docs.rs targets whose
    standard library is installed, and says which it left out.
@@ -52,6 +54,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 from pathlib import Path
 
@@ -187,6 +190,34 @@ def upload_order(output):
     return [m.group(1) for m in re.finditer(r"^\s*Uploading (\S+) v", output, re.MULTILINE)]
 
 
+def carried(root):
+    """What each of the nine carries beside its source: {crate: {file: bytes}}. Every one
+    carries `LICENSE`; a crate that `NOTICE` names carries `NOTICE` too. The names are
+    read from the notice's own text, so a crate added there is asked for here."""
+    licence, notice = (root / "LICENSE").read_bytes(), (root / "NOTICE").read_bytes()
+    named = set(re.findall(r"\bcavalry(?:-[a-z]+)?\b", notice.decode("utf-8")))
+    return {name: {"LICENSE": licence, **({"NOTICE": notice} if name in named else {})} for name in FAMILY}
+
+
+def check_carried(crate, name, version, files):
+    """Every finding about the files a packaged crate must carry."""
+    findings = []
+    with tarfile.open(crate, "r:gz") as archive:
+        members = {member.name: member for member in archive.getmembers()}
+        for file, wanted in sorted(files.items()):
+            member = members.get(f"{name}-{version}/{file}")
+            mend = f"`ln -s ../../{file} crates/{name}/{file}`, and commit it"
+            if member is None:
+                findings.append(f"{name}'s package holds no {file}, and a published crate cannot be mended: {mend}")
+            elif not member.isfile():
+                findings.append(f"{name}'s package holds {file} as something else than a regular file; cargo "
+                                f"packages a link as the file it leads to, so look at crates/{name}/{file}")
+            elif archive.extractfile(member).read() != wanted:
+                findings.append(f"{name}'s package holds a {file} that is not the repository's; make it a link "
+                                f"again: remove crates/{name}/{file}, then {mend}")
+    return findings
+
+
 def cargo_home():
     """The cargo home cargo would use here: CARGO_HOME, or ~/.cargo."""
     return Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
@@ -265,8 +296,8 @@ def dry_run(version, findings, home, target_directory):
         sys.stderr.write(output)
         fail([f"the dry run stopped at the upload of {order}, not of the nine, {sorted(FAMILY)}"])
 
-    # 3. The packaged sizes, and the order.
-    sizes = []
+    # 3. The packaged sizes, the licence and the notice in each, and the order.
+    sizes, files = [], carried(ROOT)
     for name in order:
         # `--workspace` leaves each packaged crate under <target>/package/tmp-crate/ (cargo
         # 1.99); a single crate's is under <target>/package/. The target directory is the
@@ -280,12 +311,14 @@ def dry_run(version, findings, home, target_directory):
         if size > MOST_BYTES:
             findings.append(f"{crate} is {size} bytes, and crates.io refuses an upload over "
                             f"{MOST_BYTES}; leave out what the crate does not need with `exclude` or `include`")
+        findings += check_carried(crate, name, version, files[name])
         sizes.append(size)
     if findings:
         fail(findings)
     print(f"publish: cargo packaged and verified the nine, each against the ones before it, and stopped at each "
           f"upload, in this order: {', '.join(order)}; the largest is {max(sizes)} bytes, under "
-          f"{MOST_BYTES}; the verify build started from nothing, with a target directory and a cargo home "
+          f"{MOST_BYTES}; each holds LICENSE, and {', '.join(n for n in order if 'NOTICE' in files[n])} hold "
+          f"NOTICE; the verify build started from nothing, with a target directory and a cargo home "
           f"of its own")
 
     # 4. The documentation, as docs.rs builds it.

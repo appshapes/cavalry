@@ -4,7 +4,6 @@ A how-to page: one task, play a recording of the durable log back from a positio
 an instant, read it as a stream, and see where it ended. What the commands mean is
 [`spec/client-protocol.md`](../reference/client-protocol.md), "Commands"; how an instant
 becomes a position is [`spec/durable-log.md`](../reference/durable-log.md), "Time index".
-In Aeron, this is Archive's `startReplay` ([glossary](../glossary.md)).
 
 ## Prerequisites
 
