@@ -9,9 +9,8 @@ told so. That loss is why this layout is control plane only: a lapped receiver c
 what it missed, which invariant 1 forbids on a stream, while a lapped client learns that
 it was lapped and acts on it (ADR 0014). Every field below names its writer, its readers
 and the bound a reader checks (ADR 0010), and every field the transmitter writes and
-receivers read has a 128-byte slot of its own (ADR 0011). In Aeron, this is the
-to-clients buffer of the CnC file, Agrona's `BroadcastTransmitter` and
-`BroadcastReceiver` (ADR 0014; `docs/glossary.md`). The events themselves, their type
+receivers read has a 128-byte slot of its own (ADR 0011;
+`docs/glossary.md`). The events themselves, their type
 ids and their encodings, belong to the client protocol's page; this page carries any
 record whose type is 1 or more.
 

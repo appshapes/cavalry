@@ -4,8 +4,7 @@ The data frame header is the first 32 bytes of every data frame and of every pad
 frame, on the wire and in a log buffer. A message that fits in one frame is one data
 frame. A longer message is a sequence of fragments, each a data frame, reassembled by
 the subscriber; how a message is split is specified with the transport that splits
-it, not here. In Aeron, this is the data frame header of the transport protocol
-specification, field for field (ADR 0008; `docs/glossary.md`).
+it, not here (ADR 0008; `docs/glossary.md`).
 
 ## Layout
 

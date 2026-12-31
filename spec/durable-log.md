@@ -5,8 +5,7 @@ and what `cavalry replay` and `just replay-check` read back. A directory, the dr
 `log.dir`, holds a catalog of recordings, the segment files of each recording, and a
 time index per recording. The catalog and the time index each start with a header that
 carries a magic and a version, and a reader rejects a version it does not know; a
-segment file has no header, and the catalog's version governs it. In Aeron, this is
-Archive's catalog and recording segments
+segment file has no header, and the catalog's version governs it
 ([glossary](../docs/glossary.md)). Decided in ADR 0024; the slice is ADR 0023. Version
 1 added the retained group a slot may hold (ADR 0031). Version 2 adds the terms file,
 a cluster member's record of the terms it has recorded and the candidate term it has
@@ -163,7 +162,7 @@ field: it is term bytes from byte 0, so that a recorded position maps to a file 
 with no adjustment; the per-frame check is its only check.
 
 The recording is split into segments of the segment file length, each in a file named
-`<recording id>-<segment base position>.rec`. Segment base positions follow Aeron's
+`<recording id>-<segment base position>.rec`. Segment base positions follow one
 rule: the first is the start position's term base, the start position minus its term
 offset, and each next one is a segment file length further; byte p of the stream is at
 offset p − base in the segment whose base is the largest at most p. A segment file is
@@ -236,8 +235,7 @@ retention removes them.
 A cluster member's record of the terms it has recorded, each with its term base log
 position and the recording of the term in this directory, and the candidate term it
 has stored, the highest term it has voted in or proposed (`spec/cluster.md`, "The
-log"). In Aeron, this is the recording log and the node state file, one file here
-(ADR 0060). The file is `terms` in the log directory: a 64-byte header, then 32-byte
+log"). One file holds both (ADR 0060). The file is `terms` in the log directory: a 64-byte header, then 32-byte
 entries in the order they were written.
 
 | Offset | Size | Field | Type | Bound |
@@ -340,9 +338,8 @@ one recording: one for each time the member joined a leader's log, one for each
 replay it replicated or caught up by, and one for each term it led. The catalog holds
 those. It also holds recordings the member made and never took into its log, and
 their bytes can be of a history the cluster cut. This file tells the two apart when
-the member starts on the directory again (ADR 0108). In Aeron, a member's log is one
-recording that the member extends, so no such list exists
-([glossary](../docs/glossary.md)). The file is `log-recordings` in the log directory:
+the member starts on the directory again (ADR 0108;
+*log recordings file* in the [glossary](../docs/glossary.md)). The file is `log-recordings` in the log directory:
 a 64-byte header and two slots of 16440 bytes, 32944 bytes in all, a length that
 never changes. It is not the file `log-recordings-<member id>` in the driver
 directory, which a member writes for its service and which is gone when the driver
@@ -413,9 +410,8 @@ member's log (`spec/cluster.md`, "Snapshots"). The catalog holds the
 recording as it holds every other. It does not say that the recording is a
 snapshot, whose state it holds or at which position, and it also holds a snapshot
 whose writer stopped before it was whole. This file says those things: a snapshot is
-one a start may begin from once this file lists it, and not before (ADR 0128). In
-Aeron, this is the snapshot entries of the recording log
-([glossary](../docs/glossary.md)). The file is `snapshots` in the log directory: a
+one a start may begin from once this file lists it, and not before (ADR 0128;
+*snapshots file* in the [glossary](../docs/glossary.md)). The file is `snapshots` in the log directory: a
 64-byte header and two slots of 3088 bytes, 6240 bytes in all, a length that never
 changes.
 
@@ -449,8 +445,7 @@ its slot:
 | 40 | 4 | service id | i32 | −1 or more: −1 for the consensus module's own state, and 0 or more for the state of the service with that id |
 | 44 | 4 | reserved | bytes | written as 0, never read |
 
-The fields are those of a snapshot entry of Aeron's recording log, in its order,
-without its entry type: a term has its own file here ("Terms"), so every entry of
+An entry carries no type: a term has its own file here ("Terms"), so every entry of
 this one is a snapshot. A snapshot of the consensus module and a snapshot of a
 service are separate entries, and separate recordings, though they are of one log
 position.

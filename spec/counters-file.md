@@ -4,8 +4,8 @@ The counters file is the shared-memory file where the driver publishes every cou
 the primary instrument, cheaper than a log line, and it survives a crash (invariant 4).
 The driver creates it and is the only writer of its header and its metadata records; a
 counter's value is written by the counter's owner, the driver or the client the driver
-allocated it for (ADR 0013). `cavalry doctor` and the control plane map it read-only. In Aeron, this is the counters metadata and values buffers of
-the CnC file, `cnc.dat` (ADR 0012; `docs/glossary.md`). It is the first layout written
+allocated it for (ADR 0013). `cavalry doctor` and the control plane map it read-only
+(ADR 0012; `docs/glossary.md`). It is the first layout written
 under ADR 0010 and ADR 0011: every field below names its writer, its readers and the
 bound a reader checks, and every counter value has a 128-byte slot of its own.
 Version 1 adds the release word to the value slot, in bytes that version 0 reserved,
@@ -52,8 +52,7 @@ re-reads it through its final mapping and treats a difference from its first rea
 
 ## Metadata record
 
-Record i is at offset 128 + i × 256 and is 256 bytes, Aeron's counter metadata record
-(ADR 0012).
+Record i is at offset 128 + i × 256 and is 256 bytes (ADR 0012).
 
 | Offset | Size | Field | Type | Writer | Readers | Bound |
 | --- | --- | --- | --- | --- | --- | --- |
