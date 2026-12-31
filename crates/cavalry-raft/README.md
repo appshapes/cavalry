@@ -540,9 +540,6 @@ commit path runs per message.
   start from a peer's snapshot, for a member that lost its log directory beside
   members whose logs no longer begin at position 0 (work item 365).
 
-In Aeron, this is Cluster, with Cluster Standby as a paid component
-([glossary](../../docs/glossary.md)).
-
 ### What the sessions do not do yet
 
 A message of the session protocol is one frame. A client's message and a service's
@@ -600,7 +597,7 @@ for member in [0, 1, 2] {
   consensus messages, the session protocol, the election's states, the timeouts and
   what a reader rejects; its vectors are `spec/vectors/cluster.json`.
 - [ADR 0058](../../docs/decisions/0058-specify-the-cluster-protocol.md),
-  why the protocol is Aeron Cluster's field for field under a header of Cavalry's own,
+  why the protocol has these messages and fields under a header of Cavalry's own,
   and [ADR 0052](../../docs/decisions/0052-build-raft-on-the-durable-log-fifth.md), the
   slice's eight features in order, of which this crate's are the third to the seventh.
 - [ADR 0063](../../docs/decisions/0063-run-the-consensus-module-as-a-client-and-lead-by-appointment.md),

@@ -89,9 +89,6 @@ Data plane.
   `&'static str` made at compile time, and `BOOK` is the address every version's book
   is under (ADR 0197). Every error message and every `doctor` finding ends with one.
 
-In Aeron, this is the transport protocol specification and its frame layouts
-([glossary](../../docs/glossary.md)).
-
 ## What it must never do
 
 - Implement behaviour that `spec/` does not specify. Unspecified behaviour is a bug in
@@ -156,25 +153,25 @@ frame rejected (version): version 1, this reader knows 0; the writer runs anothe
   the four checks a reader runs, in order. The book shows the same page as
   [`docs/reference/frame.md`](../../docs/reference/frame.md).
 - [ADR 0008](../../docs/decisions/0008-adopt-a-32-byte-data-frame-header.md), why the
-  header is Aeron's, and [ADR 0009](../../docs/decisions/0009-read-wire-structs-with-zerocopy.md),
+  header has these fields, and [ADR 0009](../../docs/decisions/0009-read-wire-structs-with-zerocopy.md),
   why `zerocopy`.
 - [`spec/vectors/frame.json`](../../spec/vectors/frame.json), which
   `tests/conformance.rs` runs on every `just test`; `tests/no_panic.rs` and `fuzz/`,
   which feed the parser bytes it must never panic on.
 - [`spec/client-protocol.md`](../../spec/client-protocol.md), the commands and events
   `client_protocol` reads and writes, and [ADR 0019](../../docs/decisions/0019-adopt-the-control-protocol-as-the-client-protocol.md),
-  why they are Aeron's; [`spec/vectors/client-protocol.json`](../../spec/vectors/client-protocol.json),
+  why they are these; [`spec/vectors/client-protocol.json`](../../spec/vectors/client-protocol.json),
   which `tests/client_protocol_conformance.rs` runs; `tests/client_protocol_no_panic.rs`
   and `fuzz/fuzz_targets/client_protocol.rs`, which feed the decoder bytes it must
   never panic on, on every commit and under `just fuzz`.
 - [`spec/udp.md`](../../spec/udp.md), the UDP transport's frames, datagram, channel URI
   and rules `udp` and `channel` implement, and [ADR 0040](../../docs/decisions/0040-adopt-the-control-frames-and-rules-of-the-udp-transport.md),
-  why they are Aeron's; [`spec/vectors/udp.json`](../../spec/vectors/udp.json), which
+  why they are these; [`spec/vectors/udp.json`](../../spec/vectors/udp.json), which
   `tests/udp_conformance.rs` runs; `tests/udp_no_panic.rs`, `tests/channel_no_panic.rs`
   and the `udp` and `channel` fuzz targets.
 - [`spec/cluster.md`](../../spec/cluster.md), the cluster protocol's messages, members
   string, election and rules `cluster` implements, and [ADR 0058](../../docs/decisions/0058-specify-the-cluster-protocol.md),
-  why they are Aeron Cluster's under a header of Cavalry's own;
+  why they are these, under a header of Cavalry's own;
   [`spec/vectors/cluster.json`](../../spec/vectors/cluster.json), which
   `tests/cluster_conformance.rs` runs; `tests/cluster_no_panic.rs` and the `cluster`
   fuzz target.

@@ -9,8 +9,8 @@ use std::time::Duration;
 use crate::conductor::now_nanos;
 use crate::watch::WakeDue;
 
-/// The conductor's idle strategy. In Aeron, these are `BusySpinIdleStrategy`,
-/// `YieldingIdleStrategy` and `BackoffIdleStrategy` (`docs/glossary.md`).
+/// The conductor's idle strategy: what its thread does after a duty cycle that found no
+/// work (`docs/glossary.md`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum IdleStrategy {
     /// Spin on the CPU: the lowest latency, a whole core. `doctor` recommends it on an
@@ -74,7 +74,7 @@ impl IdleStrategy {
     }
 }
 
-/// Aeron's backoff figures: spins, then yields, then parks from a microsecond to a
+/// The backoff's figures: spins, then yields, then parks from a microsecond to a
 /// millisecond, doubling.
 const MAX_SPINS: u32 = 10;
 const MAX_YIELDS: u32 = 20;
@@ -86,12 +86,11 @@ const MAX_PARK: Duration = Duration::from_millis(1);
 /// found no work and [`Idler::reset`] after one that did. Each thread of the driver
 /// holds one, and a program that runs a duty cycle of its own beside the driver holds
 /// one too, so that it idles as the driver does and the backoff's figures are written
-/// once: `cavalry run` holds one for the thread of its cluster member. In Aeron, this
-/// is an instance of an `IdleStrategy`, with its `idle()` and `reset()`
+/// once: `cavalry run` holds one for the thread of its cluster member
 /// (`docs/glossary.md`, idle strategy).
 ///
 /// The backoff spins 10 times, then yields 20 times, then parks from 1 µs to 1 ms,
-/// doubling, until a reset: Aeron's `BackoffIdleStrategy` figures.
+/// doubling, until a reset.
 ///
 /// ```
 /// use cavalry_driver::{IdleStrategy, Idler};

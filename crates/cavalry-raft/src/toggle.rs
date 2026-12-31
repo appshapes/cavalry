@@ -1,6 +1,5 @@
 //! The control toggle: how a command on a member's host asks that member for a
-//! snapshot (`spec/cluster.md`, "Snapshots", "The control toggle"; ADR 0147). In
-//! Aeron, this is the cluster control toggle, which `ClusterTool` writes.
+//! snapshot (`spec/cluster.md`, "Snapshots", "The control toggle"; ADR 0147).
 //!
 //! The command adds a counter, `cluster.control_toggle`, keyed by the member's id and
 //! the toggle's id, and stores 4, snapshot, in it. The command is the counter's one

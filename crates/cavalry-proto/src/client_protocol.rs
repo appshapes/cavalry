@@ -84,16 +84,16 @@ pub const CLIENT_GONE_SUFFIX: &str = ".gone";
 /// (`spec/client-protocol.md`, "Events"; ADR 0040).
 pub const NO_CHANNEL_STATUS: i32 = -1;
 
-/// The position a `start replay` passes for the recording's start position: Aeron's
-/// `NULL_POSITION` (`spec/client-protocol.md`, "Commands"; ADR 0030).
+/// The position a `start replay` passes for the recording's start position
+/// (`spec/client-protocol.md`, "Commands"; ADR 0030).
 pub const NULL_POSITION: i64 = -1;
 
 /// The length a `start replay` passes for everything up to the recording's extent when
-/// the replay starts: Aeron's `NULL_LENGTH`.
+/// the replay starts.
 pub const NULL_LENGTH: i64 = -1;
 
-/// The length a `start replay` passes to follow a live recording until it stops:
-/// Aeron's `Long.MAX_VALUE`.
+/// The length a `start replay` passes to follow a live recording until it stops: the
+/// largest `i64`.
 pub const FOLLOW_LENGTH: i64 = i64::MAX;
 
 /// How many replays the driver holds, starting or live: its replays registry's capacity
@@ -131,14 +131,13 @@ pub enum CommandType {
     RemoveSubscription = 5,
     /// Refresh the client's liveness. No answer.
     ClientKeepalive = 6,
-    /// Add a destination to a publication's send endpoint on a control channel, under
-    /// Aeron's number (`spec/client-protocol.md`, version 5; ADR 0053).
+    /// Add a destination to a publication's send endpoint on a control channel
+    /// (`spec/client-protocol.md`, version 5; ADR 0053).
     AddDestination = 7,
     /// Remove a destination from a publication's send endpoint.
     RemoveDestination = 8,
     /// Add a counter of a type `counters.toml` gives a client, which the client then
-    /// owns and writes, under Aeron's number (`spec/client-protocol.md`, version 7;
-    /// ADR 0062).
+    /// owns and writes (`spec/client-protocol.md`, version 7; ADR 0062).
     AddCounter = 9,
     /// Remove a counter the client added.
     RemoveCounter = 10,
@@ -264,9 +263,9 @@ impl TryFrom<i32> for EventType {
     }
 }
 
-/// The code of an `error` event: `spec/client-protocol.md`, "Error codes". Aeron's
+/// The code of an `error` event: `spec/client-protocol.md`, "Error codes". The
 /// numbers up to 14, the ones this version does not use reserved with no variant, and
-/// Cavalry's own from 20 (ADR 0025).
+/// from 20 those of recordings and replays (ADR 0025).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(i32)]
 pub enum ErrorCode {
@@ -651,7 +650,7 @@ pub enum Command<'a> {
         /// The replay session id that `replay ready` carried.
         replay_session_id: i64,
     },
-    /// Type 261 (`0x0105`): Aeron Archive's `truncateRecording` (ADR 0031).
+    /// Type 261 (`0x0105`): cut a stopped recording's end off at a position (ADR 0031).
     TruncateRecording {
         /// The client's id.
         client_id: i64,
@@ -663,7 +662,7 @@ pub enum Command<'a> {
         /// to its stop position, at which a frame begins or which is the stop position.
         position: i64,
     },
-    /// Type 262 (`0x0106`): Aeron Archive's `purgeSegments`.
+    /// Type 262 (`0x0106`): delete a recording's segments below a position (ADR 0031).
     PurgeSegments {
         /// The client's id.
         client_id: i64,
@@ -675,7 +674,7 @@ pub enum Command<'a> {
         /// retained position and at most the stop position.
         new_start_position: i64,
     },
-    /// Type 263 (`0x0107`): Aeron Archive's `purgeRecording`, the delete of ADR 0024.
+    /// Type 263 (`0x0107`): delete a whole recording, the delete of ADR 0024.
     PurgeRecording {
         /// The client's id.
         client_id: i64,
@@ -1752,30 +1751,22 @@ mod tests {
         assert_eq!(
             ErrorCode::from_code(4),
             Some(ErrorCode::ChannelEndpointError),
-            "version 4 takes Aeron's code 4"
+            "version 4 takes code 4"
         );
         assert_eq!(
             ErrorCode::from_code(5),
             Some(ErrorCode::UnknownCounter),
-            "version 7 takes Aeron's code 5"
+            "version 7 takes code 5"
         );
         assert_eq!(ErrorCode::UnknownCounter.code(), 5);
-        assert_eq!(
-            ErrorCode::from_code(8),
-            None,
-            "Aeron's not supported, reserved"
-        );
+        assert_eq!(ErrorCode::from_code(8), None, "not supported, reserved");
         assert_eq!(
             ProtocolError::Counter { key: 113, label: 0 }.error_code(),
             Some(ErrorCode::MalformedCommand)
         );
         assert_eq!(ErrorCode::from_code(9), Some(ErrorCode::UnknownHost));
         assert_eq!(ErrorCode::UnknownHost.code(), 9);
-        assert_eq!(
-            ErrorCode::from_code(19),
-            None,
-            "left free for Aeron's later codes"
-        );
+        assert_eq!(ErrorCode::from_code(19), None, "left free for later codes");
         assert_eq!(ErrorCode::from_code(22), Some(ErrorCode::AlreadyRecording));
         assert_eq!(ErrorCode::AlreadyRecording.code(), 22);
         assert_eq!(
@@ -1803,7 +1794,7 @@ mod tests {
     }
 
     #[test]
-    fn the_replay_conventions_are_aerons() {
+    fn the_replay_conventions_are_minus_one_and_the_largest_length() {
         assert_eq!(NULL_POSITION, -1);
         assert_eq!(NULL_LENGTH, -1);
         assert_eq!(FOLLOW_LENGTH, i64::MAX);

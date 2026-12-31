@@ -5632,7 +5632,7 @@ impl Conductor {
             // Over UDP the sender position stands where the subscribers' positions stand
             // over `cavalry:ipc`: the limit runs a window ahead of it while a receiver
             // answers, rests at it otherwise, the log is unblocked at it and cleaned a
-            // term behind it, Aeron's rule, so that the resend window stays
+            // term behind it, so that the resend window stays
             // (`spec/udp.md`, "The sender"; ADR 0041). A recording of the publication is
             // one more reader here as it is there: the consumer position is the lesser
             // of the sender position and the recorder's, and the cleaning goes no

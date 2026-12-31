@@ -49,9 +49,9 @@ pub const MAX_MTU_LENGTH: u32 = 65_504;
 /// The longest message any term length allows, 16 MiB (`spec/log-buffer.md`).
 pub const MAX_MESSAGE_LENGTH_CAP: u32 = 16 * 1024 * 1024;
 
-/// A setup frame's flag bit 7, Aeron's send response setup: reserved in this version.
+/// A setup frame's flag bit 7, send response setup: reserved in this version.
 pub const SETUP_SEND_RESPONSE: u8 = 0x80;
-/// A setup frame's flag bit 6, Aeron's group: reserved in this version.
+/// A setup frame's flag bit 6, group: reserved in this version.
 pub const SETUP_GROUP: u8 = 0x40;
 /// A status message's flag bit 7: the receiver asks for a setup frame.
 pub const STATUS_MESSAGE_SEND_SETUP: u8 = 0x80;
@@ -109,8 +109,7 @@ pub const MAX_FLOW_CONTROL_RECEIVERS: usize = 64;
 
 /// How long a receiver stays in a `min` publication's table without a status
 /// message before it is dropped from the accounting, counted in
-/// `sender.flow_control_receivers_timed_out`: Aeron's
-/// `aeron.flow.control.receiver.timeout` (`spec/udp.md`, "Values"; ADR 0053).
+/// `sender.flow_control_receivers_timed_out` (`spec/udp.md`, "Values"; ADR 0053).
 pub const FLOW_CONTROL_RECEIVER_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Why a reader rejected a frame or a datagram. The variants are the spec's checks in
@@ -437,7 +436,7 @@ pub struct SetupFrame {
     pub term_length: i32,
     /// The publication's MTU length.
     pub mtu_length: i32,
-    /// Aeron's multicast time to live: 0 in this version.
+    /// The multicast time to live: 0 in this version, which has no multicast.
     pub ttl: i32,
 }
 
@@ -498,7 +497,7 @@ pub struct StatusMessage {
     pub receiver_window_length: i32,
     /// The receiving driver's id.
     pub receiver_id: i64,
-    /// Aeron's flow control group tag, present when the frame is 44 bytes; a receiver
+    /// The flow control group tag, present when the frame is 44 bytes; a receiver
     /// of this version sends none.
     pub group_tag: Option<i64>,
 }
