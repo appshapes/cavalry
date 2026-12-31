@@ -257,10 +257,16 @@ impl std::fmt::Display for TermsError {
                                 cluster.vote_floor holds. It takes that leader \
                                 only once it has heard every other member, and waits while \
                                 one is stopped. It catches up only \
-                                while its leader's log begins at position 0; where it no \
-                                longer does, leave the member stopped, and start the \
-                                cluster again as a new cluster, every member on a new log \
-                                directory, to have every member again. Do not put an older \
+                                from a leader whose log begins at position 0. Where no \
+                                other member's log does, leave the member stopped: the \
+                                cluster goes on while a quorum of the others runs. To \
+                                have every member again then, stop every member and \
+                                start the cluster again as a \
+                                new cluster, every member on a new log directory: that \
+                                gives up everything the \
+                                cluster has committed. Keep the old log directories, which \
+                                hold the only copies, and start no member of the new \
+                                cluster on one of them. Do not put an older \
                                 copy of the file in its place: the member would vote with \
                                 an older record than the votes it cast";
         match self {
@@ -1344,6 +1350,11 @@ mod tests {
         let message = refused.to_string();
         assert!(message.contains("damaged"), "{message}");
         assert!(message.contains("leave the member stopped"), "{message}");
+        // And what bringing every member back would cost (work item 825).
+        assert!(
+            message.contains("gives up everything the cluster has committed"),
+            "{message}"
+        );
         assert!(
             message.contains("Start the member on a new log directory: it replicates the log"),
             "{message}"
