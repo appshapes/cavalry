@@ -80,6 +80,12 @@ that hold a page's version before the change hold it after.
 product's terms goes, and so does the rule that a page says once what a thing is called
 elsewhere. The vocabulary in `CLAUDE.md` is a list that stands alone.
 
+**No page maps another product's concepts, tools or parameters to Cavalry's.** ADR 0138
+and ADR 0187 promise one, and the requirement R35 on the project's page asked for it. The
+owner dropped the requirement, and this record withdraws the promise. What the two
+records say of an absent feature stands: a user finds it named as absent, in Cavalry's
+own words.
+
 **A check in `just lint` holds it,** which the next change of work item 810 adds. It reads
 every tracked file and fails on such a name. It holds the names as digests, so that its
 own file names none. It leaves out `docs/decisions/` until the second step has landed.
@@ -105,12 +111,12 @@ For good it passes over the licences' own texts alone: the files `NOTICE`,
 ## Evidence
 
 - The rulings are decisions `c6d2cb70` and `87814931`, and for the licence's notice
-  `151fea08`, on the Brigade Board, on the project Cavalry, each with the question that
-  was asked and the options turned down.
-- The comparison of Cavalry's source with the two projects' found six such functions on
-  2026-12-31, in the command ring, the broadcast buffer, the log buffer and the cluster's
-  commit position. It went on to the driver, the durable log, the client and the cluster
-  after this record was written, and what it finds there is added to the script's list.
+  `151fea08`, on the Brigade Board, on the project Cavalry, and for the page that maps
+  concepts `59472511`, on its requirement R35. Each has the question that was asked and
+  the options turned down.
+- The comparison of Cavalry's source with the two projects' was made on 2026-12-31. It
+  found such functions in ten source files, in the crates `cavalry-shm`, `cavalry-proto`,
+  `cavalry-log` and `cavalry-raft`. The list in `scripts/notices.py` can grow.
 - The files and lines were counted on 2026-12-31 for the second question.
 - `just lint-docs` reads each of the eight renamed records against its own text before
   the rename. In any Accepted record it passes a path that had a record's old file name
