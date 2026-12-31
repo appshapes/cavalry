@@ -30,18 +30,20 @@ ADR 0204's decision stands. Two of its statements are corrected here:
   change removed from a page was the other product's. One was Cavalry's: the 12 in
   `spec/c-abi.md`, "Every frame type `spec/` gives is below 12". The sentence compared the
   type of a field with the other product's, and it left with the comparison. No rule left
-  with it: `spec/udp.md` has the table of frame types.
+  with it: `spec/udp.md` has the table of frame types. ADR 0204 says the same of
+  the names in code type. Two of those were a language's and a system's, `Long.MAX_VALUE`
+  and `EINVAL`, each in a sentence on the other product.
 
 `spec/c-abi.md` says in plain words what the four functions would do: end a publication at
-once, pad it on request, give the local addresses that a publication or a subscription is
-bound to, and print the counters. The page stays at version 8, for ADR 0204's reason. The
-ABI has none of these before the change and none after it, and no function, type, code or
-rule changes.
+once, without the linger of a close; pad it on request; give the local addresses that a
+publication or a subscription is bound to; and print the counters. The page stays
+at version 8, for ADR 0204's reason. The ABI has none of these before the change and none
+after it, and no function, type, code or rule changes.
 
 ## Alternatives considered
 
-- **Edit ADR 0204.** Lost: ADR 0203 allows one edit of Accepted records, which takes out
-  the names of other products. This is not that edit.
+- **Edit ADR 0204.** Lost: ADR 0203 allows one edit of the words of Accepted records, which
+  takes out the names of other products. This is not that edit.
 - **Leave the two statements.** Lost: ADR 0204 is the account of what changed in a
   published specification. A reader who looks for `ack id` in a snapshot does not find it.
 - **Take the four functions out of the list.** Lost: the list says which calls a reader

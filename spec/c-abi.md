@@ -830,10 +830,10 @@ or a command from inside a cluster service's handler, which the Rust
 `SnapshotCause` as a value, whose name the message of
 `CAVALRY_ERR_CLUSTER_SNAPSHOT_FAILED` carries in its parentheses, since every cause
 asks the same of a program, to call again or poll on (ADR 0146); ending a publication
-at once, and padding it on request; the local addresses that a publication or a
-subscription is bound to; printing the counters, and opening the counters file without a
-client, both of which `cavalry doctor` serves; `cavalry_header_position` and the
-position context in the header's values; the Rust `Flags::NONE` and `Flags::RESERVED`,
+at once, without the linger of a close, and padding it on request; the local addresses
+that a publication or a subscription is bound to; printing the counters; opening the
+counters file without a client, which `cavalry doctor` serves; `cavalry_header_position`
+and the position context in the header's values; the Rust `Flags::NONE` and `Flags::RESERVED`,
 which a C caller writes as 0 and reads from the flags byte; and the Rust `reason()` names of `Offer`,
 `Closed`, `Fault`, `ClientError` and `ClusterError`, which every message carries in its parentheses
 and the codes stand for. Each arrives, if a client needs it, under a new version of
