@@ -21,16 +21,14 @@ toward the quorum before its recorder has synced; and the keys that name the clu
 the members string and the member id, which `cavalry run` reads to start the
 consensus module in a member's role.
 
-The record of terms is what a member's vote, its election and its commit position
-stand on (`spec/cluster.md`, "The log"): a term, with its term base log position, is
-recorded when the member joins or replicates it, truncation drops the terms above the
-position, the log leadership term id is the highest term recorded, and the candidate
-term, the highest term the member has voted in or proposed, is stored before the vote
-or request vote that raises it is sent. In Aeron, this is `RecordingLog`, a text-free
-binary file of entries, each a recording id, a leadership term id, a term base log
-position, a log position, a timestamp and a type, and `NodeStateFile`, which holds the
-candidate term; Cavalry keeps one file for both, since a member writes them from one
-thread and reads them at one moment, its start.
+The record of terms is what a member's vote, its election and its commit position stand
+on (`spec/cluster.md`, "The log"): a term, with its term base log position, is recorded
+when the member joins or replicates it, truncation drops the terms above the position,
+the log leadership term id is the highest term recorded, and the candidate term, the
+highest term the member has voted in or proposed, is stored before the vote or request
+vote that raises it is sent. Cavalry keeps one file for the terms and the candidate
+term, since a member writes them from one thread and reads them at one moment, its
+start.
 
 ## Decision
 
@@ -94,24 +92,23 @@ string's own order: a key the next feature removes would need a `why_not_default
 is not true.
 
 `cavalry run` with `cluster.members` set starts the consensus module as the driver's
-sixth dedicated thread, `cavalry-raft`'s, with the driver's idle strategy, linked to
-the conductor by SPSC queues as the recorder, the sender and the receiver are: the
-leader creates its log publication on the control channel of `spec/cluster.md`'s table
-at the term base log position, through the position keys, with every other member's
-`log` endpoint as a destination; each follower subscribes to its `log` endpoint on
-stream 100 and arms a recording on it before the leader's image arrives; followers
-report append positions and the leader publishes the commit position over the
-consensus channel and as the `cluster.commit_position` counter. The service reads the
-committed log through a subscription on the member's `log` endpoint and stream 100,
-polled no further than the commit position, Aeron's bounded poll, through a client
-API and ABI call this card adds in a change of its own, so that a service is a program
-in any of the five languages.
+sixth dedicated thread, `cavalry-raft`'s, with the driver's idle strategy, linked to the
+conductor by SPSC queues as the recorder, the sender and the receiver are: the leader
+creates its log publication on the control channel of `spec/cluster.md`'s table at the
+term base log position, through the position keys, with every other member's `log`
+endpoint as a destination; each follower subscribes to its `log` endpoint on stream 100
+and arms a recording on it before the leader's image arrives; followers report append
+positions and the leader publishes the commit position over the consensus channel and as
+the `cluster.commit_position` counter. The service reads the committed log through a
+subscription on the member's `log` endpoint and stream 100, polled no further than the
+commit position, through a client API and ABI call this card adds in a change of its
+own, so that a service is a program in any of the five languages.
 
 ## Alternatives considered
 
-- **Aeron's two files, `RecordingLog` and `NodeStateFile`.** Lost. A member writes both
-  from its consensus thread and reads both at start, and `spec/cluster.md` needs the
-  candidate term stored before a vote as it needs a term recorded before an append
+- **Two files, one for the terms and one for the candidate term.** Lost. A member writes
+  both from its consensus thread and reads both at start, and `spec/cluster.md` needs
+  the candidate term stored before a vote as it needs a term recorded before an append
   position; one file with one header, one sync per write and one reader keeps the two
   from disagreeing after a crash between them.
 - **The record of terms in the catalog, a field per descriptor.** Lost: a term is not a
@@ -186,14 +183,13 @@ in any of the five languages.
 
 ## Evidence
 
-None measured. What informed it: `spec/cluster.md`, "The log", "Members and streams"
-and "Roles and the election" (ADR 0058); ADR 0059's position keys and armed recording;
-Aeron's `RecordingLog` and `NodeStateFile`, read 2026-11-07, for the fields a term
-record holds; the Raft paper, §5.3, for the stable storage rule; `spec/durable-log.md`'s
-catalog and its slot creation order, which the terms file copies; and the card's brief.
-What the implementation proves goes in the commit messages: the terms file read back
-after each write and after a torn tail, the loopback cluster of three replicating
-100,000 messages with no committed entry lost, and the replay check across members.
+None measured. What informed it: `spec/cluster.md`, "The log", "Members and streams" and
+"Roles and the election" (ADR 0058); ADR 0059's position keys and armed recording; the
+Raft paper, §5.3, for the stable storage rule; `spec/durable-log.md`'s catalog and its
+slot creation order, which the terms file copies; and the card's brief. What the
+implementation proves goes in the commit messages: the terms file read back after each
+write and after a torn tail, the loopback cluster of three replicating 100,000 messages
+with no committed entry lost, and the replay check across members.
 
 ## Consequences
 
@@ -208,14 +204,13 @@ on an idle member plus the request the consensus module sends; the driver gains 
 sixth thread and two keys; the client API and the ABI gain a bounded poll.
 
 Revisit: when card 228's election writes the candidate term under contention, for the
-file's write ordering; when card 230's snapshots need an entry of their own, Aeron's
-snapshot entry type, for a type field; when a recorder syncs faster than once a
-second, for the commit latency; when the first release freezes the file's version.
+file's write ordering; when card 230's snapshots need an entry of their own, for a type
+field; when a recorder syncs faster than once a second, for the commit latency; when the
+first release freezes the file's version.
 
 ## References
 
 - `spec/durable-log.md`, version 2, "Terms" and "The driver".
 - `spec/cluster.md`, "The log" and "Members and streams"; ADR 0058; ADR 0059.
 - ADR 0052, Decision, feature 3, and its decisions left to this ADR.
-- Aeron's `io.aeron.cluster.RecordingLog` and `io.aeron.cluster.NodeStateFile`.
 - Ongaro and Ousterhout, "In Search of an Understandable Consensus Algorithm", §5.3.

@@ -77,10 +77,9 @@ the third is down wait the 60 s before one of them, a quorum candidate, nominate
 itself.
 
 **`is startup` is the leader's own.** A leader that elects writes 1 in the new
-leadership terms of a term it leads from its first election since it started, and
-0 in those of any later term, in its election and after it has closed. In Aeron,
-this is the leader's node startup, which its followers take from the message. The
-appointed leader leads once, from its start, and writes 1 as before.
+leadership terms of a term it leads from its first election since it started, and 0 in
+those of any later term, in its election and after it has closed. The appointed leader
+leads once, from its start, and writes 1 as before.
 
 **In memory.** `Cluster::restart(member)` starts a member that elects again on the
 log directory it kept, as a host that lost power and came back: a new core over its
@@ -105,12 +104,10 @@ module's own state, the open sessions, is the module's and comes with its I/O.
 - **Keep the commit position across a restart.** Lost. It is a synced write for
   each commit, on the path a commit takes, to keep a guard that the election
   already gives.
-- **A shorter canvass for a member that starts on a log it kept.** Lost. A member
-  that has just started cannot tell a cluster that is starting from one whose
-  leader it has not heard yet, and its last word from a leader is from before it
-  stopped. Aeron takes its extended canvass at every node start, and the cost here
-  is the same as there: 60 s with no leader when a quorum starts and the rest does
-  not.
+- **A shorter canvass for a member that starts on a log it kept.** Lost. A member that
+  has just started cannot tell a cluster that is starting from one whose leader it has
+  not heard yet, and its last word from a leader is from before it stopped. The cost is
+  60 s with no leader when a quorum starts and the rest does not.
 - **Keep in memory what a member had received and not synced.** Lost. A member
   reports only what it has synced, so the start that loses the rest is the one a
   test of invariant 1 must pass.
@@ -151,11 +148,6 @@ module's own state, the open sessions, is the module's and comes with its I/O.
     closed elections 37 to 1,132 ms later, the longest a split vote, every
     member's log holds what was committed byte for byte, and the unsynced entry is
     in none.
-- Aeron's `Election`, read on 2026-11-12: `init` takes the greater of the node
-  state file's candidate term and the leadership term; `isExtendedCanvass` begins
-  as the node startup and gives canvass the startup canvass timeout; the leader
-  sets `isLeaderStartup` from its own node startup, and a follower takes it from
-  new leadership term.
 
 ## Consequences
 
@@ -186,5 +178,3 @@ module's own state, the open sessions, is the module's and comes with its I/O.
   the module's refusal to start on a log.
 - [ADR 0060](0060-replicate-the-log-with-an-appointed-leader.md), the `terms` file
   and its stored candidate term.
-- Aeron's `Election`:
-  <https://github.com/aeron-io/aeron/blob/master/aeron-cluster/src/main/java/io/aeron/cluster/Election.java>

@@ -25,21 +25,17 @@ asks.
 Row 9 of the page says what the member does. Building it found six things the row
 did not settle, or settled in a way that does not hold.
 
-**A term recorded at the stop cannot be carried on after a failure.** The row had
-the member record the term it replicates when it reaches the stop, as Aeron does
-(`Election.followerLogReplication` calls `updateRecordingLogForReplication` when the
-replication is done). A member at the base of a term it lacks then holds bytes of
-that term while its record does not name it. If the replication fails midway, its
-log term is still the term before, and its append position is inside the term it was
-replicating. It reports that. The leader names the next term in its record above the
-reported one, which is the term the member was replicating, at a base below the
-member's append position, and the member must truncate to it. But the member was
-told its leader's commit position while it replicated, and that is above the base.
-ADR 0083 refuses a truncation below a commit position the member knows. The member
+**A term recorded at the stop cannot be carried on after a failure.** The row had the
+member record the term it replicates when it reaches the stop. A member at the base of a
+term it lacks then holds bytes of that term while its record does not name it. If the
+replication fails midway, its log term is still the term before, and its append position
+is inside the term it was replicating. It reports that. The leader names the next term
+in its record above the reported one, which is the term the member was replicating, at a
+base below the member's append position, and the member must truncate to it. But the
+member was told its leader's commit position while it replicated, and that is above the
+base. ADR 0083 refuses a truncation below a commit position the member knows. The member
 fails its election, and fails the next one the same way, for as long as that leader
-leads. Aeron has no such guard: `Election.onTruncateLogEntry` truncates whatever the
-commit position is, so there the member cuts what it replicated and fetches it
-again.
+leads.
 
 **The join check races with the bytes it guards.** The row said an image's join
 position must be the member's append position. A member's append position is what
@@ -143,9 +139,9 @@ speaks of bytes a member has not reported.
 
 ## Alternatives considered
 
-- **Record the term at the stop, as the row had it and Aeron does.** Lost, for the
-  first reason above. It needs a member to truncate what it replicated, which ADR
-  0083 refuses under a commit position the member was told in the same state.
+- **Record the term at the stop, as the row had it.** Lost, for the first reason above.
+  It needs a member to truncate what it replicated, which ADR 0083 refuses under a
+  commit position the member was told in the same state.
 - **Record at the stop, and let the guard pass bytes a replication brought.** Lost.
   The guard is the only thing that stops a member from cutting a committed entry on
   the word of a leader whose log is not its cluster's. A member would have to keep,
@@ -267,6 +263,3 @@ speaks of bytes a member has not reported.
   the electing path and its steps.
 - [ADR 0067](0067-register-the-elections-state-machine-with-its-core-and-count-each-step.md),
   the registry of the election's machine.
-- Aeron's `Election.followerLogReplication`, `updateRecordingLogForReplication` and
-  `onTruncateLogEntry`, read on 2026-11-11:
-  <https://github.com/aeron-io/aeron/blob/master/aeron-cluster/src/main/java/io/aeron/cluster/Election.java>
