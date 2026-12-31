@@ -76,6 +76,17 @@ approval.
   workflow `release.yml` in this repository, in that environment, to publish its
   names: crates.io, PyPI, npm and NuGet take no long-lived token. No session approves
   a deployment to `release`.
+- For a first publish to npm by the workflow, the trusted publisher of
+  `@appshapes/cavalry`, which the owner sets no more than two days before the release's
+  run: npm drops a new one that has published nothing within two days
+  ([npm's page](https://docs.npmjs.com/trusted-publishers)). On npmjs.com it is in the
+  package's settings, under "Trusted Publisher", with GitHub Actions as the publisher:
+  organization `appshapes`, repository `cavalry`, workflow filename `release.yml`,
+  environment name `release`, each written exactly so. Under "Allowed actions", allow
+  `npm publish`: a new one allows `npm stage publish` alone, and the workflow runs
+  `npm publish`. npm checks none of this when it is saved. The preflight below proves
+  the sign-in, and not that `npm publish` is allowed. One saved wrong cannot be
+  edited: delete it and make it again.
 
 ## Steps
 
