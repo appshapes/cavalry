@@ -56,11 +56,11 @@ use cavalry_shm::counters::generated::{
     CLUSTER_ELECTIONS_FAILED, CLUSTER_FLOOR_ANSWER, CLUSTER_FLOOR_ANSWERS_IGNORED,
     CLUSTER_JOIN_POSITION_MISMATCHES, CLUSTER_LEADER_HEARTBEAT_TIMEOUTS, CLUSTER_LEADER_MEMBER_ID,
     CLUSTER_LEADER_QUORUM_LOSSES, CLUSTER_LEADER_RECORDINGS_STOPPED,
-    CLUSTER_LEADER_WAITS_FOR_VOTERS, CLUSTER_LEADERS_WITHHELD, CLUSTER_LEADERSHIP_TERM_ID,
-    CLUSTER_LOG_IMAGES_LOST, CLUSTER_LOG_RECORDINGS_FORGOTTEN, CLUSTER_LOG_RECORDINGS_UNSYNCED,
-    CLUSTER_LOG_RECORDINGS_UNWRITTEN, CLUSTER_LOG_REPLICATIONS_UNAVAILABLE,
-    CLUSTER_MESSAGES_REJECTED, CLUSTER_PROTOCOL_VERSION, CLUSTER_REPLIES_DROPPED,
-    CLUSTER_REPLIES_STALE, CLUSTER_ROLE, CLUSTER_SERVICE_ACKS_REJECTED,
+    CLUSTER_LEADER_WAITS_FOR_VOTERS, CLUSTER_LEADER_WAITS_ON_MEMBER, CLUSTER_LEADERS_WITHHELD,
+    CLUSTER_LEADERSHIP_TERM_ID, CLUSTER_LOG_IMAGES_LOST, CLUSTER_LOG_RECORDINGS_FORGOTTEN,
+    CLUSTER_LOG_RECORDINGS_UNSYNCED, CLUSTER_LOG_RECORDINGS_UNWRITTEN,
+    CLUSTER_LOG_REPLICATIONS_UNAVAILABLE, CLUSTER_MESSAGES_REJECTED, CLUSTER_PROTOCOL_VERSION,
+    CLUSTER_REPLIES_DROPPED, CLUSTER_REPLIES_STALE, CLUSTER_ROLE, CLUSTER_SERVICE_ACKS_REJECTED,
     CLUSTER_SERVICE_SNAPSHOT_START_POSITION, CLUSTER_SERVICE_SNAPSHOTS_FAILED,
     CLUSTER_SERVICE_SNAPSHOTS_PASSED_OVER, CLUSTER_SERVICE_SNAPSHOTS_TAKEN,
     CLUSTER_SERVICE_TIMER_CANCELS_DROPPED, CLUSTER_SERVICE_TIMER_EVENTS_PASSED_OVER,
@@ -1392,8 +1392,11 @@ struct MemberCounters {
     /// because its recording of its log had stopped (ADR 0201).
     leader_recordings_stopped: i64,
     /// `cluster.leader_waits_for_voters`: 1 while it leads with that recording stopped
-    /// and too few members could vote for another leader (ADR 0201).
+    /// and has not seen that the others could elect another leader (ADR 0201).
     leader_waits_for_voters: i64,
+    /// `cluster.leader_waits_on_member`: the voter whose log directory has to be
+    /// replaced for that, −1 for none; `None` while there is no such record.
+    leader_waits_on_member: Option<i64>,
     /// `cluster.leader_member_id`: the member this one leads as or follows, −1 while it
     /// has none (ADR 0102); `None` while the counters file holds no such record for
     /// the member, whose consensus module adds its counters one after another when it
@@ -1852,6 +1855,8 @@ fn cluster_checks(
             member.leader_recordings_stopped = value;
         } else if type_id == CLUSTER_LEADER_WAITS_FOR_VOTERS.0 {
             member.leader_waits_for_voters = value;
+        } else if type_id == CLUSTER_LEADER_WAITS_ON_MEMBER.0 {
+            member.leader_waits_on_member = Some(value);
         } else if type_id == CLUSTER_LEADER_MEMBER_ID.0 {
             member.leader = Some(value);
         } else if type_id == CLUSTER_ELECTION_CAUSE.0 {
@@ -2402,17 +2407,32 @@ fn member_findings(
         findings.push(Finding {
             check: "cluster-leader-cannot-write",
             level: Level::Warn,
-            message: format!(
-                "the leader, member {id}, cannot write its log, because its recording of it \
-                 has stopped, and the cluster commits nothing. It leads on because fewer \
-                 than a quorum of the voters could vote for another leader: one is stopped \
-                 or out of reach, or holds a vote floor that only a leader clears, which \
-                 takes well under a second in a new cluster. Run doctor again. If this \
-                 stays, start every stopped voter in {} on the log directory it kept, and \
-                 check that each reaches this member's consensus endpoint: this member gives \
-                 up leadership as soon as a quorum can vote. Do not stop this member first",
-                MEMBERS_KEY.env
-            ),
+            message: match member.leader_waits_on_member {
+                Some(waits_on @ 0..) => format!(
+                    "the leader, member {id}, cannot write its log, because its recording \
+                     of it has stopped, and the cluster commits nothing. No other leader \
+                     can be elected while member {waits_on} holds the log it has: it may \
+                     hold a vote floor, and its log goes past this leader's. Run doctor \
+                     again. If this stays for longer than 20 s, stop member {waits_on}, \
+                     move its log directory away and start it on an empty one. What that \
+                     log holds past this leader's was never committed. Then run doctor \
+                     again: if it names another member, that one is in the same state, and \
+                     the step is the same for it. Replace the log directory of no member \
+                     that doctor has not named here, and do not stop this one first"
+                ),
+                _ => format!(
+                    "the leader, member {id}, cannot write its log, because its recording \
+                     of it has stopped, and the cluster commits nothing. It leads on \
+                     because it has not seen that the other voters could elect a leader: \
+                     one is stopped or out of reach, or holds a vote floor that only a \
+                     leader clears, which takes well under a second in a new cluster. Run \
+                     doctor again. If this stays for longer than 20 s, start every stopped \
+                     voter in {} on the log directory it kept, and check that each reaches \
+                     this member's consensus endpoint: this member then gives up \
+                     leadership by itself. Do not stop this member first",
+                    MEMBERS_KEY.env
+                ),
+            },
             doc: DOC_CLUSTER,
         });
     }
@@ -8398,6 +8418,43 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A leader that names a member whose log directory has to be replaced: the finding
+    /// says which one, how, that nothing committed is lost, and that a second one named
+    /// after it is no failure of the step (ADR 0201).
+    #[test]
+    fn a_leader_that_cannot_write_names_the_member_whose_log_directory_is_replaced() {
+        let counters = [
+            (CLUSTER_ROLE, 2),
+            (CLUSTER_ELECTION_STATE, 17),
+            (CLUSTER_LEADERSHIP_TERM_ID, 6),
+            (CLUSTER_LEADER_MEMBER_ID, 2),
+            (CLUSTER_LEADER_WAITS_FOR_VOTERS, 1),
+            (CLUSTER_LEADER_WAITS_ON_MEMBER, 0),
+        ];
+        let (_, findings) = cluster_findings_in("waits-on-member", 2, None, &counters);
+        let finding = findings
+            .iter()
+            .find(|finding| finding.check == "cluster-leader-cannot-write")
+            .expect("the finding");
+        for said in [
+            "stop member 0, move its log directory away and start it on an empty one",
+            "was never committed",
+            "if it names another member, that one is in the same state",
+            "do not stop this one first",
+        ] {
+            assert!(
+                finding.message.contains(said),
+                "{said}: {}",
+                finding.message
+            );
+        }
+        assert!(
+            !finding.message.contains("on the log directory it kept"),
+            "{}",
+            finding.message
+        );
     }
 
     /// Every cause `cluster.election_cause` holds has its words, and a code this

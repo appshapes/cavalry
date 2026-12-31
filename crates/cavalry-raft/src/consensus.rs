@@ -950,6 +950,14 @@ struct Peer {
     catching: bool,
 }
 
+impl Peer {
+    /// Whether, by its last report, the peer is on no live log of this leader's: it
+    /// canvasses, or a replay alone feeds its log.
+    fn off_the_live_log(&self) -> bool {
+        !self.appended || self.catching
+    }
+}
+
 /// A floor answer's fields, as a member reads them (`spec/cluster.md`, "Floor answer,
 /// template 58"; ADR 0163).
 #[derive(Clone, Copy, Debug)]
@@ -1420,9 +1428,31 @@ impl Consensus {
         self.role == Role::Leader && self.waits_for_voters
     }
 
+    /// While [`Consensus::leader_waits_for_voters`], the lowest id of a voter that no
+    /// election gets past until an operator replaces its log directory, and `None` when
+    /// there is none: it may hold a vote floor, it is off this leader's live log, and it
+    /// is ahead of the longest log among the rest. It does not stand, and it votes for
+    /// nobody else. With more than one, the next is named once the first is replaced: what the `cluster.leader_waits_on_member` gauge holds
+    /// (`spec/cluster.md`, "The commit position"; ADR 0201).
+    pub fn leader_waits_on_member(&self) -> Option<i32> {
+        if !self.leader_waits_for_voters() {
+            return None;
+        }
+        let (term, position) = self.longest_floorless();
+        self.other_voters()
+            .filter(|peer| {
+                peer.reported
+                    && !peer.floorless
+                    && peer.off_the_live_log()
+                    && !log_at_least(term, position, peer.term, peer.position)
+            })
+            .map(|peer| peer.id)
+            .min()
+    }
+
     /// `cluster.leader_recordings_stopped`: how many times since its start this member
     /// led, found that its recording of its log had stopped, and gave up leadership. It
-    /// holds an election each time, which in leader log replication and leader ready is
+    /// holds an election each time, which in leader ready is
     /// its election failed (ADR 0201). [`Counts`] does not hold it, because 0.1.x adds
     /// no field there (ADR 0195).
     pub fn leader_recordings_stopped(&self) -> u64 {
@@ -3371,17 +3401,31 @@ impl Consensus {
     /// not pass this leader's own; and none of those is ahead of the longest log among
     /// the rest, this leader's own with them.
     fn all_could_elect(&self, clock: Clock) -> bool {
-        let others = || {
-            self.peers
-                .iter()
-                .take(self.count)
-                .enumerate()
-                .filter(|&(index, _)| index != self.own)
-                .map(|(_, peer)| peer)
-        };
+        let (term, position) = self.longest_floorless();
+        self.other_voters().all(|peer| {
+            peer.reported
+                && clock.now_ns.saturating_sub(peer.at_ns) < LEADER_HEARTBEAT_TIMEOUT_NS
+                && (peer.floorless
+                    || peer.off_the_live_log()
+                        && log_at_least(term, position, peer.term, peer.position))
+        })
+    }
+
+    fn other_voters(&self) -> impl Iterator<Item = &Peer> {
+        self.peers
+            .iter()
+            .take(self.count)
+            .enumerate()
+            .filter(|&(index, _)| index != self.own)
+            .map(|(_, peer)| peer)
+    }
+
+    /// The longest log, its term and its position, among this leader's own and those of
+    /// the voters that have shown it that they hold no vote floor.
+    fn longest_floorless(&self) -> (i64, i64) {
         let own = self.own_report();
-        let (term, position) = others()
-            .filter(|peer| peer.floorless)
+        self.other_voters()
+            .filter(|peer| peer.reported && peer.floorless)
             .map(|peer| (peer.term, peer.position))
             .fold((own.term, own.position), |longest, log| {
                 if log_at_least(log.0, log.1, longest.0, longest.1) {
@@ -3389,20 +3433,13 @@ impl Consensus {
                 } else {
                     longest
                 }
-            });
-        others().all(|peer| {
-            peer.reported
-                && clock.now_ns.saturating_sub(peer.at_ns) < LEADER_HEARTBEAT_TIMEOUT_NS
-                && (peer.floorless
-                    || (!peer.appended || peer.catching)
-                        && log_at_least(term, position, peer.term, peer.position))
-        })
+            })
     }
 
-    /// Whether a quorum of the voters, this leader among them, could vote in an election
-    /// it left them to, as far as it knows: a voter that is active, has reported a log
-    /// that holds something, and has shown this leader, in its term, that it holds no
-    /// vote floor (`spec/cluster.md`, "A member that lost its log").
+    /// Whether a quorum of the voters, this leader among them, has shown that it holds no
+    /// vote floor and so can vote whoever else reports: a voter that is active, has
+    /// reported a log that holds something, and has shown this leader, in its term, that
+    /// it holds none (`spec/cluster.md`, "A member that lost its log").
     fn quorum_can_vote(&self, clock: Clock) -> bool {
         let others = self
             .peers

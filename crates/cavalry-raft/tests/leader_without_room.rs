@@ -325,3 +325,62 @@ fn voters_that_can_no_longer_join_do_not_hold_a_leader_without_room() {
         assert_eq!(member.leader_recordings_stopped(), 1, "seed {seed}");
     }
 }
+
+/// Both followers of a new leader hold a vote floor and have recorded entries that the
+/// leader could not, and then both lose its log's image, and the log goes on. Neither can
+/// join it again at the end it has, neither stands, and each votes against a log behind its own: no
+/// election makes a leader. The leader names the one with the lower id, and the other
+/// once that one's log directory is replaced; then the cluster elects by itself. This
+/// is what `cavalry doctor` and `docs/how-to/run-a-cluster.md` tell an operator to do.
+#[test]
+fn a_leader_without_room_names_each_member_whose_log_directory_is_to_be_replaced() {
+    for seed in 1..=3 {
+        let ids = [0, 1, 2];
+        let mut safety = Safety::new(&ids);
+        let mut cluster = Cluster::with_election(&ids, seed).expect("three members");
+        safety.run_until(&mut cluster, 5_000, "a leader", |cluster| {
+            cluster.leader().is_some()
+        });
+        let leader = cluster.leader().expect("a leader");
+        let mut followers = others(leader);
+        followers.sort_unstable();
+        for follower in followers {
+            cluster.lose_floor_answers_to(follower, true);
+        }
+        safety.run_until(&mut cluster, 10_000, "both follow", |cluster| {
+            followers
+                .iter()
+                .all(|&id| cluster.election_state(id) == Some(ElectionState::Closed))
+        });
+        safety.run(&mut cluster, 100);
+        cluster.fill(leader);
+        for _ in 0..3 {
+            cluster.offer(b"no room").expect("the publication takes it");
+        }
+        safety.run(&mut cluster, 50);
+        for follower in followers {
+            assert!(cluster.append_position(follower) > cluster.append_position(leader));
+            // The log goes on before it can join again at the end it has.
+            cluster.lose_image(follower);
+            cluster.offer(b"past it").expect("the publication takes it");
+            safety.run(&mut cluster, 5);
+            cluster.lose_floor_answers_to(follower, false);
+        }
+        let waits_on = |cluster: &Cluster| {
+            cluster
+                .member(leader)
+                .expect("a member")
+                .leader_waits_on_member()
+        };
+        for follower in followers {
+            safety.run(&mut cluster, 30_000);
+            assert_eq!(cluster.role(leader), Some(Role::Leader), "seed {seed}");
+            assert_eq!(waits_on(&cluster), Some(follower), "seed {seed}");
+            safety.wipe(&mut cluster, follower);
+        }
+        let took = commits_without(&mut safety, &mut cluster, leader, 120_000)
+            .unwrap_or_else(|| panic!("seed {seed}: the cluster is stuck"));
+        println!("seed {seed}: committed again {took} ms after the second");
+        assert_eq!(waits_on(&cluster), None, "seed {seed}");
+    }
+}

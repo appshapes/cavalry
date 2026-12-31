@@ -979,42 +979,66 @@ its own append position, so a leader whose recording of the log has stopped comm
 nothing more, whatever the others record. The recording stops at a write or a sync that
 failed, on a full disk for one, or by anyone's `stop recording`
 (`spec/client-protocol.md`, "Commands"), and a recording that stopped does not start
-again. So in the states in which it leads, 5, 8 and closed, a leader reads on each duty
-cycle whether that recording has stopped, after its append position and before it counts
-the members' positions, and gives up leadership in the cycle that finds it so: it holds
-an election, beginning at init, a follower from that cycle on, and its commit position
-stays where the cycle before left it. That is counted in
-`cluster.leader_recordings_stopped`, and in states 5 and 8 it is its election failed.
-The other members see what they see of a leader that lost its quorum: its log
-publication closes, and it canvasses.
+again. A recording that the driver refused to start for want of room, error codes 10
+and 12, is one that has stopped at the term base log position.
 
-It leads on, committing nothing, for as long as fewer than a quorum of the voters could
-vote for another, as far as it can tell, and the gauge
-`cluster.leader_waits_for_voters` is 1 meanwhile. The wait has no time limit, because no
-election it left could make a leader. It ends in the cycle in which a quorum can vote,
-or, at the latest a leader heartbeat timeout after too few members report, when its
-active members fall below a quorum. It counts itself, and each other voter that is
-active, whose last report was of a log that holds something, and that has shown this
-leader, in its term, that it holds no vote floor ("A member that lost its log"). What
-shows it is an append position of the leader's term without the floor flag and without
-the catch-up flag. From a member that has sent this leader one with the floor flag, it
-has to be at or past the leader's append position as it was when the last of those
-arrived, and with no catch-up unfinished: one the member asked for and for which it has
-sent no append position with the catch-up flag since. An append position with the floor flag after it, or a canvass position of a log
-that holds no byte, takes that back. A member that has shown nothing is not counted,
-since one that took this leader and failed to join its log canvasses with a floor of
-which no message has told. A member clears its floor only behind a leader, so a leader
-that left a new cluster's followers with their floors would leave a cluster that elects
-nobody again.
+Such a leader gives up leadership: it holds an election, beginning at init, a follower
+from that cycle on. That is counted in `cluster.leader_recordings_stopped`. The other
+members see what they see of a leader that lost its quorum: its log publication closes,
+and it canvasses. It reads whether the recording has stopped on each duty cycle in
+states 5 and 8 and once its election has closed, after its append position and before it
+counts the members' positions. So its commit position stays where the cycle before left
+it.
 
-The member then stands aside: it canvasses and votes as any member does, and does not go
-to nominate, and a cluster's only voter waits in init, until the stand-aside time has
-passed ("Values"). A member that can write is so the candidate. It does not stand aside
-for ever, because it can hold the longest log among the members that run. It votes
-against each candidate behind it, and a ballot with a vote against makes no leader. When
-it leads again, a quorum reaches the end of its log, in states 5 to 8, before it appends
-the entry whose write can stop its new recording. So one term is enough for it to pass
-on what it holds, with its disk still full (ADR 0201).
+It can be the only member that holds its log. So before its election has closed it gives
+up only once a quorum counts for the term at its log position, as in state 8. It then
+appends nothing, and its election has failed.
+
+A member clears its vote floor only behind a leader ("A member that lost its log"). So a
+leader that left at once could leave members of which none can be elected. From leader
+ready on, it gives up in the first cycle in which one of these holds:
+
+1. A quorum of the voters has shown it that they hold no vote floor. It counts itself,
+   and each other voter that is active and whose last report was of a log that holds
+   something.
+2. For the leader heartbeat timeout on end, an election in which every voter reports
+   could make a leader. Every other voter is active. Each that has not shown that it
+   holds no floor is off this leader's live log: its last report was a canvass position,
+   or a catch-up of it is unfinished. And no log of those is ahead of the longest log
+   among the rest, this leader's own with them ("Logs compared"). Such a voter may never
+   reach the live log, which goes on past where the recording stopped, while a replay
+   ends there.
+3. Its active members fall below a quorum, as for any leader. That is counted in
+   `cluster.leader_quorum_losses` in place of the count above, and the member does not
+   stand aside.
+
+A voter shows that it holds no vote floor by an append position of the leader's term
+without the floor flag and without the catch-up flag. One that has sent this leader an
+append position with the floor flag has to be at or past the highest append position
+that the leader had when such a report arrived or an answer to one was sent, and its
+catch-up has to be over. A catch-up is unfinished from the member's catch-up position
+until its append position with the catch-up flag, or until it canvasses. A later append
+position with the floor flag takes back what the voter showed, and so does a canvass
+position of a log that holds no byte. A voter that has shown nothing counts as one that
+holds a floor: one that took this leader and failed to join its log canvasses with a
+floor of which no message has told.
+
+While it leads with its recording stopped, the gauge `cluster.leader_waits_for_voters`
+is 1. The wait has no time limit. It can last while a voter is stopped or out of reach,
+and it does last while a voter that may hold a floor is off the live log and ahead of
+the longest log among the rest: that voter does not stand, and votes for nobody else.
+The gauge `cluster.leader_waits_on_member` names it then, the lowest id where there are
+more, and the next once that one is replaced. An operator replaces its log directory
+with an empty one. That loses nothing committed, since what it holds past this
+leader's log was never committed.
+
+After 1 or 2 the member stands aside: it canvasses and votes as any member does, and
+does not go to nominate, and a cluster's only voter waits in init, until the stand-aside
+time has passed ("Values"). A member that can write is so the candidate. It does not
+stand aside for ever, because it can hold the longest log among the members that run. It
+votes against each candidate behind it, and a ballot with a vote against makes no
+leader. When it leads again it passes its log on before it gives up, with its disk still
+full (ADR 0201).
 
 **Logs compared.** One log is at least another when its log leadership term id, the
 highest term in its record, is higher, or equal with a log position at least the other's: the
@@ -1034,10 +1058,10 @@ counter ("Counters").
 | 2 | nominate | waits a random delay up to half the election timeout, sending canvass position every election status interval, then takes candidate term + 1 as its candidate term, or, for a member that holds nothing, its log empty and its candidate term −1, the term above each term a member named in this election where that is higher ("A member that lost its log"; the `candidacy-term` vectors pin it; ADR 0174), stores it before it sends anything, records its vote for itself and goes to candidate ballot; a member that withholds when the delay ends, having read a report that holds a log during it, goes back to canvass and stores nothing (ADR 0174); while it waits it reads request vote and new leadership term as a member in canvass does, voting for a candidate and going to follower ballot, or following a leader, so that a member that learns of a leader during its delay opens no ballot against it (ADR 0081) |
 | 3 | candidate ballot | as a candidate, sends request vote to every member it has not sent one to; becomes leader of the candidate term, going to leader log replication, at once when the votes for it for that term, its own among them, make a quorum and every member it has heard has cast one of them, or when the election timeout has passed and a quorum has voted for it, no member having voted against for that term in either case, a vote for an older candidate term of its own counting for nothing ("Messages during an election"); a member is heard once the candidate has read a consensus message from it since its election began at init, so that a member that has said nothing since then, a leader that was killed among them, is not waited for, a departure from Aeron, whose candidate waits the election timeout for every member but a leader that closed gracefully (ADR 0077); goes back to canvass at once when it can no longer win, a vote against for that term having been cast, since no ballot with one makes a leader, a second departure from Aeron, whose candidate waits out the election timeout with a vote against (ADR 0105), and it reads its ballot before it sends, so that in the duty cycle in which it goes back it sends no request vote, not one its publication had refused before, and asks no member for a vote it can no longer use; and goes back to canvass when the election timeout has passed and it has not become leader, short of a quorum. A request vote from another candidate for a higher term is answered as "Messages during an election" says: for, moving it to follower ballot, when that candidate's log is at least its own; against, taking the term, when that candidate's log is behind, after which it holds no vote for its candidate term, its own included, can lead nothing in this ballot, and goes back to canvass at once; the `ballot` vectors name no candidate, so they say only whether a vote against the candidate term has been cast, and that the candidate still holds its own vote is the member's to check. A member that goes back to canvass from a ballot, a candidate from this state or a voter from state 4, keeps the reports it holds, a third departure from Aeron, whose election forgets every member's report each time it enters canvass: the two candidates of a split vote can be candidates again without waiting an election status interval for each other's canvass position (ADR 0081, ADR 0106) |
 | 4 | follower ballot | waits for the candidate it voted for; goes to follower replay or follower log replication on its new leadership term, or back to canvass when the election timeout passes |
-| 5 | leader log replication | as the leader, records its term with its append position as its base, before its own position counts, then adds its log publication at that position, the term base log position, which needs a publication created at a position ("Members and streams"); sends new leadership term and commit position every leader heartbeat interval; serves the catch-up positions of followers replicating what they lack (state 9, "Messages outside an election"); and waits until the quorum position reaches its append position, then goes to leader replay. It fails the election when its active members, those whose last append position is younger than the leader heartbeat timeout, fall below a quorum, or when its recording of the log has stopped ("The commit position"; ADR 0201), and begins again at init |
+| 5 | leader log replication | as the leader, records its term with its append position as its base, before its own position counts, then adds its log publication at that position, the term base log position, which needs a publication created at a position ("Members and streams"); sends new leadership term and commit position every leader heartbeat interval; serves the catch-up positions of followers replicating what they lack (state 9, "Messages outside an election"); and waits until the quorum position reaches its append position, then goes to leader replay. It fails the election when its active members, those whose last append position is younger than the leader heartbeat timeout, fall below a quorum, and begins again at init. A recording of its log that has stopped, or that the driver refused to start for want of room, does not end this state ("The commit position"; ADR 0201) |
 | 6 | leader replay | replays nothing in this version and goes to leader init at once. The consensus module's own state, the open sessions and their ids, comes from its read of its committed log, which runs in every state and no further than the commit position ("Sessions"; ADR 0116), so that no entry the next leader may truncate is ever in it; a service reads its member's recording itself, from a position of its own ("The service") |
 | 7 | leader init | joins its log as leader for the term at its append position, the term recorded on entering state 5 ("The log"), and goes to leader ready |
-| 8 | leader ready | sends new leadership term every leader heartbeat interval until a quorum of members counted as "The commit position" counts them, for the leader's term and at its log position, has reported within the leader heartbeat timeout, then appends the new leadership term event and closes the election. It fails the election when its active members fall below a quorum or its recording of the log has stopped, as state 5 does, and begins again at init (ADR 0082, ADR 0201) |
+| 8 | leader ready | sends new leadership term every leader heartbeat interval until a quorum of members counted as "The commit position" counts them, for the leader's term and at its log position, has reported within the leader heartbeat timeout, then appends the new leadership term event and closes the election. With a recording of its log that has stopped it appends nothing, and fails the election once a quorum has reported so and "The commit position" lets it give up (ADR 0201). It fails the election when its active members fall below a quorum, as state 5 does, and begins again at init (ADR 0082) |
 | 9 | follower log replication | replicates what it lacks of the term its append position lies in, one term at a time: a member whose append position is at the next term base log position holds none of the term it is to replicate, and first records that term at that base, as a member that joins a leader at its base records the leader's term there, so that a replication that fails midway leaves it a log of a term its record holds, which the next new leadership term carries on from its append position, where a term recorded only at the stop would leave it a truncation below a commit position it was told (ADR 0086); it records that term only while its append position is still that base, the new leadership term having been read with the append position of the duty cycle before: a member whose append position has risen above the base by the duty cycle that would record the term holds bytes above the base that are of no term it may record there, and records nothing, subscribes to nothing, asks for nothing and fails its election, counted in `cluster.elections_failed`; a stop position at its append position, a term with nothing in it, is reached at once, and nothing is subscribed to or asked for; otherwise it subscribes to stream 100 on its `catchup` endpoint, as state 11 does, with a recording armed on the subscription, and sends catch-up position with its append position and that endpoint, once from a position, tried again each duty cycle while its publication to the leader does not take it, counted in `cluster.log_replications` when it has left; the leader answers each catch-up position with one replay, of the recording of its own that holds the position, which ends at the stop position, the next term base log position when the append position is below it, else the next log position, or at that recording's end where it comes first ("Messages outside an election"; the `replication-stop` vectors); the follower records the replay, an image of stream 100 on its `catchup` endpoint with the replay's session id, whose join position must be the position it asked from, an image that joins elsewhere failing the election, counted in `cluster.join_position_mismatches`, reporting append position as it goes, on every change and at least every leader heartbeat interval; when the image has gone with its append position still below the stop position, the replay having ended at its recording's end or stopped, the follower removes the subscription, the stop of the image's recording being where its log then ends, and, when that is above the position it asked from, subscribes again, with a recording armed again, and asks again from its append position, each catch-up position counted, so that the image of every replay finds a recording armed for it: a driver arms a recording only on a stream that has no image, and starts one on an image already there at the position the image has reached (`spec/client-protocol.md`, "Commands", start recording; ADR 0092); a follower whose log ends where it asked from asks no more, and the first timer below fails its election. An append position above the stop position, a replay that carried it past the term's end, fails the election, counted in `cluster.elections_failed`. Two timers bound it, Aeron's: while its append position is below the stop position, an append position that has not moved for the leader heartbeat timeout fails the election, counted in `cluster.log_replications_unavailable`, the leader's recordings not holding the span, purged by retention, or a replay that stopped for a fault being the causes; once its append position has reached a stop position that is the leader's term base log position it waits for the commit position it was told to reach its append position, a commit position or a new leadership term from its leader extending that wait by the leader heartbeat timeout, and a wait that runs out fails the election, counted in `cluster.elections_failed`; a stop below the base has no such wait, since the leader's commit position cannot rise until a quorum has recorded its term, which this follower cannot do before the next term. When the stop position is reached the term replicated is in its record with its base, and when the stop is the leader's term base log position, however the stop was given, the next term base or the next log position, it records the leader's term at that base after it, before it reports the stop, the `replication-record` vectors pinning what its record then holds, so that it counts toward the leader's commits as a member that joined the term does; then it goes back to canvass, removing the subscription and holding no member's report, as a member that comes from init holds none: the reports it held were read against the log it had before, and against the log it has now they could make it a candidate with a leader in place, as in Aeron, whose election forgets every member's report each time it enters canvass (ADR 0106); a later new leadership term carries it on to the next term |
 | 10 | follower replay | replays its own log, its recordings in position order, from its log position to the lesser of its append position and the commit position it was told, into no state of the consensus module's, whose sessions come from its read of its committed log (state 6; ADR 0116), and into no service ("The service"), recording each term whose new leadership term event it replays, the leader's term already recorded at the base by the new leadership term that sent it here ("The log"), then goes to follower catch-up init when its append position is behind the leader's log position, else to follower log init; a replay that ends short of its append position goes back to canvass |
 | 11 | follower catch-up init | subscribes to the log stream on its `catchup` endpoint and sends catch-up position with that endpoint, tried each duty cycle until its publication to the leader takes it and counted in `cluster.catchups` when it has left (ADR 0088); goes to follower catch-up await once sent, and fails the election when it cannot send within the leader heartbeat timeout |
@@ -2799,8 +2823,9 @@ that a reader of a counters file knows which transition it saw.
 | `cluster.elections` | an election begun, from init |
 | `cluster.terms_led` | a term the member began to lead, on entering leader log replication: `cluster.role` going to leader |
 | `cluster.leader_quorum_losses` | a leader whose active members fell below a quorum, once each time they fall: the election's leader holds an election, which in leader log replication and leader ready is its election failed, counted in `cluster.elections_failed` too (ADR 0082) |
-| `cluster.leader_recordings_stopped` | a leader whose own recording of the log had stopped, so that it gave up leadership ("The commit position"): it holds an election, which in leader log replication and leader ready is its election failed, counted in `cluster.elections_failed` too (ADR 0201) |
-| `cluster.leader_waits_for_voters` | a gauge: 1 while a leader whose own recording of the log has stopped leads on because fewer than a quorum of the voters could vote for another ("The commit position"), 0 otherwise (ADR 0201) |
+| `cluster.leader_recordings_stopped` | a leader whose own recording of the log had stopped, so that it gave up leadership ("The commit position"): it holds an election, which in leader ready is its election failed, counted in `cluster.elections_failed` too (ADR 0201) |
+| `cluster.leader_waits_for_voters` | a gauge: 1 while a leader whose own recording of the log has stopped leads on, because it knows of no quorum that holds its log and could elect another leader ("The commit position"), 0 otherwise (ADR 0201) |
+| `cluster.leader_waits_on_member` | a gauge: during that wait, the lowest id of a voter that may hold a vote floor, is off this leader's live log, and is ahead of the longest log among the rest, whose log directory an operator replaces; it names the next such voter once the first is replaced ("The commit position"); −1 for none (ADR 0201) |
 | `cluster.log_images_lost` | a follower whose image of its leader's log was no longer available, so that it held an election |
 | `cluster.elections_failed` | an election that failed in a state and began again at init |
 | `cluster.elections_closed` | an election that closed: leader ready to closed, the term's first entry appended, or follower ready to closed, the append position sent |

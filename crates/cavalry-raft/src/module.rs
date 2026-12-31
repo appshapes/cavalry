@@ -52,8 +52,9 @@ use cavalry_shm::counters::CounterId;
 use cavalry_shm::counters::generated::{
     CLUSTER_APPEND_POSITION, CLUSTER_COMMIT_POSITION, CLUSTER_ELECTION_CAUSE,
     CLUSTER_ELECTION_STATE, CLUSTER_FLOOR_ANSWER, CLUSTER_LEADER_MEMBER_ID,
-    CLUSTER_LEADER_RECORDINGS_STOPPED, CLUSTER_LEADER_WAITS_FOR_VOTERS, CLUSTER_LEADERSHIP_TERM_ID,
-    CLUSTER_LOG_RECORDING_ID, CLUSTER_LOG_RECORDINGS_FORGOTTEN, CLUSTER_LOG_RECORDINGS_LISTED,
+    CLUSTER_LEADER_RECORDINGS_STOPPED, CLUSTER_LEADER_WAITS_FOR_VOTERS,
+    CLUSTER_LEADER_WAITS_ON_MEMBER, CLUSTER_LEADERSHIP_TERM_ID, CLUSTER_LOG_RECORDING_ID,
+    CLUSTER_LOG_RECORDINGS_FORGOTTEN, CLUSTER_LOG_RECORDINGS_LISTED,
     CLUSTER_LOG_RECORDINGS_UNSYNCED, CLUSTER_LOG_RECORDINGS_UNWRITTEN, CLUSTER_MESSAGES_REJECTED,
     CLUSTER_PROTOCOL_VERSION, CLUSTER_ROLE, CLUSTER_SESSIONS, CLUSTER_STANDBY,
     CLUSTER_TRUNCATION_OWED, CLUSTER_TRUNCATIONS_FINISHED, CLUSTER_VOTE_FLOOR, CLUSTER_VOTERS,
@@ -2864,6 +2865,8 @@ struct Counters {
     leader_recordings_stopped: Stored,
     /// `cluster.leader_waits_for_voters` (ADR 0201).
     leader_waits_for_voters: Stored,
+    /// `cluster.leader_waits_on_member` (ADR 0201).
+    leader_waits_on_member: Stored,
     /// `cluster.voters` and `cluster.standby`: which members the member's own string
     /// gives a vote, and whether it marks the member itself a standby (ADR 0134).
     /// Stored once, when they are added: a member takes its string when it starts.
@@ -2959,6 +2962,11 @@ impl Counters {
                 CLUSTER_LEADER_WAITS_FOR_VOTERS,
                 "cluster.leader_waits_for_voters",
                 i64::from(core.leader_waits_for_voters()),
+            )?,
+            leader_waits_on_member: add(
+                CLUSTER_LEADER_WAITS_ON_MEMBER,
+                "cluster.leader_waits_on_member",
+                core.leader_waits_on_member().map_or(-1, i64::from),
             )?,
             _voters: add(CLUSTER_VOTERS, "cluster.voters", core.voters())?,
             _standby: add(
@@ -3096,6 +3104,8 @@ impl Counters {
             .store(count_value(core.leader_recordings_stopped()));
         self.leader_waits_for_voters
             .store(i64::from(core.leader_waits_for_voters()));
+        self.leader_waits_on_member
+            .store(core.leader_waits_on_member().map_or(-1, i64::from));
         self.vote_floor.store(core.vote_floor());
         self.voters_unheard.store(core.voters_unheard());
         self.floor_answer.store(core.floor_answer());
