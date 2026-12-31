@@ -57,88 +57,89 @@ request vote, vote, new leadership term, append position, commit position, catch
 position and stop catch-up (50 to 57); and the snapshot marker (100). The members string
 is `id,ingress,consensus,log,catchup,archive` with members separated by `|`, at most 8
 members. The stream ids are these: the log 100, ingress 101, egress 102, consensus 108.
-The leadership term id counts from 0 and only rises; a term's base position is the log
-position at which its new leadership term event begins; an entry's position is the
-position after its frame, `spec/log-buffer.md`'s arithmetic, so that every member's log
-holds every entry at one position. The commit position is the highest position a quorum
-of active members, the leader among them, has appended, bounded by the leader's own, a
-member counting only once its last report was for the leader's term and at or past its
-base, Raft's rule that a leader commits no older term's entries by counting replicas
-(Alternatives); the quorum is half the members plus one; a member is active while its
-last append position is younger than the leader heartbeat timeout. The election is a
-state machine, eighteen states and the transitions the page lists, with a member voting
-for a candidate whose log is at least its own by term then position, its candidate term,
-the highest term it has voted in, proposed or followed, stored in its log directory
-before the vote or request vote that raises it is sent, a raise on following kept in
-memory alone, so that it votes once in a term across a restart, a candidate counting
-toward its ballot the votes for its current candidate term alone, its own among them, so
-that a candidate whose term rose during its ballot leads no term with votes cast for
-another, and a member in canvass following a leader of a term at least its candidate
-term alone, Raft's rule that a member that has voted in a term follows no leader of a
-lower one (Alternatives); canvass position carries the sender's candidate term as its
-leadership term id, and a leader whose election has closed holds an election on a
-canvass position whose leadership term id is above its own term, Raft's step-down
-(Alternatives). The cluster's timestamp is the leader's wall clock in milliseconds since
-the Unix epoch, written by the leader into each entry and read from the log by every
-member and service, never from a clock of their own. The timeouts are constants with no
-configuration key: leader heartbeat interval 200 ms and timeout 10 s, election timeout 1
-s, election status interval 100 ms, startup canvass timeout 60 s, session timeout 10 s,
-session connect timeout 5 s, keepalive interval 500 ms, `spec/client-protocol.md`'s,
-each measured on a monotonic clock of the process that measures it, never a wall clock
-or the cluster's time, so that a step of a host's clock moves no election
-(Alternatives). A cluster holds at most 10 open sessions, and a member at most 10
-pending answers, the redirects and refusals it has yet to send, a connect beyond them
-dropped unanswered and counted; the leader stops reading its ingress images while its
-claim on the log is back-pressured, buffering no message and dropping none; a session
-message the leader ignores is counted, and a client treats a message with no reply as
-possibly lost, the new leader event its report of a truncated term. A reader rejects, in
-order, a message too short for its header or block, a schema id not 1, a header version
-not 0, a template id this version does not name, a template its stream does not carry, a
-block length not the template's, a variable field that runs past the message or bytes
-left after the last, a consensus message's protocol version of a major other than 0, a
-value outside an enumeration, a non-ASCII byte in an ASCII field, a member id below 0
-where none is allowed, a position below 0 where none is allowed and a term id below −1;
-a session connect's version is read whatever its major, so that the leader answers it
-with an error, and a client that reads a session event of another major reports it; a
-version field's major is the value shifted right by 16 bits, arithmetic, so a negative
-value is rejected. Follower log replication, the replication of what a follower lacks up
-to the next term's base, runs in this version over the messages the page has: the
-follower sends catch-up position from its append position, and the leader answers with
-replays of its recordings, beginning in the recording that begins at or below the
-position and ends above it and ending at the first term base log position in its log
-above the position, one `start replay` after another where the span crosses a
-recording's end, which is the stop position on the follower's side, the next term base
-log position when the append position is below it, else the next log position; within
-the leader's term the catch-up is the same replay following the live recording. A leader
-that reads a follower's canvass position first stops any replay it has running to it, a
-replay counting as running from `replay ready` to `replay stopped`, so that a follower
-that failed and canvasses again never joins a stale replay; and a follower checks that
-an image of a replay or of the live log joins at its append position, failing its
-election, counted, when it does not, so that a hole never lies below its append
-position. One thing the client protocol forces: a replay's publication has a session id
-of its own, so the follower finds either replay as the one image of stream 100 on its
-`catchup` endpoint, and the span it records from it carries the replay's session id in
-its frame headers. A member's log is therefore its recordings of stream 100 in position
-order, one per term received live and one per span received from a replay, its append
-position the end of the contiguous span they hold from the log's start and each position
-read from the recording that begins first among those holding it; every member's log
-holds every entry at the same position with the same payload, and two members' logs
-differ in the session ids of their frame headers alone. New leadership term's next
-fields name the lowest term in the leader's record above the reported one, the leader's
-own when none lies between, with its base and its end, −1 for all three when the
-reported term is the leader's own, so that a returning leader truncates no more than its
-uncommitted tail, a member whose log holds an uncommitted tail of a term the leader's
-record skips truncates it to the next recorded term's base, and a member two terms
-behind replicates one term at a time; a reader whose message carries no next term for a
-position below the leader's term base fails its election. A member's log leadership term
-id, which decides its vote and which its append position carries, is the highest term in
-its record of recorded terms, not the term of its last entry: a member records a term,
-with its base, as the leader on entering leader log replication, as a follower when it
-takes a new leadership term's sender as its leader with its log at the leader's term
-base, when a replication ends, the term replicated and, at the leader's base, the
-leader's term, when it replays a term's new leadership term event, and when it joins the
-live log, in a record of terms and their base positions kept in its durable log
-directory and written before it reports an append position for the term, so that a
+This record gives no further reason for these values. The leadership term id counts from
+0 and only rises; a term's base position is the log position at which its new leadership
+term event begins; an entry's position is the position after its frame,
+`spec/log-buffer.md`'s arithmetic, so that every member's log holds every entry at one
+position. The commit position is the highest position a quorum of active members, the
+leader among them, has appended, bounded by the leader's own, a member counting only
+once its last report was for the leader's term and at or past its base, Raft's rule that
+a leader commits no older term's entries by counting replicas (Alternatives); the quorum
+is half the members plus one; a member is active while its last append position is
+younger than the leader heartbeat timeout. The election is a state machine, eighteen
+states and the transitions the page lists, with a member voting for a candidate whose
+log is at least its own by term then position, its candidate term, the highest term it
+has voted in, proposed or followed, stored in its log directory before the vote or
+request vote that raises it is sent, a raise on following kept in memory alone, so that
+it votes once in a term across a restart, a candidate counting toward its ballot the
+votes for its current candidate term alone, its own among them, so that a candidate
+whose term rose during its ballot leads no term with votes cast for another, and a
+member in canvass following a leader of a term at least its candidate term alone, Raft's
+rule that a member that has voted in a term follows no leader of a lower one
+(Alternatives); canvass position carries the sender's candidate term as its leadership
+term id, and a leader whose election has closed holds an election on a canvass position
+whose leadership term id is above its own term, Raft's step-down (Alternatives). The
+cluster's timestamp is the leader's wall clock in milliseconds since the Unix epoch,
+written by the leader into each entry and read from the log by every member and service,
+never from a clock of their own. The timeouts are constants with no configuration key:
+leader heartbeat interval 200 ms and timeout 10 s, election timeout 1 s, election status
+interval 100 ms, startup canvass timeout 60 s, session timeout 10 s, session connect
+timeout 5 s, keepalive interval 500 ms, `spec/client-protocol.md`'s, each measured on a
+monotonic clock of the process that measures it, never a wall clock or the cluster's
+time, so that a step of a host's clock moves no election (Alternatives). A cluster holds
+at most 10 open sessions, and a member at most 10 pending answers, the redirects and
+refusals it has yet to send, a connect beyond them dropped unanswered and counted; the
+leader stops reading its ingress images while its claim on the log is back-pressured,
+buffering no message and dropping none; a session message the leader ignores is counted,
+and a client treats a message with no reply as possibly lost, the new leader event its
+report of a truncated term. This record gives no further reason for these values. A
+reader rejects, in order, a message too short for its header or block, a schema id not
+1, a header version not 0, a template id this version does not name, a template its
+stream does not carry, a block length not the template's, a variable field that runs
+past the message or bytes left after the last, a consensus message's protocol version of
+a major other than 0, a value outside an enumeration, a non-ASCII byte in an ASCII
+field, a member id below 0 where none is allowed, a position below 0 where none is
+allowed and a term id below −1; a session connect's version is read whatever its major,
+so that the leader answers it with an error, and a client that reads a session event of
+another major reports it; a version field's major is the value shifted right by 16 bits,
+arithmetic, so a negative value is rejected. Follower log replication, the replication
+of what a follower lacks up to the next term's base, runs in this version over the
+messages the page has: the follower sends catch-up position from its append position,
+and the leader answers with replays of its recordings, beginning in the recording that
+begins at or below the position and ends above it and ending at the first term base log
+position in its log above the position, one `start replay` after another where the span
+crosses a recording's end, which is the stop position on the follower's side, the next
+term base log position when the append position is below it, else the next log position;
+within the leader's term the catch-up is the same replay following the live recording. A
+leader that reads a follower's canvass position first stops any replay it has running to
+it, a replay counting as running from `replay ready` to `replay stopped`, so that a
+follower that failed and canvasses again never joins a stale replay; and a follower
+checks that an image of a replay or of the live log joins at its append position,
+failing its election, counted, when it does not, so that a hole never lies below its
+append position. One thing the client protocol forces: a replay's publication has a
+session id of its own, so the follower finds either replay as the one image of stream
+100 on its `catchup` endpoint, and the span it records from it carries the replay's
+session id in its frame headers. A member's log is therefore its recordings of stream
+100 in position order, one per term received live and one per span received from a
+replay, its append position the end of the contiguous span they hold from the log's
+start and each position read from the recording that begins first among those holding
+it; every member's log holds every entry at the same position with the same payload, and
+two members' logs differ in the session ids of their frame headers alone. New leadership
+term's next fields name the lowest term in the leader's record above the reported one,
+the leader's own when none lies between, with its base and its end, −1 for all three
+when the reported term is the leader's own, so that a returning leader truncates no more
+than its uncommitted tail, a member whose log holds an uncommitted tail of a term the
+leader's record skips truncates it to the next recorded term's base, and a member two
+terms behind replicates one term at a time; a reader whose message carries no next term
+for a position below the leader's term base fails its election. A member's log
+leadership term id, which decides its vote and which its append position carries, is the
+highest term in its record of recorded terms, not the term of its last entry: a member
+records a term, with its base, as the leader on entering leader log replication, as a
+follower when it takes a new leadership term's sender as its leader with its log at the
+leader's term base, when a replication ends, the term replicated and, at the leader's
+base, the leader's term, when it replays a term's new leadership term event, and when it
+joins the live log, in a record of terms and their base positions kept in its durable
+log directory and written before it reports an append position for the term, so that a
 member that joined a term before its first entry reached it outranks a longer log of an
 older term; with the leader recording its term on entering leader log replication and a
 follower whose replication ends at the leader's term base recording the leader's term
