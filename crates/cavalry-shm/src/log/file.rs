@@ -1138,8 +1138,8 @@ pub struct Poll {
 }
 
 /// What the handler of a controlled read does with the data frame it was given
-/// (`spec/log-buffer.md`, "Reading"; ADR 0114). None of them stores the position in
-/// the middle of a read: a read stores its position once, when it ends.
+/// (`spec/log-buffer.md`, "Reading"; ADR 0114). No action stores the position in the
+/// middle of a read: a read stores its position once, when it ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Action {
     /// The frame is taken and the read goes on to the next.

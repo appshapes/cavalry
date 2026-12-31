@@ -62,6 +62,18 @@ class Names(unittest.TestCase):
         self.assertEqual(self.read("by Plain Words, Limited."), ["a.md:1 names `plain words limited`"])
         self.assertEqual(self.read("plain words are limited"), [])
 
+    def test_a_phrase_broken_over_lines_is_found_at_the_line_it_begins_on(self):
+        self.lint.PHRASES = ((3, self.lint.digest("plain words limited")),)
+        for text in ("a\nby Plain\nWords, Limited.", "//! a\n//! by Plain Words,\n//! Limited, and", "a\nPlain\nwords\nlimited"):
+            with self.subTest(text=text):
+                self.assertEqual(self.read(text), ["a.md:2 names `plain words limited`"])
+        self.assertEqual(self.read("by plain words\n\nLimited room"), [])
+        self.assertEqual(self.read("words limited", "plain.md"), [])
+
+    def test_a_phrase_does_not_run_over_a_line_that_is_passed(self):
+        self.lint.PHRASES = ((3, self.lint.digest("plain words limited")),)
+        self.assertEqual(self.lint.read("a.md", "plain words\nX\nlimited", self.find, {2}), [])
+
     NOTICE = ('X = 1\nSOURCE_NOTICE = (\n    "// From Blorpo.",\n    "// Changed.",\n)\n'
               'SOURCE_NOTICE_FILES = ("src/a.rs",)\nSOURCE_NOTICE_ENTRY = "Blorpo"\nY = "Blorpo"\n')
 
