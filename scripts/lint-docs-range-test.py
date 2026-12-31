@@ -205,6 +205,9 @@ class Range(unittest.TestCase):
                 self.assertEqual(len(found), 1)
 
     def test_an_accepted_record_may_not_name_another_record_or_change_a_word(self):
+        """Records 0002 and 0003 are at both ends, so that each path names a record's file."""
+        for number, title in (("0002", "Two"), ("0003", "Three")):
+            self.commit(f"docs/decisions/{number}-old.md", f"# {number}. {title}\n\n- **Status:** Accepted\n")
         text = self.RECORD % "old"
         for after in (text.replace("0002-old", "0003-old"), text.replace("See", "Read")):
             with self.subTest(after=after):
