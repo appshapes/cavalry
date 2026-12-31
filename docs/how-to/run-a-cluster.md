@@ -715,18 +715,19 @@ committed once a quorum, two of three, has it on disk.
   out why before you change anything:
   - The leader's host may not reach this member. Check this member's `log` and `catchup`
     endpoints, as `note cluster-joining` above says.
-  - The leader's log may no longer begin at position 0. That is so once you purged
+  - The leader's log may no longer reach back to this member's `cluster.append_position`,
+    which is 0 when this member's log is empty. That can be so once you purged
     or deleted recordings of it (`cavalry record --purge` or `--delete`), or once `cluster.log_recordings_forgotten` on the leader was above
     0. That count begins again at 0 when the leader starts, so 0 proves nothing. This
     member then cannot catch up while that member leads. When the log of the
-    other member does begin at position 0, this member can catch up once that one leads.
+    other member does reach back that far, this member can catch up once that one leads.
     Do not stop the leader to bring that about: while it is stopped, this member
     withholds its vote, so the cluster elects no leader and commits nothing. Once the
     leader runs again, it can be elected again. The other member can be elected only if
     its log holds everything that the leader's log does. Leave all three running: this
     member catches up if the other one comes to lead.
 
-  When neither of the other two has a log that begins at position 0, this member cannot
+  When neither of the other two has a log that reaches back that far, this member cannot
   catch up in this version. You then have two choices:
   - Stop this member, or leave it running: it counts toward no commit. The cluster goes
     on with the two other members, and keeps everything it has committed. It then
