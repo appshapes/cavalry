@@ -61,8 +61,8 @@ its own, `.github/workflows/bench.yml`, at 07:17 UTC each day and on demand, and
 compares at a coarse size: a gated row fails when its p99.99 is more than 50 percent,
 and more than one step of the clock, above the slowest run recorded for its profile.
 The per-message rules of invariant 2 stay enforced in every pull request by the tests
-and lints that need no quiet host. This holds until the ADR of the slice after the
-beta arms the gate again.
+and lints that need no quiet host. This holds until the ADR of the slice after
+the beta, in which Cavalry is measured against another product, arms the gate again.
 
 1. **The workflow.** `bench.yml` runs the four jobs that `ci.yml` held, under the same
    names: `bench (linux)` and `bench (grip)`, then the pair `bench (udp)` and `bench
@@ -187,11 +187,12 @@ the repository's retention, so the nights are a record of a week and not of the 
 a red night shows on the commit that was `master`'s head at 07:17 UTC, whoever's it
 was.
 
-Revisit: when 0.1.0 is published, with the ADR of the slice after the beta, which
-sets the size back, decides whether a change takes a host again and whether a bench
-check is required again, and settles what work items 198 and 358 found first; when
-two nights in a row are red on one row, for the task of Decision 5; when the nightly
-run is red more than once a week with no change behind it, for the size.
+Revisit: when 0.1.0 is published, with the ADR of the slice that measures Cavalry
+against another product, which sets the size back, decides whether a change takes a
+host again and whether a bench check is required again, and settles what work items
+198 and 358 found first; when two nights in a row are red on one row, for the task of
+Decision 5; when the nightly run is red more than once a week with no change behind
+it, for the size.
 
 ## References
 

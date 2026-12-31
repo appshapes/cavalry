@@ -83,15 +83,14 @@ commit message" (`CLAUDE.md`, Working rules for agents).
 ## Decision
 
 The finish line is version 0.1.0, published as a beta: the first release that a team
-can use in place of another product, for its transport, its durable log and its
-cluster. The sixth slice is that release. It has twelve features, in the order below,
-and its acceptance test is the nine conditions below. From the day its first feature
-lands until the slice that follows it, the latency gate paces no pull request: it
-runs each night as a coarse check, and the per-message rules of invariant 2 stay
-enforced by the tests and lints that need no quiet host. The fifth slice ends with
-its seven features, gated on one host's loopback. The test that was to end it, the
-job across three hosts with the upgrade of one member at a time in it, is this
-slice's feature 9.
+can use in place of another product's open-source transport, durable log and cluster.
+The sixth slice is that release. It has twelve features, in the order below, and its
+acceptance test is the nine conditions below. From the day its first feature lands
+until the slice that follows it, the latency gate paces no pull request: it runs each
+night as a coarse check, and the per-message rules of invariant 2 stay enforced by the
+tests and lints that need no quiet host. The fifth slice ends with its seven features,
+gated on one host's loopback. The test that was to end it, the job across three hosts
+with the upgrade of one member at a time in it, is this slice's feature 9.
 
 A beta user is the reader of invariant 6 with a system to build: a team that would
 otherwise run another product. It installs Cavalry on its own hosts, writes its
@@ -392,15 +391,15 @@ Brigade server on the candidate, for feature 12; and whom to invite.
 
 ## Evidence
 
-None measured: a scope decision. What informed it: the owner's words of 2026-11-21
-in the session that wrote this ADR, and of 2026-11-15 on work item 358; `master` at
+None measured: a scope decision. What informed it: the owner's words of 2026-11-21 in
+the session that wrote this ADR, and of 2026-11-15 on work item 358; `master` at
 20741de3, run 43785292781 green in every job; the five readings of 2026-11-21 that
-Context sums up, of the repository's features, of the cluster's faults and tests, of
-Brigade's server at its `master` b4b97790, of the release's packaging, and of the
-bench's rules and cost; the 21 open work items tagged `cavalry` and the seven open
-issues, read that day; work items 89, 312 and 313 for what Brigade's server needs;
-and the counts in Context, from `git log --since=2026-10-28`. The survey page has
-the state in full.
+Context sums up, of the repository against another product's features, of the
+cluster's faults and tests, of Brigade's server at its `master` b4b97790, of the
+release's packaging, and of the bench's rules and cost; the 21 open work items tagged
+`cavalry` and the seven open issues, read that day; work items 89, 312 and 313 for
+what Brigade's server needs; and the counts in Context, from
+`git log --since=2026-10-28`. The survey page has the state in full.
 
 ## Consequences
 
