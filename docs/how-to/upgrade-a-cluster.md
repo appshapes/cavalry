@@ -159,4 +159,8 @@ compute another state from the same log (`spec/cluster.md`, "Versions and the up
   it never follows their leader. Such builds do not upgrade in place: stop the
   newer member, start the older build on its directories again, and bring the
   cluster to the newer build as a new cluster, every member on a new log
-  directory.
+  directory. That gives up everything the cluster has committed: the new cluster
+  holds none of it. Until you stop its members, the cluster goes on, on the older build,
+  and keeps what it has committed. Keep the old log
+  directories, which hold the only copies, and never start a member of the new cluster
+  on one of them.
