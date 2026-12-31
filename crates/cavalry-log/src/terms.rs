@@ -261,8 +261,8 @@ impl std::fmt::Display for TermsError {
                                 other member's log does, leave the member stopped: the \
                                 cluster goes on while a quorum of the others runs. To \
                                 have every member again then, start the cluster again as a \
-                                new cluster, every \
-                                member on a new log directory: that gives up everything the \
+                                new cluster, every member on a new log directory: that \
+                                gives up everything the \
                                 cluster has committed. Keep the old log directories, which \
                                 hold the only copies, and start no member of the new \
                                 cluster on one of them. Do not put an older \

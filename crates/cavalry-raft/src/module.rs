@@ -128,10 +128,12 @@ const ON_A_NEW_LOG_DIRECTORY: &str = "start the member on a new log directory: i
      live log, which clears it. It takes \
      that leader only once it has heard every other member, so while one is stopped it \
      waits, and cluster.leaders_withheld rises: start the stopped member on the log \
-     directory it kept. It catches up only while its leader's log begins at position 0. Where it no longer does, recordings purged \
-     below a snapshot, leave the member stopped: the cluster goes on while a quorum of the \
-     others runs, and is brought back to its full count by starting it again as a new \
-     cluster, every member on a new log directory";
+     directory it kept. It catches up only from a leader whose log begins at position 0. \
+     Where no other member's log does, leave the member stopped: the cluster goes on while a \
+     quorum of the others runs. To have every member again then, start the cluster again as \
+     a new cluster, every member on a new log directory: that gives up everything the \
+     cluster has committed. Keep the old log directories, which hold the only copies, and \
+     start no member of the new cluster on one of them";
 
 /// A poll's answer with an image the driver refused passed over as a poll that read
 /// nothing (ADR 0190). The member does not stop for it: a refused image of the
