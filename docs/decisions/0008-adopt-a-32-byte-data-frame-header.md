@@ -17,8 +17,8 @@ carries a version.
 The layout is this: frame length `int32`, version `int8`, flags `uint8`, type `uint16`,
 term offset, session id, stream id and term id `int32`, reserved value `int64`, packed
 to 4 bytes, 32 bytes in all, little-endian, frames aligned to 32 bytes, version 0, types
-PAD 0 and DATA 1 among others, flags BEGIN `0x80`, END `0x40`, EOS `0x20`, with `0x10`
-left for REVOKED, which this record does not adopt.
+PAD 0 and DATA 1, flags BEGIN `0x80`, END `0x40`, EOS `0x20`, with `0x10` left for
+REVOKED, which this record does not adopt.
 
 ## Decision
 

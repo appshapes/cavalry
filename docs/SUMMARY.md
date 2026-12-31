@@ -89,7 +89,7 @@ page, before the four, is the book's root, `index.html`, which says what each ki
 - [0016. Run the latency gate on a dedicated host](decisions/0016-run-the-latency-gate-on-a-dedicated-host.md)
 - [0017. Gate the rows a message passes through, and report the host probes](decisions/0017-gate-the-message-rows-and-report-the-host-probes.md)
 - [0018. Commit with a compare-and-swap in the command ring](decisions/0018-commit-with-a-compare-and-swap-in-the-command-ring.md)
-- [0019. Adopt the control protocol as the client protocol](decisions/0019-adopt-the-control-protocol-as-the-client-protocol.md)
+- [0019. Adopt a control protocol of commands and events as the client protocol](decisions/0019-adopt-the-control-protocol-as-the-client-protocol.md)
 - [0020. Configure by environment variable, and register every key in config.toml](decisions/0020-configure-by-environment-variable.md)
 - [0021. Shape the client API with a conductor thread and no lock](decisions/0021-shape-the-client-api-with-a-conductor-thread-and-no-lock.md)
 - [0022. Load a publication's producer position at most once per millisecond](decisions/0022-load-the-producer-position-once-per-millisecond.md)

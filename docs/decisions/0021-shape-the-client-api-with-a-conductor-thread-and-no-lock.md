@@ -21,7 +21,7 @@ syscalls and panics on the path from `try_claim` to the fragment handler.
 
 ## Decision
 
-The client API is in Rust, and its two threads share nothing that needs a lock.
+The client API is a Rust API with two threads, which share nothing that needs a lock.
 `Cavalry::connect()` attaches to the driver at `CAVALRY_DIR` or the default directory
 (ADR 0020), `Cavalry::connect_to(dir)` to a named one: it opens the command ring
 writable, the broadcast buffer read-only, and the counters file writable, so that the

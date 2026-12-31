@@ -1,4 +1,4 @@
-# 0019. Adopt the control protocol as the client protocol
+# 0019. Adopt a control protocol of commands and events as the client protocol
 
 - **Status:** Accepted
 - **Date:** 2026-10-12
