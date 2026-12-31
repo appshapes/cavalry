@@ -255,7 +255,9 @@ class Release(unittest.TestCase):
 
     def test_two_parents_are_refused(self):
         tree = git("rev-parse", f"{self.made}^{{tree}}")
-        merged = self.commit_tree(tree, "HEAD", "HEAD~1")
+        # The second parent is made here, with no parent of its own: a checkout of one commit
+        # (heavy.yml's) has no HEAD~1.
+        merged = self.commit_tree(tree, "HEAD", self.commit_tree(tree))
         refused(self, lambda: go.verify(merged, self.repository), "2 parents")
 
     def test_a_change_outside_clients_go_is_refused(self):
