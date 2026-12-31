@@ -1,6 +1,6 @@
 # Cavalry
 
-Cavalry is a brokerless, low-latency message transport with a durable log and Raft replication, written in Rust. One daemon per host; clients map shared-memory log buffers; IPC and UDP share one API. The promise: industry-leading latency without specialist expertise.
+Cavalry is a brokerless, low-latency message transport with a durable log and Raft replication, written in Rust. One daemon per host; clients map shared-memory log buffers; IPC and UDP share one API. The promise: industry-leading low latency, without the specialist expertise it usually takes.
 
 The specification says how Cavalry behaves, and the decisions say why. That it takes no expert to run is the product. What Cavalry publishes, commit messages and pull requests included, names no product that it is compared with or modelled on (ADR 0203). Invariants come first because they decide conflicts. Everything here is a rule.
 
