@@ -42,6 +42,17 @@ def read(*path):
         return f.read()
 
 
+# The changelog entry of work item 475, which names the lines. Its words are here and not
+# read from its file: a release's fold removes every entry file (changelog.d/README.md).
+ENTRY = """- Commit messages and pull request bodies no longer end with Claude Code's attribution
+  lines: no `Co-Authored-By:` line that names Claude, no `Claude-Session:` link and no
+  "Generated with Claude Code" line. The `/commit` and `/pr` skills say so, `/pr` has
+  the check of a pull request's body, and a new `.claude/settings.json` turns the
+  lines off for every session in the repository. Commits already on `master` keep
+  theirs ([Implement a feature](docs/how-to/implement-a-feature.md), step 4).
+"""
+
+
 class Settings(unittest.TestCase):
     def test_the_projects_settings_turn_every_attribution_line_off(self):
         """`commit` and `pr` as empty strings hide the two texts, and `sessionUrl` false
@@ -133,7 +144,7 @@ class Skills(unittest.TestCase):
                      '"Generated with Claude Code" line and no\n`Claude-Session:` line.\n',
                      "The line was `Generated with [Claude Code](https://claude.com/claude-code)` until now.\n",
                      read(".claude", "skills", "pr", "SKILL.md"), read(".claude", "skills", "commit", "SKILL.md"),
-                     read("changelog.d", "475-no-attribution-lines-in-commits.md")):
+                     ENTRY):
             self.assertEqual(self.run_check(body), "no attribution lines\n", body[:60])
 
 
