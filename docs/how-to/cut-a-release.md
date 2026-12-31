@@ -34,7 +34,7 @@ approval.
   - It heads the folded entries with the release. Put `## <version> - <date>` on the
     line below `## Unreleased`, with one empty line above it and one below. Every entry
     is then under the release, and Unreleased is empty again, ready for the next
-    landing. The date is the day the tag is to be pushed, written as `2026-12-31`. If
+    landing. The date is the day the tag is to be pushed, written as `2027-01-01`. If
     the tag is pushed on another day, correct the date in a change of its own before
     the commit to release. A heading is not an entry line, so `just lint-docs` passes
     that change.
@@ -52,7 +52,15 @@ approval.
   The fold does not correct an entry or add one in the same change: `just lint-docs`
   passes a folded line only when an entry file held that line where the change began.
   An entry that should not ship as it is gets corrected in `CHANGELOG.md` after the
-  fold has landed and before the tag. After the change has landed,
+  fold has landed and before the tag.
+
+  An entry that lands after that change and before the commit to release waits in
+  `changelog.d/`, and `fold` alone would put it under Unreleased. So it is folded in a
+  change of its own: take the release's heading out of `CHANGELOG.md`, so that its
+  entries are Unreleased's again, run `fold`, and put the heading back where it was.
+  The entry is then the release's last.
+
+  After the change has landed,
   `grep -m 2 '^## ' CHANGELOG.md` prints `## Unreleased` and then
   `## <version> - <date>`, and `changelog.d/` holds its `README.md` alone.
 - The commit to release, on `master`, checked as
@@ -68,6 +76,17 @@ approval.
   workflow `release.yml` in this repository, in that environment, to publish its
   names: crates.io, PyPI, npm and NuGet take no long-lived token. No session approves
   a deployment to `release`.
+- For a first publish to npm by the workflow, the trusted publisher of
+  `@appshapes/cavalry`, which the owner sets no more than two days before the release's
+  run: npm drops a new one that has published nothing within two days
+  ([npm's page](https://docs.npmjs.com/trusted-publishers)). On npmjs.com it is in the
+  package's settings, under "Trusted Publisher", with GitHub Actions as the publisher:
+  organization `appshapes`, repository `cavalry`, workflow filename `release.yml`,
+  environment name `release`, each written exactly so. Under "Allowed actions", allow
+  `npm publish`: a new one allows `npm stage publish` alone, and the workflow runs
+  `npm publish`. npm checks none of this when it is saved. The preflight below proves
+  the sign-in, and not that `npm publish` is allowed. One saved wrong cannot be
+  edited: delete it and make it again.
 
 ## Steps
 
