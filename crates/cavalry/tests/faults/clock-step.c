@@ -1,0 +1,63 @@
+/* The wall clock of one process, stepped (work item 807). `tests/faults/clock.rs`
+ * builds this library and starts one member's `cavalry run` and the service beside it
+ * with it loaded first, `LD_PRELOAD` on Linux and `DYLD_INSERT_LIBRARIES` on macOS. The
+ * two then read `CLOCK_REALTIME` with the seconds added that the file named by
+ * CAVALRY_TEST_CLOCK_STEP holds, eight bytes in this machine's order. The file is
+ * mapped, so a store into it steps both processes at one moment, as a step of a host's
+ * clock does. Every other clock is the host's, untouched, and so is every other
+ * process: no test steps a host's own clock.
+ */
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/mman.h>
+#include <time.h>
+#include <unistd.h>
+
+static const int64_t *step;
+
+__attribute__((constructor)) static void find_step(void) {
+    const char *path = getenv("CAVALRY_TEST_CLOCK_STEP");
+    if (path == NULL) return;
+    int file = open(path, O_RDONLY | O_CLOEXEC);
+    void *map = file < 0 ? MAP_FAILED : mmap(NULL, 8, PROT_READ, MAP_SHARED, file, 0);
+    if (map == MAP_FAILED) {
+        perror("clock-step: CAVALRY_TEST_CLOCK_STEP");
+        abort();
+    }
+    close(file);
+    step = map;
+}
+
+static int add_step(int result, clockid_t clock, struct timespec *now) {
+    if (result == 0 && clock == CLOCK_REALTIME && step != NULL)
+        now->tv_sec += (time_t)__atomic_load_n(step, __ATOMIC_ACQUIRE);
+    return result;
+}
+
+#ifdef __APPLE__
+/* dyld does not interpose the calls of the library that interposes. */
+static int stepped(clockid_t clock, struct timespec *now) {
+    return add_step(clock_gettime(clock, now), clock, now);
+}
+__attribute__((used, section("__DATA,__interpose"))) static struct {
+    const void *with;
+    const void *instead_of;
+} interpose[] = {{(const void *)stepped, (const void *)clock_gettime}};
+#else
+typedef int (*reader)(clockid_t, struct timespec *);
+static reader host;
+
+/* Before the program starts a thread, and again at a call that comes sooner. */
+__attribute__((constructor)) static void find_host(void) {
+    if (host == NULL) *(void **)&host = dlsym(RTLD_NEXT, "clock_gettime");
+}
+
+int clock_gettime(clockid_t clock, struct timespec *now) {
+    find_host();
+    return add_step(host(clock, now), clock, now);
+}
+#endif

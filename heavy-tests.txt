@@ -42,5 +42,9 @@ cavalry-ffi cluster_service
 cavalry-ffi cluster_snapshot
 cavalry-ffi committed_log
 
+# cavalry: three members as processes of the binary, through a kill, a hold, a cut, a
+# full disk and a clock step.
+cavalry cluster_faults
+
 # cavalry: three members as processes of the binary. The file's other tests are light.
 cavalry cli run_with_the_cluster_keys_starts_a_member_and_three_of_them_elect_a_leader snapshot_asks_the_leader_names_it_beside_a_follower_and_finds_no_member_on_a_plain_driver
