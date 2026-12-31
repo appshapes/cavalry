@@ -12,7 +12,7 @@ Until then the newest entries are there.
 
 ## Unreleased
 
-## 0.1.0 - 2026-12-31
+## 0.1.0 - 2027-01-01
 
 ### Added
 
@@ -4331,3 +4331,7 @@ Until then the newest entries are there.
   the landing and how the rest is removed. `/work-item-start` has the step, before its
   landing comment, and its leader tells a follower to remove its own
   ([Implement a feature](docs/how-to/implement-a-feature.md), step 4).
+- Each of the nine crates carries the licence, `LICENSE`, and the five crates that the
+  repository's `NOTICE` names carry that notice. The notices in the clients' packages
+  and in the driver's release file have it too
+  ([Check that the crates would publish](docs/how-to/check-that-the-crates-would-publish.md)).
