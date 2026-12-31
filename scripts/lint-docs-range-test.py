@@ -522,15 +522,9 @@ See `docs/decisions/0002-old.md`.
         self.assertEqual(script.gone(before, "The wait\nis bounded.", lambda t: bool(self.names.read("", t, find))),
                          ["We wait 5 s, since a member answers within 2 s."])
 
-    def test_the_list_is_of_records_there_are_and_goes_when_none_of_them_names_a_product(self):
+    def test_the_list_is_of_records_there_are(self):
         lint = load()
         self.assertEqual(sorted(lint.REWORDED - {name[:4] for name in lint.record_names(None)}), [])
-        names = lint.script("lint-names")
-        find = names.finder(names.NAMES)
-        left = [p.name for p in (HERE.parent / "docs/decisions").glob("[0-9]*.md")
-                if p.name[:4] in lint.REWORDED and names.read(p.name, p.read_text(encoding="utf-8"), find)]
-        self.assertTrue(left, "no record of REWORDED names a product now: take away REWORDED, reworded and what "
-                              "only they use from scripts/lint-docs.py, with this class (work item 811)")
 
 
 if __name__ == "__main__":

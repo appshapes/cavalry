@@ -48,12 +48,12 @@ Checks:
   change  over the range: a change to a public item (a line with `pub ` in a crate's
           src/), to spec/, counters.toml or config.toml needs a change under docs/ or to
           a README; a change to spec/ needs an ADR in the same change whose Status is
-          Accepted and that was not there before the change; an ADR that was already Accepted may change only its Status line,
-          its own file name, and in a path a record's file name before the change for
-          the same record's after it (ADR 0203). For the records of `REWORDED`, and until
-          work item 811's last share takes that list away, the words may change once
-          more, so that a record names no other product: `reworded` says what of such a
-          record is still held;
+          Accepted and that was not there before the change; an ADR that was already
+          Accepted may change only its Status line, its own file name, and in a path a
+          record's file name before the change for the same record's after it (ADR
+          0203). For the records of `REWORDED`, and as long as that list is there, the
+          words may change once more, so that a record names no other product (ADR 0209):
+          `reworded` says what of such a record is still held;
           and CHANGELOG.md gains no entry line, one that begins `- ` or two spaces,
           but a fold's, which moves it out of the entry files under changelog.d/ in
           the same change, and a correction's, which replaces a line where it
@@ -108,11 +108,12 @@ REF_DEF = re.compile(r"^\s*\[[^\]]+\]:\s*(\S+)", re.M)
 PUB_LINE = re.compile(r"^[+-]\s*pub\s")
 SCHEME = re.compile(r"^[a-z][a-z0-9+.-]*:")
 
-# The records whose words may change once more, so that they name no other product; the
-# gate reads those that are Accepted, and scripts/reworded.py all of them (ADR 0203, "The two steps"; work item 811): the records in which
-# scripts/lint-names.py found a name at `UNWORDED`, the commit whose text each is read
-# against. `reworded` holds the rest of each. The last share of work item 811 takes all of
-# this away, with `blocks`, `reworded`, their tests and scripts/reworded.py.
+# The records whose words may change once more, so that they name no other product (ADR
+# 0203, "The two steps"; ADR 0209): those in which scripts/lint-names.py found a name at
+# `UNWORDED`, the commit whose text each is read against. The gate reads the Accepted ones,
+# with `reworded`, and scripts/reworded.py reads all of them. When the last is reworded, a
+# change of its own takes all of this away, with `blocks`, `reworded`, their tests and
+# scripts/reworded.py (work item 811): a change that rewords a record needs the list.
 UNWORDED = "93666d0"
 REWORDED = frozenset("""
     0001 0007 0008 0009 0010 0011 0012 0013 0014 0015 0016 0018 0019 0020 0021 0022 0023

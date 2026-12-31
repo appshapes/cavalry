@@ -25,8 +25,8 @@ A decision whose own sentence named the product, "Wait 5 s, as X does.", shows i
 first two alone, and in neither when it has no number and another passage took its place.
 
 A sentence is listed when less than 6 in 10 of its runs of four words are in the record
-now. Each record is read against its text at `UNWORDED`, as the gate reads it. The last
-share of work item 811 takes this script away with `REWORDED`.
+now. Each record is read against its text at `UNWORDED`, as the gate reads it. The
+change that takes `REWORDED` away takes this script with it (work item 811).
 
 Python 3.9 standard library and `git` (ADR 0003).
 """
