@@ -4,8 +4,7 @@ A how-to page: one task, record a stream's live publication to disk while a driv
 runs, watch the recording's progress in `doctor`, stop it, and then cut, purge or
 delete it. What the files hold is
 [`spec/durable-log.md`](../reference/durable-log.md); what the commands mean is
-[`spec/client-protocol.md`](../reference/client-protocol.md), "Commands". In Aeron, this
-is Archive's `startRecording` ([glossary](../glossary.md)).
+[`spec/client-protocol.md`](../reference/client-protocol.md), "Commands".
 
 ## Prerequisites
 

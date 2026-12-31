@@ -3,8 +3,8 @@
 # No pull request and no push takes a bench host. This workflow measures `master` once a
 # day on the two dedicated bench hosts, bench and grip, self-hosted runners (ADR 0016,
 # ADR 0034), and across the direct cable between them (ADR 0039, ADR 0044), and compares
-# each result with bench/baseline.json for its profile. Until the slice that measures
-# Cavalry against Aeron arms the gate again, the comparison is coarse: a gated row fails
+# each result with bench/baseline.json for its profile. Until a later slice arms
+# the gate again, the comparison is coarse: a gated row fails
 # when its p99.99 is more than 50 percent, and more than one step of the clock, above the
 # slowest run recorded (scripts/bench-compare.py; ADR 0139). An allocation in a measured
 # loop fails here as it does in every pull request's `gates` job.

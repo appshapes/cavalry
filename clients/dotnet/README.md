@@ -20,10 +20,9 @@ log and the frame's `Header`; a `Recording` and a `Replay` wrap the driver's arc
 cluster's service beside a member, handed each committed entry and answering the
 sessions (all three below).
 Every message the client sends or receives goes through one `extern "C"` call on the
-caller's thread, as the ABI's page promises (ADR 0046's boundary; ADR 0051). In Aeron,
-this is Aeron.NET's `Publication`, `Subscription` and `FragmentHandler`, which this
-one copies in shape: the handler receives a buffer it must not keep, and `TryClaim`
-and `Offer` return a position or a code below zero.
+caller's thread, as the ABI's page promises (ADR 0046's boundary; ADR 0051). The
+handler receives a buffer it must not keep, and `TryClaim` and `Offer` return a
+position or a code below zero.
 
 The source-generated marshalling is the card's choice over the runtime's
 (`DllImport`): a `LibraryImport` is compiled to a stub at build time, so the call

@@ -3,9 +3,7 @@
 A tutorial: in ten minutes, on a laptop or a cloud VM, start a driver, record a stream
 and publish 1,000 messages on it from a program that reads them back, publish them
 again over UDP on the same host, replay the recording from the durable log, and read
-`doctor`. You type six commands and see a result after each. Nothing is configured. In
-Aeron, this is the media driver and Archive with a client that uses `tryClaim`, `poll`
-and `replay` over `aeron:ipc` and `aeron:udp` ([glossary](../glossary.md)).
+`doctor`. You type six commands and see a result after each. Nothing is configured.
 
 The same path is `just quickstart`, which CI runs on Linux on every commit and on
 macOS each week, so what this page says happens is what the repository checks.

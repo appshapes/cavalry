@@ -5,8 +5,7 @@ on one host, run a service beside each member, send the cluster numbers from a c
 and read its replies, stop the leader and see another member's service answer with the
 same state, and start the stopped member again. You type the commands of ten steps in
 two terminals and see a result after each. Nothing is configured but the list of
-members. In Aeron, this is Cluster with a clustered service and an `AeronCluster`
-client ([glossary](../glossary.md)).
+members.
 
 A cluster is three or more drivers, its members, that keep one log between them. The
 members elect one of them, the leader, which writes the log. An entry is committed once

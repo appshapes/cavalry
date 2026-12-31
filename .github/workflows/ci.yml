@@ -35,7 +35,7 @@
 # docs/how-to/read-the-weekly-run-of-the-macos-gates.md says how it is read.
 # The latency gate takes no host for a change (ADR 0139): it runs each night and on
 # demand in .github/workflows/bench.yml, on the two dedicated bench hosts, as a coarse
-# check, until the slice that measures Cavalry against Aeron arms it again. What holds
+# check, until a later slice arms it again. What holds
 # invariant 2 in every pull request needs no quiet host and runs in the gates jobs: the
 # allocation tests of `just test-light`, the lints of `just lint`, and the harness
 # itself, which fails on an allocation in a measured loop. The allocation tests beside

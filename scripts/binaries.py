@@ -3,7 +3,7 @@
 one release file for each platform, a gzip-compressed tar file built from the `cavalry`
 binary that `cargo build --release -p cavalry --bin cavalry` writes, and checked as a
 user who downloaded it would use it. It is a "release file" here, never an "archive",
-which in Cavalry, as in Aeron, names the driver's recordings.
+which in Cavalry names the driver's recordings.
 
   pack <binary> <directory>
       Packs <binary> into <directory>/cavalry-<version>-<target>.tar.gz, with a

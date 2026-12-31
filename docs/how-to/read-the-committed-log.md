@@ -7,7 +7,6 @@ it reads a replay of its member's recording is
 [ADR 0066](../decisions/0066-feed-the-committed-log-to-a-service-through-a-replay-of-the-members-recording.md),
 and how it reads a log that is in several recordings is
 [ADR 0103](../decisions/0103-list-the-recordings-of-a-members-log-in-its-driver-directory-for-a-service-to-read-in-order.md).
-In Aeron, this is a clustered service ([glossary](../glossary.md)).
 
 A service is a program that applies the cluster's log: every member has one beside it,
 each applies the same entries at the same positions, and so each reaches the same
