@@ -1,3 +1,7 @@
+// Parts of this file follow algorithms in Aeron and Agrona, Copyright 2014-2025 Real
+// Logic Limited, licensed under the Apache License, Version 2.0. They were rewritten in
+// Rust and changed. The NOTICE file has the whole notice.
+
 //! The durable log's on-disk layouts, version 0: the catalog header and its descriptors,
 //! the time index header and its entries, and the arithmetic from a position to its
 //! segment file (`spec/durable-log.md`; ADR 0024). Pure functions over byte slices, no

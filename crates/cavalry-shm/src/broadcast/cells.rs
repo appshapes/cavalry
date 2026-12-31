@@ -1,6 +1,6 @@
 // Parts of this file follow algorithms in Aeron and Agrona, Copyright 2014-2025 Real
 // Logic Limited, licensed under the Apache License, Version 2.0. They were rewritten in
-// Rust and changed. THIRD-PARTY-NOTICES.txt has the whole notice.
+// Rust and changed. The NOTICE file has the whole notice.
 
 //! The trailer and the ring as cells: the atomics the protocols of
 //! `spec/broadcast-buffer.md` need, around the arithmetic of [`layout`]. As in

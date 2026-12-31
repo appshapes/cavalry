@@ -1,3 +1,7 @@
+// Parts of this file follow algorithms in Aeron and Agrona, Copyright 2014-2025 Real
+// Logic Limited, licensed under the Apache License, Version 2.0. They were rewritten in
+// Rust and changed. The NOTICE file has the whole notice.
+
 //! A bounded queue between two threads of one process: one producer, one consumer, no
 //! lock, no allocation after construction (CLAUDE.md, "Data plane": lock-free SPSC
 //! queues; invariant 3: a fixed capacity and a stated behaviour when full). The client's

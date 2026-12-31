@@ -1,6 +1,6 @@
 // Parts of this file follow algorithms in Aeron and Agrona, Copyright 2014-2025 Real
 // Logic Limited, licensed under the Apache License, Version 2.0. They were rewritten in
-// Rust and changed. THIRD-PARTY-NOTICES.txt has the whole notice.
+// Rust and changed. The NOTICE file has the whole notice.
 
 //! The cluster protocol's messages, members string and arithmetic: `spec/cluster.md`,
 //! version 0 (ADR 0058; ADR 0052, feature 2).

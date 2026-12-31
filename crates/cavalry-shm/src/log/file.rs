@@ -1,6 +1,6 @@
 // Parts of this file follow algorithms in Aeron and Agrona, Copyright 2014-2025 Real
 // Logic Limited, licensed under the Apache License, Version 2.0. They were rewritten in
-// Rust and changed. THIRD-PARTY-NOTICES.txt has the whole notice.
+// Rust and changed. The NOTICE file has the whole notice.
 
 //! The log buffer on disk: creating it, mapping it, the publisher's appender, the
 //! subscriber's reader, the replayer's writer and the driver's duties, each over the
