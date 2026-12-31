@@ -106,9 +106,6 @@ change does not wait for it.
   raises the limit only after it has cleaned up to the lesser of the sender position
   less T and the recorder's position, which is then at least (c − ½) × T, past the
   end of term c − 2, the term that held the partition.
-- **Aeron does the same.** Its driver takes the publisher's limit from the least of
-  the sender position and the spies' positions, and its archive records a publication
-  through a spy.
 
 ## Consequences
 

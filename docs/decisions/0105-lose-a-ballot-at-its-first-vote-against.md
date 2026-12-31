@@ -13,7 +13,7 @@
 
 ## Context
 
-ADR 0077 took Aeron's ballot. A candidate leads its term at once when a quorum
+ADR 0077 set the ballot. A candidate leads its term at once when a quorum
 has voted for it and every member it has heard is among them, or at the election
 timeout, 1 s, with a quorum for it and no vote against. With no such ballot it
 goes back to canvass at the election timeout.
@@ -76,12 +76,12 @@ there, as it did.
 
 ## Alternatives considered
 
-- **Leave the ballot as Aeron has it.** Lost. Three elections in a hundred take a
+- **Leave the ballot as it is.** Lost. Three elections in a hundred take a
   second longer than they need, and the card's promise is a leader in under a
   second after the heartbeat timeout.
 - **Let a quorum lead over a vote against.** Lost. It changes who can lead: a
   vote against can come from a member whose log is ahead, and ADR 0077's rule and
-  its argument for safety are Aeron's, with a vote against as a veto.
+  its argument for safety have a vote against as a veto.
 - **A shorter election timeout.** Lost. The same value bounds the wait for a slow
   voter and a voter's wait for its candidate, where a shorter one fails ballots
   that would have closed.
@@ -138,8 +138,8 @@ it cannot follow, now holds a ballot every delay and not every second: each is a
 synced store of a term, and `cluster.ballots_lost` rises faster. `cavalry doctor`
 reads that count as before.
 
-To maintain. `ballot`'s third answer and its vectors; the two departures from
-Aeron in the row of state 3, the members heard (ADR 0077) and this one.
+To maintain. `ballot`'s third answer and its vectors; two rules in the row
+of state 3, the members heard (ADR 0077) and this one.
 
 Revisit when the test that stops a leader over drivers shows an election over a
 second in more than one run in a hundred after this change.
@@ -154,6 +154,4 @@ second in more than one run in a hundred after this change.
   the module's move.
 - `spec/cluster.md`, "Roles and the election", state 3, "How long an election
   takes" and "Messages during an election"; "Counters"; "Values"; "Vectors".
-- Aeron's `Election.candidateBallot` and `ClusterMember.isQuorumLeader`:
-  <https://github.com/aeron-io/aeron/blob/master/aeron-cluster/src/main/java/io/aeron/cluster/Election.java>
 - Card 228.

@@ -18,16 +18,6 @@ x86-64 and aarch64 (`std.atomic.cache_line`, Zig 0.15.1); Rust's `crossbeam-util
 pads to 128 on x86-64, aarch64 and powerpc64 for the same reason (`CachePadded`,
 0.8.23).
 
-Aeron already does this. Agrona spaces the tail, head, correlation and heartbeat
-counters of its ring buffers `CACHE_LINE_LENGTH * 2` apart
-(`RingBufferDescriptor.java`), gives every counter in the counters file a slot of
-`CACHE_LINE_LENGTH * 2` "to avoid false sharing" (`CountersReader.COUNTER_LENGTH`),
-and places the hot fields of the log metadata page at offsets 0, 128 and 256
-(`LogBufferDescriptor.java`). ZigBolt aligns its positions to Zig's 128-byte
-constant (`src/channel/ipc.zig:30-40`). The comparison in
-`docs/explanation/should-zigbolt-inform-cavalry.md` is what surfaced the gap
-between Cavalry's rule and both implementations.
-
 ## Decision
 
 In every shared-memory layout, a field that one party writes and another party
@@ -41,9 +31,8 @@ that no `align(64)` wrapper holds a field the spec lists as peer-shared.
 
 ## Alternatives considered
 
-- **Keep 64 bytes.** Lost: the contention it leaves is paid at the tail, which is
-  where invariant 2 judges; two production systems and two standard libraries
-  chose 128 on the same evidence.
+- **Keep 64 bytes.** Lost: the contention it leaves is paid at the tail, which is where
+  invariant 2 judges; two standard libraries chose 128 on the same evidence.
 - **Pick the size at runtime from the CPU.** Lost: the layout is shared across
   processes and fixed by the spec; a size chosen at runtime is a layout version by
   another name, and mixed versions must run during an upgrade.
@@ -54,15 +43,11 @@ that no `align(64)` wrapper holds a field the spec lists as peer-shared.
 
 ## Evidence
 
-- Agrona `RingBufferDescriptor.java` and `CountersReader.java`, Aeron
-  `LogBufferDescriptor.java`, at commit 32e531c on 2026-10-11.
 - Zig 0.15.1 `lib/std/atomic.zig`, `cacheLineForCpu`: 128 for x86_64 and aarch64,
   citing the spatial prefetcher.
 - `crossbeam_utils::CachePadded` 0.8.23: "On x86-64, aarch64, and powerpc64,
   N = 128", because "spatial prefetcher is pulling pairs of 64-byte cache lines at
   a time".
-- ZigBolt commit b7eeb6b, `src/channel/ipc.zig:30-40` and
-  `src/platform/config.zig:4-6`.
 - Measured on 2026-10-11 with the slot-padding rows of `just bench` (ADR 0015): one
   thread stores to a word while another loads a word 0, 64 or 128 bytes away, both
   timed per operation, the pattern a subscriber's position and a publisher's limit
@@ -96,8 +81,8 @@ that no `align(64)` wrapper holds a field the spec lists as peer-shared.
 
 ## Consequences
 
-Easier: the layouts match what Aeron users and Rust readers expect; one constant
-in the spec answers "why 128".
+Easier: the layouts match what Rust readers expect; one constant in the spec answers
+"why 128".
 
 Harder: the counters file is 128 bytes per counter; the data-plane rule and
 `why-cavalry.md` carry two figures, 64 and 128, with the rule for which applies;
@@ -111,13 +96,10 @@ if a target platform appears with a different prefetch pair size.
 
 - `CLAUDE.md`: invariant 2; Data plane
 - `.claude/rules/data-plane.md`: Memory and layout
-- `docs/explanation/should-zigbolt-inform-cavalry.md`
 - `docs/explanation/why-cavalry.md`, Build
 - ADR 0007 (the log buffer and counters file features that apply this decision)
 - ADR 0008 and `spec/frame.md`: the data frame header that fills the terms
   whose tail counters take these slots
-- Agrona and Aeron at 32e531c: <https://github.com/aeron-io/aeron>,
-  <https://github.com/aeron-io/agrona>
 - Zig `std.atomic.cache_line`:
   <https://github.com/ziglang/zig/blob/0.15.1/lib/std/atomic.zig>
 - `crossbeam_utils::CachePadded`:

@@ -29,13 +29,6 @@ act on the recommendation. The keys were presented to the owner before they were
 as `CLAUDE.md`, "Ask before" requires, together with the question this ADR answers:
 where a value that is not typed on a command line comes from, secrets included.
 
-Aeron reads its keys as Java system properties in the Java driver (`aeron.dir`,
-`aeron.conductor.idle.strategy`) and as environment variables in the C driver
-(`AERON_DIR`, `AERON_CONDUCTOR_IDLE_STRATEGY`), the property name upper-cased with dots
-as underscores; `aeronmd` also takes `-D key=value` and properties files. Read from
-`aeron-driver/.../Configuration.java` and `aeron-driver/src/main/c/aeron_driver_context.c`
-on 2026-10-12.
-
 ## Decision
 
 `config.toml` at the repository root is the registry of every configuration key: name,
@@ -58,18 +51,17 @@ file named by the variable with the suffix `_FILE`, is never printed, and `docto
 reports it as set or unset; `lint-config` refuses a flag for it. Nothing is built for
 secrets until the first one exists.
 
-Two keys open the registry. `dir`, Aeron's `aeron.dir` without the prefix:
-`CAVALRY_DIR`, `--dir` on `run` and `doctor`; its check `driver-directory-backing` warns
-when the directory is on a filesystem that is not in memory, read from
-`/proc/self/mountinfo` on Linux, and notes that it cannot tell elsewhere.
-`conductor.idle.strategy`, Aeron's name: `CAVALRY_CONDUCTOR_IDLE_STRATEGY`, no flag,
-values `backoff`, `yield`, `busy-spin`, the words of `CLAUDE.md` and the glossary; the
-driver records its choice once, at start, in the static gauge `conductor.idle_strategy`
-(0, 1, 2 in that order), so that its check `conductor-idle-strategy` reads the running
-driver's strategy from the counters file alone (invariant 4): a warning for busy-spin
-on a host with no isolated CPU, a note for backoff or yield on a host with one, a
-warning for a value `doctor` does not know. Configuration is control plane: it is read
-once, before the driver starts, and nothing on a duty cycle or the message path reads it.
+Two keys open the registry. `dir`: `CAVALRY_DIR`, `--dir` on `run` and `doctor`; its
+check `driver-directory-backing` warns when the directory is on a filesystem that is not
+in memory, read from `/proc/self/mountinfo` on Linux, and notes that it cannot tell
+elsewhere. `conductor.idle.strategy`: `CAVALRY_CONDUCTOR_IDLE_STRATEGY`, no flag, values
+`backoff`, `yield`, `busy-spin`, the words of `CLAUDE.md` and the glossary; the driver
+records its choice once, at start, in the static gauge `conductor.idle_strategy` (0, 1,
+2 in that order), so that its check `conductor-idle-strategy` reads the running driver's
+strategy from the counters file alone (invariant 4): a warning for busy-spin on a host
+with no isolated CPU, a note for backoff or yield on a host with one, a warning for a
+value `doctor` does not know. Configuration is control plane: it is read once, before
+the driver starts, and nothing on a duty cycle or the message path reads it.
 
 ## Alternatives considered
 
@@ -80,36 +72,35 @@ once, before the driver starts, and nothing on a duty cycle or the message path 
   is typed once and read by every process, the driver and its clients, and only the
   environment reaches an embedded driver or a client library without an API change. A
   flag stays for the key an operator types at a terminal, which today is `--dir`.
-- **An operator-facing configuration file, TOML or properties, as `aeronmd` takes.**
-  Lost for now: zero configuration is the primary path, two keys do not justify a file
-  format, a file is one more place a value can hide from `doctor`, and a secret in a
-  file on disk needs the permissions story a `_FILE` reference leaves to the operator's
-  secret store. Revisit when a deployment has enough keys to want one.
+- **An operator-facing configuration file, TOML or properties.** Lost for now: zero
+  configuration is the primary path, two keys do not justify a file format, a file is
+  one more place a value can hide from `doctor`, and a secret in a file on disk needs
+  the permissions story a `_FILE` reference leaves to the operator's secret store.
+  Revisit when a deployment has enough keys to want one.
 - **Secrets on the command line, or in the registry's defaults.** Lost: a command line
   is readable by every user of the host through `ps`, and a default secret is not one.
   Environment variables and `_FILE` references are what `systemd`'s `LoadCredential`
   and Docker's secrets hand a process.
 - **Choose busy-spin by detection: spin when the driver's affinity mask lies within the
-  isolated CPUs.** Lost for now: it burns a core the operator did not ask for, a wrong
-  detection is silent where a key with a `doctor` check is loud, and Aeron makes it a
-  key. Revisit when the sender and receiver threads arrive with pinning, which is when
-  the driver knows which cores it was given.
+  isolated CPUs.** Lost for now: it burns a core the operator did not ask for, and a
+  wrong detection is silent where a key with a `doctor` check is loud. Revisit when the
+  sender and receiver threads arrive with pinning, which is when the driver knows which
+  cores it was given.
 - **Tell `doctor` the running strategy through a file in the driver directory instead of
   a counter.** Lost: the directory's contents are the client protocol's page, so a file
   is a spec change with an ADR for one integer, and invariant 4 says `doctor` explains
   from counters alone.
-- **Aeron C's value names, `spinning`, `yielding`, `backoff`.** Lost: `CLAUDE.md` and
-  the glossary say busy-spin, yield and backoff, the Rust enum is named so, and one
-  spelling with no aliases is what a reader can grep for.
+- **The value names `spinning`, `yielding`, `backoff`.** Lost: `CLAUDE.md` and the
+  glossary say busy-spin, yield and backoff, the Rust enum is named so, and one spelling
+  with no aliases is what a reader can grep for.
 
 ## Evidence
 
 None measured: a control-plane decision. What informed it: invariant 5 and the gate
 table of `CLAUDE.md`; card 86's "Done when", which names `config.toml` and
-`lint-config`; the two Aeron sources above; the owner's requirement, stated on
-2026-10-12, that a secret is never passed on a command line and that environment
-variables are the expected channel; and `doctor`'s `host-isolated-cpus` note, which
-recommended a strategy nothing could set.
+`lint-config`; the owner's requirement, stated on 2026-10-12, that a secret is never
+passed on a command line and that environment variables are the expected channel; and
+`doctor`'s `host-isolated-cpus` note, which recommended a strategy nothing could set.
 
 ## Consequences
 
@@ -139,6 +130,3 @@ driver's reference, this page.
 - ADR 0003 (where the lints live), ADR 0007 (the slice; `lint-config` with the driver),
   ADR 0012 (counters as the instrument), ADR 0019 (the directory and the values the
   driver uses)
-- Aeron, `aeron-driver/src/main/java/io/aeron/driver/Configuration.java`,
-  `aeron-client/src/main/java/io/aeron/CommonContext.java`,
-  `aeron-driver/src/main/c/aeron_driver_context.c`, read 2026-10-12

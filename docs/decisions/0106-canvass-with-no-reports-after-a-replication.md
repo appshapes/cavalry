@@ -8,8 +8,8 @@
   `spec/cluster.md`, "Roles and the election": the end of the row of state 9, which
   says that; and, in the rows of states 0, 1 and 3, what the page did not say and
   the code did: that init forgets every report, what "has reported" means in
-  canvass, and that a member keeps its reports through a lost ballot, a departure
-  from Aeron. No message's layout changes, and the page stays at version 0.
+  canvass, and that a member keeps its reports through a lost ballot.
+  No message's layout changes, and the page stays at version 0.
 
 ## Context
 
@@ -79,7 +79,7 @@ names what would change that.
 
 ## Alternatives considered
 
-- **Forget every report on every entry to canvass, as Aeron does.** Lost for the
+- **Forget every report on every entry to canvass.** Lost for the
   entry from a lost ballot. The two candidates of a split vote canvass again at
   once since ADR 0105, and with their reports forgotten each would wait an
   election status interval for the other's before it could be a candidate again.
@@ -104,8 +104,6 @@ names what would change that.
 - With the rule taken out, a probe of the same twenty seeds: the member that
   replicated counts one candidacy and the leader one step down at eight seeds, and
   the three end on a later term there.
-- Aeron's `Election.state`, read on 2026-11-12: entering `CANVASS` calls
-  `resetMembers()`, which forgets every member's log position and vote.
 
 ## Consequences
 
@@ -121,7 +119,7 @@ a lost ballot when the fault-injection tests over drivers (ADR 0077), or a clust
 in use, show a leader that held an election on a request vote from a member that
 had come back from a lost ballot with no vote against it: a member cut off in its
 ballot, or one whose leader's new leadership term it did not read. Forgetting the
-reports there, as Aeron does, makes such a member wait for the others' canvass
+reports there makes such a member wait for the others' canvass
 positions, which a leader answers with its term.
 
 ## References
@@ -134,6 +132,4 @@ positions, which a leader answers with its term.
   [ADR 0082](0082-give-up-the-lead-on-a-higher-term-or-a-lost-quorum.md), a leader's
   election on a higher term.
 - `spec/cluster.md`, "Roles and the election", states 1 and 9.
-- Aeron's `Election`:
-  <https://github.com/aeron-io/aeron/blob/master/aeron-cluster/src/main/java/io/aeron/cluster/Election.java>
 - Card 228.

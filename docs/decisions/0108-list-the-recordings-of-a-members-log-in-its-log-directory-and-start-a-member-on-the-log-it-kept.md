@@ -40,9 +40,8 @@ overlaps the log. It holds the next leader's entries from a position the member'
 log has already passed with entries of its own, which that leader is about to ask
 the member to cut. A start that chained the catalog's recordings by position
 would carry the log on from the old tail into that recording, and report a log
-that no member ever held. In Aeron a member's log is one recording, which the
-member extends, so the question does not arise; Cavalry chose a recording for each
-join and each replay (ADR 0091, ADR 0094).
+that no member ever held. A member's log is not one recording that the member
+extends: it has a recording for each join and each replay (ADR 0091, ADR 0094).
 
 **A start must never give a member a shorter log than it reported.** A commit
 rests on a quorum that has recorded an entry. Take three members, an entry

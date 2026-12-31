@@ -126,11 +126,6 @@ faults after its truncation leaves the log cut and the record with some of those
 terms: the member reports its log term again, the leader answers again, and the
 drop runs again, changing nothing that is already dropped.
 
-**A departure from Aeron.** Aeron's leader names the term the member reported,
-whatever its own record holds, and looks up in its record only the term after it;
-a reader whose log term is not the one named canvasses, and drops nothing. So a
-term that fewer than a quorum recorded stays in a member's record there.
-
 ## Alternatives considered
 
 - **Drop whenever a message names a term below the reader's own.** Lost
@@ -195,11 +190,6 @@ term that fewer than a quorum recorded stays in a member's record there.
   of two terms at one base, `drop_above_term` deletes the higher and keeps the
   lower, and deletes the term above them at another base; a term appended after
   reads back from a file opened again; and dropping above −1 empties the record.
-- Aeron's `Election`, read on 2026-11-12: `onCanvassPosition` passes the member's
-  log leadership term id on to `publishNewLeadershipTerm`, which sends it as it is
-  and finds the next term with `findTermEntry(logLeadershipTermId + 1)`;
-  `onNewLeadershipTerm` moves a reader whose log leadership term id differs to
-  canvass.
 - Not shown: the argument that a term a later leader lacks holds nothing committed
   is made above and rests on the election's own rules (ADR 0058, ADR 0081); the
   in-memory check would catch a counter-example in the histories the tests make,
@@ -237,12 +227,10 @@ term that fewer than a quorum recorded stays in a member's record there.
 
 - `spec/cluster.md`, "New leadership term, template 53"; "Messages during an
   election"; "Counters". `spec/durable-log.md`, "The driver".
-- [ADR 0058](0058-specify-the-cluster-protocol.md), the election
-  and its departures from Aeron.
+- [ADR 0058](0058-specify-the-cluster-protocol.md), the
+  election.
 - [ADR 0081](0081-build-the-election-beside-the-appointed-leader-and-move-the-module-to-it-once.md),
   what `cluster.ballots_lost` counted.
-- Aeron's `Election`:
-  <https://github.com/aeron-io/aeron/blob/master/aeron-cluster/src/main/java/io/aeron/cluster/Election.java>
 - [ADR 0083](0083-truncate-to-the-next-terms-base-and-never-below-the-commit-position.md),
   the truncation and its guard.
 - [ADR 0086](0086-record-a-term-when-its-replication-begins-and-check-each-replays-image-against-the-position-last-sent.md),

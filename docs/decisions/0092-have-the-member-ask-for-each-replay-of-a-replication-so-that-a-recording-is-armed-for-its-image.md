@@ -186,8 +186,6 @@ replay started. The two rise together.
   fails midway on a transient fault goes on.
 - The member's side of the module's I/O can now be built on the driver as it is:
   every image it records is one it armed for.
-- In Aeron, the follower's archive drives a replication of a recording from the
-  leader's archive. This is closer to that than the leader's continuation was.
 - Revisit if the driver gains a recording that takes every image of a
   subscription: the member could then stay subscribed through a replication.
 

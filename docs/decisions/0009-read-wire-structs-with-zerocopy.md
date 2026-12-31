@@ -73,4 +73,4 @@ Revisit: at `zerocopy` 1.0; if a derive cannot express a layout `spec/` needs.
 - ADR 0001, ADR 0003, ADR 0008; `.claude/rules/data-plane.md`
 - `crates/cavalry-proto/Cargo.toml`, `.github/dependabot.yml`
 - zerocopy: <https://crates.io/crates/zerocopy>, <https://github.com/google/zerocopy>
-- AppShapes Trello card 80, "Adopt Aeron's data frame header"
+- AppShapes Trello card 80

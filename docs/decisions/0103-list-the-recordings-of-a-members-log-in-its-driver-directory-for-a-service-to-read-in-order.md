@@ -188,11 +188,10 @@ does yet.
 - **A command of the driver that lists recordings.** Lost. The catalog does not
   say which recordings are the member's log; the member would have to tell the
   driver, which is this file with a command, a response and a version more.
-- **One recording for a member's whole log, extended at each join, as Aeron's
-  `extendRecording` does.** Lost. A recording holds one session id
-  (`spec/durable-log.md`), and ADR 0091 and ADR 0094 built the log from one
-  recording for each image. Extending a recording across sessions is a change to
-  the catalog's format and to the recorder.
+- **One recording for a member's whole log, extended at each join.** Lost. A
+  recording holds one session id (`spec/durable-log.md`), and ADR 0091 and ADR
+  0094 built the log from one recording for each image. Extending a recording
+  across sessions is a change to the catalog's format and to the recorder.
 - **The recording id of the `terms` file's entries.** Lost. A term can lie in
   several recordings, a replay's and the live one, and a replay's recording can
   hold the end of one term and the start of the next.
@@ -310,6 +309,4 @@ opens to show in a measurement.
 - `spec/cluster.md`, "The log", "The service", "The log's recordings", "Counters";
   `spec/client-protocol.md`, "The driver directory" and "Commands", start replay;
   `spec/c-abi.md`, "Functions", committed log.
-- Aeron: `RecordingLog` and `AeronArchive.extendRecording`, the one recording a
-  member's log is there.
 - Card 228.
