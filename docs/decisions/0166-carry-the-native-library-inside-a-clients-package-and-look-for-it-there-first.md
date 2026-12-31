@@ -216,7 +216,7 @@ For the Python client:
 
 - Work item 469, which carried this decision, and work item 369, whose first part it
   is and whose comments rule the names.
-- [ADR 0138](0138-draw-the-finish-line-at-a-beta-that-is-an-alternative-to-aeron-and-build-it-sixth.md),
+- [ADR 0138](0138-draw-the-finish-line-at-a-beta-and-build-it-sixth.md),
   feature 10; [ADR 0046](0046-build-the-c-abi-and-the-clients-fourth.md), the clients;
   [ADR 0073](0073-run-the-macos-gates-for-master-and-not-for-pull-requests.md), where each
   gates job runs; [ADR 0003](0003-lay-out-the-workspace.md), the one version.

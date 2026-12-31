@@ -244,7 +244,7 @@ millisecond old would leave them the stale heartbeat for that long.
   and timeouts"; `spec/udp.md`, "Values"; `spec/command-ring.md`, "Heartbeat and
   correlation ids"; `spec/counters-file.md`, "Records"; `spec/durable-log.md`,
   "Time index".
-- [ADR 0058](0058-specify-the-cluster-protocol-from-aerons-codecs.md): the
+- [ADR 0058](0058-specify-the-cluster-protocol.md): the
   cluster's timeouts on a monotonic clock.
 - [ADR 0072](0072-wait-in-a-clients-connect-for-a-driver-that-is-creating-its-files.md):
   a heartbeat that was not stored again, measured on a clock that never goes back.

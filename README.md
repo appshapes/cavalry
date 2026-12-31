@@ -30,7 +30,7 @@ is what ADR 0187 keeps of ADR 0138's twelve features
 [ADR 0039](docs/decisions/0039-build-udp-between-hosts-third.md),
 [ADR 0046](docs/decisions/0046-build-the-c-abi-and-the-clients-fourth.md),
 [ADR 0052](docs/decisions/0052-build-raft-on-the-durable-log-fifth.md),
-[ADR 0138](docs/decisions/0138-draw-the-finish-line-at-a-beta-that-is-an-alternative-to-aeron-and-build-it-sixth.md),
+[ADR 0138](docs/decisions/0138-draw-the-finish-line-at-a-beta-and-build-it-sixth.md),
 [ADR 0187](docs/decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md)).
 
 **What 0.1.0 does not have.** The paragraph under the title says what Cavalry is for,

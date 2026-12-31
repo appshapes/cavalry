@@ -455,7 +455,7 @@ client refused (not-found): no driver at /tmp/nowhere; start one with `cavalry r
 
 - [`spec/client-protocol.md`](../../spec/client-protocol.md): how a client attaches, the
   commands it sends, the events it reads, and the timeouts its conductor keeps; and
-  [ADR 0021](../../docs/decisions/0021-shape-the-client-api-after-aerons.md), the shape
+  [ADR 0021](../../docs/decisions/0021-shape-the-client-api-with-a-conductor-thread-and-no-lock.md), the shape
   of this API and why its two threads share no lock.
 - [`spec/log-buffer.md`](../../spec/log-buffer.md), "Claim, commit and abort" and
   "Reading": what a publication and a subscription do with a log.
