@@ -115,8 +115,8 @@ replay counting as running from `replay ready` to `replay stopped`, so that a fo
 that failed and canvasses again never joins a stale replay; and a follower checks that
 an image of a replay or of the live log joins at its append position, failing its
 election, counted, when it does not, so that a hole never lies below its append
-position. One departure the client protocol forces: a replay's publication has a session
-id of its own, so the follower finds either replay as the one image of stream 100 on its
+position. One thing the client protocol forces: a replay's publication has a session id
+of its own, so the follower finds either replay as the one image of stream 100 on its
 `catchup` endpoint, and the span it records from it carries the replay's session id in
 its frame headers. A member's log is therefore its recordings of stream 100 in position
 order, one per term received live and one per span received from a replay, its append
@@ -151,15 +151,15 @@ one, under its own ADR, is card 227's first change. Out of this version: the cha
 and challenge response, for authentication, with their template ids reserved; dynamic
 membership and its messages; the service control protocol of a service in a process of
 its own; the admin request; the backup, heartbeat and standby snapshot queries; the
-snapshot's contents between its markers, which ADR 0052 leaves to card 230; the members
-string's seventh and eighth fields, response endpoints.
+snapshot's contents between its markers, which ADR 0052 leaves to card 230; a seventh
+and an eighth field of the members string, for response endpoints.
 
 ## Alternatives considered
 
 - **A schema id and a version on the wire that are not the page's own.** Lost. A reader
-  that announced them would take the messages of another protocol for its own and be
-  taken for one, and `spec/README.md` wants a version a reader of this page rejects when
-  it is not its own. Schema id 1 and version 0 give the page its own number.
+  could not tell this page's messages from any others, and `spec/README.md` wants a
+  version a reader of this page rejects when it is not its own. Schema id 1 and version
+  0 give the page its own number.
 - **Raft's `AppendEntries` and `RequestVote` alone.** Lost. Textbook Raft carries
   entries inside its append message and leaves catch-up, replay, snapshots and the
   service's view to the implementation; the page's shape puts the entries on one
@@ -212,9 +212,9 @@ string's seventh and eighth fields, response endpoints.
   records the leader's term on entering leader log replication and at the end of a
   replication that reaches the base, and stays at the old commit position during an
   election until a quorum has recorded the new term, Raft's section 5.4.2.
-- **A members string of up to eight fields.** Lost. The seventh and eighth are archive
-  response and egress response endpoints, for response channels Cavalry does not have; a
-  string with more than six fields is a grammar error until a version names the seventh.
+- **A members string of up to eight fields.** Lost. The two more would be endpoints for
+  response channels, which Cavalry does not have; a string with more than six fields is
+  a grammar error until a version names the seventh.
 - **No bound on the members.** Lost: invariant 3. Eight members holds an odd cluster of
   up to seven, and every per-member table of the slice, the ranked positions, the votes
   and the destinations, is sized by it.

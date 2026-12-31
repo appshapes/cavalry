@@ -22,9 +22,9 @@ A client cannot do that today. The driver is the only writer of a metadata recor
 client. `spec/counters-file.md` already says whose a value may be: "a counter's value is
 written by the counter's owner, the driver or the client the driver allocated it for".
 The one counter a client owns today is its subscriber position, which the driver
-allocates for an image. ADR 0019 left the rest to a later version, for when a client
-needs a counter of its own: the commands to add and to remove a counter, and their
-events. ADR 0046 and ADR 0051 repeat the clause for the clients and the C ABI.
+allocates for an image. ADR 0019 left the rest to a later version: "when a client needs
+a counter of its own, which adds the add counter and remove counter commands and their
+events". ADR 0046 and ADR 0051 repeat the clause for the clients and the C ABI.
 `spec/client-protocol.md` reserves the numbers: command type ids 9 and 10, event type
 ids 3848 and 3849, and error code 5.
 
@@ -106,7 +106,7 @@ commands with error code 11 until the next change; the `client` scope in
   rule that every counter is generated from one file holds a version longer. Lifting it
   later refuses nothing that this version accepts.
 - **Type ids from the second range for the two commands, from 264.** Lost: the page
-  reserved 9 and 10 for these, as version 5 took 7 and 8.
+  reserved 9 and 10 for these, and version 5 took 7 and 8, reserved in the same way.
 - **The key and the label left out, the driver deriving both from `counters.toml`.**
   Lost: the key is the instance, a member id for the cluster's counters, and only the
   client knows it.

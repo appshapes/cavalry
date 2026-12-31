@@ -113,13 +113,13 @@ message at least every 200 ms that refreshes its entry, so a `remove destination
 liveness timeout and the flow control receiver timeout together, about 15 s, which
 `sender.flow_control_receivers` above `channel.destinations` shows while it lasts;
 feature 3's membership change meets this. The sender limit never falls under either
-strategy, as version 0's vector `sender-limit-never-falls` pins: a Cavalry receiver's
-window is fixed (`spec/udp.md`, "Values"). Under `max` the sender keeps no table and
-version 0's rule stands. A destination itself never times out: the operator named it and
-the command removes it. A dead destination's sends either vanish on the way or are
-refused for a reason of its own (above), and in neither case does the sender wait for
-it. What it costs the stream is nothing under `max`. Under `min` it costs a sender limit
-held back for as long as its status messages still arrive and for the flow control
+strategy, as version 0's vector `sender-limit-never-falls` pins, and a Cavalry
+receiver's window is fixed (`spec/udp.md`, "Values"). Under `max` the sender keeps no
+table and version 0's rule stands. A destination itself never times out: the operator
+named it and the command removes it. A dead destination's sends either vanish on the way
+or are refused for a reason of its own (above), and in neither case does the sender wait
+for it. What it costs the stream is nothing under `max`. Under `min` it costs a sender
+limit held back for as long as its status messages still arrive and for the flow control
 receiver timeout after they stop, which is `min`'s promise that no receiver loses its
 image to a faster one. `cavalry doctor` explains it from the three counters and
 `sender.send_failed`.
@@ -202,15 +202,15 @@ commits on the card, each with its evidence.
 - **Refuse a duplicate `add destination`.** Lost: a client that retries after a response
   timeout would be refused for a destination it has. Adding it twice would send every
   datagram twice to one address, and adding it once is the cheaper truth.
-- **Ignore `interface` and `fc` on a destination channel**. Lost: a key that does
+- **Ignore `interface` and `fc` on a destination channel.** Lost: a key that does
   nothing is a key the reader cannot check, the rule this ADR gives a subscription's
   channel; refusing now costs nothing, and a later version can read one with an ADR.
-- **Ignore `control`, `control-mode` and `fc` on a subscription channel**. Lost: a key
+- **Ignore `control`, `control-mode` and `fc` on a subscription channel.** Lost: a key
   that does nothing is a key the reader cannot check (`CLAUDE.md`, Protocol); refusing
   now costs nothing and a later version can accept it with an ADR.
-- **`fc=min` options, `t:` and `g:`.** Lost: the timeout keeps its default until
-  `doctor` shows a host that needs otherwise (`CLAUDE.md`, Configuration and defaults),
-  and the group is the Revisit's.
+- **Options of `fc=min`, `t:` for a timeout and `g:` for a group.** Lost: the timeout
+  keeps its default until `doctor` shows a host that needs otherwise (`CLAUDE.md`,
+  Configuration and defaults), and the group is the Revisit's.
 - **Hold the stream for a destination the socket refuses**, taking the fewest bytes any
   destination took for a refusal too. Lost: one destination the socket cannot reach
   stops the stream to every destination until a client removes it, which breaks this

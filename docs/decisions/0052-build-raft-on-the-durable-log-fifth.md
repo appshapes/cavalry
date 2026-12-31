@@ -47,10 +47,10 @@ log's format without an ADR; its example is "Not yet". The glossary's rows for c
 log", and standby point at `docs/reference/cluster.md`, which does not exist.
 `docs/explanation/why-cavalry.md`: the real product is a recorded, ordered input log
 feeding a state machine; "Hot upgrades and automatic failover", mixed-version clusters
-and sub-second election carried over; the differentiators "the durable log plus Raft
-story, the operator experience and the open core". ADR 0003's Revisit: "when
-`cavalry-raft` needs a lock for membership (split the crate, new ADR)". Nothing in
-`spec/` names a cluster.
+and sub-second election promised; the differentiators "the durable log plus Raft story,
+the operator experience and the open core". ADR 0003's Revisit: "when `cavalry-raft`
+needs a lock for membership (split the crate, new ADR)". Nothing in `spec/` names a
+cluster.
 
 What exists to build on, at f7e1014. The durable log (`spec/durable-log.md` version 1,
 ADR 0024, ADR 0031): a fixed-slot catalog, segment files and a time index, recorded by
@@ -59,20 +59,20 @@ a subscription (ADR 0030) over `cavalry:ipc` or, through the sender, over `caval
 (ADR 0043), truncated, purged and deleted (ADR 0031), its replay deterministic by `just
 replay-check`, which plays one recording twice and once from an instant and hashes the
 lines. The UDP transport (`spec/udp.md` version 0, ADR 0040, ADR 0041, ADR 0042, ADR
-0045): setup, data, status message, NAK, RTT and heartbeat frames, which let multicast
-and multi-destination cast (ADR 0039's Revisit) add no wire change; a sender thread and
-a receiver thread, the driver's fourth and fifth dedicated threads, each a bounded duty
-cycle; unicast `cavalry:udp?endpoint=<host>:<port>[|interface=...]`, a multicast address
-refused, an unknown parameter refused, so that nothing is silently ignored. The client
-protocol (`spec/client-protocol.md` version 4, ADR 0019 and its amendments): commands
-and events in two sets of id ranges, the add and remove of publications and
-subscriptions, the archive's commands, the channel status and the source identity. The
-client API, the C ABI (`spec/c-abi.md` version 0, ADR 0051) and the five generated
-clients over it, each with a conformance runner. Counters for every transition and
-`cavalry doctor` over them (ADR 0012). Configuration by environment variable with a
-`why_not_default` and a `doctor` check per key (ADR 0020), three keys today. The
-`cavalry` crate's embeddable driver, examined by `doctor` while it runs. The client's
-UDP tests run a lossy, reordering shim between two endpoints on one host
+0045): setup, data, status message, NAK, RTT and heartbeat frames, whose fields let
+multicast and multi-destination cast (ADR 0039's Revisit) add no wire change; a sender
+thread and a receiver thread, the driver's fourth and fifth dedicated threads, each a
+bounded duty cycle; unicast `cavalry:udp?endpoint=<host>:<port>[|interface=...]`, a
+multicast address refused, an unknown parameter refused, so that nothing is silently
+ignored. The client protocol (`spec/client-protocol.md` version 4, ADR 0019 and its
+amendments): commands and events in two sets of id ranges, the add and remove of
+publications and subscriptions, the archive's commands, the channel status and the
+source identity. The client API, the C ABI (`spec/c-abi.md` version 0, ADR 0051) and the
+five generated clients over it, each with a conformance runner. Counters for every
+transition and `cavalry doctor` over them (ADR 0012). Configuration by environment
+variable with a `why_not_default` and a `doctor` check per key (ADR 0020), three keys
+today. The `cavalry` crate's embeddable driver, examined by `doctor` while it runs. The
+client's UDP tests run a lossy, reordering shim between two endpoints on one host
 (`crates/cavalry-client/tests/udp_receive.rs`), the fault injection gate 3 has today.
 
 The hosts. `bench` and `grip` are the latency gate's two hosts, joined by a cable and a
@@ -318,8 +318,9 @@ events.
   its image and catches up from a peer's recording (feature 6) while the leader and the
   other follower carry on; under `min` no follower loses its image, so each member's
   recording stays one stream's bytes without a catch-up in the common case. The cost of
-  `min` is under Consequences, Harder. `tagged` with a group of a quorum is what removes
-  that cost, and it is a Revisit clause.
+  `min` is under Consequences, Harder. `tagged`, the pace of the slowest receiver of a
+  named group, with a group of a quorum is what removes that cost, and it is a Revisit
+  clause.
 - **The dynamic control mode for the log.** Lost: in it a receiver names the
   publication's control address and becomes a destination by sending to it, so any host
   that reaches the leader joins the stream; a cluster's destinations are the members

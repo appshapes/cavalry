@@ -138,10 +138,11 @@ under an ADR of their own.
 - **A spy subscription for the leader's service.** Lost. It is a new channel form in
   `spec/udp.md` and in the driver for one reader, and it leaves the second reason
   standing: a spy joins where the publication is.
-- **A service container the consensus module starts and waits for, with messages to join
-  the log and to acknowledge.** Lost in this version. It exists to order a service's
-  start against the log's, and the recording removes the need for an order. A snapshot,
-  card 230's, will need the service to answer the member, and that ADR decides how.
+- **A service container the consensus module starts and waits for, with messages by
+  which it joins the log and answers the module.** Lost in this version. It exists to
+  order a service's start against the log's, and the recording removes the need for an
+  order. A snapshot, card 230's, will need the service to answer the member, and that
+  ADR decides how.
 - **The consensus module publishes each committed entry on an IPC stream for
   services.** Lost. The module does not hold the entries: it would read its own log
   back, which is a replay, or keep each entry until it commits, a buffer whose bound

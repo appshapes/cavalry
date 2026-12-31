@@ -31,12 +31,12 @@ cluster page, which gives each replay a session id of its own; the fourth, the f
 of the record of recorded terms, is written with the replicated log that reads it
 (ADR 0058, Consequences), not here.
 
-A channel URI can give a publication its position: the keys `init-term-id`, `term-id`
-and `term-offset`, with `term-length`, would make a publication start at the position
-they name. Cavalry's UDP term length is fixed by `spec/udp.md`, "Values", and a key that
-does nothing is a key the reader cannot check (ADR 0053), so `term-length` has no place;
-a recording belongs to the driver and is started by one command (ADR 0025), so the
-arming is the command's.
+Three keys on a publication's channel URI, `init-term-id`, `term-id` and `term-offset`,
+can name a position; a fourth would be `term-length`. Cavalry's UDP term length is fixed
+by `spec/udp.md`, "Values", and a key that does nothing is a key the reader cannot check
+(ADR 0053), so `term-length` has no place; a recording belongs to the driver and is
+started by one command (ADR 0025), so the arming of a recording before its image is the
+command's.
 
 ## Decision
 

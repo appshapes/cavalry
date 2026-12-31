@@ -29,7 +29,7 @@ has passed and a quorum has, no member having voted against. A leader that was k
 casts no vote, so the vote is never unanimous and the ballot lasts the whole second.
 With the canvass before it, up to one election status interval of 100 ms, and the random
 delay of nominate, up to 500 ms, the new leader leads 1.0 s to 1.6 s after the
-followers' heartbeat timeout. A leader that is killed says nothing as it goes.
+followers' heartbeat timeout.
 
 **The member that loses the vote is behind the new term's base.** The commit
 position is the quorum-th highest append position. With three members, a leader at
@@ -139,9 +139,9 @@ split vote, one election in some hundreds, takes longer by design.
 
 ## Alternatives considered
 
-- **Keep the ballot as it was and promise a second and a half.** Lost. ADR 0052 carried
-  "elected in under a second" from the README, and the wait buys nothing against a
-  member that will never vote. What decides safety is a quorum of votes for the term,
+- **Keep the ballot as the page had it and promise a second and a half.** Lost. ADR 0052
+  carried "elected in under a second" from the README, and the wait buys nothing against
+  a member that will never vote. What decides safety is a quorum of votes for the term,
   which the rule here still requires.
 - **Lead as soon as a quorum has voted for, Raft's rule.** Lost. It drops the hold a
   member that is present has on the ballot. With members at 900, 500 and 500 and the
@@ -154,8 +154,9 @@ split vote, one election in some hundreds, takes longer by design.
   sentence true. It halves the time a slow network has to carry a vote, for every ballot
   and not only the one with a dead member, and it changes the default for no reason an
   operator could be told.
-- **Leave out only a leader that closed gracefully.** Lost. It needs a message a closing
-  leader sends, and the card's case is a leader that is killed and sends nothing.
+- **Leave out of the unanimous count only a leader that closed gracefully.** Lost. It
+  needs a message a closing leader sends, and the card's case is a leader that is killed
+  and sends nothing.
 - **Leave state 9 and the restart with card 230, as ADR 0052 and ADR 0067 had it.**
   Lost. The card's first test fails without state 9 whenever the two followers are
   at different positions when the leader dies, which under load is always. The
@@ -195,8 +196,8 @@ split vote, one election in some hundreds, takes longer by design.
 
 ## Consequences
 
-- The election is faster than it was by the ballot's second whenever a member is dead,
-  and as it was whenever every member answers.
+- The election is faster than under the page's earlier rule by the ballot's second
+  whenever a member is dead, and the same whenever every member answers.
 - A member that is alive and silent through a candidate's canvass, one whose
   messages a lossy network dropped, is not waited for, and may find a leader of a
   term it did not vote in. It follows that leader as any member does, and truncates
