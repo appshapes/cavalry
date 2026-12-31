@@ -33,6 +33,14 @@ names the release.
   session puts an unfinished work item into a release. The owner may plan one for it.
 - **The next release is added as soon as the tag is pushed**, before the tagged one is
   published on the board.
+- **The release to come is the lowest version that is not out and whose tag
+  `v<version>` is not pushed.** `brigade release Cavalry` lists the releases that are
+  not out, and `git ls-remote origin refs/tags/v<version>` prints nothing while a
+  release's tag is not pushed. From a tag to its publish on the board, two releases are
+  not out: the tagged one takes no more work, and a landing goes into the next. When a
+  fault stops a tag before the approval, the release is renamed to the next patch
+  version before its new tag. The renamed one is then the lowest without a tag, and it
+  takes the work that its new tag will carry.
 - **A release is published on the board after `verify` is read**, because only then has
   somebody seen what the registries serve.
 - **The next number** is the one the next release is expected to take. After 0.1.0 that
@@ -49,6 +57,9 @@ names the release.
 - **Add the next release after this one is published on the board.** This was the rule as
   first proposed. Lost: work that lands between the tag and the publish would find only
   the tagged release to go into, and the board would say that the release carried it.
+- **The newest release that is not out, as the release to come.** Lost: after a failed
+  0.1.0 is renamed 0.1.1, both 0.1.1 and 0.2.0 are without a tag. Work that lands then
+  would go into 0.2.0, though the tag of 0.1.1 carries it.
 - **No rule; the session that leads the team does it by hand.** Lost: the page is then
   current only while such a session is at work. The owner turned it down.
 - **A step of `release.yml`, or a script, that writes on the board.** Lost: the workflow
@@ -72,13 +83,15 @@ names the release.
 ## Consequences
 
 - The board answers which version is next and what waits for it, at any time.
-- A landing has one more command, and a cut has three: add, read and publish.
+- A landing has one more command, after a read of the releases and their tags, and a cut
+  has three: add, read and publish.
 - No gate holds the rule, since CI does not read the board. The read in step 7 of the
   release page finds a work item that a landing forgot.
 - Work that lands after the commit to release and before its tag is put into the wrong
   release. The same step finds it.
 - Revisit this when Cavalry releases from more than one line at a time, for example a
-  0.1.x beside 0.2.0. The rule names one release to come.
+  0.1.x beside 0.2.0. The rule picks one release to come for each landing, the lowest
+  without a tag, and that one would then take work that lands on the newer line alone.
 
 ## References
 

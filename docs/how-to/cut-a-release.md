@@ -93,8 +93,10 @@ approval.
    brigade release add Cavalry 0.2.0
    ```
 
-   What lands from now on is not in the tag, and it needs a release to go into. The
-   number is the one the next release is expected to take. After 0.1.0 that is 0.2.0,
+   What lands from now on is not in the tag, and it needs a release to go into. Until
+   step 7, two releases are not out. A landing goes into the lowest one whose tag
+   `v<version>` is not pushed, which is this new one: the tagged one takes no more work.
+   The number is the one the next release is expected to take. After 0.1.0 that is 0.2.0,
    unless a 0.1.x is to be cut first
    ([ADR 0195](../decisions/0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md)
    says which change needs which).
@@ -167,7 +169,8 @@ approval.
 - **A release that goes on as the next patch version**, for this or any later fault, is
   renamed on the board before its new tag is pushed: `brigade release rename Cavalry 0.1.0
   0.1.1`. The work in it stays in it. Step 4 has added the next release already, so do not
-  add it again.
+  add it again. From the rename on, a landing goes into 0.1.1, the lowest release whose
+  tag is not pushed.
 - **In `publish` or `github`**: read the failed step's log, settle its cause, and use
   "Re-run failed jobs" on the run's page. The re-run keeps the built files, so every
   registry is compared against the same bytes, and each name already published reads

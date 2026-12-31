@@ -153,8 +153,11 @@ feature that followed this page, commit by commit.
      feature (`CLAUDE.md`, Working rules for agents). Then comment the commit hashes on
      the work item (`brigade work-item comment <number>`, the text on stdin) and move it
      to Done (`brigade work-item move <number> done`). Then put it into the release to
-     come: `brigade release Cavalry` lists the releases, and `brigade work-item release
-     <number> Cavalry <version>` names the one that is not out. A work item that changes
+     come, `brigade work-item release <number> Cavalry <version>`. The release to come
+     is the lowest version that `brigade release Cavalry` lists as not out and whose tag
+     `v<version>` is not pushed: `git ls-remote origin refs/tags/v<version>` prints
+     nothing for it. From a release's tag to its publish on the board, two releases are
+     not out, and the tagged one takes no more work. A work item that changes
      nothing a user of the release gets, a test, a gate, a workflow, a rule or a
      decision, goes into none. The comment says which release, or none
      ([ADR 0199](../decisions/0199-keep-the-release-to-come-on-the-board-with-the-landed-work-that-waits-for-it.md)).
