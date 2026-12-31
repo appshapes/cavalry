@@ -754,7 +754,7 @@ fn a_member_stands_aside_twice_as_long_each_time_up_to_a_bound() {
     assert_eq!(member.leader_recordings_stopped(), 12);
 }
 
-/// A leader whose recording has stopped leads on while no quorum could vote for
+/// A leader whose recording has stopped leads on while no quorum has shown that it can vote for
 /// another: a new cluster's followers each hold a vote floor until this leader has
 /// answered them, and a member that holds one votes for nobody. If it gave up then, the
 /// cluster would elect no leader again. It commits nothing meanwhile, and gives up in

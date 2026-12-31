@@ -33,9 +33,10 @@ commit path runs per message.
   position, a request vote or a commit position carries a term above its own, and it is
   a follower from that call on, its log publication given up in init. It gives up the
   lead too when its own recording of the log has stopped, as on a full disk, since it
-  could commit nothing more: `Io::log_recording_stopped` says so, a quorum must be able
-  to vote for another, and the member stands aside for 20 s, longer at each time after,
-  so that a member that can write leads (ADR 0201). A follower holds
+  could commit nothing more: `Io::log_recording_stopped` says so. It does so once it has
+  seen that the others can elect a leader, and passes its log on first when its election
+  has not closed. Then it stands aside for 20 s, longer at each time after, so that a
+  member that can write leads (ADR 0201). A follower holds
   an election on a request vote or a commit position of a higher term too (ADR 0082). A
   member told a next term whose base is below its append position truncates to that base
   first, the tail of an older term that no quorum recorded, and never below the commit

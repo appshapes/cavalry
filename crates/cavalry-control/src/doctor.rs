@@ -8381,7 +8381,7 @@ mod tests {
         }
     }
 
-    /// A leader that cannot write its log and waits for a quorum that can vote is told
+    /// A leader that cannot write its log and waits for the other voters is told
     /// what ends the wait, and not to stop this member first; one that does not wait,
     /// and a member that leads no more, are told nothing (ADR 0201).
     #[test]
