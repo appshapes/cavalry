@@ -263,7 +263,8 @@ impl std::fmt::Display for TermsError {
                                 again then, start the cluster again as a new cluster, every \
                                 member on a new log directory: that gives up everything the \
                                 cluster has committed. Keep the old log directories, which \
-                                hold the only copies. Do not put an older \
+                                hold the only copies, and start no member of the new \
+                                cluster on one of them. Do not put an older \
                                 copy of the file in its place: the member would vote with \
                                 an older record than the votes it cast";
         match self {

@@ -73,7 +73,7 @@ committed once a quorum, two of three, has it on disk.
   that version, stop every member and start the cluster again as a new one, every
   member on a new log directory. That gives up everything the cluster has committed:
   the new cluster holds none of it. Keep the old log directories, which hold the only
-  copies.
+  copies, and never start a member of the new cluster on one of them.
 
 ## Steps
 
@@ -286,16 +286,20 @@ committed once a quorum, two of three, has it on disk.
   While one of the other two is stopped it takes no leader,
   and `cluster.leaders_withheld` on its host rises: start the stopped member on the
   log directory it kept. It catches up only while
-  the leader's log begins at position 0. Where the other members' recordings were
-  purged below a snapshot, this member cannot come back to this cluster in this
-  version. You have two choices:
+  the leader's log begins at position 0. A member's log no longer does once you purged
+  recordings of it, or once `cluster.log_recordings_forgotten` on that member was above
+  0. When neither of the other two has a log that begins at position 0, this member
+  cannot come back to this cluster in this version. You then have two choices:
   - Leave this member stopped. The cluster goes on with the two members that run, and
-    keeps everything it has committed. It has none to spare: when one of the two stops,
-    the cluster commits nothing until that one runs again on the log directory it kept.
+    keeps everything it has committed. It then tolerates no failed member: when one of
+    the two stops, the cluster commits nothing until that one runs again on the log
+    directory it kept. If one of the two loses its log directory, that one cannot come
+    back either, and the cluster commits nothing more in this version.
   - Start the cluster again as a new cluster, to have three members: stop every member,
     give every member a new log directory, and start them together. That gives up
     everything the cluster has committed: the new cluster holds none of it. Keep the
-    old log directories, which hold the only copies.
+    old log directories, which hold the only copies, and never start a member of the
+    new cluster on one of them.
 - `cavalry run: member stopped (recordings)` with any other message. Read the
   message, since three causes share the prefix:
   - It begins `could not` and names the file and the operating system's reason. The
@@ -393,10 +397,12 @@ committed once a quorum, two of three, has it on disk.
     whether the driver runs, and start the member again with its command of step 3.
     It starts on the log directory it had.
   - `max-position-exceeded`: the cluster's log is at the largest position its term
-    length allows, and no leader can append past it. Stop every member and start a
-    new cluster, every member on a new log directory, as step 6 does. That gives up
-    everything the cluster has committed: the new cluster holds none of it. Keep the
-    old log directories, which hold the only copies.
+    length allows, and no leader can append past it. Stop every member and start a new
+    cluster: use the commands of step 3, each with a new directory after `--log-dir`.
+    Do not run the `rm` of step 6, which removes the log. A new cluster gives up
+    everything the cluster has committed: it holds none of it. Keep the old log
+    directories, which hold the only copies, and never start a member of the new cluster
+    on one of them.
   - `too-long`: the consensus module appended an entry longer than its own bound.
     That is a fault of Cavalry: report it, with the message.
 
@@ -690,16 +696,27 @@ committed once a quorum, two of three, has it on disk.
     ([Upgrade a cluster](upgrade-a-cluster.md)). A member of version 3 started beside
     a leader before version 3 would wait for an answer that never comes.
 
-  If the bytes short stay the same while the cluster appends, its leader's log
-  no longer begins at position 0, and this member cannot catch up in this version. You
-  have two choices:
-  - Go on without it. The cluster goes on with the two other members, and keeps
-    everything it has committed. It has none to spare: when one of the two stops, the
-    cluster commits nothing until that one runs again on the log directory it kept.
+  If a leader runs, and the bytes short stay the same while the cluster appends, find
+  out why before you change anything:
+  - The leader's host may not reach this member. Check this member's `log` and `catchup`
+    endpoints, as `note cluster-joining` above says.
+  - The leader's log may no longer begin at position 0. That is so once you purged
+    recordings of it, or once `cluster.log_recordings_forgotten` on the leader was above
+    0. This member then cannot catch up while that member leads.
+
+  When neither of the other two has a log that begins at position 0, this member cannot
+  catch up in this version. You then have two choices:
+  - Stop this member, or leave it running: it counts toward no commit. The cluster goes
+    on with the two other members, and keeps everything it has committed. It then
+    tolerates no failed member: when one of the two stops, the cluster commits nothing
+    until that one runs again on the log directory it kept. If one of the two loses its
+    log directory, that one cannot come back either, and the cluster commits nothing
+    more in this version.
   - Start the cluster again as a new cluster, to have three members: stop every member,
     give every member a new log directory, and start them together. That gives up
     everything the cluster has committed: the new cluster holds none of it. Keep the
-    old log directories, which hold the only copies.
+    old log directories, which hold the only copies, and never start a member of the
+    new cluster on one of them.
 
   The reasons for the vote floor are in three decisions
   ([ADR 0145](../decisions/0145-withhold-the-vote-of-a-member-that-lost-its-log-until-it-holds-what-the-cluster-held.md),

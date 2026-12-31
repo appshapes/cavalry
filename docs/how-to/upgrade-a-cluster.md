@@ -160,5 +160,7 @@ compute another state from the same log (`spec/cluster.md`, "Versions and the up
   newer member, start the older build on its directories again, and bring the
   cluster to the newer build as a new cluster, every member on a new log
   directory. That gives up everything the cluster has committed: the new cluster
-  holds none of it. Until you do so, the cluster goes on with every member on the
-  older build. Keep the old log directories, which hold the only copies.
+  holds none of it. Until you start the new cluster, the two members that stayed on the
+  older build go on, and keep what the cluster has committed. Keep the old log
+  directories, which hold the only copies, and never start a member of the new cluster
+  on one of them.
