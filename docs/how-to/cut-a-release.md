@@ -125,21 +125,34 @@ approval.
 7. **Say on the board that the release is out**, once both `verify` jobs have ended and
    you have read them. No workflow does this
    ([ADR 0199](../decisions/0199-keep-the-release-to-come-on-the-board-with-the-landed-work-that-waits-for-it.md)).
-   First read what the board says it carries:
+   First read what the board says this release and the next one carry, and which work
+   is finished:
 
    ```sh
    # ignore: reads the team's board
    brigade release show Cavalry 0.1.0
+   brigade release show Cavalry 0.2.0
    brigade work-item list --list done --tag cavalry
    ```
 
+   The tag decides where each work item goes. After `git fetch origin`, `git tag
+   --contains <its commit>`, with the commit its landing comment names, prints `v0.1.0`
+   when this release carries the work item. Correct the board in both directions:
+
    - A work item in Done that changed something a user of this release gets, and that is
-     in no release, was forgotten: `brigade work-item release <number> Cavalry 0.1.0`.
-   - A work item that landed after the commit you tagged is not in this release.
-     `git tag --contains <its commit>` does not print `v0.1.0`. Put it into the next
-     one, and take it out of this one with the same command and `--not`: `brigade
-     work-item release <number> Cavalry 0.2.0`, then `brigade work-item release <number>
-     Cavalry 0.1.0 --not`.
+     in no release, was forgotten. Put it into the release that carries it: `brigade
+     work-item release <number> Cavalry 0.1.0` when the tag carries it, and `0.2.0` in
+     place of `0.1.0` when it does not.
+   - A work item in this release that the tag does not carry landed after the commit
+     you tagged. Put it into the next one, and take it out of this one with the same
+     command and `--not`: `brigade work-item release <number> Cavalry 0.2.0`, then
+     `brigade work-item release <number> Cavalry 0.1.0 --not`.
+   - A work item in the next release that the tag carries belongs to this one. This
+     happens when a fault stopped an earlier tag and this release was renamed to the next
+     patch version (see "When a job fails"): work that landed between the failed tag and
+     the rename went into the next release. Put it into this one, and take it out of the
+     next: `brigade work-item release <number> Cavalry 0.1.0`, then `brigade work-item
+     release <number> Cavalry 0.2.0 --not`.
 
    Then publish it there:
 
@@ -170,7 +183,8 @@ approval.
   renamed on the board before its new tag is pushed: `brigade release rename Cavalry 0.1.0
   0.1.1`. The work in it stays in it. Step 4 has added the next release already, so do not
   add it again. From the rename on, a landing goes into 0.1.1, the lowest release whose
-  tag is not pushed.
+  tag is not pushed. Work that landed between the failed tag and the rename went into
+  0.2.0, and the new tag may carry it: step 7 moves what the new tag carries into 0.1.1.
 - **In `publish` or `github`**: read the failed step's log, settle its cause, and use
   "Re-run failed jobs" on the run's page. The re-run keeps the built files, so every
   registry is compared against the same bytes, and each name already published reads

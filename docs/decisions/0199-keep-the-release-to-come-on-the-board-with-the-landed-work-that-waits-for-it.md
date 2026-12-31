@@ -42,7 +42,9 @@ names the release.
   version before its new tag. The renamed one is then the lowest without a tag, and it
   takes the work that its new tag will carry.
 - **A release is published on the board after `verify` is read**, because only then has
-  somebody seen what the registries serve.
+  somebody seen what the registries serve. Before the publish, the work in this release
+  and in the next is compared with the tag, both ways. What the tag carries goes into
+  this release, and what it does not carry goes into the next.
 - **The next number** is the one the next release is expected to take. After 0.1.0 that
   is 0.2.0, unless a 0.1.x is to be cut first (ADR 0195). A cut that takes another number
   renames the release to come, which keeps the work in it.
@@ -86,9 +88,14 @@ names the release.
 - A landing has one more command, after a read of the releases and their tags, and a cut
   has three: add, read and publish.
 - No gate holds the rule, since CI does not read the board. The read in step 7 of the
-  release page finds a work item that a landing forgot.
+  release page corrects both directions against the tag. It puts into the release a
+  work item that a landing forgot, or that went into the next release while the tag
+  carries it. It moves into the next release a work item that the tag does not carry.
 - Work that lands after the commit to release and before its tag is put into the wrong
   release. The same step finds it.
+- So is work that lands after a failed tag and before the release is renamed to the next
+  patch version. It goes into the next release, and the new tag may carry it. The same
+  step moves it back.
 - Revisit this when Cavalry releases from more than one line at a time, for example a
   0.1.x beside 0.2.0. The rule picks one release to come for each landing, the lowest
   without a tag, and that one would then take work that lands on the newer line alone.
