@@ -41,9 +41,7 @@ replay's log keeps its recording's term, 64 MiB for a recording of a `cavalry:ip
 publication, so a status message past 16 MiB into a term would be rejected as
 `term-offset` and the replay would stall there. The receiver already parses against
 `MAX_TERM_LENGTH` and holds the offset against the image's term once it has one (card
-181). Aeron's Archive makes a replay a `NetworkPublication` like any other on a UDP
-channel, with the recording's term length and MTU (`ReplaySession` and
-`ArchiveConductor.newReplayPublication`, read 2026-11-02 at `master`).
+181).
 
 ## Decision
 
@@ -198,7 +196,5 @@ multicast binds the interface (ADR 0039), for a replay to many receivers.
   `on_replay_stopped`, `keep_replays`, `open_send_endpoint`), `src/sender.rs`
   (`poll_endpoint`, `on_status_message`, `on_nak`); `crates/cavalry/src/main.rs`
   (`replay`); `docs/how-to/replay-a-recording.md`
-- Aeron, read 2026-11-02 at `master`:
-  `aeron-archive/src/main/java/io/aeron/archive/{ReplaySession,ArchiveConductor}.java`
 - AppShapes Trello card 192, "Replay a recording over a cavalry:udp channel"; card 182
   for the rows

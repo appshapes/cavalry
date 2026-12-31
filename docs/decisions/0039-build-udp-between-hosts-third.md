@@ -20,7 +20,7 @@ for two reasons, one gone and one honoured: no host existed to gate it on, and i
 
 The shape of UDP is already promised, so this ADR decides its order and scope, not its
 design. `CLAUDE.md`: IPC and UDP share one API; the channel URI is
-`cavalry:udp?endpoint=host:port`; Aeron's names are kept for image, term, position,
+`cavalry:udp?endpoint=host:port`; the names are image, term, position,
 NAK, status message and flow control (max, min, tagged); the data plane includes the
 driver's sender and receiver threads, dedicated and pinned when the OS allows. The
 driver README: a receiver that detects a gap sends a NAK, the sender retransmits from
@@ -35,12 +35,11 @@ Revisit names the receiver window, the socket lengths and the image type as its 
 leaves the channel status indicator id out of `publication ready` and `subscription
 ready` "since IPC has no endpoint and the UDP version adds it" (ADR 0019), carries a
 source identity because "an image names where it came from under both transports", and
-reserves Aeron's error codes 4 and 9. The glossary's rows for NAK, status message, flow
+reserves error codes 4 and 9. The glossary's rows for NAK, status message, flow
 control and fragment point at reference pages that do not exist yet.
 
-What Aeron's transport does, read on 2026-10-31 from its wiki (the Transport Protocol
-Specification, last edited 2025-03-12; Flow and Congestion Control; Channel
-Configuration; Configuration Options): every frame begins with the data frame header's
+The transport has this shape, and the Decision says which part of it the slice builds.
+Every frame begins with the data frame header's
 first eight bytes, length, version, flags and type, with the types PAD 0, DATA 1, NAK 2,
 SM 3, ERR 4, SETUP 5, RTTM 6 and RES 7. A sender sends a setup frame (term offset,
 session id, stream id, initial term id, active term id, term length, MTU, TTL) until a
@@ -49,22 +48,22 @@ datagrams of at most the MTU. A receiver answers with status messages (session i
 stream id, consumption term id and offset, receiver window, receiver id, group tag,
 flags SETUP and EOS) on a new term, after a quarter of the window, or 200 ms after the
 last one, and the sender sends no further than the consumption position plus the
-window: "Aeron senders are dumb in that they only send as much as the receivers will
-allow on each Stream at any one time". A receiver that sees a gap sends a NAK (session
-id, stream id, term id, term offset, length) "immediately (in the case of unicast) or
-after some delay (in the case of multicast)"; the sender retransmits from its own term
+window: a sender decides nothing about the rate and sends what its receivers allow on
+each stream. A receiver that sees a gap sends a NAK (session
+id, stream id, term id, term offset, length) at once over unicast, and
+after a delay over multicast; the sender retransmits from its own term
 and ignores NAKs for the same frame for a time after. Heartbeats are data frames of
 length 0 carrying the highest term id and offset sent, in the absence of data, with EOS
-once the publication is closed, "particularly important for detecting tail loss". An
+once the publication is closed, which is how a receiver detects a loss at the tail. An
 RTT measurement carries an echo timestamp, a reception delta and a receiver id, with a
-reply flag. Over shared memory "there is no need for control messages": the log is the
-protocol, which is what the first slice built. Its defaults: MTU 1408, receiver window
+reply flag. Over shared memory no control message is needed: the log is the
+protocol, which is what the first slice built. The defaults: MTU 1408, receiver window
 128 KiB, a receive socket buffer of 128 KiB and the operating system's own send buffer,
 term 16 MiB over UDP against 64 MiB over IPC, status message timeout 200 ms, unicast
 NAK delay 1 µs with a retry ratio of 100, connection timeout 5 s, image liveness 10 s,
-linger 5 s. Its flow control: one receiver's window over unicast, and
+linger 5 s. The flow control: one receiver's window over unicast, and
 max, min and tagged for a group of receivers over multicast or multi-destination cast;
-congestion control is a static window unless Cubic is asked for.
+congestion control is a static window.
 
 The hosts. `bench` and `grip` are the gate's two hosts, tuned, each with four isolated
 cores online and three of them pinned today, and each reaches the network over Wi-Fi
@@ -82,17 +81,17 @@ measured on one.
 The third slice is publish/subscribe over UDP unicast between two hosts, on the same
 API as IPC: a publication on `cavalry:udp?endpoint=<host>:<port>` whose log buffer the
 driver's sender thread puts on the wire, a subscription on the same channel whose image
-the driver's receiver thread rebuilds from the wire, Aeron's control frames field for
-field, Aeron's rules for setup, status messages, NAKs, heartbeats and flow control, and
-Aeron's defaults, inside the one driver process (`CLAUDE.md`: one daemon per host). Four
+the driver's receiver thread rebuilds from the wire, with the control frames, the rules
+for setup, status messages, NAKs, heartbeats and flow control, and the defaults that
+Context gives, inside the one driver process (`CLAUDE.md`: one daemon per host). Four
 features make the slice, one Trello card each, in this order:
 
 1. **The transport, specified first (card 179).** `spec/udp.md` version 0: the datagram,
    the setup frame, the status message, the NAK, the heartbeat and the RTT measurement
    with their vectors from a Python reference encoder; the sender's and the receiver's
-   rules and timeouts, Aeron's values; and the channel URI grammar,
+   rules and timeouts; and the channel URI grammar,
    `cavalry:udp?endpoint=<host>:<port>` with `interface=<address>` as its one option,
-   Aeron's name for the local address a host with two paths needs. `spec/log-buffer.md`
+   the local address a host with two paths needs. `spec/log-buffer.md`
    version 1: the image type, type 2, which the receiver fills by term offset and
    subscribers read as any log, and the receiver window length and the socket buffer
    lengths in the reserved bytes, as ADR 0013's Revisit says. `spec/client-protocol.md`
@@ -135,7 +134,7 @@ features make the slice, one Trello card each, in this order:
    retires an image with no frame within the liveness timeout or ended by EOS with
    `unavailable image`; the subscriber's `subscription.position` drives the status
    message's consumption position, and a recording of a `cavalry:udp` stream on the
-   receiving host records the image's log, as Aeron Archive records an image. It
+   receiving host records the image's log. It
    builds the fault-injection gate of `CLAUDE.md`'s gate 3 for the wire: a loopback shim
    between sender and receiver in the tests that drops, reorders and duplicates
    datagrams, with every message delivered once and in order through it on Linux and
@@ -160,7 +159,7 @@ Out of the slice: multicast, multi-destination cast and the min and tagged flow 
 strategies, which come together, since with one receiver per endpoint the three
 strategies compute the same limit; congestion control beyond the static window; the
 `mtu`, `term-length`, `ttl`, `fc`, `gtag`, `linger` and `session-id` channel parameters,
-each an Aeron name that returns with the feature that needs it; error frames and name
+each of which returns with the feature that needs it; error frames and name
 resolution, types 4 and 7; spies on a local sender's log; kernel bypass; encryption;
 the C ABI and the language clients; Raft. Three decisions are left to the feature ADRs
 that must carry their evidence: the socket dependency and what it carries (card 180),
@@ -179,16 +178,16 @@ the existing rows show.
   channel status and the source identity; fixing it before UDP fixes it twice.
 - **Multicast in the slice.** Lost: the lab has one cable and no switch, cloud VPCs
   have no multicast (`docs/explanation/why-cavalry.md`), and the setup frame's TTL and
-  the status message's group tag are carried as Aeron's from version 0, so multicast
+  the status message's group tag are carried from version 0, so multicast
   adds no wire change later. Multi-destination cast is lost with it.
 - **All three flow control strategies in the slice.** Lost: `CLAUDE.md` names them and
-  the glossary maps them, but with one receiver per endpoint max, min and tagged
+  the glossary has them, but with one receiver per endpoint max, min and tagged
   compute one limit, and a strategy nothing can exercise is a knob; they come with the
-  feature that gives a publication several receivers, under their Aeron names.
+  feature that gives a publication several receivers, under those names.
 - **TCP, or a stream protocol, instead of UDP.** Lost: `CLAUDE.md` names UDP, and a
   stream's head-of-line blocking and kernel buffering are what receiver-driven loss
   recovery exists to avoid; the frames are positions in a log on both ends.
-- **A protocol of Cavalry's own: a sequence number per datagram, as ZigBolt's.** Lost
+- **A sequence number per datagram.** Lost
   in card 78's verdict and for ADR 0008's reason: a NAK that names a term and an offset
   asks for bytes the sender's log still holds, and the image a receiver rebuilds is the
   layout a subscriber already reads, so UDP adds no second path to the client.
@@ -203,7 +202,7 @@ the existing rows show.
 - **The frames specified with the sender.** Lost: the format is the irreversible
   decision and waits on Rjae, as ADR 0023 held the on-disk format apart from the
   recorder; three pages change versions at once and are vectored together.
-- **A page per frame type.** Lost: Aeron's transport is one page, and the frame header
+- **A page per frame type.** Lost: the frame header
   page stays at version 0, since other types are "specified with their frames".
 - **The one-way cross-host number as the gate.** Lost for the gate: it carries the
   offset between two clocks, bounded by the link but not zero, and a gate on it fails
@@ -213,7 +212,7 @@ the existing rows show.
   hosts; the loopback rows catch a syscall per message, the cross-host row catches the
   wire, the interrupt path and the second host.
 - **Configuration keys for the socket buffers, the MTU and the receiver window.** Lost:
-  zero configuration is the primary supported configuration; Aeron's defaults and a
+  zero configuration is the primary supported configuration, with the defaults and a
   `doctor` check that reads the host's limits and the interface's MTU; a key returns
   with a `why_not_default` when a host shows the need.
 - **Encryption in the slice.** Lost: the plain path is measured first, and a cipher on
@@ -227,10 +226,8 @@ the existing rows show.
 None measured: a scope decision. What informed it: ADR 0023's Revisit clause and the
 state of `master` at dd16167 on 2026-10-31, every gate real; the promises in `CLAUDE.md`,
 the crate READMEs and the glossary; the room the three specifications left and the
-Revisit clauses of ADRs 0013, 0019 and 0021; Aeron's wiki pages named in Context, read
-on 2026-10-31, with their inconsistencies noted for the feature ADR to resolve against
-the source (the status message's drawn length against its stated one, the receiver id
-of an RTT measurement); the hosts' state in ADR 0034 and the link's record on the
+Revisit clauses of ADRs 0013, 0019 and 0021; the hosts' state in ADR 0034 and the link's
+record on the
 set-up page; and cards 179 to 183 on the Cavalry list with their briefs and "Done
 when" sections.
 
@@ -244,8 +241,7 @@ is the next task.
 ## Consequences
 
 Easier: the product's second transport on the API users already have, so a stranger
-reads what is next from cards 179 to 182 and this page; every control frame and rule is
-Aeron's, so its documentation explains Cavalry's wire; the frame header, the log buffer
+reads what is next from cards 179 to 182 and this page; the frame header, the log buffer
 and the client protocol gain their UDP versions in one feature, vectored together.
 
 Harder: the driver gains two threads on the data plane, five in all, and the bench
@@ -292,10 +288,4 @@ control; when a bypass is measured against the socket path.
   `crates/cavalry-driver/README.md`, `crates/cavalry-client/README.md`;
   `docs/glossary.md`; `docs/explanation/why-cavalry.md`;
   `docs/how-to/set-up-a-bench-host.md`, "Further hosts"; `docs/how-to/implement-a-feature.md`
-- Aeron wiki, read 2026-10-31: Transport Protocol Specification
-  (<https://github.com/aeron-io/aeron/wiki/Transport-Protocol-Specification>), Flow
-  and Congestion Control
-  (<https://github.com/aeron-io/aeron/wiki/Flow-and-Congestion-Control>), Channel
-  Configuration (<https://github.com/aeron-io/aeron/wiki/Channel-Configuration>),
-  Configuration Options (<https://github.com/aeron-io/aeron/wiki/Configuration-Options>)
 - AppShapes Trello cards 179, 180, 181, 182 and 183

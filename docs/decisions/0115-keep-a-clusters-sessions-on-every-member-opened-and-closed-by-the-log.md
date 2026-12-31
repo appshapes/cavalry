@@ -37,17 +37,6 @@ what a leader that stops leading does with the connects it had accepted; what a
 leader does with a client's messages for a session it has begun to close; and how
 long a response channel a session holds.
 
-Aeron, read on 2026-11-13 at `master`, version 1.55.0-SNAPSHOT, in
-`ConsensusModuleAgent.java`. A follower's consensus module reads its own log no
-further than the commit position, `logAdapter.poll(min(notifiedCommitPosition,
-limit))`, and that read opens and closes its sessions, `onReplaySessionOpen` and
-`onReplaySessionClose`. So every member holds the sessions, and a new leader has
-them. The leader holds a connect it has accepted as a pending session until the
-session open event is appended. The review of pull request 277 read
-`SessionManager.checkSessions`, in `SessionManager.java` at `master`, on the same
-day: for a timed-out session the leader sends the `CLOSED` event only after
-`appendSessionClose` has succeeded.
-
 ## Decision
 
 A session is opened by its committed session open event and closed by its
@@ -92,7 +81,7 @@ What the leader adds to the table:
   the entries of its own term, and each session open event among them names an id
   it gave, so it finds its own connecting session by that id.
 - A session the leader closes for the timeout is told so only once the log has
-  taken its session close event, as in Aeron. The closed event is then owed, as
+  taken its session close event. The closed event is then owed, as
   the ok event is, until the session's publication takes it. The committed close
   frees the session and ends the debt, and so does the leader's stopping leading.
   A client that is never told finds its leader silent for the leader heartbeat
@@ -191,7 +180,6 @@ position.
   session message, a keepalive and a duty cycle, with a refusal, a close and a new
   session every hundredth round, under the counting allocator. No allocation and no
   reallocation.
-- Aeron's sources named in Context.
 
 ## Consequences
 
@@ -222,8 +210,3 @@ for the close reason service action.
   "Counters" and "Values"; `counters.toml`, `cluster_session`;
   `crates/cavalry-raft/README.md`
 - Work item 229 of the Brigade Board
-- Aeron, read 2026-11-13 at `master` (1.55.0-SNAPSHOT):
-  `aeron-cluster/src/main/java/io/aeron/cluster/ConsensusModuleAgent.java`
-  (<https://github.com/aeron-io/aeron/blob/master/aeron-cluster/src/main/java/io/aeron/cluster/ConsensusModuleAgent.java>)
-  and `aeron-cluster/src/main/java/io/aeron/cluster/SessionManager.java`
-  (<https://github.com/aeron-io/aeron/blob/master/aeron-cluster/src/main/java/io/aeron/cluster/SessionManager.java>)

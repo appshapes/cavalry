@@ -196,13 +196,13 @@ the tail is beyond it, the driver unblocks:
    and type −1; a failed swap means a claim landed there after the scan, and the driver
    writes nothing. If it reaches the limit with every word 0, what it does depends on
    the limit:
-   at the tail's index it writes nothing, since the next claim will bound the gap, as in
-   the design this page copies; at the end of the ring it scans back the same way and
-   covers the gap to the end, because no later claim can bound it and the ring would
-   otherwise stay blocked for good (ADR 0014). A claim in the gap that landed just before
-   the driver loaded the tail belongs to a live client, and its command is lost under the
-   padding; only the record at the consumer index is known to be older than the unblock
-   timeout, and the client's own response timeout reports the loss.
+   at the tail's index it writes nothing, since the next claim will bound the gap; at the
+   end of the ring it scans back the same way and covers the gap to the end, because no
+   later claim can bound it and the ring would otherwise stay blocked for good (ADR 0014).
+   A claim in the gap that landed just before the driver loaded the tail belongs to a
+   live client, and its command is lost under the padding; only the record at the
+   consumer index is known to be older than the unblock timeout, and the client's own
+   response timeout reports the loss.
 
 A producer whose claim was padded finds the word is not its claim word before it writes
 its message, or its claim's, commit's or abort's compare-and-swap fails, and reports
@@ -237,14 +237,14 @@ A claim that finds fewer free bytes than it needs fails with `full`. From step 3
 the whole ring has fewer free bytes than the record needs, nothing is written. From step
 4, when the record fits neither before the end of the ring nor at its start, the producer
 claims and writes only the padding record to the end, so that the next claim begins at
-index 0; the design this page copies does the same (ADR 0014). Either way the record is
-not written, and the producer returns `full` to its caller with an error that names this
-page; the caller retries after the consumer has read, or gives up. The driver
-reads the ring on every duty cycle, so a ring that stays full means the driver is stalled,
-which the consumer heartbeat shows, or that clients issue commands faster than one
-conductor reads them. `doctor` reads the tail and head positions from the file and reports
-the fill. The transition is a client's, and a client owns no counter in this slice (ADR
-0014). Capacity is fixed when the file is created; a larger ring means a restart.
+index 0. Either way the record is not written, and the producer returns `full` to its
+caller with an error that names this page; the caller retries after the consumer has
+read, or gives up. The driver reads the ring on every duty cycle, so a ring that stays
+full means the driver is stalled, which the consumer heartbeat shows, or that clients
+issue commands faster than one conductor reads them. `doctor` reads the tail and head
+positions from the file and reports the fill. The transition is a client's, and a client
+owns no counter in this slice (ADR 0014). Capacity is fixed when the file is created; a
+larger ring means a restart.
 
 ## Counters
 

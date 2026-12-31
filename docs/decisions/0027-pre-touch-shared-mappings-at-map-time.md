@@ -32,9 +32,8 @@ Transparent huge pages are `never` on both hosts and `/dev/shm` carries no `huge
 option, so `bench` hides the same faults only because its subscriber trails its publisher
 by more (one_way p50 250 ns against kip's 205) and loses fewer races.
 
-Aeron has the fix: `aeron.pre.touch.mapped.memory`, which touches every page of a
-mapping when it is made. Aeron defaults it off, because the touch costs time at map time
-and commits memory the file would otherwise take lazily.
+The fix is to touch every page of a mapping when it is made. It has a cost: the touch
+takes time at map time and commits memory the file would otherwise take lazily.
 
 ## Decision
 
@@ -51,7 +50,7 @@ and a knob whose only use is a faster-looking benchmark is refused by `CLAUDE.md
 
 ## Alternatives considered
 
-- **Aeron's key, default off.** Lost to invariant 5: the default would be the one that
+- **A key, default off.** Lost to invariant 5: the default would be the one that
   faults, and a new key needs a reason its default cannot be right, which this one has
   not; and to `CLAUDE.md`, which refuses a knob added to make a benchmark pass.
 - **Huge pages, by host policy (`shmem_enabled`) or `MAP_HUGETLB`.** Lost: the spec's
@@ -105,6 +104,5 @@ since an ADR is accepted on the evidence that informed it.
 
 - Card 136; card 91, which holds the trace and the host records.
 - `crates/cavalry-shm/src/pretouch.rs`; `crates/cavalry-shm/tests/pre_touch.rs`.
-- Aeron's `aeron.pre.touch.mapped.memory` (`MediaDriver.Context.preTouchMappedMemory`).
 - [ADR 0015](0015-measure-in-process-with-per-runner-baselines.md),
   [ADR 0016](0016-run-the-latency-gate-on-a-dedicated-host.md).

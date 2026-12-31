@@ -200,11 +200,15 @@ impl std::fmt::Display for RecordingsError {
                         leader's answer, and joined its leader's live log, which clears the \
                         floor cluster.vote_floor holds. It takes that leader only once it has \
                         heard every other member, and waits while one is stopped. It \
-                        catches up only while its leader's \
-                        log begins at position 0; where it no longer does, leave the member \
-                        stopped: the cluster goes on while a quorum of the others runs, and \
-                        is brought back to its full count by starting it again as a new \
-                        cluster, every member on a new log directory";
+                        catches up only from a leader whose log begins at position 0. \
+                        Where no other member's log does, leave the member stopped: \
+                        the cluster goes on while a quorum of the others runs. To have \
+                        every member again then, stop every member and \
+                                start the cluster again as a new \
+                        cluster, every member on a new log directory: that gives up \
+                        everything the cluster has committed. Keep the old log \
+                        directories, which hold the only copies, and start no member \
+                        of the new cluster on one of them";
         match self {
             RecordingsError::Io { what, path, source } => write!(
                 f,

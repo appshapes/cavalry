@@ -53,11 +53,6 @@ during which the recorder's floor is not yet one of the image's readers, goes in
 ADR's Revisit clause, since ADR 0042 is immutable; no `doctor` check, since one would
 fire for the stall that is the only way the window matters.
 
-Aeron's benchmarks measure latency by ping-pong: `EmbeddedPingPong` and the `Ping` and
-`Pong` samples send one message and wait for its echo, and its benchmark harness paces
-sends at a fixed rate rather than letting a publisher run free (read 2026-11-04 at
-`master`, `aeron-samples`).
-
 ## Decision
 
 The harness measures UDP with one message in flight. The publisher claims message i
@@ -150,10 +145,10 @@ link. Four rows and one peer:
   in Context: 8.6 ms at p50 is the window's depth, a number that moves with the
   publication window and the loopback's throughput and says nothing about the sender's
   or the receiver's duty cycle.
-- **Pacing at a fixed rate, Aeron's benchmark harness.** Lost for now: a rate is a
+- **Pacing at a fixed rate.** Lost for now: a rate is a
   number someone chooses, and at any rate below the path's a sample is the same thing
   one in flight measures, while at a rate above it the queue returns; one in flight
-  needs no number and is Aeron's own ping-pong. A rate returns with a throughput row,
+  needs no number. A rate returns with a throughput row,
   which is a different question and a Revisit clause.
 - **The round trip held to both hosts' baselines, the pair run twice with the roles
   swapped.** Lost: one clock, one profile; both hosts are in every sample, and a
@@ -265,6 +260,5 @@ for the stall; revisit if a stalled driver's recording is ever found short by a 
   `crates/cavalry/examples/quickstart.rs`; `scripts/quickstart.sh`;
   `crates/cavalry-control/src/doctor.rs`
 - `spec/udp.md`, "The sender", "The receiver", "Values"
-- Aeron, read 2026-11-04 at `master`: `aeron-samples/src/main/java/io/aeron/samples/{EmbeddedPingPong,Ping,Pong}.java`
 - AppShapes Trello card 182, its comments of 2026-10-31 and 2026-11-02; card 181's
   pull request 99

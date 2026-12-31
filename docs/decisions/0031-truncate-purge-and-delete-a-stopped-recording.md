@@ -1,4 +1,4 @@
-# 0031. Truncate, purge and delete a stopped recording with Aeron Archive's commands
+# 0031. Truncate, purge and delete a stopped recording with three commands
 
 - **Status:** Accepted
 - **Date:** 2026-10-29; accepted 2026-10-31 with the four amendments the review of pull
@@ -23,18 +23,17 @@ writes the state, 3, then removes the files".
 
 Two facts of the format shape the decision. The descriptor's start position is a
 creation field, written once under the creation checksum and never again (ADR 0024,
-`spec/durable-log.md`, "Descriptor"), so Aeron Archive's way of purging the oldest
-segments, which moves `startPosition` forward in the descriptor, is not available
-without a new field. The stop fields, bytes 8 to 24, are rewritable under their own
+`spec/durable-log.md`, "Descriptor"), so a purge of the oldest segments that moves
+the start position forward in the descriptor is not available without a new field. The
+stop fields, bytes 8 to 24, are rewritable under their own
 checksum, so a truncate fits the format as it is. Segment files are named by their base
 position and hold raw term bytes with no header, and recovery today reads a segment file
 missing between the start and the last as damage and sets the slot to state 2.
 
-Aeron Archive's commands are the reference: `truncateRecording(recordingId, position)`
-on a stopped recording, `purgeRecording(recordingId)` which deletes it, and
-`purgeSegments(recordingId, newStartPosition)` which removes whole segments before a
-position; with `detachSegments`, `attachSegments`, `migrateSegments` and
-`deleteDetachedSegments` for moving segments between archives. A wire change is a change
+The commands to add are three: one that truncates a stopped recording at a position, one
+that deletes it, and one that removes whole segments before a new start position.
+Commands that detach, attach and migrate segments, and delete the detached ones, are for
+moving segments between archives. A wire change is a change
 to `spec/`, a conformance test and a version bump before any code, and a decision
 CLAUDE.md says to ask about first; so is a change to the on-disk format.
 
@@ -45,7 +44,7 @@ answered with `operation success` or an error, in the id range ADR 0025 gave Cav
 in order after `stop replay`:
 
 - **`truncate recording`** (type id 261, `0x0105`): client id, correlation id, recording
-  id (i64), position (i64), Aeron's `truncateRecording`. The recording must be stopped;
+  id (i64), position (i64). The recording must be stopped;
   the position must be a multiple of 32 from the recording's retained position to its
   stop position, and a frame must begin at it or it must be the stop position, which
   the replayer checks by reading the frame header there before any catalog write, in
@@ -85,7 +84,7 @@ in order after `stop replay`:
   files past the stop it rebuilds, and a segment file cut and not yet extended reads as
   zeros past its end, as a short start segment does today.
 - **`purge segments`** (type id 262, `0x0106`): client id, correlation id, recording id,
-  new start position (i64), Aeron's `purgeSegments`. The recording must be stopped; the
+  new start position (i64). The recording must be stopped; the
   position must be a segment base, a multiple of the segment file length from the
   first segment's base, above the retained position and at most the stop position. The
   driver writes the position as the descriptor's **retained position**, the new field
@@ -94,7 +93,7 @@ in order after `stop replay`:
   from a position below it is answered as a position out of range, naming the retained
   position. `recording.segments_purged` adds one per segment file removed.
 - **`purge recording`** (type id 263, `0x0107`): client id, correlation id, recording
-  id, Aeron's `purgeRecording`: the delete ADR 0024 reserved. The recording must be
+  id: the delete ADR 0024 reserved. The recording must be
   stopped and have no live replay. The driver writes the state, 3, then removes the
   segment files and the time index; the slot stays, so the id never names another
   recording. `recording.deleted` adds one.
@@ -123,8 +122,8 @@ the retained position, which are removed, not read; a torn delete, state 3 with 
 present, runs again (ADR 0024).
 
 `start replay` after a purge: a position of −1 is the recording's retained position,
-which is its start position until a purge moves it, the role Aeron's moved
-`startPosition` plays; a position below the retained position, or above the extent, is
+which is its start position until a purge moves it; a position below the retained
+position, or above the extent, is
 code 23, and the message names the retained position and the extent; `replay ready`
 carries the position the replay starts at, the retained position when the command passed
 −1. The time index keeps its entries before the retained position, so
@@ -298,7 +297,7 @@ purge segments and delete.
   for removes a record the user may need; explicit commands and a scheduled script on
   the host that wants them keep the decision with the operator. Revisited when a user
   asks for retention by age or size and says what the default should be.
-- **Aeron's mutable start position for `purge segments`.** Lost: the start position is a
+- **A mutable start position for `purge segments`.** Lost: the start position is a
   creation field under the creation checksum (ADR 0024), and a field written once is
   what lets a reader trust the creation group with one check; a retained position in the
   reserved bytes keeps that and adds one group with one checksum.
@@ -360,12 +359,12 @@ purge segments and delete.
   the replayer's queue, off every data-plane thread.
 - **A delete that frees the slot for reuse.** Lost: ADR 0024's rule that an id never
   names another recording, which a client holding an old id depends on.
-- **Events for each command, as Aeron's `RecordingSignal`.** Lost for this version: the
+- **Events for each command.** Lost for this version: the
   commands are synchronous and the catalog is the record; a client that wants to know
   reads the catalog through `doctor` or the counters. A signal event comes with a need.
 - **Detach, attach and migrate segments.** Lost for this slice: there is one archive per
   host and no UDP, so nothing moves segments between hosts; the third slice's ADR decides.
-- **Truncate at any byte, as Aeron does.** Lost: a position inside a frame leaves a
+- **Truncate at any byte.** Lost: a position inside a frame leaves a
   partial frame at the end, which the replayer's whole-frame rule (ADR 0030) and the
   `frame` check would report as damage; a frame boundary or the stop keeps every
   recorded byte readable.
@@ -472,6 +471,4 @@ above.
   `spec/vectors/durable-log.py`; ADR 0023 (the slice), ADR 0024 (the format, state 3),
   ADR 0025 (recording), ADR 0030 (replay, the replayer thread), ADR 0035 (an empty
   replay).
-- Aeron Archive: `AeronArchive.truncateRecording`, `purgeRecording`, `purgeSegments`,
-  `detachSegments`, `ArchiveTool`.
 - Card 95, card 159 (the soak host that runs the purge).

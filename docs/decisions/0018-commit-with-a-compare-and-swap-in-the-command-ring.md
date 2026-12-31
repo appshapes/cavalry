@@ -8,25 +8,24 @@
 
 ## Context
 
-`spec/command-ring.md` version 0 copied Agrona's `ManyToOneRingBuffer` (ADR 0014): a
-producer claims a record with a release store of a negative length, writes its message,
-and commits with a release store of the positive length. When a producer claims and
-stalls past the unblock timeout, the client liveness timeout, the driver pads the claim,
-reads past it and zeroes it. The review of pull request 7 found what version 0 left
-unsaid, raised as issue 8: the stalled producer wakes and commits anyway, a release
-store of a positive header into a slot that is now behind the head. One lap later the
-consumer reaches that slot before any producer has claimed there, loads the stale
-header, delivers a command nobody sent, and releases a head past the tail; from then on
-every producer's claim reports `tail`. A ghost command is a delivery nobody asked for,
-invariant 1, and a ring that stops for every client is one throttled client taking the
-host down, which invariant 3 names as a condition the driver survives. Agrona has the
-same hole and lives with it by the liveness timeout alone.
+In `spec/command-ring.md` version 0 (ADR 0014), a producer claims a record with a
+release store of a negative length, writes its message, and commits with a release store
+of the positive length. When a producer claims and stalls past the unblock timeout, the
+client liveness timeout, the driver pads the claim, reads past it and zeroes it. The
+review of pull request 7 found what version 0 left unsaid, raised as issue 8: the
+stalled producer wakes and commits anyway, a release store of a positive header into a
+slot that is now behind the head. One lap later the consumer reaches that slot before
+any producer has claimed there, loads the stale header, delivers a command nobody sent,
+and releases a head past the tail; from then on every producer's claim reports `tail`. A
+ghost command is a delivery nobody asked for, invariant 1, and a ring that stops for
+every client is one throttled client taking the host down, which invariant 3 names as a
+condition the driver survives.
 
-Rjae decided on 2026-10-12, on the issue, grounded in the two forces Cavalry serves in
-Aeron's domains: no dropped messages and the highest throughput. The command ring is
-control traffic, a handful of commands per client per second, so a swap on its commit
-costs the data plane nothing; a ghost "remove subscription" or a ring every client has
-lost is a path from a paused container to dropped messages.
+Rjae decided on 2026-10-12, on the issue, grounded in the two forces Cavalry serves: no
+dropped messages and the highest throughput. The command ring is control traffic, a
+handful of commands per client per second, so a swap on its commit costs the data plane
+nothing; a ghost "remove subscription" or a ring every client has lost is a path from a
+paused container to dropped messages.
 
 ## Decision
 
@@ -37,27 +36,25 @@ no producer may claim there before the head is released. So: a producer claims b
 swapping its index from 0 to the claim word, the negative length and the type; it
 commits by swapping the claim word to the positive length and the type, and aborts by
 swapping it to the positive length and type −1; before it writes its message it loads
-the word with an acquire load; and the driver unblocks by swapping the word it loaded,
-a stale claim or a 0 at the head of a gap, to the padding. A failed swap or a changed
-word on the producer's side is `unblocked`: the driver padded the index, and the
-consumer may have read and zeroed it or another producer claimed it since. The producer
-writes nothing more, reports `unblocked` to its caller, whose command was not
-delivered, and may claim again. A failed swap on the driver's side writes nothing: a
-producer committed, aborted or claimed there in the same instant, and the next read or
-unblock finds the new word. The command ring's version is 1, so that a version 0 party,
-whose writes are stores, and a version 1 party refuse each other by the header rather
-than meet in the race. The late write of message bytes between the producer's load and
-its commit into a slot another producer has claimed since is bounded by the unblock
-timeout, as in the design this copies: a producer stalled that long between two
-adjacent stores has been timed out as a client, and the driver validates every command
-it decodes.
+the word with an acquire load; and the driver unblocks by swapping the word it loaded, a
+stale claim or a 0 at the head of a gap, to the padding. A failed swap or a changed word
+on the producer's side is `unblocked`: the driver padded the index, and the consumer may
+have read and zeroed it or another producer claimed it since. The producer writes
+nothing more, reports `unblocked` to its caller, whose command was not delivered, and
+may claim again. A failed swap on the driver's side writes nothing: a producer
+committed, aborted or claimed there in the same instant, and the next read or unblock
+finds the new word. The command ring's version is 1, so that a version 0 party, whose
+writes are stores, and a version 1 party refuse each other by the header rather than
+meet in the race. The late write of message bytes between the producer's load and its
+commit into a slot another producer has claimed since is bounded by the unblock timeout:
+a producer stalled that long between two adjacent stores has been timed out as a client,
+and the driver validates every command it decodes.
 
 ## Alternatives considered
 
-- **Keep Agrona's behaviour and document the timeout as the bound.** Lost: it leaves a
-  delivery nobody asked for and a stopped ring on a timeout, which is the thing about
-  the copied design that is hard to operate; the swap costs one atomic on a control
-  path.
+- **Keep the behaviour as it was and document the timeout as the bound.** Lost: it
+  leaves a delivery nobody asked for and a stopped ring on a timeout, which is hard to
+  operate; the swap costs one atomic on a control path.
 - **Swap only the commit and the abort, as the issue proposed.** Lost in the loom
   model: with the driver's padding still a store, one interleaving had the padding land
   on a record whose commit had succeeded an instant earlier, so the producer was told
@@ -103,8 +100,7 @@ it decodes.
 ## Consequences
 
 Easier: a lost command is reported to its sender, which may retry, and one stalled
-client cannot stop the ring for the others; the first place where Cavalry's ring is
-measurably more correct than the design it copies.
+client cannot stop the ring for the others.
 
 Harder: `Claim::commit`, `Claim::abort` and the message write return a result the
 caller must handle, and a dropped claim aborts without one; version 0 rings are
@@ -122,6 +118,4 @@ is wanted to close that write as well, with a layout change and a version.
 - `crates/cavalry-shm/src/command_ring/`: `cells.rs` (`commit`, `abort`, `check_claim`,
   the loom model), `file.rs` (`Claim`), `mod.rs` (`CommandRingError::Unblocked`)
 - GitHub issue 8; ADR 0010, ADR 0014
-- Agrona `ManyToOneRingBuffer`:
-  <https://github.com/aeron-io/agrona/blob/master/agrona/src/main/java/org/agrona/concurrent/ringbuffer/ManyToOneRingBuffer.java>
 - AppShapes Trello card 84, "Make the command ring's commit a compare-and-swap"
