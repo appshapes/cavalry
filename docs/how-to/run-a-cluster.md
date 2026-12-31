@@ -748,7 +748,7 @@ committed once a quorum, two of three, has it on disk.
     until that one runs again on the log directory it kept. If one of the two loses its
     log directory, that one cannot come back either, and the cluster commits nothing more
     in this version. Before you stop either of the two, ask the cluster for a snapshot,
-    as `WARN cluster.log_recordings_forgotten` below says: without one, that member can
+    as `WARN cluster.log_recordings_forgotten` above says: without one, that member can
     be refused with `log-forgotten` when it starts. If you do not know where a log
     begins, take this choice and leave this member running: it gives up nothing that the
     cluster has committed.
