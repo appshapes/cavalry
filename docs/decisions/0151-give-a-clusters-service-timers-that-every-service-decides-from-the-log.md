@@ -86,7 +86,7 @@ The service's snapshot holds its timers. This is version 2 of `spec/cluster.md`,
    some of it is pending nowhere, and the member cannot tell which.
 7. **A service's snapshot holds its timers**, as the timer record, template 104,
    between its client sessions and its section marker. This record gives no further
-   reason for the record's number. A snapshot with no timer
+   reason for the record's number or its layout. A snapshot with no timer
    pending is byte for byte version 1's. The member's snapshot does not change, and
    no file of `spec/durable-log.md` does.
 8. **A leader of version 2 appends a timer event whatever the versions of the other

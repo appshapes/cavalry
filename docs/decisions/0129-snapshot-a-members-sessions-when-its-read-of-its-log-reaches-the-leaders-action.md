@@ -62,7 +62,7 @@ open event. It is not the leader's own next session id. Each step is one duty
 cycle's work, and none waits. While the messages are written the module does not
 read its log. A step that fails ends the snapshot, counted in
 `cluster.snapshots_failed`, and the member goes on. This record gives no further
-reason for the stream's number or for the fields of the cluster session and the
+reason for the stream's number or for the layouts of the cluster session and the
 consensus module. A member still starts by reading its log from position 0: the
 start from a snapshot is the next change.
 
