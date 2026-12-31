@@ -14,5 +14,5 @@
   a laptop
   ([Read the nightly run of Brigade's server](docs/how-to/read-the-nightly-run-of-brigades-server.md);
   [ADR 0142](docs/decisions/0142-build-brigades-server-against-master-each-night-through-a-cargo-patch.md);
-  [ADR 0138](docs/decisions/0138-draw-the-finish-line-at-a-beta-that-is-an-alternative-to-aeron-and-build-it-sixth.md),
+  [ADR 0138](docs/decisions/0138-draw-the-finish-line-at-a-beta-and-build-it-sixth.md),
   feature 2; work item 362).

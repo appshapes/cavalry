@@ -11,5 +11,5 @@
   padding
   ([What does Brigade's server rely on?](docs/explanation/what-brigades-server-relies-on.md);
   [Change a call that Brigade's server makes](docs/how-to/change-a-call-that-brigades-server-makes.md);
-  [ADR 0138](docs/decisions/0138-draw-the-finish-line-at-a-beta-that-is-an-alternative-to-aeron-and-build-it-sixth.md),
+  [ADR 0138](docs/decisions/0138-draw-the-finish-line-at-a-beta-and-build-it-sixth.md),
   condition 9; work item 362).
