@@ -95,8 +95,9 @@ STATUSES = re.compile(r"^- \*\*Status:\*\* (Accepted|Superseded by \d{4}|Rejecte
 # to do with it.
 PROPOSED = re.compile(r"^- \*\*Status:\*\* Proposed\s*$")
 ADR_NAME = re.compile(r"^(\d{4})-[a-z0-9-]+\.md$")
-# What may be a record's file name inside a path. `followed` asks whether it is one.
-RECORD_FILE = re.compile(r"(?<![\w-])\d{4}-[a-z0-9-]+\.md\b")
+# What may be a record's file name inside a path. `followed` asks whether it is one. The
+# group keeps each such name in what `split` returns, at an odd index.
+RECORD_FILE = re.compile(r"(?<![\w-])(\d{4}-[a-z0-9-]+\.md)\b")
 LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 REF_DEF = re.compile(r"^\s*\[[^\]]+\]:\s*(\S+)", re.M)
 PUB_LINE = re.compile(r"^[+-]\s*pub\s")
@@ -608,12 +609,15 @@ def record_names(rev: str | None) -> set[str]:
     return {n for n in (Path(name).name for name in names) if ADR_NAME.match(n)}
 
 
-def followed(text: str, records: set[str]) -> list[str]:
-    """The lines of a record that may not change: all but its Status, with the file name of
-    a record in `records` read as its number alone, so that a path may follow a rename and
-    a name that only looks like a record's may not change (ADR 0203)."""
-    name = lambda m: m.group(0)[:4] if m.group(0) in records else m.group(0)
-    return [RECORD_FILE.sub(name, line) for line in text.splitlines() if not STATUSES.match(line)]
+def followed(text: str, records: set[str]) -> list[list]:
+    """The lines of a record that may not change: all but its Status, each split at what may
+    be a record's file name. The file name of a record in `records` is read as its number in
+    a tuple, which no text equals, so that a path may follow a rename and nothing else may
+    change: not a name that only looks like a record's, and not a record's file name for its
+    number written alone in the text, or the reverse (ADR 0203)."""
+    name = lambda i, part: (part[:4],) if i % 2 and part in records else part
+    return [[name(i, part) for i, part in enumerate(RECORD_FILE.split(line))]
+            for line in text.splitlines() if not STATUSES.match(line)]
 
 
 def record_at(rev: str, path: str) -> str | None:
