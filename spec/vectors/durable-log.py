@@ -276,7 +276,7 @@ def position_vector(name, d, position):
     term_count = position >> position_bits
     term_id = (d["initial_term_id"] + term_count) & 0xFFFFFFFF
     term_id = term_id - (1 << 32) if term_id >= (1 << 31) else term_id
-    # Aeron's rule: segments start at the start position's term base, then whole segments.
+    # Segments start at the start position's term base, then whole segments.
     start_term_base = d["start_position"] - (d["start_position"] % term_length)
     from_base = position - start_term_base
     base = start_term_base + from_base - (from_base % segment_length)

@@ -95,8 +95,6 @@ WAITS = (
     "crates/cavalry-shm/src/command_ring/cells.rs", "crates/cavalry-shm/src/command_ring/layout.rs",
     "crates/cavalry-shm/src/log/file.rs", "crates/cavalry-shm/src/log/layout.rs",
     "crates/cavalry-shm/src/spsc.rs",
-    # 810, part 5
-    "spec/",
 )
 
 RUN = re.compile(r"[a-z0-9]+")

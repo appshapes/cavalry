@@ -11,9 +11,7 @@ stands (`spec/client-protocol.md`, `spec/log-buffer.md`), every public item of
 Rust API lacks: one Rust core serves every language, and a client in another language
 is a thin wrapper over this header. It is on the data plane: a claim, a commit, an
 offer and a poll cross it per message, a cluster session's offer and poll and a
-cluster service's poll and reply among them. In Aeron, this is the C client, `aeronc.h`,
-which re-implements the Java one; here the names and the codes are Aeron's where the
-concept matches, and the differences are on this page (ADR 0051; `docs/glossary.md`).
+cluster service's poll and reply among them (ADR 0051; `docs/glossary.md`).
 A change to a declaration on this page, a function, a type, a constant, a code or the
 macro, is a new version, a new ADR and new vectors, before any code. Release 0.1.0
 ships version 8, and a 0.1.x release moves it no further (ADR 0195).
@@ -69,14 +67,12 @@ The structs the caller owns. Every struct has C's natural layout, with no packin
   per publication, and a claim allocates nothing.
 - **The header values.** `cavalry_header_values_frame_t` is the data frame header's
   nine fields in the order and the types of `spec/frame.md`, 32 bytes, and
-  `cavalry_header_values_t` nests it as `frame`, so a program ported from Aeron reads
-  `values.frame.session_id` unchanged. The outer struct has no `initial_term_id` and no
+  `cavalry_header_values_t` nests it as `frame`, so a program reads
+  `values.frame.session_id`. The outer struct has no `initial_term_id` and no
   `position_bits_to_shift`: the header the handler is given carries neither, and a
-  ported line that reads them fails to compile rather than reading a wrong value. The
-  image's constants carry the two instead ("A frame's position"). One field differs
-  from Aeron's frame struct in type: `type` is `uint16_t`, as `spec/frame.md` types it,
-  where Aeron's is `int16_t`; `version` is `int8_t` in both. Every frame type `spec/`
-  gives is below 12, so `type` reads the same in either.
+  line that reads them fails to compile rather than reading a wrong value. The
+  image's constants carry the two instead ("A frame's position"). `type` is
+  `uint16_t` and `version` is `int8_t`, as `spec/frame.md` types them.
 - **The fault.** The fault the subscription's last poll stopped on, or the committed
   log's, or the cluster session's. `code` is 120, 121,
   122 or 123 ("Error codes"), the code `cavalry_errcode` gave after that poll, and 0
@@ -175,7 +171,7 @@ timers too: here the handler calls `cavalry_cluster_service_schedule_timer` and
 
 `cavalry_publication_try_claim`, `cavalry_publication_offer` and
 `cavalry_cluster_session_offer` return the position after the frame or the message,
-or one of six negative values, Aeron's:
+or one of six negative values:
 
 | Define | Value | When |
 | --- | --- | --- |
@@ -184,9 +180,9 @@ or one of six negative values, Aeron's:
 | `CAVALRY_PUBLICATION_ADMIN_ACTION` | −3 | the term rotated under the claim: try again at once |
 | `CAVALRY_PUBLICATION_CLOSED` | −4 | the client this publication belongs to is closed; `cavalry_closed` says why. From `cavalry_cluster_session_offer`, the session is closed, when `cavalry_cluster_session_closed` gives a reason, or its client is |
 | `CAVALRY_PUBLICATION_MAX_POSITION_EXCEEDED` | −5 | the stream reached the largest position its term length allows |
-| `CAVALRY_PUBLICATION_ERROR` | −6 | the thread's error is set: a message longer than the publication allows, `CAVALRY_ERR_TOO_LONG`, with the length asked for and the limit in the message, as Aeron's C client answers a length over its limit with `ERROR` and `EINVAL`; or a call that cannot answer |
+| `CAVALRY_PUBLICATION_ERROR` | −6 | the thread's error is set: a message longer than the publication allows, `CAVALRY_ERR_TOO_LONG`, with the length asked for and the limit in the message; or a call that cannot answer |
 
-The five are the Rust `Offer`'s five Aeron variants on Aeron's values, and `ERROR` is
+The first five are the Rust `Offer`'s variants of the same names, and `ERROR` is
 the one place `Offer::TooLong` reaches a caller; there is no seventh code.
 
 `cavalry_cluster_service_reply` returns what became of a reply, one of six positive
@@ -215,7 +211,7 @@ outside the service's handler:
 | `CAVALRY_CLUSTER_TIMER_REFUSED` | 2 | the service holds the service's timers of `spec/cluster.md`, "Values", 1,024, and the id is none of them: nothing changed. The service beside every other member is answered the same at the same entry. A program with more deadlines than that keeps them in its own state and schedules one timer for the earliest |
 
 `cavalry_cluster_service_action` takes what the handler does with its entry, one of
-three values, Aeron's names on Aeron's values:
+three values:
 
 | Define | Value | What the poll does |
 | --- | --- | --- |
@@ -223,8 +219,8 @@ three values, Aeron's names on Aeron's values:
 | `CAVALRY_ACTION_BREAK` | 2 | the entry is taken, and the poll ends after it |
 | `CAVALRY_ACTION_CONTINUE` | 4 | the entry is taken, and the poll goes on to the next. The action of a handler that does not call the function |
 
-There is no 3: Aeron's `COMMIT` stores the reader's position at once, and a read here
-stores its position once, when it ends (`spec/log-buffer.md`, "Reading"; ADR 0114).
+There is no 3: it is left free for an action that stores the reader's position at once,
+and a read here stores its position once, when it ends (`spec/log-buffer.md`, "Reading"; ADR 0114).
 
 `cavalry_cluster_service_restore` returns what a service found to start from, one of
 three positive values, the Rust `Restored`'s three in order, or −1 with the error:
@@ -381,7 +377,7 @@ handler, the service and the client the poll was called with, as the Rust
 | --- | --- |
 | `cavalry_buffer_claim_set_reserved_value`, `_commit`, `_abort` | the claim's own functions, as the function table and "Which claim a struct names" say |
 | `cavalry_publication_constants` | 0, from the handle's copy |
-| `cavalry_publication_try_claim`, `cavalry_publication_offer` | `CAVALRY_PUBLICATION_ERROR` with `CAVALRY_ERR_CLAIM_OUTSTANDING`; Aeron's C client lets a concurrent publication offer beside a claim, and this ABI keeps the Rust rule |
+| `cavalry_publication_try_claim`, `cavalry_publication_offer` | `CAVALRY_PUBLICATION_ERROR` with `CAVALRY_ERR_CLAIM_OUTSTANDING`, for a concurrent publication too: this ABI keeps the Rust rule |
 | `cavalry_publication_position`, `_position_limit` | −1 with `CAVALRY_ERR_CLAIM_OUTSTANDING` |
 | `cavalry_publication_is_connected`, `_is_closed` | `false` with `CAVALRY_ERR_CLAIM_OUTSTANDING` |
 | `cavalry_publication_close` | aborts the claim, then closes |
@@ -482,8 +478,8 @@ By convention and not by the borrow checker:
   client it was given. A program closes its services before its client, so that
   each replay is stopped at once.
   `cavalry_context_close` before or after the `cavalry_close` of a client the context
-  made is allowed too, since the client copied the directory; a program ported from
-  Aeron, which closes the context last, is correct here as well. One context may make
+  made is allowed too, since the client copied the directory; a program that
+  closes the context last is correct as well. One context may make
   any number of clients, each `cavalry_init` reading the directory at its call.
 - A claim's `data` is valid from `try_claim` until its commit or abort, and a claim is
   committed or aborted once; a claim neither committed nor aborted before the
@@ -567,8 +563,7 @@ undefined.
 ## A frame's position
 
 The image's `initial_term_id` and `position_bits_to_shift`, the base-2 logarithm of
-its term length, are the Rust `Image::positions()` in C, under the names Aeron's own
-`aeron_image_constants_t` gives them. A frame's position is its term count shifted
+its term length, are the Rust `Image::positions()` in C. A frame's position is its term count shifted
 left by `position_bits_to_shift`, plus its `term_offset`, with the term count computed
 in 32-bit two's complement as `spec/log-buffer.md`, "Positions", says: in C,
 `(int32_t)((uint32_t)term_id - (uint32_t)initial_term_id)`, so that the subtraction is
@@ -632,8 +627,7 @@ A service's program holds the cluster's state, and only the program can turn it 
 bytes. So the ABI asks it for them at one place in the log, the same beside every
 member, and gives them back at its next start, as the Rust `ClusterService` does
 (`spec/cluster.md`, "A service's snapshot" and "A service's start"; ADR 0131, ADR
-0132). In Aeron, these are a service's `onTakeSnapshot` and the snapshot image of its
-`onStart`.
+0132).
 
 1. **Start.** Before its first poll the program calls
    `cavalry_cluster_service_restore`. `CAVALRY_CLUSTER_RESTORED_STATE` gives it its
@@ -830,14 +824,14 @@ poll is built on; the armed recording, `Cavalry::arm_recording` and
 sync of a recording on command, `Cavalry::sync_recording`, `Recording::sync` and
 `Recording::request_sync`; the channel status as a function, which the counters file
 holds; a vectored offer, the controlled and block polls and the fragment assemblers;
-the destinations of a subscription, Aeron's multi-destination subscription; an add
+a subscription with several destinations; an add
 or a command from inside a cluster service's handler, which the Rust
 `ClusterService::poll` refuses by its borrow of the client (ADR 0123); the Rust
 `SnapshotCause` as a value, whose name the message of
 `CAVALRY_ERR_CLUSTER_SNAPSHOT_FAILED` carries in its parentheses, since every cause
 asks the same of a program, to call again or poll on (ADR 0146); `revoke`
 and `append_padding`; `local_sockaddrs`; `print_counters` and
-the `cnc` family, which `cavalry doctor` serves; `cavalry_header_position` and the
+the functions that open the counters file without a client, which `cavalry doctor` serves; `cavalry_header_position` and the
 position context in the header's values; the Rust `Flags::NONE` and `Flags::RESERVED`,
 which a C caller writes as 0 and reads from the flags byte; and the Rust `reason()` names of `Offer`,
 `Closed`, `Fault`, `ClientError` and `ClusterError`, which every message carries in its parentheses
