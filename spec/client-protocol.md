@@ -7,10 +7,9 @@ broadcast buffer (`spec/broadcast-buffer.md`); and the timeouts by which each si
 the other is gone. This page is the record types and message encodings both ring pages
 defer to, and it says what the driver does with a command and what it rejects, which is
 what bounds the late message write of ADR 0018. It is control plane: a command per
-publication or subscription, never a message per frame. In Aeron, this is the control
-protocol of `io.aeron.command`, its type ids and flyweights (ADR 0019;
-`docs/glossary.md`). Version 1 adds the recording commands and events, the first of
-Cavalry's own, in type id ranges of its own beside Aeron's, and the error codes they
+publication or subscription, never a message per frame (ADR 0019;
+`docs/glossary.md`). Version 1 adds the recording commands and events, the first of a
+second range of type ids for each, beside version 0's, and the error codes they
 answer with (ADR 0025); every version 0 encoding is unchanged, so a version 0 client's
 commands are version 1 commands. Version 2 adds the replay commands and events, the next
 ids in the same ranges, and error code 23 (ADR 0030); every version 1 encoding is
@@ -20,13 +19,13 @@ in progress (ADR 0031); every version 2 encoding is unchanged. Version 4 accepts
 `cavalry:udp` channel wherever a command carries one (`spec/udp.md`, "The channel
 URI"), adds the channel status indicator id to `publication ready`, `exclusive
 publication ready` and `subscription ready`, the field ADR 0019 left to the UDP
-version, names an image's source identity by its sender's address, takes Aeron's error
+version, names an image's source identity by its sender's address, takes error
 codes 4 and 9, adds the two endpoint registries and the `images/` directory, and grows
 the counters file (ADR 0040); every version 3 encoding is unchanged but those three
 events, so a version 3 client closes on the first `publication ready` or `subscription
 ready` a version 4 driver sends, as the reserved-id rule below says, and an upgrade
 restarts the clients before the driver. Version 5 adds `add destination` and `remove
-destination`, Aeron's type ids 7 and 8, for a publication on a control channel of
+destination`, type ids 7 and 8, for a publication on a control channel of
 `spec/udp.md`, version 1, and reads `control`, `control-mode` and `fc` on a
 publication's channel (ADR 0053); every version 4 encoding is unchanged, so a version
 4 client's commands are version 5 commands, and a version 4 driver answers the two
@@ -41,14 +40,14 @@ a destination's and a replay's and reading past them on a recording's (ADR 0059)
 version 5
 encoding is unchanged, so a version 5 client's commands are version 6 commands, and a
 version 5 driver answers the arming case with code 20. Version 7 adds `add counter`
-and `remove counter`, Aeron's type ids 9 and 10, their events `counter ready` and
-`unavailable counter`, Aeron's 3848 and 3849, Aeron's error code 5 and a registry of
+and `remove counter`, type ids 9 and 10, their events `counter ready` and
+`unavailable counter`, 3848 and 3849, error code 5 and a registry of
 the counters clients have added, for a counter whose type `counters.toml` gives a
 client (`spec/counters-file.md`, "`counters.toml`"; ADR 0062); every version 6
 encoding is unchanged, so a version 6 client's commands are version 7 commands, a
 version 6 driver answers the two commands with code 6, and a version 6 client closes
 on the first of the two events a version 7 driver sends, as the reserved-id rule
-below says. Version 8 adds `sync recording`, the next of Cavalry's own type ids, 264,
+below says. Version 8 adds `sync recording`, the next type id of the second range, 264,
 by which a client has the recorder sync what it has written of a recording without
 waiting for the recorder's sync once a second (ADR 0069); every version 7 encoding is
 unchanged, so a version 7 client's commands are version 8 commands, and a version 7
@@ -417,11 +416,10 @@ whose bytes or padding run past the message is `string`.
 | 263 (`0x0107`) | purge recording | client id, correlation id, recording id |
 | 264 (`0x0108`) | sync recording | client id, correlation id, recording id |
 
-Type ids 1 to 255 (`0x01` to `0xFF`) are Aeron's: 12 to 255 are reserved for
-the commands Aeron's control protocol numbers, present and future, and a later version
-takes one with its feature under Aeron's number, as version 5 took 7 and 8 and version
+Type ids 1 to 255 (`0x01` to `0xFF`) are the first range: 12 to 255 are reserved,
+and a later version takes one with its feature, as version 5 took 7 and 8 and version
 7 took 9 and 10. Type ids 257 to 511 (`0x0101` to
-`0x01FF`) are Cavalry's own, taken in order from 257, and 265 to 511 are reserved for
+`0x01FF`) are the second range, taken in order from 257, and 265 to 511 are reserved for
 later versions; 256, and 512 and above, lie outside both ranges and are reserved too. The
 driver answers any reserved id with an `error` event whose code is 6. Every command
 begins with the same 16 bytes:
@@ -461,8 +459,8 @@ Then, by command:
 A recording's *extent* is the bytes a replay may read: its stop position once it is
 stopped, and its synced position, `recording.synced_position`, while it is live, since a
 replay plays no byte a restart would not find (CLAUDE.md, invariant 1). The position and
-length conventions are Aeron Archive's: −1 is `NULL_POSITION` and `NULL_LENGTH`,
-2^63 − 1 is `Long.MAX_VALUE` (ADR 0030).
+length conventions: −1 is `NULL_POSITION` and `NULL_LENGTH`, and 2^63 − 1 is the
+largest `i64` (ADR 0030).
 
 What the driver does with each, after the checks of "What the driver rejects":
 
@@ -538,7 +536,7 @@ What the driver does with each, after the checks of "What the driver rejects":
   none while its replies wait for room, so that the change takes effect at the start
   of the cycle that takes it, the next cycle only when nothing waits ahead of it, and
   until then nothing the endpoint sends reaches the destination; the answer does not
-  wait for the sender, as Aeron's destination commands do not (ADR 0057). A destination is its endpoint as the add
+  wait for the sender (ADR 0057). A destination is its endpoint as the add
   writes it, the host compared byte for byte and the port by value: one the endpoint
   already has is added again by nothing and answered the same, so that a client that
   retries after a response timeout is not refused, and two writings of one address
@@ -799,8 +797,8 @@ What the driver does with each, after the checks of "What the driver rejects":
   recording stops; a length within the extent ends at the end position, and since
   frames are played whole, a frame that begins before the end position is played to its
   end and the replay ends at the first frame boundary at or after the end position, so
-  that the position `replay stopped` carries is a multiple of 32 as every position is
-  (Aeron's replay plays a fragment that begins within its length whole). The driver
+  that the position `replay stopped` carries is a multiple of 32 as every position is.
+  The driver
   then creates the replay's *publication*: a log in `publications/<replay session
   id>.logbuffer` of the recording's term length, MTU length and initial term id, type 1
   (exclusive), with a new session id and the replay stream id, created at the replay's
@@ -854,7 +852,7 @@ What the driver does with each, after the checks of "What the driver rejects":
   session id no live replay holds is already stopped, and the answer is `operation
   success` with nothing done, since a correlation id is never reused. Any client may
   stop any replay.
-- **truncate recording.** Aeron Archive's `truncateRecording`: the recording keeps its
+- **truncate recording.** The recording keeps its
   bytes before the position and loses the rest. The checks, in order: a recording id
   below 0 or at or past the next recording id is code 21; a recording that is live or
   stopping, that a replay starting or live is reading, or that one of the three
@@ -880,7 +878,7 @@ What the driver does with each, after the checks of "What the driver rejects":
   message names the file and what the recording holds now. A catalog write of the
   command's that fails is code 12 the same way, with the same repair, so a failed last
   write of a truncate never leaves the slot reading live over files already cut.
-- **purge segments.** Aeron Archive's `purgeSegments`: the recording's segment files
+- **purge segments.** The recording's segment files
   whose bytes lie wholly before the new start position go, and the position becomes the
   recording's retained position. The same first checks as truncate recording; then a
   new start position that is not a segment base of the recording, at or below the
@@ -892,7 +890,7 @@ What the driver does with each, after the checks of "What the driver rejects":
   entries, so an instant before the purge resolves as before and `start replay` refuses
   the position it resolves to with code 23, naming the retained position. A file the
   driver could not remove is code 12 as for a truncate.
-- **purge recording.** Aeron Archive's `purgeRecording`: the delete `spec/durable-log.md`
+- **purge recording.** The delete `spec/durable-log.md`
   reserved as state 3. The same first checks as truncate recording, and a recording a
   live replay reads is code 24. The driver writes the state, 3, then removes the segment
   files and the time index, one per duty cycle, and answers `operation success`;
@@ -965,8 +963,8 @@ limit among them, and its send endpoint is released, once the sender has replied
 close, as for any publication.
 
 Session ids are the driver's to choose: it starts at a random i32 and adds 1 per new
-publication, skipping any id a live publication of the same stream id holds, as Aeron's
-driver does. Stream ids are the client's: any i32. A client's registration of a
+publication, skipping any id a live publication of the same stream id holds.
+Stream ids are the client's: any i32. A client's registration of a
 publication or subscription is the correlation id of the command that added it, and
 `remove publication` and `remove subscription` name it. A publication's registration id
 is the first such registration, the one that created its log: it names the log file, it
@@ -1034,9 +1032,9 @@ the publication window, since the limit respects its position.
 | 4099 (`0x1003`) | replay ready | correlation id, replay session id, recording id, start position, session id, stream id |
 | 4100 (`0x1004`) | replay stopped | replay session id, position, reason |
 
-Type ids 3841 to 4095 (`0x0F01` to `0x0FFF`) are Aeron's: 3851 to 4095 are
-reserved for the events Aeron's control protocol numbers, present and future. Type ids
-4097 to 4351 (`0x1001` to `0x10FF`) are Cavalry's own, taken in order from 4097, and 4101
+Type ids 3841 to 4095 (`0x0F01` to `0x0FFF`) are the first range of events: 3851 to
+4095 are reserved. Type ids
+4097 to 4351 (`0x1001` to `0x10FF`) are the second range, taken in order from 4097, and 4101
 to 4351 are reserved for later versions; 4096, and 4352 and above, lie outside both ranges
 and are reserved too. A client that receives any reserved id reports `type` and closes,
 since an event it cannot decode may be the one it needed. A version 0 client therefore
@@ -1194,8 +1192,8 @@ nothing polls, are dropped.
 | 23 | position out of range | start replay names a position that is not a multiple of 32, below the recording's retained position or above its extent; truncate recording names one that is not a multiple of 32 from the retained position to the stop position or at which no frame begins; purge segments names one that is not a segment base above the retained position and at most the stop position; the message names the bounds |
 | 24 | recording busy | truncate recording, purge segments, purge recording or start replay names a recording that is live or stopping, that a replay is reading, or that a retention command is working on; the message says which and what to do |
 
-Codes 8, 13 and 14 are Aeron's for features outside this version, 15 to 19 are
-left free for Aeron's later codes, and all are reserved; Cavalry's own codes count up
+Codes 8, 13 and 14 are for features outside this version, 15 to 19 are free, and all
+are reserved; the codes of the features that version 1 and later add count up
 from 20 and stay below 100, because the C ABI carries them to a caller on their
 values and keeps 100 and above for its own (`spec/c-abi.md`, "Error codes").
 
@@ -1217,8 +1215,7 @@ values and keeps 100 and above for its own (`spec/c-abi.md`, "Error codes").
 | replay connect timeout | 5 s | the driver | a replay whose publication has had no subscriber, or over `cavalry:udp` has not been connected as `spec/udp.md`, "The sender", defines it, for this long ends with reason 2: measured from the replay's start, from the moment its last subscriber went, or over `cavalry:udp` from the moment the connection timeout passed |
 | closing endpoint wait | 5 s | the driver | an `add subscription` that has waited this long for its channel's previous receive endpoint to close, or for a closed publication's control socket on its endpoint's address to go, and an `add publication` that has waited this long for a receive endpoint that holds its control address to close, measured from the moment the driver read it, is answered with code 4 and registers nothing ("Commands"); half the response timeout, so that the answer reaches the client before the client reports the add lost |
 
-These are Aeron's values, and they are the driver's in this version. The closing
-endpoint wait is Cavalry's own (ADR 0049).
+These are the driver's values in this version. ADR 0049 has the closing endpoint wait.
 
 A process reads two clocks (ADR 0109). Its **epoch clock** is the host's wall clock,
 nanoseconds since the Unix epoch: the clock the driver stores in the consumer

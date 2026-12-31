@@ -4,8 +4,7 @@ The UDP transport carries one publication's stream from the driver on one host t
 driver on another: the sender puts the frames of the publication's log buffer into
 datagrams, the receiver rebuilds them into an image, a log buffer its subscribers read
 as they read any log, and four control frames keep the two in step: the setup frame, the
-status message, the NAK and the RTT measurement. In Aeron, this is the transport
-protocol specification's UDP media, its frames field for field (ADR 0040;
+status message, the NAK and the RTT measurement (ADR 0040;
 `docs/glossary.md`). The data frame header is `spec/frame.md`; the log buffer and the
 image are `spec/log-buffer.md`; the channel a client names is `spec/client-protocol.md`.
 This page is the bytes on the wire, the rules both sides follow, and the counters that
@@ -44,7 +43,7 @@ its frame length is the padding's, checked against the term and not against the 
 present, and the frame counts its aligned length in the term, so a datagram that ends
 with one ends where the padding ends, the end of the term when the padding fills it. A
 padding frame's body is zeros a reader never reads, and a term is zero before a frame
-lands in it, so nothing of it need cross the wire, which is Aeron's rule (ADR 0045). A
+lands in it, so nothing of it need cross the wire (ADR 0045). A
 datagram is at most the
 publication's MTU length, 1408 bytes in this version (`spec/log-buffer.md`, "Header").
 Integers are little-endian (`spec/README.md`). Every frame begins with the data frame
@@ -58,7 +57,7 @@ header's first eight bytes: frame length (i32), version (i8), flags (u8) and typ
 | 3 | status message | below |
 | 5 | setup | below |
 | 6 | RTT measurement | below |
-| 4, 7, 8, 9, 10, 11 | Aeron's error, resolution, encrypted and response frames | reserved |
+| 4, 7, 8, 9, 10, 11 | error, resolution, encrypted and response frames | reserved |
 | 12 and above | | reserved |
 
 A receiver of version 0 drops a frame whose version is not 0 or whose type it does not
@@ -78,7 +77,7 @@ The sender's announcement of a stream: 40 bytes, type 5.
 | --- | --- | --- | --- | --- |
 | 0 | 4 | frame length | i32 | 40 |
 | 4 | 1 | version | i8 | 0 |
-| 5 | 1 | flags | u8 | bit 7 (`0x80`, send response setup) and bit 6 (`0x40`, group) are Aeron's and reserved: written 0, ignored by a reader of this version; the other bits reserved the same way |
+| 5 | 1 | flags | u8 | bit 7 (`0x80`, send response setup) and bit 6 (`0x40`, group) are reserved: written 0, ignored by a reader of this version; the other bits reserved the same way |
 | 6 | 2 | type | u16 | 5 |
 | 8 | 4 | term offset | i32 | the term offset of the sender position; a multiple of 32 below the term length |
 | 12 | 4 | session id | i32 | the publication's |
@@ -87,7 +86,7 @@ The sender's announcement of a stream: 40 bytes, type 5.
 | 24 | 4 | active term id | i32 | the term id of the sender position |
 | 28 | 4 | term length | i32 | the log's: a power of two from 65536 to 1073741824 |
 | 32 | 4 | MTU length | i32 | the publication's: a multiple of 32 from 64 to 65504 |
-| 36 | 4 | TTL | i32 | 0 in this version; Aeron's multicast time to live |
+| 36 | 4 | TTL | i32 | 0 in this version; the multicast time to live |
 
 ### Status message
 
@@ -106,7 +105,7 @@ The receiver's report of where its subscribers are and how far the sender may ru
 | 20 | 4 | consumption term offset | i32 | its term offset: a multiple of 32 below the term length |
 | 24 | 4 | receiver window length | i32 | how far past the consumption position the sender may send: 0 or more |
 | 28 | 8 | receiver id | i64 | the receiving driver's id, random at its start |
-| 36 | 8 | group tag | i64 | present when the frame length is 44; Aeron's flow control group; a receiver of this version sends none and a sender ignores one |
+| 36 | 8 | group tag | i64 | present when the frame length is 44; the flow control group; a receiver of this version sends none and a sender ignores one |
 
 ### NAK
 
@@ -185,9 +184,8 @@ A publication's channel, with an endpoint or a control address, may name `ssc=tr
 publication connects it while no receiver answers, so that a publisher appends to a
 recorded stream that nobody receives yet ("The sender"); `false` is the default, what a
 channel that names no `ssc` gets, and under it a publication is connected by a receiver
-alone. In Aeron, this is the channel parameter `ssc`: a spy there is a subscription
-that reads a publication's log on the publisher's own driver, which is how Aeron's
-archive records a publication, and the one spy this version has is the driver's
+alone. A *spy* is a subscription that reads a publication's log on the publisher's own
+driver, and the one spy this version has is the driver's
 recorder (ADR 0098). `ssc` is a publication's, as `fc` is: an `add subscription`, a
 destination channel or a `start replay` channel that names it is refused, and on a
 `start recording` channel it takes no part, as `fc` takes none.
@@ -207,9 +205,7 @@ replay's publication is created at the replay's position under its recording's i
 term id, and on a `start recording` channel they take no part, as its `fc` takes none,
 since the command matches a stream by its resolved channel and a client records the
 publication it created under the channel it holds (`spec/client-protocol.md`,
-"Commands"). In Aeron, these are the `init-term-id`, `term-id`
-and `term-offset` parameters of a publication's channel (ADR 0059); `term-length`,
-which they count in, came with version 4, below.
+"Commands"; ADR 0059). `term-length`, which they count in, came with version 4, below.
 
 A publication's channel, with an endpoint or a control address, may name
 `term-length=<length>`: the length in bytes of each of the three terms of the
@@ -226,8 +222,7 @@ the lesser of the receiver window length of "Values" and half the term. `term-le
 is a publication's, as `fc` is: an `add subscription`, a destination channel or a
 `start replay` channel that names it is refused, since an image takes its sender's
 term length and a replay's publication its recording's, and on a `start recording`
-channel it takes no part. In Aeron, this is the `term-length` parameter of a
-publication's channel (ADR 0099).
+channel it takes no part (ADR 0099).
 
 Two channels are the same channel when their resolved endpoint and interface are the
 same, or their resolved control addresses are the same: a second `add publication` on
@@ -404,7 +399,7 @@ window while the publication is connected and at the sender position otherwise, 
 the publisher reads `not connected` (`spec/log-buffer.md`, "Claim, commit and abort"),
 keeps `is connected` to match, unblocks the log as "The driver" there says with the
 sender position as the consumer position, and cleans it only up to a term length behind
-the sender position, Aeron's rule, so that the resend window below the sender position
+the sender position, so that the resend window below the sender position
 is never cleaned (ADR 0041). The consumer position the limit is kept from is the sender
 position, which stands over `cavalry:udp` where the slowest subscriber's position
 stands over `cavalry:ipc`. For a recorded publication (`spec/client-protocol.md`,
@@ -493,8 +488,7 @@ its log is removed. On a channel with an endpoint a status message with the
 end-of-stream flag ends the linger when it arrives, since the one receiver it comes
 from has the stream to its end. On a control channel it does not: one destination's end
 of stream says nothing of another's, whose receiver may still be NAKing the tail, so
-the publication lingers for the linger timeout, which is Aeron's rule for a
-multi-destination publication (ADR 0054). One thing ends a control channel's linger
+the publication lingers for the linger timeout (ADR 0054). One thing ends a control channel's linger
 before its time: an `add subscription` on the same driver whose endpoint is the
 channel's control address, while every publication on that send endpoint is closed
 ("The receiver", the endpoints; ADR 0153). The driver ends the linger of each such
@@ -512,8 +506,7 @@ the publication is closed and the sender position has reached the end of stream
 position, the condition under which its heartbeats carry EOS, a status message with the
 send-setup flag is ignored and counted in `sender.status_messages_rejected`: a setup
 then would create an image that ends at once, and the heartbeats with EOS already tell
-a receiver with no image that the stream is over (Aeron's `triggerSendSetupFrame` is
-guarded the same way). Before the sender position reaches
+a receiver with no image that the stream is over. Before the sender position reaches
 it, a closed publication answers one as step 1 says, since frames are still to be sent.
 
 ## The receiver
@@ -804,7 +797,7 @@ this page, the 17 under `sender`, the 20 under `receiver` and these nine.
 
 ## Values
 
-Aeron's, and the driver's in this version; a configuration key for one needs its
+The driver's in this version; a configuration key for one needs its
 `why_not_default` and `doctor` check (`CLAUDE.md`, Configuration and defaults).
 
 | Value | This version |

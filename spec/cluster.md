@@ -8,9 +8,7 @@ that every member's recording holds every entry at the same position; the leader
 an entry once a quorum has recorded it; a service, a subscriber through the client API
 and the C ABI, reads the committed log and nothing else; a client reaches the service
 through a session with the leader; and when the leader is lost the members elect
-another. In Aeron, this is Cluster, whose codecs schema, id 111 at version 17, these
-messages copy field for field where the concept matches, and whose election the
-members run (ADR 0058; `docs/glossary.md`). This page is the members and the streams
+another (ADR 0058; `docs/glossary.md`). This page is the members and the streams
 between them, the bytes of every message, the entries of the log and their positions,
 the election, the sessions, the timeouts, and what a reader rejects. Nothing here
 changes the transport: every message crosses the wire inside data frames
@@ -135,7 +133,7 @@ longest message is the stream's (`spec/log-buffer.md`, "Claim, commit and abort"
 longer than the MTU length less 32 crosses the wire as fragments that the reader
 reassembles before this page sees it.
 
-An id or a position that is none is −1, Aeron's null value, and each table says where
+An id or a position that is none is −1, and each table says where
 one is allowed: a member id is 0 or more except where its table allows −1, a position
 is 0 or more except where its table allows −1, and a term id is −1 or more. A cluster
 session id, a correlation id, a recording id, a type id and a log session id are any
@@ -219,7 +217,7 @@ term, so that it survives a restart; its format is the replicated log's (card 22
 the fourth dependency this page names ("Members and streams"; ADR 0058). A member's
 candidate term, the highest term it has voted in, proposed or followed, is kept beside
 that record and written before the vote or the request vote that raises it is sent,
-Aeron's node state file, so that a member votes once in a term across a restart; a
+so that a member votes once in a term across a restart; a
 raise on following a leader is kept in memory alone, since a member counts toward a
 term only once it has recorded that term, after which init takes the term from its
 record ("Messages during an election"). Which recordings hold a member's log is
@@ -308,7 +306,7 @@ Block length 32, no variable fields.
 | 16 | 8 | log position | i64 | the position at which the action takes effect, the entry's own |
 | 24 | 8 | timestamp | i64 | the cluster's time |
 | 32 | 4 | action | i32 | 0 suspend, 1 resume, 2 snapshot |
-| 36 | 4 | flags | i32 | written 0 in this version; Aeron's, reserved; a reader ignores every bit |
+| 36 | 4 | flags | i32 | written 0 in this version; reserved; a reader ignores every bit |
 
 ### New leadership term event, template 24
 
@@ -393,7 +391,7 @@ that reports a term behind the leader's.
 | Offset | Size | Field | Type | Meaning |
 | --- | --- | --- | --- | --- |
 | 8 | 8 | log leadership term id | i64 | the term this message describes: the highest term in the leader's record at or below the term the receiver reported, which is the reported term when the leader's record holds it, and −1 when the record holds none at or below it, so that a leader answers for no term its own record lacks (ADR 0096), the `answered-term` vectors pinning it |
-| 16 | 8 | next leadership term id | i64 | the lowest term in the leader's record above the log leadership term id, the leader's own term when none lies between, so that a reader whose log holds an uncommitted tail of the reported term truncates it to the next term's base, a departure from Aeron's lookup of the term one above, whose record has no gaps (ADR 0058), the `next-fields` vectors pinning it; −1 when the log leadership term id is the leader's own term |
+| 16 | 8 | next leadership term id | i64 | the lowest term in the leader's record above the log leadership term id, the leader's own term when none lies between, so that a reader whose log holds an uncommitted tail of the reported term truncates it to the next term's base, and not the term one above, which the leader's record may lack (ADR 0058), the `next-fields` vectors pinning it; −1 when the log leadership term id is the leader's own term |
 | 24 | 8 | next term base log position | i64 | that term's base position, which is the leader's term base log position when the next term is the leader's own; −1 when the next leadership term id is −1 |
 | 32 | 8 | next log position | i64 | that term's end position, the base position of the term after it in the leader's record; −1 when the next term is the leader's own, whose end is not known, or the next leadership term id is −1 |
 | 40 | 8 | leadership term id | i64 | the leader's term |
@@ -473,7 +471,7 @@ log"; ADR 0163). No member of an earlier version sets the flag, so none is sent 
 
 Between a client and the leader: the client on the ingress stream to a member's
 `ingress` endpoint, the leader on the egress stream to the client's response channel.
-Template ids 7 and 8, Aeron's challenge and challenge response, are reserved in this
+Template ids 7 and 8, a challenge and its response, are reserved in this
 version and rejected ("What a reader rejects").
 
 ### Session connect, template 3
@@ -575,8 +573,8 @@ little-endian. The command is the counter's one writer, as every counter has one
 command that ends without removing it has it freed by the driver, which forgets a
 client at its close or once it has timed it out (`spec/client-protocol.md`,
 "Liveness and timeouts"). The id is the adder's word: a leader takes it as the key
-gives it. In Aeron, this is the cluster control toggle, which the consensus module
-allocates and a tool writes; here the command that asks allocates it, since a second
+gives it. The command that asks allocates the toggle, and the consensus module does
+not, since a second
 writer of one counter is what the counters file does not have.
 
 A leader that serves sessions looks for a toggle of its own id in its driver's
@@ -862,8 +860,8 @@ in a consensus module's snapshot.
 | 8 | 8 | cluster session id | i64 | the session's |
 | 16 | 8 | correlation id | i64 | the correlation id of the session connect that opened it |
 | 24 | 8 | opened log position | i64 | the position at which the session's session open event begins, 0 or more |
-| 32 | 8 | time of last activity | i64 | written −1, as Aeron writes it; a reader ignores it, since a member counts a session's timeout from when its leader begins to serve ("Sessions") |
-| 40 | 4 | close reason | i32 | written −2147483648, the null of an enumeration of an `i32` in Aeron's encoding, since a session in a snapshot is open; a reader ignores it, and it is no enumeration of this page |
+| 32 | 8 | time of last activity | i64 | written −1; a reader ignores it, since a member counts a session's timeout from when its leader begins to serve ("Sessions") |
+| 40 | 4 | close reason | i32 | written −2147483648, the null of an enumeration of an `i32`, since a session in a snapshot is open; a reader ignores it, and it is no enumeration of this page |
 | 44 | 4 | response stream id | i32 | the client's egress stream id, 102 |
 
 ### Consensus module, template 105
@@ -874,9 +872,9 @@ snapshot, after its sessions.
 | Offset | Size | Field | Type | Meaning |
 | --- | --- | --- | --- | --- |
 | 8 | 8 | next session id | i64 | one more than the highest cluster session id of a session open event below the snapshot's log position, 0 for none: the log's, and not a leader's own next session id, which it moves when it accepts a connect, before that session open event is committed ("Sessions") |
-| 16 | 8 | next service session id | i64 | written 0; Aeron's, of the messages a service appends to its own cluster's log, which no service does here; a reader ignores it |
-| 24 | 8 | log service session id | i64 | written 0; Aeron's, as the field before it; a reader ignores it |
-| 32 | 4 | pending message capacity | i32 | written 0; Aeron's, as the two fields before it; a reader ignores it |
+| 16 | 8 | next service session id | i64 | written 0; reserved for the messages a service appends to its own cluster's log, which no service does here; a reader ignores it |
+| 24 | 8 | log service session id | i64 | written 0; reserved, as the field before it; a reader ignores it |
+| 32 | 4 | pending message capacity | i32 | written 0; reserved, as the two fields before it; a reader ignores it |
 
 ### Client session, template 102
 
@@ -894,9 +892,8 @@ authentication ("Out of this version"), and a reader ignores it.
 ### Timer, template 104
 
 Block length 16, no variable fields. One timer that is pending at the snapshot's
-position, in a service's snapshot ("The service", "Timers"). In Aeron it is in the
-consensus module's snapshot, where the timers are the consensus module's; here they
-are the service's (ADR 0151).
+position, in a service's snapshot ("The service", "Timers"). The timers
+are the service's and not the consensus module's, whose snapshot holds none (ADR 0151).
 
 | Offset | Size | Field | Type | Meaning |
 | --- | --- | --- | --- | --- |
@@ -912,7 +909,7 @@ service to the member on its driver: the service took a snapshot.
 | --- | --- | --- | --- | --- |
 | 8 | 8 | log position | i64 | 0 or more: the log position of the service's snapshot |
 | 16 | 8 | timestamp | i64 | the cluster's time of the cluster action that asked for it |
-| 24 | 8 | ack id | i64 | written 0; Aeron's count of a service's acks, which a member here does not keep; a reader ignores it |
+| 24 | 8 | ack id | i64 | written 0; reserved for a count of a service's acks, which a member here does not keep; a reader ignores it |
 | 32 | 8 | relevant id | i64 | the id of the snapshot's recording in the catalog of the member's driver |
 | 40 | 4 | service id | i32 | the service's id, 0 |
 
@@ -956,7 +953,7 @@ term, and the position is at or past the leader's term base log position: a posi
 below the base, a canvass position for an older term and an append position for an
 older term count for nothing, since a member whose highest recorded term is older may
 vote for a log that lacks what the leader would commit, Raft's rule that a leader
-commits no older term's entries by counting replicas, which departs from Aeron (ADR
+commits no older term's entries by counting replicas (ADR
 0058). The quorum position is the quorum-th highest position among the members that
 count, 0 when fewer than a quorum count; the commit position is the lesser of the
 quorum position and the leader's own append position, and it never falls: during an
@@ -979,7 +976,7 @@ its own and against one whose log is behind it; a member that joined a term and 
 none of its entries still outranks a longer log of an older term, which is what keeps
 a committed entry from being truncated (the `compare-log` and `candidate` vectors).
 
-**The states.** An election is the state machine Aeron's `ElectionState` names, one
+**The states.** An election is a state machine, one
 state at a time per member, each with its code; an implementation stores the code in a
 counter ("Counters").
 
@@ -988,13 +985,13 @@ counter ("Counters").
 | 0 | init | consolidates its log: stops any replay or catch-up and leaves the live log, removing its subscription on its `log` endpoint and so stopping its recording of the leader's image there, so that the image it joins next is a new one whose join position state 15 checks; takes the higher of its stored candidate term and the highest term in its record as its candidate term, both read from its log directory in the member's first init since it started and held in memory from then on ("The log"; ADR 0089); and forgets every member's report, so that the reports a member in canvass holds are the canvass positions it has read since its last init, or since it last left follower log replication, which forgets them too (state 9; ADR 0106). A cluster of one member goes to leader log replication as leader of candidate term + 1; every other member goes to canvass |
 | 1 | canvass | as a follower, sends canvass position to every other member every election status interval; a member has reported once this member has read a canvass position from it since this member's last init or since it last left follower log replication (states 0 and 9), and its report is the last one read; moves to nominate at once when every member has reported and no member's log is ahead of its own, a unanimous candidate, or when the canvass deadline has passed and the members that have reported with a log not ahead of its own, itself among them, make a quorum, a quorum candidate ("Logs compared"; the arithmetic vectors pin both). The deadline is the startup canvass timeout after the state began until the member's first election since it started has closed, on an empty log directory or on one it kept, and the leader heartbeat timeout after the last word from a leader from then on (ADR 0081, ADR 0089). A member that owes a truncation moves to nominate in neither case until the truncation has finished ("Messages during an election"; ADR 0148). A member that receives a request vote for a term above its candidate term while canvassing votes for it, when the candidate's log is at least its own, and goes to follower ballot, as "Messages during an election" says; one that receives new leadership term for a term at least its candidate term goes to follower replay or follower log replication as that message's rules say |
 | 2 | nominate | waits a random delay up to half the election timeout, sending canvass position every election status interval, then takes candidate term + 1 as its candidate term, or, for a member that holds nothing, its log empty and its candidate term −1, the term above each term a member named in this election where that is higher ("A member that lost its log"; the `candidacy-term` vectors pin it; ADR 0174), stores it before it sends anything, records its vote for itself and goes to candidate ballot; a member that withholds when the delay ends, having read a report that holds a log during it, goes back to canvass and stores nothing (ADR 0174); while it waits it reads request vote and new leadership term as a member in canvass does, voting for a candidate and going to follower ballot, or following a leader, so that a member that learns of a leader during its delay opens no ballot against it (ADR 0081) |
-| 3 | candidate ballot | as a candidate, sends request vote to every member it has not sent one to; becomes leader of the candidate term, going to leader log replication, at once when the votes for it for that term, its own among them, make a quorum and every member it has heard has cast one of them, or when the election timeout has passed and a quorum has voted for it, no member having voted against for that term in either case, a vote for an older candidate term of its own counting for nothing ("Messages during an election"); a member is heard once the candidate has read a consensus message from it since its election began at init, so that a member that has said nothing since then, a leader that was killed among them, is not waited for, a departure from Aeron, whose candidate waits the election timeout for every member but a leader that closed gracefully (ADR 0077); goes back to canvass at once when it can no longer win, a vote against for that term having been cast, since no ballot with one makes a leader, a second departure from Aeron, whose candidate waits out the election timeout with a vote against (ADR 0105), and it reads its ballot before it sends, so that in the duty cycle in which it goes back it sends no request vote, not one its publication had refused before, and asks no member for a vote it can no longer use; and goes back to canvass when the election timeout has passed and it has not become leader, short of a quorum. A request vote from another candidate for a higher term is answered as "Messages during an election" says: for, moving it to follower ballot, when that candidate's log is at least its own; against, taking the term, when that candidate's log is behind, after which it holds no vote for its candidate term, its own included, can lead nothing in this ballot, and goes back to canvass at once; the `ballot` vectors name no candidate, so they say only whether a vote against the candidate term has been cast, and that the candidate still holds its own vote is the member's to check. A member that goes back to canvass from a ballot, a candidate from this state or a voter from state 4, keeps the reports it holds, a third departure from Aeron, whose election forgets every member's report each time it enters canvass: the two candidates of a split vote can be candidates again without waiting an election status interval for each other's canvass position (ADR 0081, ADR 0106) |
+| 3 | candidate ballot | as a candidate, sends request vote to every member it has not sent one to; becomes leader of the candidate term, going to leader log replication, at once when the votes for it for that term, its own among them, make a quorum and every member it has heard has cast one of them, or when the election timeout has passed and a quorum has voted for it, no member having voted against for that term in either case, a vote for an older candidate term of its own counting for nothing ("Messages during an election"); a member is heard once the candidate has read a consensus message from it since its election began at init, so that a member that has said nothing since then, a leader that was killed among them, is not waited for (ADR 0077); goes back to canvass at once when it can no longer win, a vote against for that term having been cast, since no ballot with one makes a leader (ADR 0105), and it reads its ballot before it sends, so that in the duty cycle in which it goes back it sends no request vote, not one its publication had refused before, and asks no member for a vote it can no longer use; and goes back to canvass when the election timeout has passed and it has not become leader, short of a quorum. A request vote from another candidate for a higher term is answered as "Messages during an election" says: for, moving it to follower ballot, when that candidate's log is at least its own; against, taking the term, when that candidate's log is behind, after which it holds no vote for its candidate term, its own included, can lead nothing in this ballot, and goes back to canvass at once; the `ballot` vectors name no candidate, so they say only whether a vote against the candidate term has been cast, and that the candidate still holds its own vote is the member's to check. A member that goes back to canvass from a ballot, a candidate from this state or a voter from state 4, keeps the reports it holds: the two candidates of a split vote can be candidates again without waiting an election status interval for each other's canvass position (ADR 0081, ADR 0106) |
 | 4 | follower ballot | waits for the candidate it voted for; goes to follower replay or follower log replication on its new leadership term, or back to canvass when the election timeout passes |
 | 5 | leader log replication | as the leader, records its term with its append position as its base, before its own position counts, then adds its log publication at that position, the term base log position, which needs a publication created at a position ("Members and streams"); sends new leadership term and commit position every leader heartbeat interval; serves the catch-up positions of followers replicating what they lack (state 9, "Messages outside an election"); and waits until the quorum position reaches its append position, then goes to leader replay. It fails the election when its active members, those whose last append position is younger than the leader heartbeat timeout, fall below a quorum, and begins again at init |
 | 6 | leader replay | replays nothing in this version and goes to leader init at once. The consensus module's own state, the open sessions and their ids, comes from its read of its committed log, which runs in every state and no further than the commit position ("Sessions"; ADR 0116), so that no entry the next leader may truncate is ever in it; a service reads its member's recording itself, from a position of its own ("The service") |
 | 7 | leader init | joins its log as leader for the term at its append position, the term recorded on entering state 5 ("The log"), and goes to leader ready |
 | 8 | leader ready | sends new leadership term every leader heartbeat interval until a quorum of members counted as "The commit position" counts them, for the leader's term and at its log position, has reported within the leader heartbeat timeout, then appends the new leadership term event and closes the election. It fails the election when its active members fall below a quorum, as state 5 does, and begins again at init (ADR 0082) |
-| 9 | follower log replication | replicates what it lacks of the term its append position lies in, one term at a time: a member whose append position is at the next term base log position holds none of the term it is to replicate, and first records that term at that base, as a member that joins a leader at its base records the leader's term there, so that a replication that fails midway leaves it a log of a term its record holds, which the next new leadership term carries on from its append position, where a term recorded only at the stop would leave it a truncation below a commit position it was told (ADR 0086); it records that term only while its append position is still that base, the new leadership term having been read with the append position of the duty cycle before: a member whose append position has risen above the base by the duty cycle that would record the term holds bytes above the base that are of no term it may record there, and records nothing, subscribes to nothing, asks for nothing and fails its election, counted in `cluster.elections_failed`; a stop position at its append position, a term with nothing in it, is reached at once, and nothing is subscribed to or asked for; otherwise it subscribes to stream 100 on its `catchup` endpoint, as state 11 does, with a recording armed on the subscription, and sends catch-up position with its append position and that endpoint, once from a position, tried again each duty cycle while its publication to the leader does not take it, counted in `cluster.log_replications` when it has left; the leader answers each catch-up position with one replay, of the recording of its own that holds the position, which ends at the stop position, the next term base log position when the append position is below it, else the next log position, or at that recording's end where it comes first ("Messages outside an election"; the `replication-stop` vectors); the follower records the replay, an image of stream 100 on its `catchup` endpoint with the replay's session id, whose join position must be the position it asked from, an image that joins elsewhere failing the election, counted in `cluster.join_position_mismatches`, reporting append position as it goes, on every change and at least every leader heartbeat interval; when the image has gone with its append position still below the stop position, the replay having ended at its recording's end or stopped, the follower removes the subscription, the stop of the image's recording being where its log then ends, and, when that is above the position it asked from, subscribes again, with a recording armed again, and asks again from its append position, each catch-up position counted, so that the image of every replay finds a recording armed for it: a driver arms a recording only on a stream that has no image, and starts one on an image already there at the position the image has reached (`spec/client-protocol.md`, "Commands", start recording; ADR 0092); a follower whose log ends where it asked from asks no more, and the first timer below fails its election. An append position above the stop position, a replay that carried it past the term's end, fails the election, counted in `cluster.elections_failed`. Two timers bound it, Aeron's: while its append position is below the stop position, an append position that has not moved for the leader heartbeat timeout fails the election, counted in `cluster.log_replications_unavailable`, the leader's recordings not holding the span, purged by retention, or a replay that stopped for a fault being the causes; once its append position has reached a stop position that is the leader's term base log position it waits for the commit position it was told to reach its append position, a commit position or a new leadership term from its leader extending that wait by the leader heartbeat timeout, and a wait that runs out fails the election, counted in `cluster.elections_failed`; a stop below the base has no such wait, since the leader's commit position cannot rise until a quorum has recorded its term, which this follower cannot do before the next term. When the stop position is reached the term replicated is in its record with its base, and when the stop is the leader's term base log position, however the stop was given, the next term base or the next log position, it records the leader's term at that base after it, before it reports the stop, the `replication-record` vectors pinning what its record then holds, so that it counts toward the leader's commits as a member that joined the term does; then it goes back to canvass, removing the subscription and holding no member's report, as a member that comes from init holds none: the reports it held were read against the log it had before, and against the log it has now they could make it a candidate with a leader in place, as in Aeron, whose election forgets every member's report each time it enters canvass (ADR 0106); a later new leadership term carries it on to the next term |
+| 9 | follower log replication | replicates what it lacks of the term its append position lies in, one term at a time: a member whose append position is at the next term base log position holds none of the term it is to replicate, and first records that term at that base, as a member that joins a leader at its base records the leader's term there, so that a replication that fails midway leaves it a log of a term its record holds, which the next new leadership term carries on from its append position, where a term recorded only at the stop would leave it a truncation below a commit position it was told (ADR 0086); it records that term only while its append position is still that base, the new leadership term having been read with the append position of the duty cycle before: a member whose append position has risen above the base by the duty cycle that would record the term holds bytes above the base that are of no term it may record there, and records nothing, subscribes to nothing, asks for nothing and fails its election, counted in `cluster.elections_failed`; a stop position at its append position, a term with nothing in it, is reached at once, and nothing is subscribed to or asked for; otherwise it subscribes to stream 100 on its `catchup` endpoint, as state 11 does, with a recording armed on the subscription, and sends catch-up position with its append position and that endpoint, once from a position, tried again each duty cycle while its publication to the leader does not take it, counted in `cluster.log_replications` when it has left; the leader answers each catch-up position with one replay, of the recording of its own that holds the position, which ends at the stop position, the next term base log position when the append position is below it, else the next log position, or at that recording's end where it comes first ("Messages outside an election"; the `replication-stop` vectors); the follower records the replay, an image of stream 100 on its `catchup` endpoint with the replay's session id, whose join position must be the position it asked from, an image that joins elsewhere failing the election, counted in `cluster.join_position_mismatches`, reporting append position as it goes, on every change and at least every leader heartbeat interval; when the image has gone with its append position still below the stop position, the replay having ended at its recording's end or stopped, the follower removes the subscription, the stop of the image's recording being where its log then ends, and, when that is above the position it asked from, subscribes again, with a recording armed again, and asks again from its append position, each catch-up position counted, so that the image of every replay finds a recording armed for it: a driver arms a recording only on a stream that has no image, and starts one on an image already there at the position the image has reached (`spec/client-protocol.md`, "Commands", start recording; ADR 0092); a follower whose log ends where it asked from asks no more, and the first timer below fails its election. An append position above the stop position, a replay that carried it past the term's end, fails the election, counted in `cluster.elections_failed`. Two timers bound it: while its append position is below the stop position, an append position that has not moved for the leader heartbeat timeout fails the election, counted in `cluster.log_replications_unavailable`, the leader's recordings not holding the span, purged by retention, or a replay that stopped for a fault being the causes; once its append position has reached a stop position that is the leader's term base log position it waits for the commit position it was told to reach its append position, a commit position or a new leadership term from its leader extending that wait by the leader heartbeat timeout, and a wait that runs out fails the election, counted in `cluster.elections_failed`; a stop below the base has no such wait, since the leader's commit position cannot rise until a quorum has recorded its term, which this follower cannot do before the next term. When the stop position is reached the term replicated is in its record with its base, and when the stop is the leader's term base log position, however the stop was given, the next term base or the next log position, it records the leader's term at that base after it, before it reports the stop, the `replication-record` vectors pinning what its record then holds, so that it counts toward the leader's commits as a member that joined the term does; then it goes back to canvass, removing the subscription and holding no member's report, as a member that comes from init holds none: the reports it held were read against the log it had before, and against the log it has now they could make it a candidate with a leader in place (ADR 0106); a later new leadership term carries it on to the next term |
 | 10 | follower replay | replays its own log, its recordings in position order, from its log position to the lesser of its append position and the commit position it was told, into no state of the consensus module's, whose sessions come from its read of its committed log (state 6; ADR 0116), and into no service ("The service"), recording each term whose new leadership term event it replays, the leader's term already recorded at the base by the new leadership term that sent it here ("The log"), then goes to follower catch-up init when its append position is behind the leader's log position, else to follower log init; a replay that ends short of its append position goes back to canvass |
 | 11 | follower catch-up init | subscribes to the log stream on its `catchup` endpoint and sends catch-up position with that endpoint, tried each duty cycle until its publication to the leader takes it and counted in `cluster.catchups` when it has left (ADR 0088); goes to follower catch-up await once sent, and fails the election when it cannot send within the leader heartbeat timeout |
 | 12 | follower catch-up await | waits for the image of the leader's catch-up replay, the one image of stream 100 on its `catchup` endpoint, whatever its session id, since a replay's publication has a session id of its own (`spec/client-protocol.md`, "Commands", start replay), checks that the image's join position ("The log") is its append position, and goes to follower catch-up when it has joined it; an image that joins elsewhere, a stale replay's among them, fails the election, counted in `cluster.join_position_mismatches`, and so does no image within the leader heartbeat timeout |
@@ -1052,7 +1049,7 @@ case: the reader's candidate term, log and state and the request's fields give t
 vote, for, against or none, and the candidate term after it. Vote is read by a candidate in
 candidate ballot and recorded against the voter with the candidate term it answers, and
 the ballot counts the votes for the candidate's current candidate term alone, its own
-among them, Aeron's `isQuorumLeader`, so that a candidate that takes a higher term
+among them, so that a candidate that takes a higher term
 during its ballot, voting against a candidate whose log is behind its own, holds no
 vote for its new term and goes back to canvass at once, never leading
 a term with votes cast for another, and a candidate that reads a vote against its
@@ -1069,7 +1066,7 @@ leadership term for the reader's candidate term, in follower ballot or candidate
 ballot, or in canvass or nominate for a term at least its candidate term, is read against the
 reader's log leadership term id, and one for any other term is ignored, counted in
 `cluster.leadership_terms_ignored`, a term below the candidate term in canvass among
-them, a departure from Aeron, which reads any term in canvass (ADR 0058), so that a member that has voted in a term follows no leader of
+them (ADR 0058), so that a member that has voted in a term follows no leader of
 a lower one and never counts toward that leader's commits, Raft's rule: when the two
 differ the reader goes back to canvass and takes neither the sender
 as its leader nor the term, but for one case, a message whose log leadership term id
@@ -1087,8 +1084,7 @@ never recorded the term named, a lower one, and it canvasses as it does for any
 message that is not for its log term, a ballot it was in being lost, and reports
 that lower term, so
 that a member's record becomes its leader's before it replicates or joins, Raft's
-consistency check, and a departure from Aeron, whose leader names the term the
-member reported whether or not its own record holds it (ADR 0096); a next leadership term id at or below the reader's log
+consistency check (ADR 0096); a next leadership term id at or below the reader's log
 leadership term id says nothing of the reader's terms from that one up, which may be
 the leader's own, as in an answer to a report the reader made before it recorded
 them or a copy from a leader it has since joined, and drops nothing; when they are the same the sender becomes the reader's
@@ -1209,8 +1205,7 @@ leadership term id (ADR 0096), its next fields as the table
 gives them, the three −1 when the reported term is its own, so that a restarted member finds
 the leader and truncates no more than it must, and holds an election, beginning at
 init, on one with either term above its own, Raft's step-down, counted in
-`cluster.leader_step_downs`, a departure from Aeron, whose leader reads a canvass
-position's log leadership term id alone (ADR 0058), so that a member whose candidate
+`cluster.leader_step_downs` (ADR 0058), so that a member whose candidate
 term passed the leader's term, one that voted in a ballot the leader never saw,
 rejoins through the election it brings instead of canvassing for as long as the
 leader leads; the `canvass-position` vectors pin both. A follower in follower catch-up that reads stop catch-up for its term
@@ -1241,7 +1236,7 @@ the highest term in the record and then by position, gets that voter's vote. A s
 one the leader ignored ("Sessions"); the client learns of the first by the new leader
 event and of neither by a message of its own, so a client treats a message with no
 reply from the service as possibly lost and sends it again when its service's rule
-allows, as Aeron's clients do.
+allows.
 
 **Standbys.** A standby is a member that the members string marks `standby`
 ("Members and streams"; ADR 0134). It is a follower. It canvasses, takes a leader's
@@ -1348,8 +1343,8 @@ entries it acknowledged, and an entry a quorum committed may have counted its
 acknowledgement: its vote, given to a candidate whose log lacks that entry while the
 members that hold it are stopped, would elect a leader without it (ADR 0104, ADR
 0145). As a follower, it would take a leader that a later term deposed, and count
-toward that leader's commits ("Taking a leader"). In Aeron, a member that lost its state is rebuilt from a backup by an
-operator, and nothing in its election holds it back ([glossary](../docs/glossary.md)).
+toward that leader's commits ("Taking a leader";
+[glossary](../docs/glossary.md)).
 So such a member **withholds**: it never goes from canvass to nominate, and it answers
 a request vote with nothing, its candidate term unchanged, counted in
 `cluster.votes_withheld`, as a standby does ("Standbys"). It answers as a voter in its
@@ -1413,9 +1408,9 @@ answers would make the argument unneeded (work item 500). The
 cost is the start of a new cluster: it elects its first leader only once each of its
 members has run, and two members that run while the third has never started wait
 for it, with no bound (`cluster-no-leader` in `cavalry doctor` says how many voters
-the member has not heard, from `cluster.voters_unheard`, and to start them). In Aeron, a cluster elects at its start with a quorum once the startup
-canvass timeout passes, which rests on a member's state being kept; this page keeps
-the startup canvass timeout for a member whose log is not empty.
+the member has not heard, from `cluster.voters_unheard`, and to start them). An election
+with a quorum alone, once the startup canvass timeout passes, rests on a member's state
+being kept, so this page keeps that timeout for a member whose log is not empty.
 
 The **vote floor** is the mark a member that took a leader with its log empty holds
 until it has caught up. A member whose log is empty that takes a leader on a new
@@ -2146,7 +2141,7 @@ a session no client knows, which the session timeout closes (ADR 0115). The clie
 last sent anything; a session with nothing from its client for the session timeout is
 closed: the leader appends a session close event with the reason timeout and, only
 once the log has taken that entry, never before, sends a session event of code closed
-with the detail `TIMEOUT`, as Aeron's `SessionManager.checkSessions` does. That closed
+with the detail `TIMEOUT`. That closed
 event is owed as an ok event is: tried on each duty cycle until the session's egress
 publication takes it, and sent once. The debt ends when the session close event is
 committed, which frees the session, or when the leader stops leading; a client that is
@@ -2187,7 +2182,7 @@ the member that leads next, which holds the session from its log. A client that 
 had none for twice the leader heartbeat timeout its session event gave it, 20 s, since
 it lost that image reports the session closed to its caller and sends nothing more:
 the cluster has no leader, or cannot reach the client, and the caller may connect
-again. In Aeron, this is the client's new leader timeout (ADR 0117). The session ids and open sessions are the log's: a
+again (ADR 0117). The session ids and open sessions are the log's: a
 new leader recovers them from the session open and close events it has replayed, so
 that a session survives its leader, and counts each session's timeout from the close
 of the election, not from the session's last message under the old leader. A
@@ -2443,8 +2438,7 @@ the same replies, in the same order, each time an entry is read.
 
 A service's program schedules a timer and cancels one while it takes an entry, and
 when a timer falls due the leader appends a timer event, which every member's
-service reads at one position. In Aeron, these are a service's `scheduleTimer` and
-`cancelTimer`, the consensus module's timer service and `onTimerEvent`. What is
+service reads at one position. What is
 handed to a program is decided by the service from the log alone, and the member
 is an alarm clock whose mistakes cost an entry and no more (ADR 0151).
 
@@ -2837,7 +2831,7 @@ that a reader of a counters file knows which transition it saw.
 | --- | --- |
 | schema id, header version | 1, 0 |
 | protocol version | 768, version 3 in semantic form, 0.3.0; a member reads every version whose major is 0 ("Versions and the upgrade") |
-| stream ids | log 100, ingress 101, egress 102, log replay 103, service log 104, consensus module 105, service snapshot 106, snapshot 107, consensus 108, service snapshot replay 109, which is none of Aeron's. In Aeron 104 is the service stream, which carries the consensus module's messages to a service; here it carries the log a service reads ("The service") |
+| stream ids | log 100, ingress 101, egress 102, log replay 103, service log 104, consensus module 105, service snapshot 106, snapshot 107, consensus 108, service snapshot replay 109. Stream 104 carries the log a service reads ("The service") |
 | members | at most 8, at least one of them a voter; a ninth is `members-count`, and a string of standbys alone `members-voters` |
 | member id | 0 to 2147483647, unique |
 | leader heartbeat interval | 200 ms: how often the leader sends commit position with nothing to report, and new leadership term during an election |
@@ -2861,7 +2855,7 @@ that a reader of a counters file knows which transition it saw.
 | snapshot load timeout | 5 s: how long a member's start waits for its driver to play one snapshot's recording back before it passes that snapshot over, so 320 s at the most for the 64 snapshots a file lists ("A member's start") |
 | service snapshot load timeout | 5 s: how long a service's start waits for the first message of its snapshot's recording, and for each message after one, before it passes the snapshot over ("A service's start") |
 | control toggle look | at most 16 metadata records of the counters file, no more often than each millisecond: what a leader reads to find a control toggle, in a ring over the file's records, so a file of 16,384 records is read once in 1,024 looks, 1,024 ms at the soonest, and the largest, of 65,536, in 4,096; a leader whose duty cycle idles for longer than a millisecond looks once a cycle ("Snapshots", "The control toggle") |
-| control toggle value | 4, snapshot, Aeron's `SNAPSHOT`; Aeron's other toggle states are out of this version |
+| control toggle value | 4, snapshot; the toggle's other states are out of this version |
 | control toggle timeout | 10 s: how long the command that added a control toggle waits for the member to take it and to list the snapshot, before it removes the toggle and says what the member's counters hold |
 | a service's timers | at most 1,024 pending in one service; a schedule of another id beyond them is refused to the program ("The service", "Timers") |
 | unsent cancels | at most 1,024 cancel timers that a service holds for a consensus module stream that has not taken them; the oldest is dropped for the next and counted |
@@ -2871,9 +2865,8 @@ that a reader of a counters file knows which transition it saw.
 
 Timeouts are measured on a monotonic clock of the process that measures them, a
 member's or a client's, nanoseconds that never step back, and on no wall clock: a step
-of the host's clock moves no election. This departs from Aeron, whose cluster measures
-its timeouts on its cluster clock, the wall clock by default, a step of which would
-start or suppress an election (ADR 0058). The cluster's time, a wall clock's
+of the host's clock moves no election. Measured on a wall clock, a timeout would let
+a step of it start or suppress an election (ADR 0058). The cluster's time, a wall clock's
 milliseconds, is never used for a timeout.
 
 ## What a reader rejects
@@ -2993,8 +2986,8 @@ reports the named reason for every invalid one.
 
 ## Out of this version
 
-Reserved, with their Aeron template ids, for the version that needs them: the
-challenge and challenge response (7, 8), Aeron's authentication; the rest of the
+Reserved, with their template ids, for the version that needs them: the
+challenge and challenge response (7, 8), for authentication; the rest of the
 service control protocol of a service in a process of its own, close session,
 join log and the service termination position (30, 40, 42) and the admin request
 and response (26, 27); dynamic membership, the cluster members
@@ -3004,8 +2997,8 @@ member and the snapshot recording messages (34, 35, 41, 43, 70 to 74); terminati
 this version does not hold, the cluster's members and a service's pending
 messages (106, 107). A member of this version appends no membership
 change event, session close event with the reason service action, or cluster action
-whose action is suspend or resume, and a reader accepts each. Of Aeron's control
-toggle a member of this version acts on one state, snapshot, 4: inactive, neutral,
+whose action is suspend or resume, and a reader accepts each. Of the control
+toggle's states a member of this version acts on one, snapshot, 4: inactive, neutral,
 suspend, resume, shutdown, abort and standby snapshot (0 to 3 and 5 to 7) are no
 request here, and a toggle is no counter the member allocates ("Snapshots", "The
 control toggle").

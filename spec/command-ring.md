@@ -7,8 +7,8 @@ conductor, reads them in order and clears them. It carries a command per publica
 subscription, not a message per frame, so it is control plane, but it is shared between
 processes and lock-free, so every field below names its writer, its readers and the bound
 a reader checks (ADR 0010), and every field one party writes and another reads in its hot
-loop has a 128-byte slot of its own (ADR 0011). In Aeron, this is the to-driver command
-buffer of the CnC file, Agrona's `ManyToOneRingBuffer` (ADR 0014; `docs/glossary.md`).
+loop has a 128-byte slot of its own (ADR 0011). It has many producers and
+one consumer (ADR 0014; `docs/glossary.md`).
 The commands themselves, their type ids and their encodings, belong to the client
 protocol's page; this page carries any record whose type is 1 or more.
 
@@ -214,7 +214,7 @@ which in version 0 lost that command while its producer was told it was delivere
 (ADR 0018).
 
 Each record an unblock writes adds one to `command_ring.unblocked`. The unblock timeout
-is the driver's to specify; it is the client liveness timeout, 10 s in Aeron, so that a
+is the driver's to specify; it is the client liveness timeout, 10 s, so that a
 producer slower than it has already been timed out as a client.
 
 ## Heartbeat and correlation ids
