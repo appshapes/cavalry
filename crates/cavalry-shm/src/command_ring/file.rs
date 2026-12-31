@@ -137,8 +137,8 @@ impl Mapped {
         // paragraph): a producer that holds a claim, or sits between its compare-and-swap
         // and its claim's store, for longer than the unblock timeout is a dead client,
         // already timed out as a client, since the unblock timeout is the client liveness
-        // timeout. A live producer stalled that long while this slice lives breaks it, as
-        // it breaks the design this ring copies.
+        // timeout. A live producer stalled that long while this slice lives breaks
+        // that assumption.
         // The mapping is writable (asserted above).
         unsafe { core::slice::from_raw_parts_mut(self.base.cast_mut().add(start), length) }
     }
@@ -419,9 +419,11 @@ impl Producer {
     /// anything is read; a closed or stopped driver is [`CommandRingError::DriverClosed`]
     /// or [`CommandRingError::DriverTimeout`]; a ring with too few free bytes is
     /// [`CommandRingError::Full`]; a corrupt tail is [`CommandRingError::Tail`]. Nothing
-    /// is written on any of them. A record whose index the driver padded before the
-    /// claim word landed is [`CommandRingError::Unblocked`]: the tail has moved past
-    /// it, and the caller claims again (ADR 0018).
+    /// is written on any of them, with one exception: when the ring has enough free bytes
+    /// in all, but too few before its end and too few at its start, `Full` leaves a
+    /// padding record to the end. A record whose index the driver padded before the claim
+    /// word landed is [`CommandRingError::Unblocked`]: the tail has moved past it, and the
+    /// caller claims again (ADR 0018).
     pub fn try_claim(
         &mut self,
         type_id: i32,
