@@ -196,8 +196,8 @@ class Served:
         handed.append(entry.position)
         if self.no_action_on == payload and len(handed) <= 2:
             # First True, as a call-back that says "handled" returns, which equals 1,
-            # the value of ABORT, and is no action; then 3, Aeron's COMMIT, which
-            # Cavalry has no action for.
+            # the value of ABORT, and is no action; then 3, which is the
+            # value of no action.
             return True if len(handed) == 1 else 3
         if self.edges_on == payload and self.edges is None:
             too_long = service.reply(entry.session_id, bytes(1345))

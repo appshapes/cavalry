@@ -1,6 +1,6 @@
 //! `cavalry snapshot`: asks the cluster member on this host's driver for a snapshot,
 //! and waits until that member lists it (`spec/cluster.md`, "Snapshots", "The control
-//! toggle"; ADR 0147). In Aeron, this is `ClusterTool snapshot`.
+//! toggle"; ADR 0147).
 //!
 //! The command is a client of the member's driver. It adds a counter, the control
 //! toggle, keyed by the member's id and its own client id, and stores 4 in it. The

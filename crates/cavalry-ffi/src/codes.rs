@@ -256,14 +256,13 @@ pub const CAVALRY_CLUSTER_REPLY_NO_SESSION: c_int = 5;
 pub const CAVALRY_CLUSTER_REPLY_TOO_LONG: c_int = 6;
 
 /// A service's handler: the entry is not taken, the poll ends, and the next poll
-/// begins with the same entry. Aeron's `AERON_ACTION_ABORT`, on its value.
+/// begins with the same entry.
 pub const CAVALRY_ACTION_ABORT: i32 = 1;
-/// A service's handler: the entry is taken and the poll ends after it. Aeron's
-/// `AERON_ACTION_BREAK`, on its value.
+/// A service's handler: the entry is taken and the poll ends after it.
 pub const CAVALRY_ACTION_BREAK: i32 = 2;
 /// A service's handler: the entry is taken and the poll goes on, which is what a
-/// handler that does not call `cavalry_cluster_service_action` does. Aeron's
-/// `AERON_ACTION_CONTINUE`, on its value; there is no 3, Aeron's `COMMIT`.
+/// handler that does not call `cavalry_cluster_service_action` does.
+/// There is no action 3.
 pub const CAVALRY_ACTION_CONTINUE: i32 = 4;
 
 /// The header's BEGIN flag: the first fragment of a message.

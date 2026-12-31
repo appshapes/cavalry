@@ -42,7 +42,7 @@ pub(crate) enum Response {
         session_id: i32,
         stream_id: i32,
     },
-    /// `error`, with Aeron's code and the driver's message.
+    /// `error`, with its code and the driver's message.
     Error {
         correlation_id: i64,
         code: i32,

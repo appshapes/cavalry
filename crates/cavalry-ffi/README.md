@@ -106,9 +106,7 @@ The `extern "C"` ABI and its cbindgen header. Data plane, and the other crate wh
   prints: the `CAVALRY_PUBLICATION_*` define, what to do next, the thread's error
   after `CAVALRY_PUBLICATION_ERROR`, and the page's anchor.
 
-In Aeron, this is the C client, which re-implements the Java one; here the Rust core is
-the only implementation and the C ABI is a thin layer over it
-([glossary](../../docs/glossary.md)).
+The Rust core is the only implementation, and the C ABI is a thin layer over it.
 
 ## What it must never do
 

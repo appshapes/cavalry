@@ -1,6 +1,5 @@
 //! [`Subscription`] and [`Image`]: a client's handle for reading one stream, one image per
-//! connected publication (`spec/log-buffer.md`, "Reading"; ADR 0021). In Aeron, these are
-//! `Subscription`, `Image` and the `FragmentHandler` (`docs/glossary.md`).
+//! connected publication (`spec/log-buffer.md`, "Reading"; ADR 0021).
 //!
 //! The conductor opens an image's log and its position counter when the driver announces
 //! it and hands them over through a bounded queue; the subscription applies the queue at
@@ -187,8 +186,7 @@ pub enum Fault {
     },
     /// The client this subscription belongs to is closed, by [`crate::Cavalry::close`]
     /// or by what its conductor found, and [`crate::Cavalry::closed`] says which: no
-    /// image comes or goes from here, so nothing more is read, as Aeron's closed
-    /// subscription reads nothing.
+    /// image comes or goes from here, so nothing more is read.
     Closed,
 }
 
@@ -505,9 +503,9 @@ impl Subscription {
     /// Reads up to `fragment_limit` fragments of one image, the first whose session id
     /// is `session_id`, and no frame that begins at or past `limit_position`: a frame
     /// that begins below the limit is delivered whole, and a limit at or below the
-    /// image's position reads nothing (`spec/log-buffer.md`, "Reading"; ADR 0066). In
-    /// Aeron, this is `Image.boundedPoll`. A limit of `i64::MAX` reads the image with
-    /// no bound. The subscription's other images are not read by this call.
+    /// image's position reads nothing (`spec/log-buffer.md`, "Reading"; ADR 0066). A
+    /// limit of `i64::MAX` reads the image with no bound. The subscription's other images
+    /// are not read by this call.
     ///
     /// The bound is for a stream that may be read only as far as something else has
     /// got: a cluster's service reads its log no further than the commit position
@@ -549,8 +547,7 @@ impl Subscription {
     /// fragment and goes on. [`Action::Break`] takes it and ends the read of that image.
     /// [`Action::Abort`] does not take it: the read of that image ends with the image's
     /// position at the fragment's first byte, the fragment is not counted, and the next
-    /// read of the image hands the same fragment over again. In Aeron, this is
-    /// `Subscription.controlledPoll` with a `ControlledFragmentHandler`.
+    /// read of the image hands the same fragment over again.
     ///
     /// The call is for a reader that learns from a fragment whether it can take it: one
     /// it must offer on a publication that is back-pressured now, or one after which
@@ -628,7 +625,7 @@ impl Subscription {
     /// one image, the first of `session_id`, no frame that begins at or past
     /// `limit_position`, and a fragment the handler aborts left at the image's
     /// position for the next read (`spec/log-buffer.md`, "Reading"; ADR 0114, ADR
-    /// 0118). In Aeron, this is `Image.boundedControlledPoll`.
+    /// 0118).
     ///
     /// It is for a reader of a stream that may be read only so far, which learns
     /// from a fragment whether it can take it: a cluster's service, which reads its
