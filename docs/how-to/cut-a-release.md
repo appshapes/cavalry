@@ -19,6 +19,42 @@ approval.
   `Cavalry` as one that is not out: `brigade release Cavalry` lists it. When this release
   takes another number than the one listed, rename that one first, so that the work in it
   stays in it: `brigade release rename Cavalry <listed> <version>`.
+- The release's own change, landed on `master` before the commit to release. It is a
+  pull request of its own (for 0.1.0, work item 371's), and it does three things:
+  - It folds the changelog. The command below moves every entry of `changelog.d/` to
+    the end of `CHANGELOG.md`'s section `## Unreleased`, in the order the entries
+    landed, and removes their files
+    ([Changelog entries](../../changelog.d/README.md), "At a release"):
+
+    ```sh
+    # ignore: rewrites CHANGELOG.md and removes the entries of changelog.d/
+    python3 scripts/changelog.py fold
+    ```
+
+  - It heads the folded entries with the release. Put `## <version> - <date>` on the
+    line below `## Unreleased`, with one empty line above it and one below. Every entry
+    is then under the release, and Unreleased is empty again, ready for the next
+    landing. The date is the day the tag is to be pushed, written as `2026-12-31`. If
+    the tag is pushed on another day, correct the date in a change of its own before
+    the commit to release. A heading is not an entry line, so `just lint-docs` passes
+    that change.
+  - It changes the pages that say what the release is. The book, the README and the
+    five clients' READMEs are frozen at the tag. So a sentence in them that says
+    nothing is released yet, or that names no version to install, stays wrong for as
+    long as the release is used. Say what holds before the tag and after it, and what
+    the release does not have. For 0.1.0 these pages were the README's status and its
+    "Without Rust", the five clients' READMEs, [Install Cavalry](install-cavalry.md),
+    [Run a driver and read doctor](run-the-driver.md), the tutorial
+    [Publish and subscribe in ten minutes](../tutorials/publish-and-subscribe.md), and
+    the row "Packages" of
+    [Where is Cavalry, and what is left before the beta?](../explanation/where-cavalry-is-and-what-is-left.md).
+
+  The fold does not correct an entry or add one in the same change: `just lint-docs`
+  passes a folded line only when an entry file held that line where the change began.
+  An entry that should not ship as it is gets corrected in `CHANGELOG.md` after the
+  fold has landed and before the tag. After the change has landed,
+  `grep -m 2 '^## ' CHANGELOG.md` prints `## Unreleased` and then
+  `## <version> - <date>`, and `changelog.d/` holds its `README.md` alone.
 - The commit to release, on `master`, checked as
   [Check a commit before a release](check-a-commit-before-a-release.md) says.
 - The version in every place a release reads it: the workspace's
