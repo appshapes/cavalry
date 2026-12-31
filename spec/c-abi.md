@@ -72,8 +72,7 @@ The structs the caller owns. Every struct has C's natural layout, with no packin
   `position_bits_to_shift`: the header the handler is given carries neither, and a
   line that reads them fails to compile rather than reading a wrong value. The
   image's constants carry the two instead ("A frame's position"). `type` is
-  `uint16_t` and `version` is `int8_t`, as `spec/frame.md` types them. Every frame type
-  `spec/` gives is below 12.
+  `uint16_t` and `version` is `int8_t`, as `spec/frame.md` types them.
 - **The fault.** The fault the subscription's last poll stopped on, or the committed
   log's, or the cluster session's. `code` is 120, 121,
   122 or 123 ("Error codes"), the code `cavalry_errcode` gave after that poll, and 0
@@ -832,7 +831,7 @@ or a command from inside a cluster service's handler, which the Rust
 `CAVALRY_ERR_CLUSTER_SNAPSHOT_FAILED` carries in its parentheses, since every cause
 asks the same of a program, to call again or poll on (ADR 0146); `revoke`
 and `append_padding`; `local_sockaddrs`; `print_counters` and
-the functions that read the counters file, which `cavalry doctor` serves; `cavalry_header_position` and the
+the functions that open the counters file without a client, which `cavalry doctor` serves; `cavalry_header_position` and the
 position context in the header's values; the Rust `Flags::NONE` and `Flags::RESERVED`,
 which a C caller writes as 0 and reads from the flags byte; and the Rust `reason()` names of `Offer`,
 `Closed`, `Fault`, `ClientError` and `ClusterError`, which every message carries in its parentheses

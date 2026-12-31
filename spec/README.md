@@ -24,7 +24,7 @@ Protocol).
   together, at one version. A change that moves one of those versions, or breaks one
   of those APIs, is released as 0.2.0, with its upgrade rule in its own ADR
   (ADR 0195).
-- A concept has one name, on every page and in every client. `docs/glossary.md` defines
+- A concept has one name, on every page. `docs/glossary.md` defines
   each term.
 - A page says what a reader rejects, in the order the checks run, so that every
   implementation reports the same reason for the same bytes.

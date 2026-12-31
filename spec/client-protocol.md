@@ -418,7 +418,8 @@ whose bytes or padding run past the message is `string`.
 
 Type ids 1 to 255 (`0x01` to `0xFF`) are the first range: 12 to 255 are reserved,
 and a later version takes one with its feature, as version 5 took 7 and 8 and version
-7 took 9 and 10. Type ids 257 to 511 (`0x0101` to
+7 took 9 and 10. They are not taken in order: the ADR that adds the feature names its
+id. Type ids 257 to 511 (`0x0101` to
 `0x01FF`) are the second range, taken in order from 257, and 265 to 511 are reserved for
 later versions; 256, and 512 and above, lie outside both ranges and are reserved too. The
 driver answers any reserved id with an `error` event whose code is 6. Every command
@@ -458,9 +459,9 @@ Then, by command:
 
 A recording's *extent* is the bytes a replay may read: its stop position once it is
 stopped, and its synced position, `recording.synced_position`, while it is live, since a
-replay plays no byte a restart would not find (CLAUDE.md, invariant 1). The position and
-length conventions: −1 is `NULL_POSITION` and `NULL_LENGTH`, and 2^63 − 1 is the
-largest `i64` (ADR 0030).
+replay plays no byte a restart would not find (CLAUDE.md, invariant 1). By
+convention, −1 is `NULL_POSITION` and `NULL_LENGTH`, and 2^63 − 1 is the largest `i64`
+(ADR 0030).
 
 What the driver does with each, after the checks of "What the driver rejects":
 
@@ -1033,7 +1034,8 @@ the publication window, since the limit respects its position.
 | 4100 (`0x1004`) | replay stopped | replay session id, position, reason |
 
 Type ids 3841 to 4095 (`0x0F01` to `0x0FFF`) are the first range of events: 3851 to
-4095 are reserved. Type ids
+4095 are reserved, and are taken as the first range of commands is, by the id that the
+feature's ADR names. Type ids
 4097 to 4351 (`0x1001` to `0x10FF`) are the second range, taken in order from 4097, and 4101
 to 4351 are reserved for later versions; 4096, and 4352 and above, lie outside both ranges
 and are reserved too. A client that receives any reserved id reports `type` and closes,
@@ -1192,9 +1194,9 @@ nothing polls, are dropped.
 | 23 | position out of range | start replay names a position that is not a multiple of 32, below the recording's retained position or above its extent; truncate recording names one that is not a multiple of 32 from the retained position to the stop position or at which no frame begins; purge segments names one that is not a segment base above the retained position and at most the stop position; the message names the bounds |
 | 24 | recording busy | truncate recording, purge segments, purge recording or start replay names a recording that is live or stopping, that a replay is reading, or that a retention command is working on; the message says which and what to do |
 
-Codes 8, 13 and 14 are for features outside this version, 15 to 19 are free, and all
-are reserved; the codes of the features that version 1 and later add count up
-from 20 and stay below 100, because the C ABI carries them to a caller on their
+Codes 8 and 13 to 19 are reserved: 8, 13 and 14 for features outside this version, 15
+to 19 for no feature yet. The codes of recording, replay and retention count up from
+20. Every code stays below 100, because the C ABI carries them to a caller on their
 values and keeps 100 and above for its own (`spec/c-abi.md`, "Error codes").
 
 ## Liveness and timeouts
@@ -1215,7 +1217,7 @@ values and keeps 100 and above for its own (`spec/c-abi.md`, "Error codes").
 | replay connect timeout | 5 s | the driver | a replay whose publication has had no subscriber, or over `cavalry:udp` has not been connected as `spec/udp.md`, "The sender", defines it, for this long ends with reason 2: measured from the replay's start, from the moment its last subscriber went, or over `cavalry:udp` from the moment the connection timeout passed |
 | closing endpoint wait | 5 s | the driver | an `add subscription` that has waited this long for its channel's previous receive endpoint to close, or for a closed publication's control socket on its endpoint's address to go, and an `add publication` that has waited this long for a receive endpoint that holds its control address to close, measured from the moment the driver read it, is answered with code 4 and registers nothing ("Commands"); half the response timeout, so that the answer reaches the client before the client reports the add lost |
 
-These are the driver's values in this version. ADR 0049 has the closing endpoint wait.
+These are the values of this version. ADR 0049 has the closing endpoint wait.
 
 A process reads two clocks (ADR 0109). Its **epoch clock** is the host's wall clock,
 nanoseconds since the Unix epoch: the clock the driver stores in the consumer

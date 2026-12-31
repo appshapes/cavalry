@@ -9,7 +9,9 @@
 ## Context
 
 The owner ruled on 2026-12-31 that what Cavalry publishes names no other product (ADR
-0203). The pages of `spec/` are public, and about 120 lines of them named one. Most of
+0203). ADR 0203 says that no `spec/` version moves by it, and this record carries that
+out, page by page. The pages of `spec/` are public, and about 120 lines of them and of
+their vectors named one. Most of
 those lines said what the other product calls the same thing. Some gave its behaviour as
 the reason for a rule here, some gave its value where the value here is meant, and some
 said that a range of type ids or a code is reserved because the other product numbers it.
@@ -32,7 +34,10 @@ written to a page as it was is correct by the page as it is.
   "Liveness and timeouts", already held.
 - A reserved type id, code, flag or field is still reserved, with the same numbers. The
   client protocol's two ranges of type ids for commands, and its two for events, are
-  called the first and the second.
+  called the first and the second. An id of a first range is the one that the feature's
+  ADR names, since the number is no longer another product's to give.
+- Four fields of the cluster's snapshots that were written 0 and ignored by a reader are
+  now called reserved, with the same rule.
 - One vector has a new name, `unknown-type-first-range-reserved`. Its bytes and the error
   it expects are the same.
 
@@ -53,8 +58,10 @@ written to a page as it was is correct by the page as it is.
   it in the one name above and in nothing else: `git diff` of `spec/vectors/*.json` shows
   one line.
 - Every number and every name in code type that the change removed from a page was the
-  other product's: its schema's id and version, its classes, functions and files. A count
-  of both, before and after, found no other.
+  other product's: its schema's id and version, and its classes, functions, files,
+  types, parameters and error names. The parameters that Cavalry has too are still
+  defined on their pages. One repeated citation of ADR 0014 went as well. A count of
+  both, before and after, found no other.
 - `just test-light` and `just conformance` pass with no change to any crate or client, so
   every implementation still agrees with every vector.
 

@@ -1343,7 +1343,7 @@ entries it acknowledged, and an entry a quorum committed may have counted its
 acknowledgement: its vote, given to a candidate whose log lacks that entry while the
 members that hold it are stopped, would elect a leader without it (ADR 0104, ADR
 0145). As a follower, it would take a leader that a later term deposed, and count
-toward that leader's commits ("Taking a leader";
+toward that leader's commits ("Taking a leader"; *withhold* in the
 [glossary](../docs/glossary.md)).
 So such a member **withholds**: it never goes from canvass to nominate, and it answers
 a request vote with nothing, its candidate term unchanged, counted in

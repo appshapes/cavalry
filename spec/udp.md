@@ -184,8 +184,8 @@ A publication's channel, with an endpoint or a control address, may name `ssc=tr
 publication connects it while no receiver answers, so that a publisher appends to a
 recorded stream that nobody receives yet ("The sender"); `false` is the default, what a
 channel that names no `ssc` gets, and under it a publication is connected by a receiver
-alone. A *spy* is a subscription that reads a publication's log on the publisher's own
-driver, and the one spy this version has is the driver's
+alone. A *spy* reads the log of a `cavalry:udp` publication on the publisher's own
+driver, and not from the network. The one spy this version has is the driver's
 recorder (ADR 0098). `ssc` is a publication's, as `fc` is: an `add subscription`, a
 destination channel or a `start replay` channel that names it is refused, and on a
 `start recording` channel it takes no part, as `fc` takes none.

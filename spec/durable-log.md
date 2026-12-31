@@ -339,7 +339,7 @@ replay it replicated or caught up by, and one for each term it led. The catalog 
 those. It also holds recordings the member made and never took into its log, and
 their bytes can be of a history the cluster cut. This file tells the two apart when
 the member starts on the directory again (ADR 0108;
-[glossary](../docs/glossary.md)). The file is `log-recordings` in the log directory:
+*log recordings file* in the [glossary](../docs/glossary.md)). The file is `log-recordings` in the log directory:
 a 64-byte header and two slots of 16440 bytes, 32944 bytes in all, a length that
 never changes. It is not the file `log-recordings-<member id>` in the driver
 directory, which a member writes for its service and which is gone when the driver
@@ -411,7 +411,7 @@ recording as it holds every other. It does not say that the recording is a
 snapshot, whose state it holds or at which position, and it also holds a snapshot
 whose writer stopped before it was whole. This file says those things: a snapshot is
 one a start may begin from once this file lists it, and not before (ADR 0128;
-[glossary](../docs/glossary.md)). The file is `snapshots` in the log directory: a
+*snapshots file* in the [glossary](../docs/glossary.md)). The file is `snapshots` in the log directory: a
 64-byte header and two slots of 3088 bytes, 6240 bytes in all, a length that never
 changes.
 
