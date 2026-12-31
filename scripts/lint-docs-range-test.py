@@ -220,6 +220,18 @@ class Range(Repository):
                 self.assertEqual(len(found), 1)
                 self.assertIn("was Accepted at HEAD~1 and changed beyond its Status line", found[0])
 
+    def test_an_accepted_records_status_may_change_alone(self):
+        before = "# 0001. One\n\n- **Status:** Accepted\n\nWait 5 s.\n"
+        after = before.replace("Accepted", "Superseded by 0002")
+        self.assertEqual(self.changed_record(("0001-one.md", before), ("0001-one.md", after)), [])
+        found = self.changed_record(("0001-one.md", before), ("0001-one.md", after.replace("5 s", "6 s")))
+        self.assertEqual(len(found), 1, found)
+
+    def test_a_record_that_was_not_accepted_may_change_its_words(self):
+        before = "# 0001. One\n\n- **Status:** Rejected\n\nWait 5 s.\n"
+        after = before.replace("5 s", "6 s")
+        self.assertEqual(self.changed_record(("0001-one.md", before), ("0001-one.md", after)), [])
+
     def test_a_renamed_record_is_still_read_against_its_own_words(self):
         text = self.RECORD % "old"
         self.assertEqual(self.changed_record(("0001-one.md", text), ("0001-uno.md", text)), [])
@@ -230,11 +242,16 @@ class Range(Repository):
 
 
 class Specification(Repository):
-    """A change to spec/ comes with a record that the change itself brings to Accepted."""
+    """A change to spec/ comes with an Accepted record that was not there before the change."""
 
-    def findings_of(self, record):
-        self.commit("docs/decisions/0001-one.md", "# 0001. See 0002-old.md\n\n- **Status:** Accepted\n")
+    THERE = "a record that was there before the change does not count"
+
+    def findings_of(self, record, renames=None):
+        """The findings when a change to spec/ writes `record` and gives a record's file, `renames`, a new name."""
+        self.commit("docs/decisions/0001-one.md", "# 0001. One\n\n- **Status:** Accepted\n\nSee 0002-old.md.\n")
         self.commit("docs/decisions/0002-old.md", "# 0002. Old\n\n- **Status:** Superseded by 0001\n")
+        if renames:
+            self.git("mv", *("docs/decisions/" + name for name in renames))
         (self.root / "spec").mkdir(exist_ok=True)
         (self.root / "spec/a.md").write_text("a\n", encoding="utf-8")
         self.git("add", "spec")
@@ -244,21 +261,27 @@ class Specification(Repository):
         self.lint.check_change()
         return self.lint.findings
 
+    def refused(self, *change):
+        found = self.findings_of(*change)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn(self.THERE, found[0])
+
     def test_a_new_accepted_record_answers_for_it(self):
-        self.assertEqual(self.findings_of(("docs/decisions/0003-three.md", "# 0003. Three\n\n- **Status:** Accepted\n")), [])
+        record = ("docs/decisions/0003-three.md", "# 0003. Three\n\n- **Status:** Accepted\n")
+        self.assertEqual(self.findings_of(record), [])
 
     def test_a_page_that_is_no_record_does_not(self):
-        self.assertEqual(len(self.findings_of(("docs/decisions/notes.md", "- **Status:** Accepted\n"))), 1)
+        self.refused(("docs/decisions/notes.md", "- **Status:** Accepted\n"))
 
-    THERE = "a record that was there before the change does not count"
+    def test_an_accepted_record_whose_path_follows_a_rename_does_not(self):
+        self.refused(("docs/decisions/0001-one.md", "# 0001. One\n\n- **Status:** Accepted\n\nSee 0002-new.md.\n"),
+                     ("0002-old.md", "0002-new.md"))
 
-    def test_an_accepted_record_that_changed_does_not(self):
-        found = self.findings_of(("docs/decisions/0001-one.md", "# 0001. See 0002-old.md\n\n- **Status:** Accepted\n\n"))
-        self.assertTrue(any(self.THERE in f for f in found), found)
+    def test_an_accepted_record_with_a_new_file_name_does_not(self):
+        self.refused(("notes.md", "a\n"), ("0001-one.md", "0001-uno.md"))
 
     def test_a_superseded_record_that_is_accepted_again_does_not(self):
-        found = self.findings_of(("docs/decisions/0002-old.md", "# 0002. Old\n\n- **Status:** Accepted\n"))
-        self.assertTrue(any(self.THERE in f for f in found), found)
+        self.refused(("docs/decisions/0002-old.md", "# 0002. Old\n\n- **Status:** Accepted\n"))
 
 
 class Titles(Repository):
