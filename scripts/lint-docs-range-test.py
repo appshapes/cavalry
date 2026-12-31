@@ -7,8 +7,8 @@ the pull request's (work item 568). And of what an Accepted record may change: i
 file name and another record's in a path, and no word (ADR 0203); and, for a record of
 `REWORDED`, the words of the passages that name another product (work item 811; the
 change that takes that list away takes `Reworded` with it). And of the record that a
-change to spec/ needs, and of the titles in docs/SUMMARY.md. In a made-up repository with a made-up
-origin.
+change to spec/ needs, and of the titles in docs/SUMMARY.md. In a made-up
+repository with a made-up origin.
 
 Run by `just test` through `test-scripts`. Python 3.9 standard library and `git`
 (ADR 0003).

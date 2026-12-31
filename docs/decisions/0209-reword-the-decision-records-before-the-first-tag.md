@@ -38,8 +38,8 @@ those records:
   wrapped again. A passage is a paragraph, a list item, a table row or a heading.
 - A passage that named one may change its words, or go. It may not become another kind of
   passage or gain HTML. It may not gain a number that neither it nor a named passage next
-  to it had. An item may not go when what stands under it
-  stays, or when the page would then give the items after it other numbers.
+  to it had. An item may not go when what stands under it stays, or when the page would
+  then give the items after it other numbers.
 - The record keeps its number, the labels at its top and every decision record it cites.
 - No name is left.
 
