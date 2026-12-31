@@ -34,7 +34,7 @@ approval.
   - It heads the folded entries with the release. Put `## <version> - <date>` on the
     line below `## Unreleased`, with one empty line above it and one below. Every entry
     is then under the release, and Unreleased is empty again, ready for the next
-    landing. The date is the day the tag is to be pushed, written as `2026-12-31`. If
+    landing. The date is the day the tag is to be pushed, written as `2027-01-01`. If
     the tag is pushed on another day, correct the date in a change of its own before
     the commit to release. A heading is not an entry line, so `just lint-docs` passes
     that change.
