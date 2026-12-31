@@ -1,4 +1,4 @@
-# 0040. Adopt Aeron's control frames and rules as the UDP transport, version 0, with log buffer version 1 and client protocol version 4
+# 0040. Adopt the control frames and rules of the UDP transport, version 0, with log buffer version 1 and client protocol version 4
 
 - **Status:** Accepted
 - **Date:** 2026-10-31
@@ -16,14 +16,14 @@ specified before any code sends a datagram. A wire format cannot be undone
 (`CLAUDE.md`, When in doubt), so this ADR lands Proposed and Rjae accepts it; the
 three pages it decides, their vectors and the two crates that read and write them land
 with the acceptance, as ADR 0024's format did with its (card 92) and ADR 0031's with
-its (card 95). What the slice needs from the pages is fixed by ADR 0039: Aeron's
-control frames field for field; Aeron's rules for setup, status messages, NAKs,
-heartbeats and flow control, with Aeron's defaults; a log buffer type for the image the
+its (card 95). What the slice needs from the pages is fixed by ADR 0039: the
+control frames; the rules for setup, status messages, NAKs,
+heartbeats and flow control, with the defaults; a log buffer type for the image the
 receiver rebuilds, with "the receiver window length and the socket buffer lengths in
 the reserved bytes, as ADR 0013's Revisit says" (ADR 0039, Decision, item 1); a
 `cavalry:udp` channel on the five commands that carry one, the
 channel status indicator id ADR 0019 left out "since IPC has no endpoint and the UDP
-version adds it", the source identity as an address, and Aeron's error codes 4 and 9.
+version adds it", the source identity as an address, and error codes 4 and 9.
 This ADR keeps all of it but one point: the receiver window length goes in the reserved
 bytes and the socket buffer lengths go in the endpoint's counters instead, a departure
 from ADR 0039's Decision named on the Supersedes line and argued under Alternatives
@@ -32,75 +32,6 @@ version 0, whose "other types are specified with their frames"), the log's three
 terms, its claim protocol and its reader (`spec/log-buffer.md`), and the command ring,
 the broadcast buffer and every command and event of versions 0 to 3
 (`spec/client-protocol.md`).
-
-Aeron's transport, read from its source on 2026-10-31 (`aeron_udp_protocol.h`; the
-`Setup`, `StatusMessage`, `Nak`, `RttMeasurement`, `Error` and `DataHeader`
-flyweights; `NetworkPublication`, `Sender`, `SendChannelEndpoint`,
-`UnicastFlowControl`, `RetransmitHandler`; `PublicationImage`, `Receiver`,
-`ReceiveChannelEndpoint`, `DataPacketDispatcher`, `LossDetector`, `TermRebuilder`,
-`TermGapScanner`, `StaticDelayGenerator`; `LogBufferDescriptor`, `ChannelUri`, `CommonContext`, the
-command flyweights, `ErrorCode`, `UdpChannel`, `DriverConductor`, `PublicationParams`
-and `Configuration`). Every frame begins with the data frame header's first eight bytes,
-and the types are PAD 0, DATA 1, NAK 2, SM 3, ERR 4, SETUP 5, RTTM 6, RES 7, with 8 to 11
-taken by Aeron's encrypted and response variants. A setup frame is 40 bytes: the common
-eight, then term offset, session id, stream id, initial term id, active term id, term
-length, MTU and TTL, each an `int32`, with the flags `0x80` (send response setup) and
-`0x40` (group). A status message is 36 bytes, or 44 with an optional group tag: session
-id, stream id, consumption term id, consumption term offset, receiver window and a
-64-bit receiver id, with the flags `0x80` (send setup) and `0x40` (end of stream). A NAK
-is 28 bytes: session id, stream id, term id, term offset, length. An RTT measurement is
-40 bytes: session id, stream id, a 64-bit echo timestamp, a 64-bit reception delta and a
-64-bit receiver id, with the flag `0x80` (reply). A heartbeat is a 32-byte data frame
-header whose frame length is 0, carrying the sender's term id and term offset, with
-BEGIN and END set and EOS once the publication is closed. The sender sends a setup
-frame every 100 ms until the first status message, and one more when a status message
-with the send-setup flag asks for it; data frames in a datagram of at most the MTU and
-the window; a heartbeat after 100 ms without data, once a status message has arrived;
-and retransmits from its own term on a NAK, one outstanding retransmit at a time over
-unicast, lingering 10 ms, ignoring a NAK whose offset lies inside it and counting one
-for another range as a retransmit overflow; its sender limit is the maximum of itself
-and the status message's position plus receiver window, taken only from a status
-message whose position lies within half a term below the sender position and a term and
-a half above it; its publisher limit is the sender position plus the publication window
-while a status message has arrived within 5 s, and the sender position alone otherwise;
-it lingers 5 s after close, or until a status message with the end-of-stream flag, so
-that NAKs are still answered. The receiver creates an image from a setup frame at the
-position the setup names; asks for one, when a data frame or heartbeat without EOS
-arrives for a stream it wants and a session it has no image for, with a status message
-carrying the send-setup flag, term id 0, term offset 0 and window 0, at most once a
-second while no setup arrives (`DataPacketDispatcher`); keeps a record per session while it has no image, pending a
-setup, in progress while the conductor creates the image, and on cool-down after the
-image is removed, so that a second setup, a late data frame or a late retransmit
-creates no second image (`DataPacketDispatcher`'s `SessionInterest`; the record is put
-on cool-down from the liveness timeout and not at end of stream, and removed by the
-conductor's `removeCoolDown` when the image enters its linger with the subscription's
-`rejoin` set, its default); sends a status message at once and then on three triggers,
-the slowest subscriber's position a quarter of the window past the last one, a change
-of window, or 200 ms without one, carrying the slowest subscriber's position and the
-window; inserts a data frame at its term offset only if its position is at or past the
-last status message's position and its end at most half a term beyond it, writing the
-frame's first eight bytes last; keeps the highest position received and a rebuild
-position that stops at the first gap; sends a NAK for the gap after a delay of 1 µs,
-again every 100 µs while it persists; drops a duplicate silently, a frame before the
-last status message's position as an under-run and one beyond the threshold as an
-over-run, each counted; retires an image 10 s after its last data frame that was
-neither an over-run nor an under-run or its last heartbeat at or above the last status
-message's position less a term (`timeOfLastPacketNs`), an under-run within the max
-receiver window below that position moving only the per-source connection's clock; and
-at end of
-stream, once the rebuild position has reached the highest, stores the end-of-stream
-position and sends the status message with the end-of-stream flag. Its defaults: MTU
-1408, UDP term length 16 MiB, receiver window 128 KiB, socket receive buffer 128 KiB,
-socket send buffer the operating system's, a random session id and initial term id
-per publication. Its channel URI is `aeron:udp?endpoint=host:port` with parameters
-separated by `|`, an unresolvable host `UNKNOWN_HOST` (9), a socket that cannot be
-opened `CHANNEL_ENDPOINT_ERROR` (4), a multicast endpoint detected from the address.
-Its log buffer metadata carries, for the UDP client, the receiver window length, the
-socket buffer lengths asked for and the operating system's defaults and maxima, and a
-type byte whose value 2 is a publication image. Its `publication ready` carries a
-channel status indicator id after the publication limit counter id, and its
-`subscription ready` one after the correlation id; an image's source identity is
-`host:port`.
 
 ## Decision
 
@@ -117,12 +48,12 @@ multiple of 32 from 64 to 65504 (`spec/log-buffer.md`'s bound). Integers are
 little-endian. Every frame begins with the data frame header's first eight bytes
 (`spec/frame.md`): frame length, version, flags, type. The types of this page are 2
 (NAK), 3 (status message), 5 (setup) and 6 (RTT measurement); 0 and 1 are
-`spec/frame.md`'s; 4, 7, 8, 9, 10 and 11 are Aeron's and reserved; 12 and above are
-reserved. A receiver of version 0 drops a frame whose version is not 0 or whose type it
+`spec/frame.md`'s; 4, 7, 8, 9, 10 and 11 are reserved, and so are 12 and
+above. A receiver of version 0 drops a frame whose version is not 0 or whose type it
 does not handle and counts it, so that a peer of a later version is ignored and never
 misread (invariant 3): nothing is delivered from it, and `doctor` reads the count.
 
-**The frames**, Aeron's field for field, offsets from the start of the frame:
+**The frames**, offsets from the start of the frame:
 
 | Frame | Type | Length | Fields after the common eight | Flags |
 | --- | --- | --- | --- | --- |
@@ -213,8 +144,7 @@ the end-of-stream flag arrives, sending heartbeats with EOS and answering NAKs, 
 log is removed. Once the publication is closed and the sender position has reached the
 end-of-stream position, the condition under which its heartbeats carry EOS, a status
 message with the send-setup flag is ignored and counted in
-`sender.status_messages_rejected`, lingering or not, as Aeron's
-`NetworkPublication.triggerSendSetupFrame` is guarded by `!isEndOfStream`: a setup then would create an image
+`sender.status_messages_rejected`, lingering or not: a setup then would create an image
 that ends at once, and the heartbeats with EOS already tell a receiver with no image
 that the stream is over ("The receiver", step 2). Before the sender position reaches
 it, a closed publication answers one as step 1 says, since frames are still to be
@@ -304,25 +234,24 @@ group tag (36-byte status messages). On a datagram from a source address:
    the publisher reads `not connected` as it does over `cavalry:ipc` when the last
    subscriber goes. An image with no activity for 10 s is retired too: a data datagram
    that is accepted and a heartbeat at or above the last status message's position
-   less a term count, an under-run and an over-run do not, as Aeron's
-   `timeOfLastPacketNs` moves, so that a sender that pauses its data while heartbeating
+   less a term count, an under-run and an over-run do not, so that a sender that pauses
+   its data while heartbeating
    keeps its image. Retiring is
    `unavailable image` to its subscriptions, its counters freed after the reuse
    timeout, its log removed once every subscription has unmapped it, and its session
-   record put **on cool-down** for 10 s, a bound of this page's own on every retire
-   (Aeron's cool-down runs from the liveness timeout until the image enters its linger
-   and not at end of stream), during which a setup, data datagram or heartbeat for the
+   record put **on cool-down** for 10 s, a bound of this page's own on every retire,
+   during which a setup, data datagram or heartbeat for the
    session is dropped and counted in `receiver.dropped_frames` with no status message
    sent, so that a late retransmit or heartbeat for a retired session creates no second
    image at its position; when the cool-down ends the record is removed, and a setup
    for the session creates a new image with a registration id of its own. The cost:
    a subscription added back on an endpoint that stays open for another stream waits up
    to 10 s for the session's cool-down, shown by `receiver.dropped_frames` and explained
-   by `doctor`, where Aeron rejoins at once. At end of
+   by `doctor`. At end of
    stream, once the rebuild position
    reaches the high-water mark, the end-of-stream position is stored in the log, the
    status message carries the end-of-stream flag, five times at the 200 ms cadence (this
-   page's bound; Aeron's receiver sends them for as long as the image lingers), and the
+   page's bound), and the
    image is retired the same way once every subscriber has reached that position or the
    liveness timeout passes.
 7. **RTT.** A measurement with the reply flag is answered as the sender answers one.
@@ -350,19 +279,18 @@ transition counter each that this version takes: `channel.opened` (initializing 
 active) and `channel.closed` (active to closing, then freed). The socket is opened,
 bound and connected on the control plane as the command is handled, so a port in use
 or an interface that is not there is error code 4 to that command, with nothing
-registered and no counter kept, as Aeron's `openDatagramChannel` fails under the
-conductor; `initializing` is the moment between the slot and the socket, which a client
+registered and no counter kept; `initializing` is the moment between the slot and the
+socket, which a client
 never observes. No failure on a live socket moves an endpoint to errored in this
-version, as none does in Aeron: a send the operating system refuses is counted in
+version: a send the operating system refuses is counted in
 `sender.send_failed` and the burst is retried on the next cycle as a short send is; a
 port unreachable the connected socket reports after an ICMP error, `ECONNREFUSED` on
 Linux, the normal case for a publisher started before its subscriber or whose
-subscriber's driver restarts, is counted the same way and ignored, as Aeron's
-`PortUnreachableException` catch ignores it, and so are `EAGAIN`, `ENOBUFS` and
+subscriber's driver restarts, is counted the same way and ignored, and so are `EAGAIN`,
+`ENOBUFS` and
 `EINTR`; a receive the operating system refuses is counted in `receiver.receive_failed`
 and the poll retried. Errored, −1, is reserved for the version that re-resolves names
-(Revisit), where Aeron's `updateEndpoint` is the one path that takes a live endpoint
-there; a client never reads −1 from the indicator in this version.
+(Revisit); a client never reads −1 from the indicator in this version.
 
 A subscription's `subscription.position` on an image is the counter the status message's
 position is read from, as it is the counter the driver's cleaning reads (ADR 0013).
@@ -403,12 +331,12 @@ counted by a static counter of its own: `publication.connected`,
 `channel.closed`. The static counters this page adds are 39: the 15 under `sender`, the
 16 under `receiver` and these eight.
 
-**Values**, Aeron's, the driver's in this version, so that a configuration key is
+**Values**, the driver's in this version, so that a configuration key is
 justified later by a `why_not_default` and not here: setup interval 100 ms, pending
 setup 1 s, heartbeat interval 100 ms, status message interval 200 ms, status message threshold window ÷ 4,
 NAK delay 1 µs, NAK retry 100 µs, retransmit linger 10 ms, connection timeout 5 s, image
-liveness 10 s, image cool-down 10 s (this page's bound; Aeron's ends when the image
-enters its linger), linger 5 s, MTU 1408, UDP term length 16 MiB, publication window term ÷ 2,
+liveness 10 s, image cool-down 10 s (this page's bound), linger 5 s, MTU 1408, UDP term
+length 16 MiB, publication window term ÷ 2,
 receiver window min(128 KiB, term ÷ 2), socket receive buffer 128 KiB, socket send
 buffer the operating system's, 16 datagrams per burst and per poll, 64 receive endpoints
 and 64 send endpoints per driver (a 65th is code 10), 2048 images (ADR 0019's registry,
@@ -419,7 +347,8 @@ page sizes it by becomes 14,349: 77 statics (version 3's 38 and the 39 above), f
 publication (4096), three per image (6144), three per recording (3072), one per replay
 (64), two per replay publication (256) and five per endpoint (640, over the 128
 endpoints).
-Session ids and initial term ids are the driver's as for IPC.
+Session ids and initial term ids are the driver's as for IPC. This record gives no
+further reason for these values.
 
 **Vectors**, `spec/vectors/udp.json` from `spec/vectors/udp.py`: every frame once
 valid and once per rejection in the order the checks run, a status message with and
@@ -455,13 +384,13 @@ Every version 3 encoding is unchanged but two events. The channel string of add
 publication, add exclusive publication, add subscription, start recording and start
 replay is `cavalry:ipc` or a `cavalry:udp` URI as `spec/udp.md` says; `publication
 ready` and `exclusive publication ready` gain the channel status indicator id, i32 at
-offset 28 before the log file name, Aeron's offset, and `subscription ready` gains it at
+offset 28 before the log file name, and `subscription ready` gains it at
 offset 8 after the correlation id: the id of the endpoint's `channel.status` counter,
 or −1 for `cavalry:ipc`, so that a client can tell an endpoint that failed from one
 that is waiting. An image over UDP has no local publication whose registration id
 could name it, as version 3's `available image` says a publication's does: the driver
 gives each such image a registration id of its own from the command ring's correlation
-id counter when the setup frame creates it, as Aeron's conductor does; `available
+id counter when the setup frame creates it; `available
 image` and `unavailable image` carry it as correlation id, the log file name is
 `images/<that id>.logbuffer`, and the image's `image.hwm_position` and
 `image.rebuild_position` counters and its subscriptions' `subscription.position`
@@ -469,8 +398,8 @@ counters are keyed by it with the image's session and stream ids. `available ima
 source identity is `<host>:<port>` for an image over UDP; `unavailable image`'s channel
 is the subscription's. Error codes 4 (channel
 endpoint error: the socket could not be opened, bound or connected, the message carrying
-the operating system's reason and the endpoint) and 9 (unknown host) are taken from
-Aeron's table; a `cavalry:udp` channel whose grammar fails, a multicast address and an
+the operating system's reason and the endpoint) and 9 (unknown host) are added; a
+`cavalry:udp` channel whose grammar fails, a multicast address and an
 unknown parameter stay code 1. `add subscription` on an endpoint binds it, and the
 first `add publication` on an endpoint connects it; `remove subscription`, `client
 close` and `client timeout` retire an image when they remove its last subscription on
@@ -504,10 +433,10 @@ message naming card 180 until the sender lands.
 ## Alternatives considered
 
 - **A page per frame type, or the frames in `spec/frame.md` at version 1.** Lost:
-  Aeron's transport is one page, and the data frame header does not change; a reader of
+  the data frame header does not change; a reader of
   version 0 of `spec/frame.md` reads every datagram this page sends.
 - **Leaving out the TTL, the group tag, the receiver id and the setup flags, which
-  unicast does not use.** Lost: Aeron's layout field for field is what lets multicast
+  unicast does not use.** Lost: with them in the layout from version 0, multicast
   and multi-destination cast (ADR 0039's Revisit) add no wire change; the fields cost 4
   to 8 bytes on frames sent a few times a second.
 - **Rejecting a frame of an unknown type or version, as `spec/frame.md`'s reader
@@ -515,21 +444,21 @@ message naming card 180 until the sender lands.
   corruption, while a datagram from a later version is a peer to ignore, and a driver
   that closed a stream on it would fail the mixed-version rule (invariant 3). Dropped and
   counted is what `doctor` can explain.
-- **Ignoring unknown channel parameters, as Aeron does.** Lost: a parameter a later
+- **Ignoring unknown channel parameters.** Lost: a parameter a later
   version adds, `mtu=` say, silently ignored by an older driver is a stream with the
   wrong MTU and no counter; code 1 with the parameter's name costs nothing.
 - **Status messages per poll batch, as IPC's limit moves.** Lost: a datagram per batch
-  on the receiver's thread; Aeron's three triggers bound them to five a second plus one
+  on the receiver's thread; the three triggers bound them to five a second plus one
   per quarter window, which is what the sender needs.
-- **A NAK at once with no retry, or Aeron's multicast backoff.** Lost: a NAK lost on
+- **A NAK at once with no retry, or a multicast backoff.** Lost: a NAK lost on
   the wire needs the retry, and the backoff is for a group of receivers that would NAK
   the same gap; unicast has one.
 - **The rebuild and high-water positions in the image's metadata page, as its tails.**
   Lost: every position is a counter in the counters file (ADR 0013), where `doctor`
   reads it without mapping a log.
 - **The socket buffer lengths in the log buffer's header, as ADR 0013's Revisit named
-  them, ADR 0039's Decision (item 1, "the receiver window length and the socket buffer
-  lengths in the reserved bytes") adopted them and Aeron's metadata has them.** Lost,
+  them and ADR 0039's Decision (item 1, "the receiver window length and the socket buffer
+  lengths in the reserved bytes") adopted them.** Lost,
   and this is the one point on which this ADR departs from ADR 0039's Decision, an
   Accepted ADR that is not edited and is superseded here on this point alone: the
   lengths belong to the endpoint, not the stream, since one socket serves every
@@ -542,19 +471,19 @@ message naming card 180 until the sender lands.
 - **Gap detection and NAKs in the client, from the subscriber's poll.** Lost: a client
   never holds a socket (`CLAUDE.md`: one daemon per host owns the sockets), and the
   subscriber's poll must stay free of syscalls (invariant 2).
-- **Frames split across datagrams to fill the MTU.** Lost: Aeron sends whole frames,
+- **Frames split across datagrams to fill the MTU.** Lost: frames are sent whole,
   the receiver inserts by term offset, and a frame that fits a datagram today is what
   the MTU bound in `spec/log-buffer.md` was for.
-- **A send burst of one datagram per cycle, as Aeron's sender.** Lost: Aeron's cycle is
-  a tight loop; with `sendmmsg` a burst of up to 16 datagrams is one syscall, and the
+- **A send burst of one datagram per cycle.** Lost: with `sendmmsg` a burst of up to 16
+  datagrams is one syscall, and the
   bound keeps one publication from starving another on the thread.
-- **Recording over UDP by source location, as Aeron Archive's `sourceLocation`.** Lost
+- **Recording over UDP by source location.** Lost
   for this version: a channel and a stream id name the logs on this host, and a host
   that both sends to an endpoint and receives on it is the case the Revisit names.
 - **An image from the first data frame or heartbeat, with no setup asked for.** Lost:
   a data frame carries no term length, MTU or initial term id, so a receiver that
   starts, restarts or adds its subscription back after the sender's first status
-  message could not size the image's log; Aeron's receiver asks for the setup with a
+  message could not size the image's log; the receiver asks for the setup with a
   status message carrying the send-setup flag and the sender answers with one setup, so
   a late receiver costs one round trip and no new frame type.
 - **Two session states on the receiver, no image and image, with no record between a
@@ -565,33 +494,29 @@ message naming card 180 until the sender lands.
   that time would create a second image for the session, two `available image`
   events, two logs and every message delivered twice (invariant 1); and a retransmit
   or heartbeat that arrives after an image is retired would create a new image at its
-  position. Aeron's `DataPacketDispatcher` keeps a record per session in three states
-  while it has no image, pending, in progress and on cool-down, and this page keeps
-  them, in a table of 4096 with a counter for a datagram it has no room for, since
-  Aeron's maps grow and every map here has a bound.
+  position. This page keeps a record per session in three states while it has no image,
+  pending, in progress and on cool-down, in a table of 4096 with a counter for a
+  datagram it has no room for, since every map here has a bound.
 - **An error frame (type 4) to tell a sender its image was rejected.** Lost: nothing
   rejects an image in this version; the type stays reserved.
 - **Resolving names on the receiver thread, or re-resolving them.** Lost: resolution is
   a syscall on the control plane, once, when the command is handled; a name that moves
   is a Revisit.
 - **Erroring a live endpoint on a socket failure, with `channel.status` −1 until its
-  last publication or subscription goes.** Lost: Aeron never moves a live endpoint to
-  errored, and a connected UDP socket reports an ICMP port unreachable as
+  last publication or subscription goes.** Lost: a connected UDP socket reports an ICMP
+  port unreachable as
   `ECONNREFUSED` on a later send, which is the normal case for a publisher started
   before its subscriber; an endpoint errored by that would read −1 for the life of the
   publication under zero configuration (invariant 5). A send error is counted and the
   burst retried, as a short send is; −1 waits for the version that re-resolves names.
 - **Configuration keys for the MTU, the window, the buffers and the intervals.** Lost:
-  zero configuration, Aeron's values and a `doctor` check; a key returns with its
+  zero configuration, the values above and a `doctor` check; a key returns with its
   `why_not_default` when a host shows a need (ADR 0039).
 
 ## Evidence
 
-None measured: a format decision. What informed it: Aeron's sources named in Context,
-read on 2026-10-31 on its `master` branch, with the two inconsistencies found noted for
-the record (the wiki's status message length against the source's 36 and 44; the
-Java and C headers' numbering of the two encrypted types, which this page reserves
-both of); ADR 0039's Decision and the cards' briefs; the three pages' room; the
+None measured: a format decision. What informed it: ADR 0039's Decision and the cards'
+briefs; the three pages' room; the
 direct link between `bench` and `grip` measured on 2026-10-31 (card 182: 0.12 to 0.14 ms
 round trip, no loss in 200 pings, MTU 1500, hardware timestamps on both ports), which is
 what the MTU default and the cross-host rows will run over. The vectors' counts and the
@@ -609,8 +534,7 @@ table of session records in four states, pending, in progress, with an image and
 cool-down, so that a second setup or a late retransmit creates no second image; the
 departure from ADR 0039 on the socket buffer lengths is named; an image ends when its
 last subscription goes and an endpoint closes when nothing holds it, with the endpoint's
-states a third state machine; Aeron's cool-down and liveness are stated as its source
-has them, and no failure on a live socket errors an endpoint, as in Aeron, with
+states a third state machine; no failure on a live socket errors an endpoint, with
 `receiver.receive_failed` for a refused receive; and the reviews' notes are
 applied on the spec page, where `receiver.dropped_frames` is split by reason into five
 counters and the image's states are named with `image.unsubscribed`, so that the page's
@@ -630,7 +554,7 @@ as the Decision says.
 
 ## Consequences
 
-Easier: Aeron's wire documentation and tools explain Cavalry's datagrams; a subscriber
+Easier: a subscriber
 reads an image as it reads a log, so the client's poll path does not change; every drop
 and every state has a counter; the sender and the receiver (cards 180 and 181) implement
 a page each.
@@ -643,10 +567,10 @@ checks the counters above imply, which cards 180 and 181 build.
 
 Revisit: with multicast and multi-destination cast, for the TTL, the group tag, the
 `control` parameter and the min and tagged strategies (ADR 0039); when a user needs
-`mtu`, `term-length`, `so-rcvbuf` or `rcv-wnd` on a channel, each an Aeron parameter
-name this page refused; when a recording over UDP needs a source location; when a name
+`mtu`, `term-length`, `so-rcvbuf` or `rcv-wnd` on a channel, each a parameter
+this page refused; when a recording over UDP needs a source location; when a name
 must be re-resolved while a stream lives; when congestion control initiates RTT
-measurements; when encryption takes Aeron's types 8 to 10 or Cavalry's own.
+measurements; when encryption takes types 8 to 10 or others.
 
 ## References
 
@@ -654,12 +578,4 @@ measurements; when encryption takes Aeron's types 8 to 10 or Cavalry's own.
 - ADR 0008, ADR 0009, ADR 0010, ADR 0013, ADR 0019, ADR 0021, ADR 0025, ADR 0039
 - `CLAUDE.md`: invariants 1 to 6; Protocol; Data plane; When in doubt;
   `.claude/rules/data-plane.md`
-- Aeron, read 2026-10-31 at `master`:
-  `aeron-client/src/main/c/protocol/aeron_udp_protocol.h`;
-  `aeron-client/src/main/java/io/aeron/protocol/{HeaderFlyweight,DataHeaderFlyweight,SetupFlyweight,StatusMessageFlyweight,NakFlyweight,RttMeasurementFlyweight,ErrorFlyweight}.java`;
-  `aeron-driver/src/main/java/io/aeron/driver/{NetworkPublication,Sender,UnicastFlowControl,RetransmitHandler,PublicationImage,Receiver,DataPacketDispatcher,LossDetector,StaticDelayGenerator,DriverConductor,PublicationParams,Configuration}.java`;
-  `aeron-driver/src/main/java/io/aeron/driver/media/{SendChannelEndpoint,ReceiveChannelEndpoint,UdpChannel,UdpChannelTransport}.java`;
-  `aeron-client/src/main/java/io/aeron/logbuffer/{LogBufferDescriptor,TermRebuilder,TermGapScanner}.java`;
-  `aeron-client/src/main/java/io/aeron/{ChannelUri,CommonContext,ErrorCode}.java`;
-  `aeron-client/src/main/java/io/aeron/command/{PublicationBuffersReadyFlyweight,SubscriptionReadyFlyweight,ImageBuffersReadyFlyweight,ImageMessageFlyweight}.java`
 - AppShapes Trello cards 179, 180, 181, 182 and 183
