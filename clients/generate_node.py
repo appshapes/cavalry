@@ -1561,7 +1561,7 @@ const constants = {
 };
 
 /** The result codes a message path returns instead of throwing (spec/c-abi.md, "Result
- * codes"), under the names Aeron's C client uses without the prefix. */
+ * codes"), under the C names without their prefix. */
 const NOT_CONNECTED = constants.CAVALRY_PUBLICATION_NOT_CONNECTED;
 const BACK_PRESSURED = constants.CAVALRY_PUBLICATION_BACK_PRESSURED;
 const ADMIN_ACTION = constants.CAVALRY_PUBLICATION_ADMIN_ACTION;
@@ -1571,7 +1571,7 @@ const ERROR = constants.CAVALRY_PUBLICATION_ERROR;
 const NULL_POSITION = constants.CAVALRY_NULL_POSITION;
 
 /** What a cluster service's handler returns for the entry it was handed (spec/c-abi.md,
- * "Result codes"; ADR 0124), under the names Aeron's C client uses without the prefix: ABORT
+ * "Result codes"; ADR 0124), under the C names without their prefix: ABORT
  * leaves the entry for the next poll and ends this one, BREAK takes it and ends the poll, and
  * CONTINUE, or nothing, takes it and goes on. */
 const ABORT = constants.CAVALRY_ACTION_ABORT;

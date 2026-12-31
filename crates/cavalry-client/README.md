@@ -336,9 +336,6 @@ The client API implementation, re-exported by the `cavalry` crate. Data plane.
   when the client closes or is timed out, and a `Counter` stores nothing once its
   client is closed, since the record may be another counter's by then
   (`spec/client-protocol.md`, "Commands"; ADR 0062).
-
-In Aeron, this is the client, with `tryClaim` and `commit`
-([glossary](../../docs/glossary.md)).
 - Keeps its conductor working on a machine that loses a timer's wake-up. A client
   has one thread of its own, its conductor, which idles in a park of at most 1 ms. On
   macOS a client starts a second thread, its watch, which parks a tenth of a second

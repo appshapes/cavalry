@@ -12,7 +12,7 @@
 //! 0044). The wait is the client's: `stop recording` stops at the position the recorder
 //! has written (`spec/client-protocol.md`), and the recorder is a thread of the
 //! driver's, so a stop sent the moment the subscriber has read the last message would
-//! race it. In Aeron, a client waits the same way before `stopRecording`. `CAVALRY_DIR`
+//! race it. `CAVALRY_DIR`
 //! names the driver's directory when it is not the default
 //! (`docs/reference/config.md`).
 

@@ -79,9 +79,6 @@ binary's `main`.
   `why_not_default` and its `doctor` check (invariant 5; ADR 0020), and
   `cavalry::config` is the reader behind them.
 
-In Aeron, this is the client library and the media driver, which are separate artifacts
-there ([glossary](../../docs/glossary.md)).
-
 ## What it must never do
 
 - Grow logic of its own. `src/lib.rs` holds only `pub use` re-exports, and `just lint`
