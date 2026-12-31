@@ -286,15 +286,16 @@ committed once a quorum, two of three, has it on disk.
   While one of the other two is stopped it takes no leader,
   and `cluster.leaders_withheld` on its host rises: start the stopped member on the
   log directory it kept. It catches up only while
-  the leader's log begins at position 0. A member's log no longer does once you purged
-  or deleted recordings of it (`cavalry record --purge` or `--delete`), or once `cluster.log_recordings_forgotten` on that member was above
-  0. That count begins again at 0 when the member starts, so 0 proves nothing. When the
-  log of one of the other two does begin there, this member can catch up once that one
-  leads. Do not stop the leader to bring that about: while it is stopped, this member
-  withholds its vote, so the cluster elects no leader and commits nothing. Once the
-  leader runs again, it can be elected again. The other member can be elected only if
-  its log holds everything that the leader's log does. Leave all three running: this
-  member catches up if the other one comes to lead.
+  the leader's log begins at position 0. A member's log no longer does once you purged or
+  deleted recordings of it (`cavalry record --purge` or `--delete`), or once
+  `cluster.log_recordings_forgotten` on that member was above 0. That count begins again
+  at 0 when the member starts, so 0 proves nothing. When the log of one of the other two
+  does begin there, this member can catch up once that one leads. Do not stop the leader
+  to bring that about: while it is stopped, this member withholds its vote, so the
+  cluster elects no leader and commits nothing. Once the leader runs again, it can be
+  elected again. The other member can be elected only if its log holds everything that
+  the leader's log does. Leave all three running: this member catches up if the other one
+  comes to lead.
 
   When neither of the other two has a log that begins at position 0, this member cannot
   come back to this cluster in this version. You then have two choices:
@@ -716,16 +717,16 @@ committed once a quorum, two of three, has it on disk.
   - The leader's host may not reach this member. Check this member's `log` and `catchup`
     endpoints, as `note cluster-joining` above says.
   - The leader's log may no longer reach back to this member's `cluster.append_position`,
-    which is 0 when this member's log is empty. That can be so once you purged
-    or deleted recordings of it (`cavalry record --purge` or `--delete`), or once `cluster.log_recordings_forgotten` on the leader was above
-    0. That count begins again at 0 when the leader starts, so 0 proves nothing. This
-    member then cannot catch up while that member leads. When the log of the
-    other member does reach back that far, this member can catch up once that one leads.
-    Do not stop the leader to bring that about: while it is stopped, this member
-    withholds its vote, so the cluster elects no leader and commits nothing. Once the
-    leader runs again, it can be elected again. The other member can be elected only if
-    its log holds everything that the leader's log does. Leave all three running: this
-    member catches up if the other one comes to lead.
+    which is 0 when this member's log is empty. That can be so once you purged or deleted
+    recordings of it (`cavalry record --purge` or `--delete`), or once
+    `cluster.log_recordings_forgotten` on the leader was above 0. That count begins again
+    at 0 when the leader starts, so 0 proves nothing. This member then cannot catch up
+    while that member leads. When the log of the other member does reach back that far,
+    this member can catch up once that one leads. Do not stop the leader to bring that
+    about: while it is stopped, this member withholds its vote, so the cluster elects no
+    leader and commits nothing. Once the leader runs again, it can be elected again. The
+    other member can be elected only if its log holds everything that the leader's log
+    does. Leave all three running: this member catches up if the other one comes to lead.
 
   When neither of the other two has a log that reaches back that far, this member cannot
   catch up in this version. You then have two choices:
