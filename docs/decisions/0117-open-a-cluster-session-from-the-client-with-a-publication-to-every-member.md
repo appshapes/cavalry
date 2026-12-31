@@ -34,14 +34,6 @@ when the leader changes: a publication to the new leader's `ingress` endpoint is
 command to the driver, which a poll on the data plane may not send. And who sends
 the keepalive: the client's conductor thread, or the program's own calls.
 
-Aeron, read on 2026-11-13 at `master`, version 1.55.0-SNAPSHOT, in
-`aeron-cluster/src/main/java/io/aeron/cluster/client/AeronCluster.java`:
-`AeronCluster.connect` blocks until the session is open or a message timeout
-passes, and an asynchronous form steps the same states; with `ingressEndpoints` set
-the client holds a publication to each member; `offer` and `tryClaim` send with the
-session's header; `pollEgress` reads the replies and the events, and on a new
-leader event closes and adds publications; `sendKeepAlive` is the caller's to call.
-
 ## Decision
 
 `Cavalry::connect_cluster(members, response_channel)` opens a session and returns a
@@ -80,11 +72,11 @@ reads. It knows by the image of the leader's egress publication, the one the ok 
 or the last new leader event came on: when that image is gone from the response
 channel, the leader is lost. The session then keeps offering its keepalive and waits
 for a new leader event for twice the leader heartbeat timeout the ok event gave it,
-20 s, which is Aeron's new leader timeout and its default. A new leader event in
-that time turns the session as any does. With none, the session closes itself,
-`closed()` gives `NO LEADER`, and the program may connect again. The page's field
-"so that a client knows how long a silent leader may be" is that timeout, and until
-now nothing read it.
+20 s. This record gives no further reason for the length of that wait. A new leader
+event in that time turns the session as any does. With none, the session closes
+itself, `closed()` gives `NO LEADER`, and the program may connect again. The page's
+field "so that a client knows how long a silent leader may be" is that timeout, and
+until now nothing read it.
 
 `ClusterSession::close()` sends a session close and closes the publications and the
 subscription.
@@ -105,17 +97,17 @@ work item, with its own ADR, since the ABI's version moves.
   event the program must answer with a call of its own, puts the cluster's election
   into every program's loop in five languages. Three publications where one sends
   cost a log buffer each in the driver; the cluster's size bounds them at eight.
-- **A connect that does not block, stepped by the caller.** Aeron has both. Lost
-  for now: every command of this client blocks, a session is opened once, and a
-  stepped connect is a state machine in each of five languages for a program that
-  cannot wait. The Revisit clause names it.
+- **A connect that does not block, stepped by the caller.** Lost for now: every
+  command of this client blocks, a session is opened once, and a stepped connect
+  is a state machine in each of five languages for a program that cannot wait.
+  The Revisit clause names it.
 - **The keepalive from the client's conductor thread.** Lost: the conductor holds
   no publication, and a keepalive it sent would keep open a session whose program
   has stopped reading. A session that its program does not poll is one the cluster
   should close.
-- **A session that takes the ingress endpoints alone,** as Aeron's
-  `ingressEndpoints`. Lost: the page says the members string is "the same string on
-  every member and every client", and one string to copy is one less to get wrong.
+- **A session that takes the ingress endpoints alone.** Lost: the page says the
+  members string is "the same string on every member and every client", and one
+  string to copy is one less to get wrong.
 - **A longer wait, or the caller's timeout.** Lost for the default: 20 s covers the
   one case a program cannot see, a leader just lost, and a caller that wants less
   time calls again or not at all. A parameter with a default is a knob (`CLAUDE.md`,
@@ -126,8 +118,7 @@ work item, with its own ADR, since the ABI's version moves.
   why; the review of pull request 277 asked the client's side to say what a client
   does when its leader is silent.
 - **A heartbeat from the leader to each idle session.** Lost: a new message or a new
-  use of one is a change to the protocol for what the image's loss already says,
-  and Aeron's cluster sends none.
+  use of one is a change to the protocol for what the image's loss already says.
 - **`ClientError` for the session's errors.** Lost: `cavalry-ffi` gives every
   variant of `ClientError` a code of the C ABI, so a variant added here is a change
   to the ABI in a change that is not the ABI's. The session's errors get their codes
@@ -157,7 +148,6 @@ work item, with its own ADR, since the ABI's version moves.
 - `crates/cavalry-client/tests/cluster_session_allocations.rs`: 5,000 messages
   offered and their replies read, two new leader events followed and a keepalive
   sent, under the counting allocator. No allocation and no reallocation.
-- Aeron's source named in Context.
 
 ## Consequences
 
@@ -188,6 +178,3 @@ when the session challenge is built, for credentials on the connect.
 - `spec/cluster.md`, "Members and streams", "The session protocol", "Sessions" and
   "Values"; `crates/cavalry-client/README.md`; `docs/glossary.md`, cluster session
 - Work item 229 of the Brigade Board
-- Aeron, read 2026-11-13 at `master` (1.55.0-SNAPSHOT):
-  `aeron-cluster/src/main/java/io/aeron/cluster/client/AeronCluster.java`
-  (<https://github.com/aeron-io/aeron/blob/master/aeron-cluster/src/main/java/io/aeron/cluster/client/AeronCluster.java>)

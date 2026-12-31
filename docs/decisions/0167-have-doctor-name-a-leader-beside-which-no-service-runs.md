@@ -78,10 +78,7 @@ not do.
   to the wire, and a store by the member in every duty cycle. It is what work
   item 364 needs for the member itself to act, and doctor's check moves to that
   sign when it exists. For a line of doctor alone it lost to records the driver
-  already keeps. In Aeron, a clustered service writes an activity timestamp into
-  its cluster mark file as it works (`ClusteredServiceAgent`,
-  `ClusterMarkFile.updateActivityTimestamp`), which is a sign from the service
-  too; what in Aeron reads it was not verified for this ADR.
+  already keeps.
 - **A warning for every leader with no service.** It lost to the note. A cluster
   that runs no program yet, as in steps 1 to 3 of the cluster tutorial, is not a
   fault, and the leader's host cannot tell it from a cluster whose other members'

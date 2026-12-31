@@ -1,4 +1,4 @@
-# 0138. Draw the finish line at a beta that is an alternative to Aeron, and build it sixth in twelve features
+# 0138. Draw the finish line at a beta, and build it sixth in twelve features
 
 - **Status:** Accepted
 - **Date:** 2026-11-21
@@ -12,17 +12,18 @@
 
 ## Context
 
-On 2026-11-21 the owner asked for a roadmap to a release with three milestones:
-"Ready for beta use as an alternative to Aeron", "Cluster support of high availability
-and automatic failover", and "Continued support of use by Brigade (in Brigade
-server)". The owner also said what the roadmap must avoid: "what we spent a couple
-weeks doing: bench run after bench run, without much progress on features. When we get
-to the point of needing to meet or beat Aeron latency and throughput metrics, then we
-can focus on that. I think at this point, the architecture is at least in the ballpark
-and we will not need to make major changes to the platform." It repeats the owner's
-ruling of 2026-11-15 on work item 358, which parked a search for what holds a bench
-row's tail high: "we are chasing something we shouldn't be chasing **right now**",
-and the priorities are "finishing features" and then a release.
+On 2026-11-21 the owner asked for a roadmap to a release with three milestones: ready
+for beta use as an alternative to another product, "Cluster support of high
+availability and automatic failover", and "Continued support of use by Brigade (in
+Brigade server)". The owner also said what the roadmap must avoid: "what we spent a
+couple weeks doing: bench run after bench run, without much progress on features." The
+owner said that the focus can be on latency and throughput metrics when Cavalry gets
+to the point of needing to meet or beat that product's, and: "I think at this point,
+the architecture is at least in the ballpark and we will not need to make major
+changes to the platform." It repeats the owner's ruling of 2026-11-15 on work item
+358, which parked a search for what holds a bench row's tail high: "we are chasing
+something we shouldn't be chasing **right now**", and the priorities are "finishing
+features" and then a release.
 
 ADR 0061 drew the finish line on 2026-11-09 at version 0.1.0 for early testers, with
 six conditions. Twelve days later, at `master` 20741de3, seven of the fifth slice's
@@ -33,15 +34,15 @@ started: it waits on a person's hand on a host. A survey of the repository on
 2026-11-21, five readings, with each line that this ADR rests on checked against
 the files, found what stands between that tree and the three milestones:
 
-- **Against Aeron.** A subscriber is handed fragments and nothing reassembles them
+- **The features.** A subscriber is handed fragments and nothing reassembles them
   (`spec/c-abi.md`, "Out of this version"). No client call lists a driver's
   recordings, and no command lists the stopped ones: `cavalry doctor` lists the live
   ones, and the id of a stopped one "is the one `cavalry record` printed"
-  (`docs/how-to/replay-a-recording.md`). Nothing prints every counter. A cluster
-  holds 10 sessions, a session message is at most 1,344 bytes, a service has no timer,
-  and a service takes its snapshot in Rust alone (`spec/cluster.md`, "Values" and
-  "Out of this version"; work item 335). A `cavalry:ipc` channel takes no parameter,
-  and its publication holds three terms of 64 MiB.
+  (`docs/how-to/replay-a-recording.md`). Nothing prints every counter. A cluster holds
+  10 sessions, a session message is at most 1,344 bytes, a service has no timer, and a
+  service takes its snapshot in Rust alone (`spec/cluster.md`, "Values" and "Out of
+  this version"; work item 335). A `cavalry:ipc` channel takes no parameter, and its
+  publication holds three terms of 64 MiB.
 - **The cluster.** A lost leader is replaced in about 11 s, and so is one stopped on
   purpose (`docs/how-to/upgrade-a-cluster.md`). A leader whose consensus module is
   silent while its driver runs was replaced after 10.3 s to 52.2 s in 17 runs (work
@@ -82,25 +83,26 @@ commit message" (`CLAUDE.md`, Working rules for agents).
 ## Decision
 
 The finish line is version 0.1.0, published as a beta: the first release that a team
-can use in place of Aeron's open-source Transport, Archive and Cluster. The sixth
-slice is that release. It has twelve features, in the order below, and its acceptance
-test is the nine conditions below. From the day its first feature lands until the
-slice that follows it, the latency gate paces no pull request: it runs each night as
-a coarse check, and the per-message rules of invariant 2 stay enforced by the tests
-and lints that need no quiet host. The fifth slice ends with its seven features,
-gated on one host's loopback. The test that was to end it, the job across three
-hosts with the upgrade of one member at a time in it, is this slice's feature 9.
+can use in place of another product's open-source transport, durable log and cluster.
+The sixth slice is that release. It has twelve features, in the order below, and its
+acceptance test is the nine conditions below. From the day its first feature lands
+until the slice that follows it, the latency gate paces no pull request: it runs each
+night as a coarse check, and the per-message rules of invariant 2 stay enforced by the
+tests and lints that need no quiet host. The fifth slice ends with its seven features,
+gated on one host's loopback. The test that was to end it, the job across three hosts
+with the upgrade of one member at a time in it, is this slice's feature 9.
 
 A beta user is the reader of invariant 6 with a system to build: a team that would
-otherwise run Aeron. It installs Cavalry on its own hosts, writes its service in one
-of six languages, runs it for weeks on a network it trusts, in a place where a fault
-costs time and not money, and reports what it finds, with nobody to ask.
+otherwise run another product. It installs Cavalry on its own hosts, writes its
+service in one of six languages, runs it for weeks on a network it trusts, in a
+place where a fault costs time and not money, and reports what it finds, with nobody
+to ask.
 
 ### The nine conditions
 
 Each names the gate or the record that proves it, as ADR 0061's did.
 
-*It is an alternative to Aeron.*
+*It is an alternative to another product.*
 
 1. **Installed, not cloned.** `cargo install cavalry` gives the binary and
    `cargo add cavalry` the Rust client. The generated clients install as each
@@ -113,16 +115,16 @@ Each names the gate or the record that proves it, as ADR 0061's did.
    Proved by `just quickstart` running the README's path and both tutorials from the
    published artefacts, and by each client README's example run against its published
    package, on both runners.
-2. **What an Aeron user reaches for first is there, or is named as absent.** A
-   subscriber is handed a whole message that was sent in fragments. A client lists and
-   describes its driver's recordings. `cavalry counters` prints every counter. A
-   cluster's service has timers, and takes and loads its snapshot, in each of the six
-   languages. A cluster holds more than 10 sessions, and a session message may be
-   longer than one frame. A `cavalry:ipc` channel names its term length. A page for
-   the reader who comes from Aeron maps each of Aeron's concepts, tools and channel
-   parameters to Cavalry's, or says that this version has none. Proved by `just
-   conformance` holding each of these through every client, and by a generated
-   reference page of channel parameters that the page links to.
+2. **What a user who comes from another product reaches for first is there, or is
+   named as absent.** A subscriber is handed a whole message that was sent in
+   fragments. A client lists and describes its driver's recordings. `cavalry counters`
+   prints every counter. A cluster's service has timers, and takes and loads its
+   snapshot, in each of the six languages. A cluster holds more than 10 sessions, and
+   a session message may be longer than one frame. A `cavalry:ipc` channel names its
+   term length. A page for the reader who comes from that product maps each of its
+   concepts, tools and channel parameters to Cavalry's, or says that this version has
+   none. Proved by `just conformance` holding each of these through every client, and
+   by a generated reference page of channel parameters that the page links to.
 3. **Nothing known lies about delivery.** No open work item or issue is an
    invariant-1 defect. Issues 14, 16 and 17 are closed. The gates a user can run read
    green on an unchanged tree: issues 245, 252 and 274 and work items 334 and 338 are
@@ -137,13 +139,13 @@ Each names the gate or the record that proves it, as ADR 0061's did.
    the release candidate to 0.1.0: a cluster upgraded one member at a time, a log
    directory that the version before wrote, and a client against a driver of the
    other version.
-5. **Honest and explainable to a stranger.** The README's status paragraph names
-   every promise of its first paragraph and of the brief's table that 0.1.0 does not
-   keep. It says that the transport is neither encrypted nor authenticated, and that
-   0.1.0 makes no claim against Aeron's numbers. The release's own latency numbers are
-   a generated page: p50, p99, p99.99 and max per row, with the host named. A how-to
-   page says how to report a problem, and `SECURITY.md` says where a vulnerability
-   goes. Proved by `just docs`, `just lint-docs` and `just quickstart`.
+5. **Honest and explainable to a stranger.** The README's status paragraph names every
+   promise of its first paragraph and of the brief's table that 0.1.0 does not keep.
+   It says that the transport is neither encrypted nor authenticated, and that 0.1.0
+   makes no claim against another product's numbers. The release's own latency numbers
+   are a generated page: p50, p99, p99.99 and max per row, with the host named. A
+   how-to page says how to report a problem, and `SECURITY.md` says where a
+   vulnerability goes. Proved by `just docs`, `just lint-docs` and `just quickstart`.
 
 *Its cluster is highly available and fails over by itself.*
 
@@ -188,8 +190,8 @@ Each names the gate or the record that proves it, as ADR 0061's did.
    for the server's second node (work item 312). Proved by those jobs and by the
    record on work item 312.
 
-No condition names a latency number against Aeron. The release publishes its own
-numbers and says so (condition 5).
+No condition names a latency number against another product. The release
+publishes its own numbers and says so (condition 5).
 
 ### The twelve features, in order
 
@@ -251,12 +253,12 @@ it lists them, and the change that lands one moves it to Done.
    conformance` that ends the leader while each client has messages in flight; its
    ADR decides whether a new leader event tells a session how many of its messages
    the log holds.
-7. **Give an Aeron user what they reach for first (work item 367).** Reassembly of a fragmented
-   message for a subscriber. A list and a description of recordings from the client,
-   the command line and the C ABI, so that Brigade's server stops reading the catalog
-   itself. `cavalry counters`. A term length on `cavalry:ipc`, an `alias` on any
-   channel, and a refusal of each Aeron key that names the page that says what to do
-   instead.
+7. **Give a user who comes from another product what they reach for first (work item
+   367).** Reassembly of a fragmented message for a subscriber. A list and a description
+   of recordings from the client, the command line and the C ABI, so that Brigade's server
+   stops reading the catalog itself. `cavalry counters`. A term length on `cavalry:ipc`,
+   an `alias` on any channel, and a refusal of each channel key of that product that names
+   the page that says what to do instead.
 8. **Clear the debts a beta user would meet (work item 368).** Issues 14, 16, 17, 238, 245, 252 and
    274, and work items 279, 283, 285, 334 and 338. Each is small; they fit between
    the others, and none waits on another feature.
@@ -275,11 +277,11 @@ it lists them, and the change that lands one moves it to Done.
     build needs. The binaries. The workflow that builds, checks
     and publishes from a tag. The package names are reserved first, since one that
     is taken changes the plan.
-11. **Write for the stranger who comes from Aeron (work item 370).** The book at a URL, and the
-    errors' and `doctor`'s anchors as URLs. An install page. The page for the reader
-    who comes from Aeron. Generated reference pages for the channel parameters and
-    the command line. How to report a problem, and `SECURITY.md`. The generated
-    latency page. How to run in a container. The README's status paragraph, and
+11. **Write for the stranger who comes from another product (work item 370).** The book at
+    a URL, and the errors' and `doctor`'s anchors as URLs. An install page. The page for
+    the reader who comes from that product. Generated reference pages for the channel
+    parameters and the command line. How to report a problem, and `SECURITY.md`. The
+    generated latency page. How to run in a container. The README's status paragraph, and
     `cavalry-control`'s description, which names an export it does not have.
 12. **Cut the candidate, soak it, and release 0.1.0 (work item 371).** The changelog's fold and the
     version's heading. The candidate's tag. `just quickstart` from the published
@@ -322,11 +324,12 @@ Each of these is a slice or a Revisit clause after the line.
 - **Windows.** The driver is built on Unix calls.
 - **A compatibility promise longer than one version to the next.**
 
-A benchmark page against Aeron on the same hardware is out as well, and so is every
-re-record, every search for what a bench host does, and work items 198 and 358. This
-ADR recommends that they be the slice after the line and does not decide it: the
-slice in which Cavalry meets or beats Aeron's numbers, with the latency gate armed
-again. The one after it is recommended as wire encryption, for ADR 0061's reason.
+A benchmark page against another product on the same hardware is out as well, and
+so is every re-record, every search for what a bench host does, and work items 198
+and 358. This ADR recommends that they be the slice after the line and does not
+decide it: the slice in which Cavalry meets or beats that product's numbers, with
+the latency gate armed again. The one after it is recommended as wire encryption,
+for ADR 0061's reason.
 
 ### What needs a person's hand
 
@@ -336,10 +339,10 @@ as feature 1 has it, and fails a row whose p99.99 is more than half again above 
 slowest run recorded. The job across three hosts runs each night and must be green
 at the candidate's tree, and is no check of a push. The beta carries the twelve
 features whole. The slice recommended first after the line is the one that measures
-Cavalry against Aeron, and wire encryption follows it. And work item 340: the
-review loop's fixer may write a `spec/` page when the pull request's branch holds an
-Accepted ADR that names that page. Feature 1 and work item 340 change workflows and
-rules, so each lands from a person's session.
+Cavalry against another product, and wire encryption follows it. And work item 340:
+the review loop's fixer may write a `spec/` page when the pull request's branch
+holds an Accepted ADR that names that page. Feature 1 and work item 340 change
+workflows and rules, so each lands from a person's session.
 
 Still to come from a person: a runner on `kip` and the three hosts' addresses, for
 feature 9; an account, a name and a publishing credential on crates.io, PyPI, npm,
@@ -351,18 +354,19 @@ Brigade server on the candidate, for feature 12; and whom to invite.
 
 - **Keep ADR 0061's line and release what works.** Lost: its line was drawn for a
   tester who finds out whether Cavalry fits. The owner's line is a team that uses it
-  in Aeron's place, and that team's first hour ends at a message that arrives in
-  fragments, at an eleventh session, or at a recording it cannot find. ADR 0061's
-  own Revisit names this case: "when a tester who would otherwise start needs
-  something on the out list first".
+  in another product's place, and that team's first hour ends at a message that
+  arrives in fragments, at an eleventh session, or at a recording it cannot find.
+  ADR 0061's own Revisit names this case: "when a tester who would otherwise start
+  needs something on the out list first".
 - **A beta that adds safety and packaging and no feature.** Lost for the same reason,
   and for the second milestone: a cluster whose lost member cannot be replaced, and
   whose log is purged with a member stopped, is not highly available for the weeks a
   beta user runs it.
-- **Meet Aeron's numbers before the beta.** Lost: the owner ruled twice that the
-  numbers wait. No comparison with Aeron has been measured, and this ADR claims
-  none: the slice after the line measures both on the same hardware. What a beta
-  user cannot work around is a missing feature, not a microsecond.
+- **Meet another product's numbers before the beta.** Lost: the owner ruled
+  twice that the numbers wait. No comparison with that product has been
+  measured, and this ADR claims none: the slice after the line measures both on
+  the same hardware. What a beta user cannot work around is a missing feature,
+  not a microsecond.
 - **Switch the latency gate off until the performance slice.** Lost: a lock or a
   system call that reaches the message path would go unseen for weeks and be found
   among a hundred commits. One run a night finds it among a day's.
@@ -377,9 +381,7 @@ Brigade server on the candidate, for feature 12; and whom to invite.
   check of the strings between members replace a lost member with the string an
   operator already writes. ADR 0052's Revisit keeps dynamic membership for the user
   who needs it.
-- **Wire encryption before the beta.** Lost again, for ADR 0061's reasons, and for
-  one more: Aeron's open source has none, so its absence does not stop a team that
-  would otherwise run that.
+- **Wire encryption before the beta.** Lost again, for ADR 0061's reasons.
 - **Leave Brigade's server on its pin until 0.1.0.** Lost: two servers hold their
   teams' data in a format that feature 3 changes, and a break found at the release
   is found too late to choose another format.
@@ -389,15 +391,15 @@ Brigade server on the candidate, for feature 12; and whom to invite.
 
 ## Evidence
 
-None measured: a scope decision. What informed it: the owner's words of 2026-11-21
-in the session that wrote this ADR, and of 2026-11-15 on work item 358; `master` at
+None measured: a scope decision. What informed it: the owner's words of 2026-11-21 in
+the session that wrote this ADR, and of 2026-11-15 on work item 358; `master` at
 20741de3, run 43785292781 green in every job; the five readings of 2026-11-21 that
-Context sums up, of the repository against Aeron's features, of the cluster's faults
-and tests, of Brigade's server at its `master` b4b97790, of the release's packaging,
-and of the bench's rules and cost; the 21 open work items tagged `cavalry` and the
-seven open issues, read that day; work items 89, 312 and 313 for what Brigade's
-server needs; and the counts in Context, from `git log --since=2026-10-28`. The
-survey page has the state in full.
+Context sums up, of the repository against another product's features, of the
+cluster's faults and tests, of Brigade's server at its `master` b4b97790, of the
+release's packaging, and of the bench's rules and cost; the 21 open work items tagged
+`cavalry` and the seven open issues, read that day; work items 89, 312 and 313 for
+what Brigade's server needs; and the counts in Context, from
+`git log --since=2026-10-28`. The survey page has the state in full.
 
 ## Consequences
 

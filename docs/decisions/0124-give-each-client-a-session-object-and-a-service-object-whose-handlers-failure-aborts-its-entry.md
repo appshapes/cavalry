@@ -58,16 +58,12 @@ made on is used by the thread that polls the service and by no other, from
 
 ## Alternatives considered
 
-- **Take the entry whose handler failed and end the poll, as Aeron does.** Aeron's
-  `Image.boundedControlledPoll` moves past a fragment before it calls the handler,
-  passes a handler's exception to the error handler and stores the position past the
-  fragment; `BoundedLogAdapter` hands a service's entries through it, so an Aeron
-  service that throws in `onSessionMessage` has the exception counted and the entry
-  skipped. It lost because of what the position means here: `service.position()` is
-  "how far the service has applied the log" (`spec/c-abi.md`), and an entry whose
-  handler failed is not applied. A service that goes on past it holds a state no
-  other member's service holds, and says nothing (invariant 1). Aborting keeps the
-  service at the entry, loudly: every poll raises until the handler takes it.
+- **Take the entry whose handler failed and end the poll.** It lost because of what
+  the position means here: `service.position()` is "how far the service has applied
+  the log" (`spec/c-abi.md`), and an entry whose handler failed is not applied. A
+  service that goes on past it holds a state no other member's service holds, and
+  says nothing (invariant 1). Aborting keeps the service at the entry, loudly: every
+  poll raises until the handler takes it.
 - **Hand every entry over and raise after, as the committed log's poll does.** The
   entries after the failed one would be applied on a state that lacks it. The
   committed log's README has a three-step recipe for a service to avoid exactly that;
@@ -128,9 +124,6 @@ made on is used by the thread that polls the service and by no other, from
   to 18,030 polls of three services, 4 took over 1 ms in every run, the three that
   opened a member's log and the leader's at the session's opening; the longest took
   7.4 to 12.2 ms.
-- Aeron, read on 2026-11-14 at `master`, version 1.55.0-SNAPSHOT: `Image.java`,
-  `controlledPoll` and `boundedControlledPoll`; `BoundedLogAdapter.java`, `onFragment`
-  and `poll`.
 
 ## Consequences
 
@@ -162,8 +155,3 @@ by catching in its own handler.
 - `spec/c-abi.md`, "Functions", "Calls during a claim or a poll" and "Threads";
   `spec/cluster.md`, "Sessions", "The service" and "Replies"
 - ADR 0046, ADR 0070, ADR 0117, ADR 0118, ADR 0121, ADR 0122, ADR 0123
-- Aeron, read 2026-11-14 at `master` (1.55.0-SNAPSHOT):
-  `aeron-client/src/main/java/io/aeron/Image.java`
-  (<https://github.com/aeron-io/aeron/blob/master/aeron-client/src/main/java/io/aeron/Image.java>)
-  and `aeron-cluster/src/main/java/io/aeron/cluster/service/BoundedLogAdapter.java`
-  (<https://github.com/aeron-io/aeron/blob/master/aeron-cluster/src/main/java/io/aeron/cluster/service/BoundedLogAdapter.java>)
