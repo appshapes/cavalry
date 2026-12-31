@@ -271,3 +271,4 @@ page, before the four, is the book's root, `index.html`, which says what each ki
 - [0198. Release from a tag through one approval, and read every registry before each publish](decisions/0198-release-from-a-tag-through-one-approval-and-read-every-registry-before-each-publish.md)
 - [0199. Keep the release to come on the board, with the landed work that waits for it](decisions/0199-keep-the-release-to-come-on-the-board-with-the-landed-work-that-waits-for-it.md)
 - [0203. Name no other product in what Cavalry publishes, in two steps around the first tag](decisions/0203-name-no-other-product-in-what-cavalry-publishes.md)
+- [0204. Change the words of the spec pages, and no page's version](decisions/0204-change-the-words-of-the-spec-pages-and-no-pages-version.md)

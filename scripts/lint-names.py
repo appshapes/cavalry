@@ -83,8 +83,6 @@ LEAVES = ("NOTICE", "THIRD-PARTY-NOTICES.txt", "LICENSE")
 # and the records' titles in docs/SUMMARY.md are the second step (work item 811).
 WAITS = (
     "docs/decisions/",
-    # 810, part 5
-    "spec/",
 )
 
 RUN = re.compile(r"[a-z0-9]+")

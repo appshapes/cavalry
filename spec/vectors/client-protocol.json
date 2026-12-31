@@ -1179,7 +1179,7 @@
    "error": "too-short"
   },
   {
-   "name": "unknown-type-aeron-reserved",
+   "name": "unknown-type-first-range-reserved",
    "region": "command",
    "type": 12,
    "bytes": "00000000000000000100000000000000",

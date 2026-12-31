@@ -340,10 +340,10 @@ VECTORS += [
     message("reject-template-unknown", 55, "consensus", COMMIT, error="template",
             bytes_=HEADER.pack(20, 9, SCHEMA_ID, HEADER_VERSION) + bytes(20)),
     message("reject-stream", 55, "log", COMMIT, error="stream", bytes_=commit),
-    # Aeron's pending message tracker, 107, which a snapshot of this version does not hold.
+    # The pending message tracker, 107, which a snapshot of this version does not hold.
     message("reject-template-of-a-snapshots-pending-messages", 103, "snapshot", CLUSTER_SESSION, error="template",
             bytes_=HEADER.pack(16, 107, SCHEMA_ID, HEADER_VERSION) + bytes(16)),
-    # Aeron's close session, 30, beside the two timer messages that version 2 names.
+    # Close session, 30, beside the two timer messages that version 2 names.
     message("reject-template-close-session", 33, "consensus-module", SERVICE_ACK, error="template",
             bytes_=HEADER.pack(8, 30, SCHEMA_ID, HEADER_VERSION) + bytes(8)),
     message("reject-stream-schedule-timer-on-the-log", 31, "log", SCHEDULE_TIMER, error="stream",
@@ -540,7 +540,7 @@ def commit_position(positions, leader_position, leader_term, term_base, timeout_
     """spec/cluster.md, "The commit position": a member counts when it is active, its last report was
     for the leader's term and its position is at or past the term base log position; the quorum
     position is the quorum-th highest position among those that count, 0 with fewer than a quorum,
-    bounded by the leader's own (Raft's rule, not Aeron's)."""
+    bounded by the leader's own (Raft's rule)."""
     counted = sorted((p["position"] for p in positions
                       if p["age_ns"] < timeout_ns and p["term"] == leader_term and p["position"] >= term_base),
                      reverse=True)
@@ -557,7 +557,7 @@ def ballot(count, candidate_term, votes, heard, timeout_passed):
     """spec/cluster.md, "candidate ballot" (ADR 0077): over the votes cast for the candidate's
     current candidate term alone, its own among them: leader at once when they make a quorum,
     none is against and every member heard has cast one for; else at the election timeout when a
-    quorum voted for and none against, Aeron's isQuorumLeader; and lost, at once, when one is
+    quorum voted for and none against; and lost, at once, when one is
     against, since no ballot with a vote against makes a leader (ADR 0105). `heard` is the ids of
     the members the candidate has read a consensus message from since its election began."""
     cast = {v["member"]: v["vote"] for v in votes if v["term"] == candidate_term}
@@ -606,7 +606,7 @@ def new_leadership_term_action(log_term, append, msg, candidate_term, in_canvass
     canvass or in a ballot state, does with the message's fields, and the term it records, the
     leader's term at its base when the reader's append position, after any truncation, is at the
     leader's term base log position. A term below the candidate term is ignored, as is, in a ballot
-    state, any term but the candidate term; Aeron reads any term in canvass (ADR 0058).
+    state, any term but the candidate term (ADR 0058).
 
     `own_base_above` is the base of the lowest term in the reader's own record above the message's
     log leadership term id, −1 for none. A message that names a term below the reader's log term
@@ -771,8 +771,8 @@ def next_fields(terms, reported_term, leader_term, leader_base):
     """spec/cluster.md, new leadership term's next fields: for a reported term that is the leader's
     own, −1 for all three; else the lowest term in the leader's record above the reported one, the
     leader's own when none lies between, with its base and its end position, the base of the term
-    after it or −1 for an open term; a departure from Aeron's lookup of the term one above, whose
-    record has no gaps. `terms` is [term, base, end], the leader's own term among them."""
+    after it or −1 for an open term; and not the term one above, which the
+    leader's record may lack. `terms` is [term, base, end], the leader's own term among them."""
     if reported_term == leader_term:
         return {"next_leadership_term_id": NULL, "next_term_base_log_position": NULL, "next_log_position": NULL}
     above = [t for t in terms if t[0] > reported_term]

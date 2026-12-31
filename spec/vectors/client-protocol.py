@@ -26,7 +26,7 @@ ADD_SUBSCRIPTION, REMOVE_SUBSCRIPTION, CLIENT_KEEPALIVE, CLIENT_CLOSE = 4, 5, 6,
 ON_ERROR, ON_AVAILABLE_IMAGE, ON_PUBLICATION_READY = 0x0F01, 0x0F02, 0x0F03
 ON_OPERATION_SUCCESS, ON_UNAVAILABLE_IMAGE = 0x0F04, 0x0F05
 ON_EXCLUSIVE_PUBLICATION_READY, ON_SUBSCRIPTION_READY, ON_CLIENT_TIMEOUT = 0x0F06, 0x0F07, 0x0F0A
-# Cavalry's own ranges, beside Aeron's (ADR 0025): commands from 0x0101, events from 0x1001.
+# The second ranges, beside version 0's (ADR 0025): commands from 0x0101, events from 0x1001.
 START_RECORDING, STOP_RECORDING = 0x0101, 0x0102
 ON_RECORDING_READY, ON_RECORDING_STOPPED = 0x1001, 0x1002
 # Version 2: the replay commands and events (ADR 0030).
@@ -34,21 +34,21 @@ START_REPLAY, STOP_REPLAY = 0x0103, 0x0104
 ON_REPLAY_READY, ON_REPLAY_STOPPED = 0x1003, 0x1004
 # Version 3: the retention commands, answered with operation success or error (ADR 0031).
 TRUNCATE_RECORDING, PURGE_SEGMENTS, PURGE_RECORDING = 0x0105, 0x0106, 0x0107
-# Version 5: the destination commands, under Aeron's ids (ADR 0053).
+# Version 5: the destination commands, in the first range (ADR 0053).
 # Version 6: no new encoding; start recording arms a recording on a subscription, and a
 # publication's channel may name the position keys of spec/udp.md, version 2 (ADR 0059).
 ADD_DESTINATION, REMOVE_DESTINATION = 7, 8
-# Version 7: a client's counter, under Aeron's ids (ADR 0062).
+# Version 7: a client's counter, in the first ranges (ADR 0062).
 ADD_COUNTER, REMOVE_COUNTER = 9, 10
 ON_COUNTER_READY, ON_UNAVAILABLE_COUNTER = 0x0F08, 0x0F09
 MAX_COUNTER_KEY, MAX_COUNTER_LABEL = 112, 124
-# Version 8: a sync of a recording on command, the next of Cavalry's own ids (ADR 0069).
+# Version 8: a sync of a recording on command, the next id of the second range (ADR 0069).
 SYNC_RECORDING = 0x0108
 # Version 9: no new encoding; a publication's channel may name ssc of spec/udp.md,
 # version 3 (ADR 0098).
 # Version 10: no new encoding; a publication's channel may name term-length of
 # spec/udp.md, version 4 (ADR 0099).
-# The replay's conventions, Aeron's: NULL_POSITION, NULL_LENGTH and Long.MAX_VALUE.
+# The replay's conventions: NULL_POSITION, NULL_LENGTH and the largest i64.
 NULL_POSITION, NULL_LENGTH, FOLLOW_LENGTH = -1, -1, 2**63 - 1
 
 # The fields of each type, in order, with their encodings: "q" i64, "i" i32, "s" string,
@@ -222,7 +222,7 @@ VECTORS = [
     command(STOP_RECORDING, "stop-recording", client_id=5, correlation_id=12, recording_id=0),
     command(STOP_RECORDING, "stop-recording-extremes", client_id=2**63 - 1,
             correlation_id=2**63 - 1, recording_id=2**63 - 1),
-    # Version 2: the replay commands, with Aeron's conventions for position and length.
+    # Version 2: the replay commands, with the conventions for position and length.
     command(START_REPLAY, "start-replay", client_id=5, correlation_id=13, recording_id=0,
             position=4096, length=8192, replay_stream_id=2001, replay_channel=IPC),
     command(START_REPLAY, "start-replay-from-the-start-to-the-extent", client_id=5,
@@ -402,11 +402,11 @@ VECTORS = [
     # the checks run.
     vector("command", ADD_PUBLICATION, "too-short-before-correlation-id", error="too-short",
            raw=struct.pack("<qi", 0, 1)),
-    # The reserved ids, one per range the page names: Aeron's ids past this version's,
-    # between the ranges, Cavalry's not yet taken, and above both. Version 7 took 9 and
-    # 10, the gap the earlier versions left in Aeron's, and version 8 took 0x0108, so
-    # the first of Cavalry's not yet taken is 0x0109.
-    vector("command", 12, "unknown-type-aeron-reserved", error="type",
+    # The reserved ids, one per range the page names: the first range's past this
+    # version's, between the ranges, the second's not yet taken, and above both. Version 7 took 9 and
+    # 10, the gap the earlier versions left in the first, and version 8 took 0x0108, so
+    # the first of the second's not yet taken is 0x0109.
+    vector("command", 12, "unknown-type-first-range-reserved", error="type",
            raw=struct.pack("<qq", 0, 1)),
     vector("command", 0x0100, "unknown-type-between", error="type",
            raw=struct.pack("<qq", 0, 1)),
