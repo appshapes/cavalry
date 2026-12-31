@@ -557,10 +557,9 @@ checkout and no Rust toolchain. It does not hold the driver: the driver comes fr
 release file](../../README.md#without-rust), one for each platform, which a release
 attaches to its GitHub Release (ADR 0196), or from a checkout. A release publishes a
 wheel for each platform to PyPI, and 0.1.0 is the first version to install. PyPI also
-lists one development build, version 0.0.0
-for Linux on x86-64, published on 2026-11-26 for one reason: PyPI holds a name for
-nobody until a version is published under it. That build is not to be installed, and its
-page there says so.
+lists one development build, version 0.0.0 for Linux on x86-64, published on 2026-11-26
+for one reason: PyPI holds a name for nobody until a version is published under it. That
+build is not to be installed, and its page there says so.
 
 ### Where it runs
 
