@@ -3,7 +3,8 @@
 
 The size of the rule below is `TOLERANCE`. It was 5 percent from ADR 0016 until ADR
 0139, and it is 50 percent now: the gate runs each night as a coarse check and paces no
-pull request, until a later slice arms it again and sets the size back. The rule is the same at either size, and the tests hold it at both.
+pull request, until a later slice arms it again and sets the size back. The rule is the
+same at either size, and the tests hold it at both.
 
 Reads the newest result `just bench` wrote under bench/results/, finds the baseline for
 its profile in bench/baseline.json, and fails when any benchmark's p99.99 is more than
