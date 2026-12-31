@@ -48,9 +48,9 @@ runs on or uses, where a reader needs the name.
 
 **One exception: a licence's notice.** A notice that a licence asks for is not a
 description of Cavalry. It stays where the licence wants it, whatever it names. Release
-0.1.0 carries one for six functions that follow, step for step, functions of two
+0.1.0 carries one for the functions that follow, step for step, functions of two
 Apache-2.0 projects whose source was read when the buffers were designed. No text was
-taken from them. Whether the notice is owed is a lawyer's question, and the owner chose to
+found that was taken from them. Whether the notice is owed is a lawyer's question, and the owner chose to
 carry it either way: it costs some lines, and a published crate cannot be withdrawn. The
 notice is an entry in `THIRD-PARTY-NOTICES.txt` and three lines at the top of each source
 file that holds such a function. Its text and the list of those files have one home,
@@ -106,9 +106,10 @@ lines at the top of a file on that script's list.
 - The rulings are decisions `c6d2cb70` and `87814931`, and for the licence's notice
   `151fea08`, on the Brigade Board, on the project Cavalry, each with the question that
   was asked and the options turned down.
-- The six functions were found on 2026-12-31 by comparing Cavalry's source with the two
-  projects'. They are in the command ring, the broadcast buffer, the log buffer and the
-  cluster's commit position.
+- The comparison of Cavalry's source with the two projects' found six such functions on
+  2026-12-31, in the command ring, the broadcast buffer, the log buffer and the cluster's
+  commit position. It went on to the driver, the durable log, the client and the cluster
+  after this record was written, and what it finds there is added to the script's list.
 - The files and lines were counted on 2026-12-31 for the second question.
 - `just lint-docs` reads each of the eight renamed records against its own text before
   the rename. In any Accepted record it passes a path that had a record's old file name
