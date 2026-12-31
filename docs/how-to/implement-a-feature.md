@@ -161,8 +161,8 @@ feature that followed this page, commit by commit.
      nothing a user of the release gets, a test, a gate, a workflow, a rule or a
      decision, goes into none. The comment says which release, or none
      ([ADR 0199](../decisions/0199-keep-the-release-to-come-on-the-board-with-the-landed-work-that-waits-for-it.md)).
-     Do not close the work item: it stays in Done until its release is out, and closing
-     it is the owner's word. Then run `just tidy`: it
+     Do not close the work item: it stays in Done, until its release is out when
+     it has one, and closing it is the owner's word. Then run `just tidy`: it
      retires every branch whose pull request merged, locally and on origin, with its worktree; `just tidy <branch>`
      retires a working branch that never needed a pull request. It matches a merged
      pull request to what is here by the head's name, and by the upstream of a local

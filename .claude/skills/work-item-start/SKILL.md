@@ -53,8 +53,8 @@ brigade work-item move <number> doing       # or done; a list by its key or its 
 brigade work-item comment <number> <<'EOF'
 <the comment>
 EOF
-brigade release Cavalry                     # the project's releases; the one to come is not out
-brigade work-item release <number> Cavalry <version>    # it goes out in that one
+brigade release Cavalry                     # the project's releases, and which are not out
+brigade work-item release <number> Cavalry <version>    # step 6 says which version
 ```
 
 A refusal is final: print it once and stop, never retry it in another form. A work item's
@@ -166,9 +166,12 @@ recipient's address or customer name goes on it (the command refuses a credentia
    and no `Session stamp:` line: the board records the member and the session of every
    comment itself. Then `brigade work-item move <number> done`, and after it, when the work
    item changes something a user of the release gets, `brigade work-item release <number>
-   Cavalry <version>` with the release to come, the one `brigade release Cavalry` shows as
-   not out. One that changes a test, a gate, a workflow, a rule or a decision alone goes
-   into none (`CLAUDE.md`, Working rules for agents; ADR 0199). A work item is finished
+   Cavalry <version>` with the release to come. That is the lowest version that `brigade
+   release Cavalry` lists as not out and whose tag `v<version>` is not pushed: `git
+   ls-remote origin refs/tags/v<version>` prints nothing for it. From a release's tag to
+   its publish on the board, two releases are not out, and the tagged one takes no more
+   work. A work item that changes a test, a gate, a workflow, a rule or a decision alone
+   goes into none (`CLAUDE.md`, Working rules for agents; ADR 0199). A work item is finished
    when it is on `master` with CI green. Do not close it: `brigade work-item close` takes
    it off the board's lists, and closing is the owner's word. When a "Done when" item is
    not met, it stays in Doing, and the comment says what is open and whose it is. Then

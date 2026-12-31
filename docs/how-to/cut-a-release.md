@@ -137,7 +137,8 @@ approval.
 
    The tag decides where each work item goes. After `git fetch origin`, `git tag
    --contains <its commit>`, with the commit its landing comment names, prints `v0.1.0`
-   when this release carries the work item. Correct the board in both directions:
+   when this release carries the work item. `brigade work-item show <number>` prints that
+   comment, and the release the work item is in. Correct the board in both directions:
 
    - A work item in Done that changed something a user of this release gets, and that is
      in no release, was forgotten. Put it into the release that carries it: `brigade
@@ -182,7 +183,8 @@ approval.
 - **A release that goes on as the next patch version**, for this or any later fault, is
   renamed on the board before its new tag is pushed: `brigade release rename Cavalry 0.1.0
   0.1.1`. The work in it stays in it. Step 4 has added the next release already, so do not
-  add it again. From the rename on, a landing goes into 0.1.1, the lowest release whose
+  add it again. If that next release is itself 0.1.1, rename it first, to 0.1.2, so that
+  the number is free. From the rename on, a landing goes into 0.1.1, the lowest release whose
   tag is not pushed. Work that landed between the failed tag and the rename went into
   0.2.0, and the new tag may carry it: step 7 moves what the new tag carries into 0.1.1.
 - **In `publish` or `github`**: read the failed step's log, settle its cause, and use
