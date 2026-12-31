@@ -898,8 +898,8 @@ def check_change() -> tuple[str, int]:
                 continue
             for broke in broken:
                 find(f"change: {f} is an Accepted record, and against {UNWORDED} {broke}; a passage that named "
-                     "another product may lose the name, and nothing else of it may change (docs/decisions/"
-                     "0203-name-no-other-product-in-what-cavalry-publishes.md)")
+                     "another product may change its words or go, and the rest of the record stands (docs/decisions/"
+                     "0209-reword-the-decision-records-before-the-first-tag.md)")
         else:
             find(f"change: {f} was Accepted at {base} and changed beyond its Status line and the "
                  "new file name of a record in a path; "

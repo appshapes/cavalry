@@ -6,9 +6,10 @@ sentence that it took out and that named no product (ADR 0203, "The two steps"; 
     python3 scripts/reworded.py 0046 0051      the records, by number
     python3 scripts/reworded.py                every record of `REWORDED` that changed
 
-A line that begins `BROKEN` is a finding that the gate, `reworded` in scripts/lint-docs.py,
-has too: a passage that named no product changed or went, say. The gate reads an Accepted
-record alone, and this script reads one of any status. It ends with 1 when there is one.
+Each line begins with the record's number. One that goes on with `BROKEN` is a finding that
+the gate, `reworded` in scripts/lint-docs.py, has too: a passage that named no product
+changed or went, say. The gate reads an Accepted record alone, and this script reads one
+of any status. It ends with 1 when there is one, and with 2 when a record cannot be read.
 
 The other lines are for whoever writes the edit and for the second reader, and they do not
 fail the script. In a passage that named a product, a sentence of Cavalry's own can go
