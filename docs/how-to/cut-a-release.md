@@ -52,7 +52,15 @@ approval.
   The fold does not correct an entry or add one in the same change: `just lint-docs`
   passes a folded line only when an entry file held that line where the change began.
   An entry that should not ship as it is gets corrected in `CHANGELOG.md` after the
-  fold has landed and before the tag. After the change has landed,
+  fold has landed and before the tag.
+
+  An entry that lands after that change and before the commit to release waits in
+  `changelog.d/`, and `fold` alone would put it under Unreleased. So it is folded in a
+  change of its own: take the release's heading out of `CHANGELOG.md`, so that its
+  entries are Unreleased's again, run `fold`, and put the heading back where it was.
+  The entry is then the release's last.
+
+  After the change has landed,
   `grep -m 2 '^## ' CHANGELOG.md` prints `## Unreleased` and then
   `## <version> - <date>`, and `changelog.d/` holds its `README.md` alone.
 - The commit to release, on `master`, checked as
