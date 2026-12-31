@@ -106,7 +106,8 @@ is dropped and counted in `sender.flow_control_receivers_timed_out`, and when en
 remain the limit becomes the greater of itself and the least of them; a 65th receiver's
 status messages are accepted for the connection and not tracked, counted in
 `sender.flow_control_receivers_full`; the entries now are the gauge
-`sender.flow_control_receivers`, keyed as `sender.limit` is. A removed destination's
+`sender.flow_control_receivers`, keyed as `sender.limit` is. This record gives no
+further reason for the 5 s of the flow control receiver timeout. A removed destination's
 receiver keeps its image until the image liveness timeout, 10 s, sending a status
 message at least every 200 ms that refreshes its entry, so a `remove destination` under
 `min` holds the sender limit at that receiver's position plus window for up to the
@@ -208,9 +209,10 @@ commits on the card, each with its evidence.
 - **Ignore `control`, `control-mode` and `fc` on a subscription channel.** Lost: a key
   that does nothing is a key the reader cannot check (`CLAUDE.md`, Protocol); refusing
   now costs nothing and a later version can accept it with an ADR.
-- **Options of `fc=min`, `t:` for a timeout and `g:` for a group.** Lost: the timeout
-  keeps its default until `doctor` shows a host that needs otherwise (`CLAUDE.md`,
-  Configuration and defaults), and the group is the Revisit's.
+- **Options of `fc=min`, `t:` for a timeout and `g:` for a group.** Lost: the flow
+  control receiver timeout keeps the value the Decision gives it until `doctor` shows a
+  host that needs otherwise (`CLAUDE.md`, Configuration and defaults), and the group is
+  the Revisit's.
 - **Hold the stream for a destination the socket refuses**, taking the fewest bytes any
   destination took for a refusal too. Lost: one destination the socket cannot reach
   stops the stream to every destination until a client removes it, which breaks this

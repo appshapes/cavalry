@@ -266,7 +266,8 @@ guess, so they are the slice's two keys, each with its `why_not_default` and a `
 check that resolves every member's endpoints and warns on a member that never sends an
 append position; the timeouts, the stream ids and the snapshot cadence are constants
 until `doctor` shows a host that needs otherwise (`CLAUDE.md`, Configuration and
-defaults). `cavalry run` with no arguments stays a driver with no cluster.
+defaults). This record gives no further reason for their values. `cavalry run` with no
+arguments stays a driver with no cluster.
 
 Out of the slice: dynamic membership, a member added to or removed from a running
 cluster, which this ADR's Revisit names; the challenge in the session protocol and any
