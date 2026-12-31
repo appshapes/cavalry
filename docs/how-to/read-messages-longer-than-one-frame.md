@@ -48,9 +48,10 @@ version.
    poll that returns 10 may have called `handle` for no message.
 
 3. Decide what your program does when a message is missing. `MessageDropped` names the
-   session, the position and the reason, and the next poll goes on with the next whole
-   message. A program that must have every message starts a replay of a recording of the
-   stream ([Replay a recording into a subscription](replay-a-recording.md)).
+   session, the position and the reason. Poll again: the messages after it come whole. One
+   message can be reported twice, so the reports can be more than the messages. A program
+   that must have every message starts a replay of a recording of the stream ([Replay a
+   recording into a subscription](replay-a-recording.md)).
 
 4. Only when the program keeps the assembler and has read its long messages: call
    `assembler.free_unused()` to give the buffers back. `assembler.memory()` says how many
@@ -69,8 +70,8 @@ Publish one message of 100,000 bytes. `handle` is called once, with a `message.l
   next one on are whole.
 - `MessageDropped` with `cut-short`, or with `no-begin` later than the start: the
   publisher stopped inside its offer, or your program also calls `subscription.poll`.
-  Look for a second poll first. One message can be reported twice when it is broken in
-  two places.
+  Look for a second poll first. A message with a gap in it can be reported twice, once
+  where it stops and once where its fragments go on.
 - `MessageDropped` with `image-gone`: the publisher or the network went before the
   message's end, or the assembler was given another subscription. Make one assembler for
   each subscription, and run `cavalry doctor`

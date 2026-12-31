@@ -34,8 +34,9 @@ What a reader can meet, read in the driver and tried in
   15 s the driver puts padding where the rest would be, and padding reaches no handler.
 - A message may be longer than a receiver window, so a reader that waited for all of a
   message before it read any would wait for ever.
-- The receiver reports the position of the slowest subscriber of a `cavalry:udp` stream,
-  so a subscriber that leaves a message unread stops its publisher for every other one.
+- The receiver reports the position of the slowest subscriber on its driver of a
+  `cavalry:udp` stream, so a subscriber that leaves a message unread holds the stream for
+  every other one there; and with `min` flow control, for those of every host.
 
 ## Decision
 
@@ -62,17 +63,20 @@ the place is known. The next poll goes on. The fragments that follow a break one
 another are passed, as the rest of the message that was reported. One that is not where
 the one before it ended is a break of its own and is reported, because it may be another
 message's: two publishers of one shared log can both be padded, one after the other. So
-a message broken in two places is reported twice, and no message is lost unreported. `AssemblyFault` is a type of its own, whose
-other variant carries the subscription's `Fault`: a new variant of `Fault` would be
-0.2.0 (ADR 0195).
+a message with a gap in it can be reported twice, once where it stops and once where its
+fragments go on, and the reports can be more than the messages. No message that the
+assembler was given a fragment of goes unreported.
+
+`AssemblyFault` is a type of its own, whose other variant carries the subscription's
+`Fault`: a new variant of `Fault` would be 0.2.0 (ADR 0195).
 
 **When buffers are made, and their bound.** A buffer is made when a long message begins
 and no free one fits. It is as long as the longest message its image's log allows, the
 lesser of a term ÷ 8 and 16 MiB, so it never grows under a message. Its unwritten pages
 are not resident. It goes back to a pool at the message's end, and there are never more
 buffers than messages were in assembly at once, one for each image: 256 at the most,
-`MAX_IMAGES`. A term ÷ 8 is a twenty-fourth of the three terms the image has mapped, so
-the buffers together are at most a twenty-fourth of the logs the subscriber reads.
+`MAX_IMAGES`, each no longer than the longest message of any image the assembler has
+read. A buffer is kept when its image goes, until `free_unused`.
 
 **What happens at the bound.** Nothing waits and nothing is dropped, because the bound
 is the subscription's own: every image it can hold has a buffer when it needs one. The

@@ -1,9 +1,10 @@
 //! `FragmentAssembler` against a real driver in this process (`spec/log-buffer.md`,
 //! "Reassembling a message"; ADR 0200; invariants 1 and 3). The case at the bound, every
-//! image a subscription holds inside a message at once, comes first; then every way a message can fail to be whole, each reported once
-//! at its place; then messages of every length, whole, once and in order, over both
-//! transports, from one publisher and from two. `tests/fragment_assembler_allocations.rs`
-//! is the allocation gate over the same path, alone in its process.
+//! image a subscription holds inside a message at once, comes first; then every way a
+//! message can fail to be whole, each break reported once at its place; then messages of
+//! every length, whole, once and in order, over both transports, from one publisher and
+//! from two. `tests/fragment_assembler_allocations.rs` is the allocation gate over the
+//! same path, alone in its process.
 
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};

@@ -254,9 +254,9 @@ A message is *broken* when the reader cannot have all of its fragments:
   at its rebuild position (`spec/udp.md`, "The receiver", step 5) and a replay that
   starts at a frame inside a message (`spec/client-protocol.md`, "Commands") both begin
   so;
-- the data frame after one of its fragments is not at that fragment's end, or has BEGIN:
-  its publisher stopped inside the offer, and the driver's unblocking put padding where
-  the rest would be;
+- padding follows one of its fragments, or the data frame after one is not at that
+  fragment's end, or has BEGIN: its publisher stopped inside the offer, and the driver's
+  unblocking put padding where the rest would be;
 - its fragments add up to more than the longest message of the image's log ("Claim,
   commit and abort");
 - its image goes before its last fragment comes.

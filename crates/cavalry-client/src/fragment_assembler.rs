@@ -21,10 +21,12 @@ pub enum AssemblyFault {
     /// The subscription's own read stopped: what [`Subscription::poll`] returns.
     Poll(Fault),
     /// A message was not handed over, no part of it, because the assembler was not given
-    /// all of its fragments. This is the report of its absence (invariant 1): one for
-    /// each break in an image's stream, at its place among that image's messages. A
-    /// message broken in two places is two reports, since the second may be another
-    /// message's. The assembler goes on with the image's next whole message.
+    /// all of its fragments. This is the report of its absence (invariant 1), at its place
+    /// among that image's messages. A message with a gap in it can be reported twice, once
+    /// where it stops and once where its fragments go on, since those may be another
+    /// message's: so the reports can be more than the messages, and are never fewer than
+    /// the messages the assembler was given a part of. It goes on with the image's next
+    /// whole message.
     MessageDropped {
         /// The session id of the image the message was read from.
         session_id: i32,
@@ -41,7 +43,9 @@ pub enum AssemblyFault {
 impl AssemblyFault {
     /// The message's first fragment was never read: the image joined its stream, or a
     /// replay started, inside the message, or the driver put padding in the place of a
-    /// fragment its publisher did not commit in time.
+    /// fragment its publisher did not commit in time. Or these are the later fragments of
+    /// a message already reported, after a gap that padding or a poll of the
+    /// subscription's own left in it.
     pub const NO_BEGIN: &'static str = "no-begin";
     /// The fragments stopped before the message's last: its publisher died or was
     /// stopped inside its offer, and the driver filled the rest with padding, or the
@@ -87,8 +91,9 @@ impl fmt::Display for AssemblyFault {
                 match *cause {
                     AssemblyFault::NO_BEGIN =>
                         "this reader joined the stream inside the message, or its publisher \
-                         was stopped before it wrote the message's start; if this reader must \
-                         have the message, replay a recording of the stream from before it",
+                         was stopped while it wrote it, or these are the later fragments of a \
+                         message reported before; if this reader must have the message, \
+                         replay a recording of the stream from before it",
                     AssemblyFault::CUT_SHORT =>
                         "its last fragments never came; look for what stopped its publisher, or \
                          for a poll of this subscription that is not the assembler's",
@@ -288,14 +293,13 @@ impl Slot {
 /// program that polls on after that fault is handed every whole message.
 ///
 /// **Memory** has a bound: one buffer for each image that is inside a long message, so
-/// [`MAX_IMAGES`] of them at the most, each as long as the longest message its image's log
-/// allows, the lesser of its term ÷ 8 and 16 MiB. That is a twenty-fourth of the log the
-/// image has mapped, or less, and only the bytes that messages wrote to a buffer are
-/// resident. A buffer is made when a long message begins and no free one fits, and is used
-/// again by whichever image needs one next. No image ever waits for one: an image past the
-/// bound is one the subscription does not hold, [`Fault::ImagesFull`].
-/// [`memory`](Self::memory) says what the buffers take, and
-/// [`free_unused`](Self::free_unused) gives back those no message is in.
+/// [`MAX_IMAGES`] of them at the most, each as long as the longest message its image's
+/// log allows, the lesser of its term ÷ 8 and 16 MiB. Only the bytes that messages wrote
+/// to a buffer are resident. A buffer is made when a long message begins and no free one
+/// fits, is used again by whichever image needs one next, and is kept when its image
+/// goes. No image ever waits for one: an image past the bound is one the subscription
+/// does not hold, [`Fault::ImagesFull`]. [`memory`](Self::memory) says what the buffers
+/// take, and [`free_unused`](Self::free_unused) gives back those no message is in.
 pub struct FragmentAssembler {
     slots: Vec<Slot>,
     pool: Pool,

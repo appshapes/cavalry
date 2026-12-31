@@ -156,14 +156,16 @@ fn a_message_of_many_frames_allocates_nothing_once_its_buffer_is_made() {
     let udp = format!("cavalry:udp?endpoint=127.0.0.1:{}", ports::free_port());
     let mut streams = ["cavalry:ipc", &udp].map(|channel| Stream::new(&mut client, channel));
     let mut message = vec![7u8; LONG];
-    // Warm up: rounds until both publishers' messages have been in assembly at once, so
-    // that every buffer is made, every thread's first cycle, and a quiet second for the
-    // client's first keepalive and every first-time path.
+    // Warm up: five rounds at the least, and rounds until both publishers' messages have
+    // been in assembly at once, so that every buffer is made, every thread's first cycle,
+    // and a quiet second for the client's first keepalive and every first-time path.
     let deadline = Instant::now() + DEADLINE;
     for stream in &mut streams {
         let buffers = 2 * stream.publications[0].max_message_length();
-        while stream.assembler.memory() < buffers {
+        let mut rounds = 0;
+        while rounds < 5 || stream.assembler.memory() < buffers {
             stream.round(&mut message);
+            rounds += 1;
             assert!(Instant::now() < deadline, "two buffers are made");
         }
     }
