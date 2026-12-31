@@ -26,7 +26,8 @@ the exception holds.
 ## Decision
 
 **The records are reworded before the tag.** Release 0.1.0 is cut from a commit after the
-last of them. The owner decided it on 2026-12-31.
+last of them. The owner decided it on 2026-12-31: "Yes, reword the records before the
+tag".
 
 **The exception is a list of 99 records, and each is read against one text.** The text is
 the record as commit 93666d0 has it, the last commit before the records' own change. In
