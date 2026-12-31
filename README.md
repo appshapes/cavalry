@@ -2,7 +2,8 @@
 
 [![ci](https://github.com/appshapes/cavalry/actions/workflows/ci.yml/badge.svg)](https://github.com/appshapes/cavalry/actions/workflows/ci.yml)
 
-Send in the cavalry. Industry-leading latency without specialist expertise.
+Send in the cavalry. Industry-leading low latency, without the specialist
+expertise it usually takes.
 
 Cavalry is a brokerless, low-latency message transport with a durable log and Raft
 replication, written in Rust. One daemon per host; clients map shared-memory log
