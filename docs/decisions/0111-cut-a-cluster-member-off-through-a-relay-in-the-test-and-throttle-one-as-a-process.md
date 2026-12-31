@@ -95,11 +95,7 @@ guess at a runner's speed.
 - **A facility of the driver: a loss rate, or a list of peers to drop.** Lost. It
   is a branch for each datagram on the sender's or the receiver's path, there for
   tests alone, and a key that an operator can set wrong (invariant 5). It would
-  also test the driver's account of a network, not a network. In Aeron, this is
-  the driver's debug channel endpoints, `DebugSendChannelEndpoint` and
-  `DebugReceiveChannelEndpoint` with a `LossGenerator`, set by properties of
-  `DebugChannelEndpointConfiguration` (`io.aeron.driver.ext`, read on 2026-11-12).
-  Cavalry departs from it for the two reasons above: a key that is there for
+  also test the driver's account of a network, not a network. A key that is there for
   tests is a key to set wrong, and a zero-configuration driver has no place for
   one.
 - **The operating system's own tools**: a packet filter, or a traffic control

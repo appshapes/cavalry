@@ -48,12 +48,8 @@ replay that follows the member's recordings, across them, bounded by the member'
 `cluster.commit_position`, on the `cavalry:ipc` service log stream, 104, where a
 reader reads past every replay but its own.
 
-Aeron, read on 2026-11-13 at `master`, version 1.55.0-SNAPSHOT, in
-`ConsensusModuleAgent.java`: a follower's module reads its log as it follows, no
-further than the commit position it was notified of, `logAdapter.poll(min(
-notifiedCommitPosition, limit))`, and a leader replays to its append position in
-`LEADER_REPLAY`. Aeron's services read the same replay under the module's control;
-Cavalry's read for themselves (ADR 0066).
+The services read the log for themselves, and not under the module's control
+(ADR 0066).
 
 ## Decision
 
@@ -64,7 +60,7 @@ stream of its own, the log replay stream, 103 on `cavalry:ipc`, with
 names. Every subscription on a stream is given every publication's image, so on one
 stream a reader that opens its log again would cost every other reader on that
 driver an image to open; on its own stream the module's replay and a service's never
-reach each other. In Aeron, 103 is the cluster's replay stream. Each entry it reads goes to `Sessions::on_entry`. When
+reach each other. Each entry it reads goes to `Sessions::on_entry`. When
 the handle ends, at a recording's stop, the module opens the log again where it
 stopped, as a service does. States 6 and 10 replay nothing into the module's state:
 the read that runs all the time is that state's one source, and nothing above the
@@ -116,10 +112,8 @@ each cycle.
 
 - **The page's replays, in states 6 and 10, to the append position.** Lost: a
   session read from an entry above the commit position is in the table before it is
-  in the log for good, and a leader whose election then fails keeps it. Aeron's
-  module does replay so, and Aeron's election does not go back from `LEADER_REPLAY`
-  to a follower with that state kept; Cavalry's member begins again at init with
-  its table as it is.
+  in the log for good, and a leader whose election then fails keeps it: the
+  member begins again at init with its table as it is.
 - **A replay at each election, bounded by the commit position.** Lost: the election
   waits for a read as long as the last term, and at a member's start as long as the
   log. A read that runs all the time is one batch behind.
@@ -186,7 +180,6 @@ each cycle.
   1,376 bytes.
 - The pull request's body has the runs: how many times each test ran, on the laptop
   and on both runners, and with a follower forced to join late.
-- Aeron's source named in Context.
 
 ## Consequences
 
@@ -204,8 +197,8 @@ serves no session until then; and a client that was told its session is closed c
 be sent a new leader event for it. The closed event of a timeout follows the close
 event's append on the leader, not its commit (ADR 0115), so a leader lost between
 the two leaves the session open in the log, and the next leader, which has the
-session from that log, takes it up and closes it again by the timeout, 10 s later.
-Aeron has the same window. The page now says so.
+session from that log, takes it up and closes it again by the timeout, 10 s later. The
+page now says so.
 
 Revisit: when a snapshot is taken, for where
 the module's read begins (ADR 0052, feature 6); when a client needs a session
@@ -221,6 +214,3 @@ redirect that names the leader alone.
   10, "A member's start", "Sessions", "The service" and "Counters";
   `crates/cavalry-raft/README.md`
 - Work item 229 of the Brigade Board
-- Aeron, read 2026-11-13 at `master` (1.55.0-SNAPSHOT):
-  `aeron-cluster/src/main/java/io/aeron/cluster/ConsensusModuleAgent.java`
-  (<https://github.com/aeron-io/aeron/blob/master/aeron-cluster/src/main/java/io/aeron/cluster/ConsensusModuleAgent.java>)

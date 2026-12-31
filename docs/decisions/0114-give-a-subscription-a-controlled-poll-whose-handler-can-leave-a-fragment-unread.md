@@ -33,22 +33,15 @@ no count (work item 282; the comment in `ConsensusModule::do_work`). Work item 2
 names two remedies and asks for a choice: a controlled poll in `cavalry-client`, or
 a buffer of 15 messages in the module.
 
-Aeron, read on 2026-11-13 at `master`, version 1.55.0-SNAPSHOT. A
-`ControlledFragmentHandler` returns an `Action` for each fragment: `ABORT`, "Abort the
-current polling operation and do not advance the position for this fragment";
-`BREAK`, break and commit the position at the end of the fragment; `COMMIT`, continue
-and commit the position at the end of the fragment "so that flow control is applied
-to this point"; `CONTINUE`, continue with the position committed at the end of the
-poll. `Image.controlledPoll` and `Image.boundedControlledPoll` run it over one
-image, and `Subscription.controlledPoll` over every image in turn: an `ABORT` or a
-`BREAK` ends the read of its image, and the subscription's poll goes on to the next
-image. Aeron Cluster's ingress is read this way: `IngressAdapter` polls with
-`controlledPoll`, and `ConsensusModuleAgent.onIngressMessage` returns `ABORT` when
-the log publication does not take the message.
+In a controlled poll the handler returns an action for each fragment. Four can be told
+apart: `ABORT` ends the read and leaves the position before the fragment; `BREAK` ends
+the read with the position after the fragment; `COMMIT` stores the position after the
+fragment and goes on, so that flow control sees it at once; `CONTINUE` goes on, and the
+position is stored when the read ends.
 
 ## Decision
 
-The client gains a controlled poll, with Aeron's names. `cavalry-shm` gives the
+The client gains a controlled poll. `cavalry-shm` gives the
 reader `TermReader::controlled_poll(limit_position, limit, handler)`, and
 `cavalry-client` gives the subscription `Subscription::controlled_poll(handler,
 fragment_limit)`. The handler returns an `Action` for each data frame it is given.
@@ -58,16 +51,16 @@ read of that image ends, the image's position stays at the frame's first byte, t
 frame is not counted in the result, and the next read of the image gives the same
 frame to its handler. `spec/log-buffer.md`, "Reading", says so. The subscription
 reads its images in turn as `poll` does, and an action ends the read of one image:
-the call goes on to the next, as Aeron's does. Each image's position is stored after
+the call goes on to the next. Each image's position is stored after
 its share, as after any read.
 
-Three of Aeron's four actions. `COMMIT` is left out: a Cavalry read stores the
+Three of the four actions. `COMMIT` is left out: a Cavalry read stores the
 position once, when it ends, and a batch is at most the fragment limit, so no reader
 here needs the position stored inside a batch.
 
 The reader's call takes a limit position, as `bounded_poll` does, and the
 subscription's passes the largest. One loop then serves a bounded controlled poll
-of one image, Aeron's `Image.boundedControlledPoll`, when a reader needs one; no
+of one image when a reader needs one; no
 call for it is added now.
 
 The call is not in the C ABI. The two readers that need it are the consensus module,
@@ -92,15 +85,15 @@ stays that work item's.
   also refused where a term rotates and when no follower is connected, and a
   fragment read after a check that passed has nowhere to go when the claim fails.
 - **A peek: one call that shows the next fragment, a second that takes it.** Lost:
-  two calls for each message on the subscriber's path, and no name of Aeron's.
+  two calls for each message on the subscriber's path.
 - **A handler that returns `bool`.** Lost: three outcomes exist. A reader that must
   stop after a message it took is the consensus module's case, and it is not the
   ingress case, where the message is not taken.
 - **All four actions.** Lost: `COMMIT` would store the position in the middle of a
   read, which no reader here needs, and an action that does nothing a stranger can
   observe is a name to explain. The Revisit clause names when it returns.
-- **An action that ends the whole call, not one image's read.** Lost: Aeron's
-  `Subscription.controlledPoll` goes on to the next image, and a handler that must
+- **An action that ends the whole call, not one image's read.** Lost:
+  a handler that must
   take nothing more returns `Abort` for each fragment it is handed, which costs one
   call for each image.
 - **A parameter on `TermReader::poll`.** Lost, as it lost for the bounded poll: that
@@ -174,9 +167,3 @@ the C ABI and the trampolines' cost.
   an election"; `crates/cavalry-shm/README.md`; `crates/cavalry-client/README.md`;
   `docs/glossary.md`, controlled poll
 - Work items 229 and 282 of the Brigade Board
-- Aeron, read 2026-11-13 at `master` (1.55.0-SNAPSHOT):
-  `aeron-client/src/main/java/io/aeron/logbuffer/ControlledFragmentHandler.java`
-  (<https://github.com/aeron-io/aeron/blob/master/aeron-client/src/main/java/io/aeron/logbuffer/ControlledFragmentHandler.java>),
-  `aeron-client/src/main/java/io/aeron/Image.java`, `Subscription.java`,
-  `aeron-cluster/src/main/java/io/aeron/cluster/IngressAdapter.java` and
-  `ConsensusModuleAgent.java`
