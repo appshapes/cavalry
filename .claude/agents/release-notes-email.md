@@ -21,7 +21,7 @@ nothing else. Read `CLAUDE.md` first: its invariants are what the reader is bein
 ## The reader
 
 Someone who asked to hear about Cavalry, or whom its maintainers know. They are an engineer
-who knows what a message transport is and may never have seen Aeron. They may be evaluating
+who knows what a message transport is and may never have used one. They may be evaluating
 Cavalry, watching it, or running the ten-minute path on a laptop. They did not read the
 changelog, the commits, the work items or the plans, and they will give this email one minute.
 
@@ -102,8 +102,8 @@ the card, the terminal cards, the callout, is the renderer's. You write the word
 - Links are absolute, under `https://github.com/appshapes/cavalry`, and name a file the
   checkout has, as `https://github.com/appshapes/cavalry/blob/master/<path>`. A relative link
   goes nowhere from an inbox, and a link outside this repository is refused.
-- Use Aeron's vocabulary where the concept matches, as the glossary does, and say "In Aeron,
-  this is …" at most once in the whole email.
+- Use the glossary's terms, and name no product that Cavalry is compared with or modelled on
+  (ADR 0203).
 - Never write: a commit hash, a work item, card, issue or pull request number, a path into a crate's
   `src/`, a bench result file, the name or the address of a person, the word "Unreleased", a
   placeholder.

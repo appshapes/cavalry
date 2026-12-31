@@ -69,7 +69,7 @@ and 0.1.0 does not keep all of it:
 
 | If you want to | Read |
 | --- | --- |
-| Understand why Cavalry exists and what it must beat | [`docs/explanation/why-cavalry.md`](docs/explanation/why-cavalry.md) |
+| Understand why Cavalry exists, what it promises and why it is built so | [`docs/explanation/why-cavalry.md`](docs/explanation/why-cavalry.md) |
 | Know what works today, and what is left before the beta | [`docs/explanation/where-cavalry-is-and-what-is-left.md`](docs/explanation/where-cavalry-is-and-what-is-left.md) |
 | Install the driver and a client, without a checkout | [`docs/how-to/install-cavalry.md`](docs/how-to/install-cavalry.md) |
 | Report a problem, with what its reader needs | [`docs/how-to/report-a-problem.md`](docs/how-to/report-a-problem.md) |

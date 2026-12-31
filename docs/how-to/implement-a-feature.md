@@ -243,6 +243,9 @@ feature that followed this page, commit by commit.
 - `just lint` reports a dependency that is not on the allowlist: a data-plane crate's
   dependencies are listed in its `Cargo.toml` metadata, and a new one needs the entry,
   a justification in the commit message and an ADR (step 2).
+- `just lint` says `lint-names: <file>:<line> names`: say what Cavalry does, and why,
+  without the name ([ADR 0203](../decisions/0203-name-no-other-product-in-what-cavalry-publishes.md),
+  "What a sentence becomes").
 - A gate prints `not built yet`: step 3.6.
 
 ## The worked example

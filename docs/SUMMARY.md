@@ -13,8 +13,7 @@ page, before the four, is the book's root, `index.html`, which says what each ki
 
 # Explanation
 
-- [Why Cavalry](explanation/why-cavalry.md)
-- [Should ZigBolt's design inform Cavalry's?](explanation/should-zigbolt-inform-cavalry.md)
+- [Why Cavalry?](explanation/why-cavalry.md)
 - [Where is Cavalry, and what is left before the beta?](explanation/where-cavalry-is-and-what-is-left.md)
 - [What does Brigade's server rely on?](explanation/what-brigades-server-relies-on.md)
 
