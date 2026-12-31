@@ -8987,6 +8987,14 @@ mod tests {
             assert!(finding.message.starts_with(begins), "{}", finding.message);
             assert!(finding.message.contains(holds), "{}", finding.message);
         }
+        // The step that brings every member back says what it costs (work item 825).
+        assert!(
+            findings[3].message.contains(
+                "that gives up everything the cluster has committed. Keep the old log directories"
+            ),
+            "{}",
+            findings[3].message
+        );
         // At 0 none of the three is reported.
         let (_, findings) = cluster_findings(
             "cluster-lists-none",
@@ -9637,6 +9645,14 @@ mod tests {
             floor
                 .message
                 .contains("the cluster tolerates one failed member fewer meanwhile"),
+            "{}",
+            floor.message
+        );
+        // The step that brings every member back says what it costs (work item 825).
+        assert!(
+            floor.message.contains(
+                "that gives up everything the cluster has committed. Keep the old log directories"
+            ),
             "{}",
             floor.message
         );
