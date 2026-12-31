@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-31
-- **Invariants affected:** 1, 2, 3, 6
+- **Invariants affected:** 1, 2, 3, 6, and 4, which this leaves short (Consequences)
 - **Supersedes:** none. Adds the section "Reassembling a message" to
   `spec/log-buffer.md`, whose version stays 1.
 
@@ -34,6 +34,8 @@ What a reader can meet, read in the driver and tried in
   15 s the driver puts padding where the rest would be, and padding reaches no handler.
 - A message may be longer than a receiver window, so a reader that waited for all of a
   message before it read any would wait for ever.
+- The receiver reports the position of the slowest subscriber of a `cavalry:udp` stream,
+  so a subscriber that leaves a message unread stops its publisher for every other one.
 
 ## Decision
 
@@ -56,7 +58,11 @@ abort leaves the whole message, and the next read hands it over again.
 `AssemblyFault::MessageDropped`, with the session id, the position of the first fragment
 read, and one of four reasons: `no-begin`, `cut-short`, `too-long` and `image-gone`. It
 returns at the break, before any later message of that image, so nothing is merged and
-the place is known. The next poll goes on. `AssemblyFault` is a type of its own, whose
+the place is known. The next poll goes on. The fragments that follow a break one after
+another are passed, as the rest of the message that was reported. One that is not where
+the one before it ended is a break of its own and is reported, because it may be another
+message's: two publishers of one shared log can both be padded, one after the other. So
+a message broken in two places is reported twice, and no message is lost unreported. `AssemblyFault` is a type of its own, whose
 other variant carries the subscription's `Fault`: a new variant of `Fault` would be
 0.2.0 (ADR 0195).
 
@@ -64,14 +70,14 @@ other variant carries the subscription's `Fault`: a new variant of `Fault` would
 and no free one fits. It is as long as the longest message its image's log allows, the
 lesser of a term ÷ 8 and 16 MiB, so it never grows under a message. Its unwritten pages
 are not resident. It goes back to a pool at the message's end, and there are never more
-buffers than messages were in assembly at once, 256 at the most, one for each image. All
-of them together take 256 MiB at the most, or the limit given to
-`FragmentAssembler::with_memory_limit`, and one is always allowed.
+buffers than messages were in assembly at once, one for each image: 256 at the most,
+`MAX_IMAGES`. A term ÷ 8 is a twenty-fourth of the three terms the image has mapped, so
+the buffers together are at most a twenty-fourth of the logs the subscriber reads.
 
-**What happens at the bound.** The image whose message finds no room is left at that
-message's first frame, as an aborted fragment is. Its position does not move, so its
-publisher is back-pressured. Nothing is dropped and nothing grows. Images are served in
-the order they began to wait, so none starves. `FragmentAssembler::waiting` counts them.
+**What happens at the bound.** Nothing waits and nothing is dropped, because the bound
+is the subscription's own: every image it can hold has a buffer when it needs one. The
+image past it is refused by the subscription, as `Fault::ImagesFull`, with an assembler
+or without.
 
 **What frees the buffer of an image that has gone.** The assembler's next poll. The
 subscription counts the images it gives up, and an assembler that finds the count moved
@@ -100,14 +106,20 @@ conforms, as the five other clients' do, so no conformance vector or test change
   binding turns into an exception.
 - **An assembler that owns the subscription.** It would rule out a second poll beside
   it. Lost: a program would reach its subscription through another type, and the C ABI's
-  handle, the next part, holds a subscription already. A second poll is reported as
-  `cut-short` instead.
+  handle, the next part, holds a subscription already. A second poll that
+  reads part of a message is reported instead.
 - **Wait for the whole message in the log, and copy it once.** One buffer for each
   subscription. Lost: a message longer than the receiver window never comes whole.
 - **A buffer for every image at its join.** Lost: 256 images of `cavalry:ipc` are 2 GiB
   for streams that may never carry a long message.
-- **Drop the message at the bound and report it.** Lost: the publisher can be held
-  instead, which loses nothing (invariant 3).
+- **A limit in bytes on all the buffers, with a message that finds no room left unread
+  until one is free.** This was built first, with 256 MiB as the limit. Lost: two
+  subscribers of one `cavalry:udp` stream, each inside a message that the other has left
+  unread, hold both publishers at their windows, so neither message ends and both wait
+  for ever, with no fault (invariant 3). An image that went while its message waited took
+  the message with it, unreported (invariant 1).
+- **The same limit, with the message dropped and reported.** Lost: it drops messages that
+  the subscriber had the means to read, to save a small part of what its logs take.
 - **A buffer that grows from small, as Aeron's.** Lost: it copies the message again at
   each growth, inside a poll, and unwritten pages cost nothing.
 - **A counter in the counters file.** Lost for now: the client would add it through a
@@ -116,13 +128,15 @@ conforms, as the five other clients' do, so no conformance vector or test change
 
 ## Evidence
 
-- `crates/cavalry-client/tests/fragment_assembler.rs`, ten tests against a real driver:
-  the memory limit with two publishers; a replay and a second `cavalry:udp`
-  subscription that begin inside a message, each told once; a message cut by padding,
-  by the next message and by a second poll; one too long; an image that goes, a client
-  that closes and another subscription; aborts and breaks; six lengths, 0 bytes to the
-  longest allowed, over `cavalry:ipc` and `cavalry:udp`; two publishers' messages of 20
-  fragments, read 7 fragments at a time.
+- `crates/cavalry-client/tests/fragment_assembler.rs`, twelve tests against a real driver:
+  256 images inside a message at once, and the one past them; a replay and a second
+  `cavalry:udp` subscription that begin inside a message, each told once; a message cut
+  by padding, by the next message and by a second poll, and fragments left after a second
+  break; messages too long; an image that goes, two that go between two polls with a new
+  one in their place, an image that fails a check, a client that closes and another
+  subscription; aborts and breaks; six lengths, 0 bytes to the longest allowed, over
+  `cavalry:ipc` and `cavalry:udp`; two publishers' messages of 20 fragments, read 7
+  fragments at a time.
 - `crates/cavalry-client/tests/fragment_assembler_allocations.rs`: 6,000 messages on
   each transport from two publishers, two in three of them of ten fragments, with no
   allocation and no reallocation in the process.
@@ -136,9 +150,14 @@ through the assembler handles one more fault, which a subscriber that joins a bu
 stream can meet at its start.
 
 A buffer is made inside a poll, the first time messages need it. A program whose first
-long message must not wait for the allocator sends one before it measures. Near the
-limit, with streams of different term lengths, a small buffer can be given up for a
-larger one more than once.
+long message must not wait for the allocator sends one before it measures. With streams
+of different term lengths a short buffer is given up for a longer one, so sizes only
+rise and that ends.
+
+A message dropped is in no counter, so `cavalry doctor` cannot say that a subscriber
+dropped one: only the program is told, by the fault. An operator who has the program's
+output alone finds it there. This falls short of invariant 4, for the reason under
+"Alternatives considered".
 
 R3 does not hold yet: the C ABI and the five clients are the next part, which is 0.2.0.
 

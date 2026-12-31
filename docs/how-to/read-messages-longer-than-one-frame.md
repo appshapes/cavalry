@@ -16,10 +16,10 @@ version.
 
 - A Rust program that subscribes, as in
   [Publish and subscribe in ten minutes](../tutorials/publish-and-subscribe.md).
-- For the memory: one buffer for each long message that is being read at one time. A
-  buffer is the longest message the stream allows, `publication.max_message_length()`:
-  8 MiB on `cavalry:ipc`, and 2 MiB on `cavalry:udp` with its default term. Only the
-  bytes your messages fill are resident.
+- For the memory: one buffer for each publisher whose long message is being read, 256 at
+  the most, the publishers one subscription holds. A buffer is the longest message the
+  stream allows, `publication.max_message_length()`: 8 MiB on `cavalry:ipc`, and 2 MiB on
+  `cavalry:udp` with its default term. Only the bytes your messages fill are resident.
 
 ## Steps
 
@@ -52,10 +52,9 @@ version.
    message. A program that must have every message starts a replay of a recording of the
    stream ([Replay a recording into a subscription](replay-a-recording.md)).
 
-4. Only when the program has less memory than the default allows, 256 MiB of buffers:
-   make the assembler with `FragmentAssembler::with_memory_limit(bytes)`. A long message
-   that finds no room waits in the log, unread, and its publisher is back-pressured.
-   Nothing is dropped. `assembler.waiting()` says how many publishers' streams wait.
+4. Only when the program keeps the assembler and has read its long messages: call
+   `assembler.free_unused()` to give the buffers back. `assembler.memory()` says how many
+   bytes long they are together.
 
 ## How to verify it worked
 
@@ -68,12 +67,13 @@ Publish one message of 100,000 bytes. `handle` is called once, with a `message.l
   stream inside a message. That is expected for a subscriber that joins a busy
   `cavalry:udp` stream, or a replay from a position inside a message. Messages from the
   next one on are whole.
-- `MessageDropped` with `cut-short`: the publisher stopped inside its offer, or your
-  program also calls `subscription.poll`. Look for a second poll first.
+- `MessageDropped` with `cut-short`, or with `no-begin` later than the start: the
+  publisher stopped inside its offer, or your program also calls `subscription.poll`.
+  Look for a second poll first. One message can be reported twice when it is broken in
+  two places.
 - `MessageDropped` with `image-gone`: the publisher or the network went before the
-  message's end. Run `cavalry doctor`
+  message's end, or the assembler was given another subscription. Make one assembler for
+  each subscription, and run `cavalry doctor`
   ([Run a driver and read doctor](run-the-driver.md)).
 - `MessageDropped` with `too-long`: something that is not a Cavalry publication sends on
   this stream.
-- Messages arrive late, and `assembler.waiting()` stays above 0: the memory limit holds
-  them. Raise it, or read the stream with more subscriptions, each with an assembler.

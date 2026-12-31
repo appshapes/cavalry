@@ -254,20 +254,23 @@ A message is *broken* when the reader cannot have all of its fragments:
   at its rebuild position (`spec/udp.md`, "The receiver", step 5) and a replay that
   starts at a frame inside a message (`spec/client-protocol.md`, "Commands") both begin
   so;
-- the frame after one of its fragments is not at that fragment's end, or has BEGIN: its
-  publisher stopped inside the offer, and the driver's unblocking put padding where the
-  rest would be;
+- the data frame after one of its fragments is not at that fragment's end, or has BEGIN:
+  its publisher stopped inside the offer, and the driver's unblocking put padding where
+  the rest would be;
 - its fragments add up to more than the longest message of the image's log ("Claim,
   commit and abort");
 - its image goes before its last fragment comes.
 
 A reassembling reader hands on no part of a broken message, and reports its absence to
 its program, once for each break, before it hands on a later message of that image. The
-data frames without BEGIN that follow a break, up to and with the next that has END, are
-the broken message's, and are not reported again.
+data frames without BEGIN that follow a break, each at the position where the one before
+it ended, up to and with the first that has END, are the broken message's, and are not
+reported again. One that is at another position is a break of its own: it may be another
+message's, whose first frame was padded too.
 
-What the reader keeps is bounded. A reader that has no room for a message that begins
-leaves its first frame unread, as a controlled read's abort does, and drops nothing.
+What the reader keeps is bounded, and it leaves no message unread for want of room: a
+subscriber that waits holds the publisher for every other subscriber of the stream, and
+two that wait for each other's messages never end.
 
 ## The receiver
 

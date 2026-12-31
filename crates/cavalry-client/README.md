@@ -36,10 +36,9 @@ The client API implementation, re-exported by the `cavalry` crate. Data plane.
   polls through a `FragmentAssembler`: `assembler.poll(&mut subscription, handler,
   fragment_limit)`, and `assembler.controlled_poll` for a handler that returns an
   `Action`. A message in one frame is still a view into the log; a longer one is copied
-  into a buffer, 256 MiB of buffers at the most, or the limit the program gives, and an
-  image that finds no room waits with its message unread. A message whose fragments
-  were not all read, because the reader joined inside it, its publisher died inside it
-  or its image went, is handed over in no part, and the poll returns
+  into a buffer, at the most one for each image that is inside a message. A message
+  whose fragments were not all read, because the reader joined inside it, its publisher
+  died inside it or its image went, is handed over in no part, and the poll returns
   `AssemblyFault::MessageDropped`, which says where and why. `Subscription::poll` itself
   hands over fragments, as before
   ([how](../../docs/how-to/read-messages-longer-than-one-frame.md); ADR 0200).

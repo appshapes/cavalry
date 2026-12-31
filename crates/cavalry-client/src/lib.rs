@@ -30,7 +30,7 @@ pub use cluster::{ClusterError, ClusterSession, ReplyHeader, SnapshotCause};
 pub use committed_log::CommittedLog;
 pub use counter::Counter;
 pub use error::{ClientError, Closed};
-pub use fragment_assembler::{ASSEMBLY_MEMORY, AssemblyFault, FragmentAssembler};
+pub use fragment_assembler::{AssemblyFault, FragmentAssembler};
 pub use publication::{Offer, Publication};
 pub use recording::{ArmedRecording, Recording};
 pub use replay::Replay;

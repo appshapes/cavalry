@@ -116,7 +116,7 @@ impl Stream {
                     Err(other) => panic!("{other}"),
                 }
             }
-            // Every message is aborted at its first call and taken at its second.
+            // A poll that leaves every message it is handed, then one that takes them.
             for take in [false, true] {
                 assembler
                     .controlled_poll(
@@ -156,11 +156,15 @@ fn a_message_of_many_frames_allocates_nothing_once_its_buffer_is_made() {
     let udp = format!("cavalry:udp?endpoint=127.0.0.1:{}", ports::free_port());
     let mut streams = ["cavalry:ipc", &udp].map(|channel| Stream::new(&mut client, channel));
     let mut message = vec![7u8; LONG];
-    // Warm up: the buffers, every thread's first cycle, and a quiet second for the
+    // Warm up: rounds until both publishers' messages have been in assembly at once, so
+    // that every buffer is made, every thread's first cycle, and a quiet second for the
     // client's first keepalive and every first-time path.
+    let deadline = Instant::now() + DEADLINE;
     for stream in &mut streams {
-        for _ in 0..5 {
+        let buffers = 2 * stream.publications[0].max_message_length();
+        while stream.assembler.memory() < buffers {
             stream.round(&mut message);
+            assert!(Instant::now() < deadline, "two buffers are made");
         }
     }
     let buffers = streams.each_ref().map(|stream| stream.assembler.memory());

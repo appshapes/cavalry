@@ -1,16 +1,17 @@
 //! `FragmentAssembler` against a real driver in this process (`spec/log-buffer.md`,
-//! "Reassembling a message"; ADR 0200; invariants 1 and 3). The case at the memory
-//! limit comes first; then every way a message can fail to be whole, each reported once
+//! "Reassembling a message"; ADR 0200; invariants 1 and 3). The case at the bound, every
+//! image a subscription holds inside a message at once, comes first; then every way a message can fail to be whole, each reported once
 //! at its place; then messages of every length, whole, once and in order, over both
 //! transports, from one publisher and from two. `tests/fragment_assembler_allocations.rs`
 //! is the allocation gate over the same path, alone in its process.
 
+use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use cavalry_client::{
     Action, AssemblyFault, Cavalry, DataFrameHeader, Fault, Flags, FragmentAssembler, FrameType,
-    NULL_LENGTH, Offer, Positions, Publication, Subscription,
+    MAX_IMAGES, NULL_LENGTH, Offer, Positions, Publication, Subscription,
 };
 use cavalry_driver::Driver;
 use cavalry_shm::log::{LogBuffers, TermWriter};
@@ -153,79 +154,82 @@ fn next(
     outcome.map(|_| messages)
 }
 
-/// The full case (invariant 3). Under a limit of one buffer, two publishers' long
-/// messages are in assembly one at a time: the image that finds no room is left at its
-/// message, and nothing of either is lost, reordered or mixed.
+/// The full case (invariant 3): all the images a subscription holds are inside a long
+/// message at once. Each has a buffer, and no more is held; the image past the bound is
+/// the subscription's own refusal; and every message then comes whole.
 #[test]
-fn at_the_memory_limit_an_image_waits_and_nothing_is_lost() {
-    let dir = TestDir::new("limit");
+fn every_image_a_subscription_holds_can_be_inside_a_message_at_once() {
+    let dir = TestDir::new("bound");
     let driver = Driver::start(dir.path(), dir.path().join("log")).expect("the driver starts");
     let mut client = Cavalry::connect_to(dir.path()).expect("connects");
-    let mut subscription = client.add_subscription("cavalry:ipc", 1).expect("added");
-    let mut publications: Vec<_> = (0..2)
-        .map(|_| {
-            client
-                .add_exclusive_publication("cavalry:ipc", 1)
-                .expect("added")
-        })
-        .collect();
-    join(&mut subscription, 2);
-    let mut assembler = FragmentAssembler::with_memory_limit(0);
-    let length = 10 * publications[0].max_payload_length();
-    let short = 100;
-
-    // Each publisher offers five long messages with a short one after each.
-    for number in 0..10u64 {
-        for (publisher, publication) in publications.iter_mut().enumerate() {
-            let body = message(
-                number * 2 + publisher as u64,
-                if number % 2 == 0 { length } else { short },
-            );
-            until("the offer goes through", || offered(publication, &body));
-        }
+    // The shortest term, so that 257 publications' logs and images are small.
+    let channel = format!("cavalry:udp?endpoint=127.0.0.1:{}", ports::free_port());
+    let short_term = format!("{channel}|term-length=64k");
+    let mut subscription = client.add_subscription(&channel, 1).expect("added");
+    let mut sessions = Vec::new();
+    let mut publications = Vec::new();
+    for number in 0..MAX_IMAGES {
+        let mut publication = client
+            .add_exclusive_publication(&short_term, 1)
+            .expect("added");
+        join(&mut subscription, number + 1);
+        let body = message(number as u64, publication.max_message_length());
+        until("the offer goes through", || {
+            offered(&mut publication, &body)
+        });
+        sessions.push(publication.session_id());
+        publications.push(publication);
     }
+    let longest = publications[0].max_message_length();
+    assert!(longest > 5 * publications[0].max_payload_length());
 
-    let sessions = [publications[0].session_id(), publications[1].session_id()];
-    let mut received = [0u64; 2];
-    let (mut waited, mut held) = (0, None);
+    // No message is taken, so each stays in its buffer from its first fragment on.
+    let mut assembler = FragmentAssembler::new();
+    until("every image is inside its message", || {
+        assembler
+            .controlled_poll(&mut subscription, |_, _| Action::Abort, MAX_IMAGES)
+            .expect("polls");
+        subscription
+            .images()
+            .iter()
+            .all(|image| image.position() > 0)
+    });
+    assert_eq!(assembler.memory(), MAX_IMAGES * longest);
+
+    let past = client
+        .add_exclusive_publication(&short_term, 1)
+        .expect("added");
+    let mut refused = Ok(0);
+    until("the image past the bound is refused", || {
+        refused = assembler.controlled_poll(&mut subscription, |_, _| Action::Abort, MAX_IMAGES);
+        refused.is_err()
+    });
+    let session_id = past.session_id();
+    assert_eq!(
+        refused,
+        Err(AssemblyFault::Poll(Fault::ImagesFull { session_id }))
+    );
+
+    let mut received = vec![0; MAX_IMAGES];
     until("every message comes", || {
-        // Three fragments a poll, so that every long message spans polls.
         assembler
             .poll(
                 &mut subscription,
                 |body, header| {
-                    let publisher = usize::from(header.session_id() == sessions[1]);
-                    let number = received[publisher];
-                    let length = if number % 2 == 0 { length } else { short };
-                    assert!(
-                        body == message(number * 2 + publisher as u64, length),
-                        "message {number} of publisher {publisher}, whole and in its order"
-                    );
-                    received[publisher] += 1;
+                    let number = sessions
+                        .iter()
+                        .position(|&session| session == header.session_id())
+                        .expect("a session of this test");
+                    assert!(body == message(number as u64, longest), "message {number}");
+                    received[number] += 1;
                 },
-                3,
+                100,
             )
             .expect("nothing is dropped");
-        if assembler.waiting() > 0 {
-            waited += 1;
-            // The one that waits stands still, so its publisher is held as by any
-            // subscriber that is behind.
-            held.get_or_insert_with(|| {
-                subscription
-                    .images()
-                    .iter()
-                    .map(|image| image.position())
-                    .min()
-            });
-        }
-        assert!(assembler.memory() <= publications[0].max_message_length());
-        received == [10, 10]
+        received.iter().all(|&count| count > 0)
     });
-    assert!(waited > 0, "the limit was met");
-    assert_eq!(held, Some(Some(0)), "an image waited at its first message");
-    assert_eq!(assembler.waiting(), 0);
-
-    assert_eq!(assembler.memory(), publications[0].max_message_length());
+    assert!(received.iter().all(|&count| count == 1));
+    assert_eq!(assembler.memory(), MAX_IMAGES * longest);
     assembler.free_unused();
     assert_eq!(assembler.memory(), 0);
     client.close().expect("closes");
@@ -356,8 +360,9 @@ fn a_subscription_that_joins_a_udp_image_inside_a_message_is_told() {
 }
 
 /// A publisher that dies inside its offer: the driver's padding ends the message, and so
-/// does the next message where there is none. Each is one fault at its place, and what
-/// is left of a dropped message is not a second one.
+/// does the next message where there is none. Each break is one fault at its place: what
+/// comes after a break may be another message's, so it is reported too, and what follows
+/// it without a break is not.
 #[test]
 fn a_message_with_no_end_is_reported_at_its_place() {
     let dir = TestDir::new("cut");
@@ -371,15 +376,19 @@ fn a_message_with_no_end_is_reported_at_its_place() {
     let mut log = ByHand::new(dir.path(), &publication);
     let mut assembler = FragmentAssembler::new();
     let cut = |position| Err(dropped(position, AssemblyFault::CUT_SHORT, &publication));
+    let no_begin = |position| Err(dropped(position, AssemblyFault::NO_BEGIN, &publication));
 
-    // Padding after its second fragment, then a fragment its publisher wrote late, then a
-    // message in one frame.
+    // Padding after its second fragment, then two fragments that its publisher wrote late,
+    // or that are the rest of a second message whose first was padded as well: nothing in
+    // the log tells which. Then a message in one frame.
     let begin = log.data(Flags::BEGIN, b"one ");
     log.data(Flags::NONE, b"two ");
     log.padding(64);
-    log.data(Flags::NONE, b"late ");
+    let late = log.data(Flags::NONE, b"late ");
+    log.data(Flags::END, b"later");
     log.data(Flags::UNFRAGMENTED, b"whole");
     assert_eq!(next(&mut assembler, &mut subscription), cut(begin));
+    assert_eq!(next(&mut assembler, &mut subscription), no_begin(late));
     assert_eq!(
         next(&mut assembler, &mut subscription),
         Ok(vec![b"whole".to_vec()])
@@ -410,14 +419,15 @@ fn a_message_with_no_end_is_reported_at_its_place() {
         );
     }
 
-    // A message whose first fragment was the one padded.
+    // A message whose first fragment was padded, and a second padding inside it.
     log.padding(64);
-    let position = log.data(Flags::NONE, b"seven ");
-    log.data(Flags::END, b"eight");
-    assert_eq!(
-        next(&mut assembler, &mut subscription),
-        Err(dropped(position, AssemblyFault::NO_BEGIN, &publication))
-    );
+    let first = log.data(Flags::NONE, b"seven ");
+    log.data(Flags::NONE, b"and a half ");
+    log.padding(32);
+    let second = log.data(Flags::NONE, b"eight ");
+    log.data(Flags::END, b"and a half");
+    assert_eq!(next(&mut assembler, &mut subscription), no_begin(first));
+    assert_eq!(next(&mut assembler, &mut subscription), no_begin(second));
     log.data(Flags::UNFRAGMENTED, b"nine");
     assert_eq!(
         next(&mut assembler, &mut subscription),
@@ -427,7 +437,7 @@ fn a_message_with_no_end_is_reported_at_its_place() {
     // A fragment the program read with a poll of the subscription's own.
     let begin = log.data(Flags::BEGIN, b"ten ");
     log.data(Flags::NONE, b"eleven ");
-    log.data(Flags::NONE, b"twelve ");
+    let after = log.data(Flags::NONE, b"twelve ");
     log.data(Flags::END, b"thirteen");
     until("one fragment is read", || {
         assembler
@@ -440,6 +450,7 @@ fn a_message_with_no_end_is_reported_at_its_place() {
         Ok(1)
     );
     assert_eq!(next(&mut assembler, &mut subscription), cut(begin));
+    assert_eq!(next(&mut assembler, &mut subscription), no_begin(after));
     log.data(Flags::UNFRAGMENTED, b"fourteen");
     assert_eq!(
         next(&mut assembler, &mut subscription),
@@ -481,6 +492,20 @@ fn a_message_longer_than_its_log_allows_is_reported_and_grows_nothing() {
         next(&mut assembler, &mut subscription),
         Ok(vec![b"whole".to_vec()])
     );
+
+    // One fragment that is too long by itself, and the rest of its message.
+    let begin = log.data(Flags::BEGIN, &vec![7u8; longest + 1]);
+    log.data(Flags::END, b"rest");
+    log.data(Flags::UNFRAGMENTED, b"whole");
+    assert_eq!(
+        next(&mut assembler, &mut subscription),
+        Err(dropped(begin, AssemblyFault::TOO_LONG, &publication))
+    );
+    assert_eq!(
+        next(&mut assembler, &mut subscription),
+        Ok(vec![b"whole".to_vec()])
+    );
+    assert_eq!(assembler.memory(), longest);
     client.close().expect("closes");
     driver.close().expect("the driver closes");
 }
@@ -539,6 +564,101 @@ fn an_image_that_goes_inside_a_message_is_reported_and_frees_its_buffer() {
     let closed = Err(AssemblyFault::Poll(Fault::Closed));
     assert_eq!(next(&mut assembler, &mut subscription), closed);
     assert_eq!(next(&mut assembler, &mut subscription), closed);
+    driver.close().expect("the driver closes");
+}
+
+/// Two images that go inside their messages between two polls, one of their places in the
+/// subscription taken by a new image: each message is reported, one a poll, and the new
+/// image's comes whole, with no byte of theirs.
+#[test]
+fn images_replaced_between_two_polls_are_each_reported() {
+    let dir = TestDir::new("replaced");
+    let driver = Driver::start(dir.path(), dir.path().join("log")).expect("the driver starts");
+    let mut client = Cavalry::connect_to(dir.path()).expect("connects");
+    let mut subscription = client.add_subscription("cavalry:ipc", 1).expect("added");
+    let mut assembler = FragmentAssembler::new();
+    let mut expected = Vec::new();
+    let mut publications = Vec::new();
+    for count in 1..=2 {
+        let publication = client
+            .add_exclusive_publication("cavalry:ipc", 1)
+            .expect("added");
+        join(&mut subscription, count);
+        let begin = ByHand::new(dir.path(), &publication).data(Flags::BEGIN, b"theirs ");
+        until("the fragment is read", || {
+            assembler
+                .poll(&mut subscription, |_, _| panic!("not whole"), 10)
+                .expect("polls")
+                == 1
+        });
+        expected.push(dropped(begin, AssemblyFault::IMAGE_GONE, &publication));
+        publications.push(publication);
+    }
+    drop(publications);
+    join(&mut subscription, 0);
+    let publication = client
+        .add_exclusive_publication("cavalry:ipc", 1)
+        .expect("added");
+    join(&mut subscription, 1);
+    let mut log = ByHand::new(dir.path(), &publication);
+    log.data(Flags::BEGIN, b"its ");
+    log.data(Flags::END, b"own");
+
+    for _ in 0..2 {
+        let fault = next(&mut assembler, &mut subscription).expect_err("a message is gone");
+        let index = expected.iter().position(|&one| one == fault);
+        expected.swap_remove(index.expect("one of the two, once"));
+    }
+    assert_eq!(
+        next(&mut assembler, &mut subscription),
+        Ok(vec![b"its own".to_vec()])
+    );
+    client.close().expect("closes");
+    driver.close().expect("the driver closes");
+}
+
+/// A frame that fails a check inside a message: the poll that meets it returns the
+/// subscription's fault, and the next reports the message its image left.
+#[test]
+fn a_message_whose_image_fails_a_check_is_reported_after_the_fault() {
+    let dir = TestDir::new("check");
+    let driver = Driver::start(dir.path(), dir.path().join("log")).expect("the driver starts");
+    let mut client = Cavalry::connect_to(dir.path()).expect("connects");
+    let mut subscription = client.add_subscription("cavalry:ipc", 1).expect("added");
+    let publication = client
+        .add_exclusive_publication("cavalry:ipc", 1)
+        .expect("added");
+    join(&mut subscription, 1);
+    let mut log = ByHand::new(dir.path(), &publication);
+    let begin = log.data(Flags::BEGIN, b"one ");
+    let after = log.writer.position();
+    // A committed frame of version 9, written through the file: the log is in its first
+    // term, whose first byte is the file's.
+    let path = dir
+        .path()
+        .join("publications")
+        .join(format!("{}.logbuffer", publication.registration_id()));
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .expect("the log's file");
+    file.write_all_at(&[9, 0x40, 1, 0], after as u64 + 4)
+        .expect("written");
+    file.write_all_at(&64i32.to_le_bytes(), after as u64)
+        .expect("written");
+
+    let mut assembler = FragmentAssembler::new();
+    let fault = next(&mut assembler, &mut subscription).expect_err("the check fails");
+    assert!(
+        matches!(fault, AssemblyFault::Poll(Fault::Image { position, .. }) if position == after),
+        "{fault}"
+    );
+    assert_eq!(
+        next(&mut assembler, &mut subscription),
+        Err(dropped(begin, AssemblyFault::IMAGE_GONE, &publication))
+    );
+    assert_eq!(subscription.image_count(), 0);
+    client.close().expect("closes");
     driver.close().expect("the driver closes");
 }
 

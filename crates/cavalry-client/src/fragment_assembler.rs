@@ -14,13 +14,6 @@ use cavalry_shm::log::{Action, LogError};
 
 use crate::subscription::{Fault, Image, MAX_IMAGES, Subscription};
 
-/// The most memory the buffers of a [`FragmentAssembler::new`] take together: 256 MiB,
-/// which is 16 messages of the longest any log allows, 16 MiB, in assembly at once, 32 of
-/// the longest a `cavalry:ipc` publication sends, 8 MiB, and 128 of the longest a
-/// `cavalry:udp` publication sends with the default term, 2 MiB.
-/// [`FragmentAssembler::with_memory_limit`] takes another.
-pub const ASSEMBLY_MEMORY: usize = 256 * 1024 * 1024;
-
 /// Why an assembler's poll could not go on. What was handed over before it is delivered
 /// and not counted, as with a [`Fault`], and the next poll goes on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,8 +22,9 @@ pub enum AssemblyFault {
     Poll(Fault),
     /// A message was not handed over, no part of it, because the assembler was not given
     /// all of its fragments. This is the report of its absence (invariant 1): one for
-    /// each break in an image's stream, at its place among that image's messages. The
-    /// assembler goes on with the image's next whole message.
+    /// each break in an image's stream, at its place among that image's messages. A
+    /// message broken in two places is two reports, since the second may be another
+    /// message's. The assembler goes on with the image's next whole message.
     MessageDropped {
         /// The session id of the image the message was read from.
         session_id: i32,
@@ -46,7 +40,8 @@ pub enum AssemblyFault {
 
 impl AssemblyFault {
     /// The message's first fragment was never read: the image joined its stream, or a
-    /// replay started, inside the message.
+    /// replay started, inside the message, or the driver put padding in the place of a
+    /// fragment its publisher did not commit in time.
     pub const NO_BEGIN: &'static str = "no-begin";
     /// The fragments stopped before the message's last: its publisher died or was
     /// stopped inside its offer, and the driver filled the rest with padding, or the
@@ -91,8 +86,9 @@ impl fmt::Display for AssemblyFault {
                 self.reason(),
                 match *cause {
                     AssemblyFault::NO_BEGIN =>
-                        "this reader joined the stream inside the message; if it must have the \
-                         message, replay a recording of the stream from the message's start",
+                        "this reader joined the stream inside the message, or its publisher \
+                         was stopped before it wrote the message's start; if this reader must \
+                         have the message, replay a recording of the stream from before it",
                     AssemblyFault::CUT_SHORT =>
                         "its last fragments never came; look for what stopped its publisher, or \
                          for a poll of this subscription that is not the assembler's",
@@ -100,9 +96,10 @@ impl fmt::Display for AssemblyFault {
                         "it is longer than its log allows; its publisher is not one of \
                          Cavalry's, so find what sends on this stream",
                     _ =>
-                        "its image went before its last fragment came; look for what stopped its \
-                         publisher or the network between, and replay a recording of the stream \
-                         if this reader must have the message",
+                        "its image went before its last fragment came, or the assembler was \
+                         given another subscription; look for what stopped its publisher or \
+                         the network between, and replay a recording of the stream if this \
+                         reader must have the message",
                 }
             ),
         }
@@ -122,8 +119,12 @@ impl std::error::Error for AssemblyFault {
 enum Progress {
     /// Between two messages, or at an image's join.
     Between,
-    /// Inside a message that was reported dropped: its other fragments are passed.
-    Passing,
+    /// Inside a message that was reported dropped: its other fragments are passed, while
+    /// each is where the one before it ended.
+    Passing {
+        /// The position its next fragment has.
+        next: i64,
+    },
     /// Inside a message, its fragments so far in the buffer.
     Assembling {
         buffer: Vec<u8>,
@@ -146,88 +147,39 @@ struct Slot {
     progress: Progress,
 }
 
-/// The buffers no message is in, the bound on all of them, and the images that wait for
-/// one.
+/// The buffers no message is in.
 struct Pool {
     free: Vec<Vec<u8>>,
     /// The capacity of every buffer, in the pool or in a slot, together.
     held: usize,
-    limit: usize,
-    /// By slot: when its image began to wait for a buffer, or [`NOT_WAITING`].
-    tickets: Vec<u64>,
-    next_ticket: u64,
-    waiting: usize,
 }
 
-/// A slot's ticket while its image waits for no buffer: later than every ticket.
-const NOT_WAITING: u64 = u64::MAX;
-
 impl Pool {
-    /// A buffer of at least `needed` bytes for the message that begins in `slot`'s image,
-    /// or `None`: the image waits, and gets one before an image that began to wait later.
-    fn admit(&mut self, slot: usize, needed: usize) -> Option<Vec<u8>> {
-        let ticket = self.tickets.get(slot).copied().unwrap_or(NOT_WAITING);
-        // A scan of the slots only while another image waits.
-        let others = self.waiting - usize::from(ticket != NOT_WAITING);
-        let behind = others > 0 && self.tickets.iter().any(|&other| other < ticket);
-        let buffer = if behind { None } else { self.take(needed) };
-        if buffer.is_some() {
-            self.forget(slot);
-        } else if ticket == NOT_WAITING
-            && let Some(entry) = self.tickets.get_mut(slot)
-        {
-            *entry = self.next_ticket;
-            self.next_ticket += 1;
-            self.waiting += 1;
-        }
-        buffer
-    }
-
     /// The smallest free buffer that holds `needed` bytes. With none, a new one of
-    /// `needed` bytes in the place of a free one that is too small, so that there are
-    /// never more buffers than messages were in assembly at once; and `None` when the
-    /// bytes in use leave no room for it under the limit. One buffer is always allowed.
-    fn take(&mut self, needed: usize) -> Option<Vec<u8>> {
+    /// `needed` bytes, in the place of a free one that is too small: so there are never
+    /// more buffers than messages were in assembly at once, one an image at the most, and
+    /// each buffer that is given up is given up for a longer one.
+    fn take(&mut self, needed: usize) -> Vec<u8> {
         let fits = (0..self.free.len())
             .filter(|&index| self.free[index].capacity() >= needed)
             .min_by_key(|&index| self.free[index].capacity());
         if let Some(index) = fits {
             let mut buffer = self.free.swap_remove(index);
             buffer.clear();
-            return Some(buffer);
+            return buffer;
         }
-        let idle: usize = self.free.iter().map(Vec::capacity).sum();
-        let in_use = self.held - idle;
-        if in_use > 0 && in_use.saturating_add(needed) > self.limit {
-            return None;
-        }
-        // The free ones are all too small. One makes way for the new one, and more do
-        // while the limit asks for it.
-        while let Some(small) = self.free.pop() {
+        if let Some(small) = self.free.pop() {
             self.held -= small.capacity();
-            if self.held.saturating_add(needed) <= self.limit {
-                break;
-            }
         }
         let buffer = Vec::with_capacity(needed);
         self.held += buffer.capacity();
-        Some(buffer)
+        buffer
     }
 
     fn give_back(&mut self, buffer: Vec<u8>) {
         // Never past its capacity, `MAX_IMAGES`: a slot has one buffer at the most, and
-        // `take` makes one only when it finds none to replace.
+        // `take` adds one only when it finds none to replace.
         self.free.push(buffer);
-    }
-
-    /// `slot`'s image waits no longer.
-    fn forget(&mut self, slot: usize) {
-        if let Some(ticket) = self.tickets.get_mut(slot)
-            && *ticket != NOT_WAITING
-        {
-            *ticket = NOT_WAITING;
-            self.waiting -= 1;
-        }
     }
 }
 
@@ -260,7 +212,7 @@ impl Slot {
                 pool.give_back(buffer);
                 Some(begin)
             }
-            Progress::Between | Progress::Passing => None,
+            Progress::Between | Progress::Passing { .. } => None,
         }
     }
 
@@ -280,7 +232,10 @@ impl Slot {
 /// Aeron, this is `FragmentAssembler`, and `ControlledFragmentAssembler` for
 /// [`controlled_poll`](Self::controlled_poll).
 ///
-/// Make one assembler for a subscription and poll through it, and through nothing else:
+/// Make one assembler for a subscription and poll through it, and through nothing else.
+/// Fragments that a poll of the subscription's own reads are not the assembler's, and an
+/// assembler that is given another subscription starts afresh; either way the message it
+/// was in is reported:
 ///
 /// ```
 /// use cavalry_client::{Cavalry, FragmentAssembler, Offer};
@@ -332,15 +287,15 @@ impl Slot {
 /// [`AssemblyFault::MessageDropped`]. Aeron's assembler drops it and tells nobody. A
 /// program that polls on after that fault is handed every whole message.
 ///
-/// **Memory** has a bound. A buffer holds the longest message its image's log allows, the
-/// lesser of its term ÷ 8 and 16 MiB. It is made when a long message begins and no free
-/// buffer fits, is used again for the next, and only the bytes that messages wrote to it
-/// are resident. All of them together stay within the limit, [`ASSEMBLY_MEMORY`] unless
-/// [`with_memory_limit`](Self::with_memory_limit) gave another. When a long message
-/// begins and there is no room for its buffer, its image is left where it is, that
-/// message unread, until a message in assembly ends: nothing is dropped, its publisher is
-/// back-pressured as by any subscriber that is behind, and the images that wait are
-/// served in the order they came. [`waiting`](Self::waiting) counts them.
+/// **Memory** has a bound: one buffer for each image that is inside a long message, so
+/// [`MAX_IMAGES`] of them at the most, each as long as the longest message its image's log
+/// allows, the lesser of its term ÷ 8 and 16 MiB. That is a twenty-fourth of the log the
+/// image has mapped, or less, and only the bytes that messages wrote to a buffer are
+/// resident. A buffer is made when a long message begins and no free one fits, and is used
+/// again by whichever image needs one next. No image ever waits for one: an image past the
+/// bound is one the subscription does not hold, [`Fault::ImagesFull`].
+/// [`memory`](Self::memory) says what the buffers take, and
+/// [`free_unused`](Self::free_unused) gives back those no message is in.
 pub struct FragmentAssembler {
     slots: Vec<Slot>,
     pool: Pool,
@@ -351,16 +306,9 @@ pub struct FragmentAssembler {
 }
 
 impl FragmentAssembler {
-    /// An assembler whose buffers take [`ASSEMBLY_MEMORY`] at the most. It allocates its
-    /// tables here, and a buffer when a message first needs one.
+    /// An assembler for one subscription. It allocates its tables here, and a buffer when
+    /// a message first needs one.
     pub fn new() -> Self {
-        Self::with_memory_limit(ASSEMBLY_MEMORY)
-    }
-
-    /// An assembler whose buffers take `limit` bytes together at the most. One buffer is
-    /// always allowed, so that a message of any length is delivered under any limit: a
-    /// limit below one message's buffer assembles one long message at a time.
-    pub fn with_memory_limit(limit: usize) -> Self {
         Self {
             slots: (0..MAX_IMAGES)
                 .map(|_| Slot {
@@ -372,10 +320,6 @@ impl FragmentAssembler {
             pool: Pool {
                 free: Vec::with_capacity(MAX_IMAGES),
                 held: 0,
-                limit,
-                tickets: vec![NOT_WAITING; MAX_IMAGES],
-                next_ticket: 0,
-                waiting: 0,
             },
             subscription: 0,
             images_gone: 0,
@@ -426,13 +370,8 @@ impl FragmentAssembler {
         self.read(subscription, handler, fragment_limit)
     }
 
-    /// How many images waited for a buffer when they were last read: 0 unless the memory
-    /// limit holds a long message back.
-    pub fn waiting(&self) -> usize {
-        self.pool.waiting
-    }
-
-    /// The bytes the assembler's buffers take now, in use and free.
+    /// The length of the assembler's buffers together, in use and free. What messages
+    /// have not written of it is not resident.
     pub fn memory(&self) -> usize {
         self.pool.held
     }
@@ -503,7 +442,6 @@ impl FragmentAssembler {
             slot.correlation_id = image.correlation_id;
             slot.session_id = image.session_id;
         }
-        let place = image.slot;
         let positions = image.positions();
         let longest = image.max_message_length();
         let mut dropped = None;
@@ -532,13 +470,11 @@ impl FragmentAssembler {
                     position + i64::from(aligned_length(header.frame_length().cast_unsigned()));
                 if begins {
                     if body.len() > longest {
-                        slot.progress = Progress::Passing;
+                        slot.progress = Progress::Passing { next: after };
                         dropped = Some(slot.dropped(position, AssemblyFault::TOO_LONG));
                         return Action::Break;
                     }
-                    let Some(mut buffer) = pool.admit(place, longest) else {
-                        return Action::Abort;
-                    };
+                    let mut buffer = pool.take(longest);
                     buffer.extend_from_slice(body);
                     slot.progress = Progress::Assembling {
                         length: buffer.len(),
@@ -553,16 +489,24 @@ impl FragmentAssembler {
                 let rest = if ends {
                     Progress::Between
                 } else {
-                    Progress::Passing
+                    Progress::Passing { next: after }
                 };
                 let (broken_at, reason) = match &mut slot.progress {
-                    Progress::Passing => {
+                    Progress::Passing { next } if *next == position => {
                         slot.progress = rest;
                         return Action::Continue;
                     }
-                    Progress::Between => (position, AssemblyFault::NO_BEGIN),
-                    Progress::Assembling { begin, next, .. } if *next != position => {
-                        (*begin, AssemblyFault::CUT_SHORT)
+                    // With no message in progress, or past a second break in one that was
+                    // reported: this fragment may be another message's.
+                    Progress::Between | Progress::Passing { .. } => {
+                        (position, AssemblyFault::NO_BEGIN)
+                    }
+                    Progress::Assembling { next, .. } if *next != position => {
+                        // It is no part of this message, so the next poll reads it.
+                        if let Some(begin) = slot.end(pool, Progress::Between) {
+                            dropped = Some(slot.dropped(begin, AssemblyFault::CUT_SHORT));
+                        }
+                        return Action::Abort;
                     }
                     Progress::Assembling { begin, length, .. }
                         if *length + body.len() > longest =>
@@ -600,7 +544,7 @@ impl FragmentAssembler {
         // passed the place its next fragment had.
         if let Progress::Assembling { next, .. } = slot.progress
             && next != poll.position
-            && let Some(begin) = slot.end(pool, Progress::Passing)
+            && let Some(begin) = slot.end(pool, Progress::Between)
         {
             dropped = Some(slot.dropped(begin, AssemblyFault::CUT_SHORT));
         }
@@ -623,7 +567,6 @@ impl FragmentAssembler {
             if here {
                 continue;
             }
-            self.pool.forget(place);
             // The next image to hold the slot is a new one, whatever its id.
             slot.correlation_id = -1;
             if let Some(begin) = slot.end(&mut self.pool, Progress::Between) {
@@ -646,83 +589,44 @@ impl fmt::Debug for FragmentAssembler {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("FragmentAssembler")
             .field("memory", &self.memory())
-            .field("memory_limit", &self.pool.limit)
-            .field("waiting", &self.waiting())
             .finish()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_IMAGES, NOT_WAITING, Pool};
-
-    fn pool(limit: usize) -> Pool {
-        Pool {
-            free: Vec::with_capacity(MAX_IMAGES),
-            held: 0,
-            limit,
-            tickets: vec![NOT_WAITING; MAX_IMAGES],
-            next_ticket: 0,
-            waiting: 0,
-        }
-    }
-
-    /// At the bound a message waits, the images are served in the order they began to
-    /// wait, and one that goes leaves the line.
-    #[test]
-    fn a_full_pool_serves_the_images_that_wait_in_their_order() {
-        let mut pool = pool(100);
-        let first = pool.admit(0, 60).expect("room");
-        assert!(pool.admit(1, 60).is_none());
-        assert!(
-            pool.admit(2, 40).is_none(),
-            "it fits, and image 1 came first"
-        );
-        assert!(pool.admit(3, 10).is_none());
-        assert_eq!(pool.waiting, 3);
-        pool.give_back(first);
-        assert!(
-            pool.admit(0, 60).is_none(),
-            "the last to come, though it had it before"
-        );
-        assert!(pool.admit(2, 40).is_none());
-        let second = pool.admit(1, 60).expect("the first that waited");
-        assert_eq!((pool.waiting, pool.held), (3, 60));
-        pool.forget(2);
-        let third = pool.admit(3, 40).expect("image 2 has gone");
-        assert_eq!((pool.waiting, pool.held), (1, 100));
-        pool.give_back(second);
-        pool.give_back(third);
-        assert!(pool.admit(0, 60).is_some());
-        assert_eq!((pool.waiting, pool.held), (0, 100));
-    }
-
-    /// One buffer is allowed under any limit, and only one.
-    #[test]
-    fn a_limit_below_one_message_allows_one_at_a_time() {
-        let mut pool = pool(0);
-        let buffer = pool.admit(0, 8192).expect("one is always allowed");
-        assert!(pool.admit(1, 8192).is_none());
-        pool.give_back(buffer);
-        assert!(pool.admit(1, 16384).is_some(), "the free one made way");
-        assert_eq!(pool.held, 16384);
-    }
+    use super::{FragmentAssembler, MAX_IMAGES};
 
     /// Every image in assembly at once, in both sizes: the free list never passes the
-    /// capacity it was made with, and a second round allocates nothing.
+    /// capacity it was made with, and a second round makes no buffer.
     #[test]
     fn there_are_never_more_buffers_than_images() {
-        let mut pool = pool(usize::MAX);
-        for needed in [64, 128, 64, 128] {
-            let buffers: Vec<_> = (0..MAX_IMAGES)
-                .map(|slot| pool.admit(slot, needed).expect("room"))
-                .collect();
+        let mut pool = FragmentAssembler::new().pool;
+        for (needed, held) in [(64, 64), (128, 128), (64, 128), (128, 128)] {
+            let buffers: Vec<_> = (0..MAX_IMAGES).map(|_| pool.take(needed)).collect();
+            assert!(pool.free.is_empty());
             for buffer in buffers {
+                assert!(buffer.is_empty() && buffer.capacity() >= needed);
                 pool.give_back(buffer);
             }
-            assert_eq!(pool.free.len(), MAX_IMAGES);
+            assert_eq!(pool.held, held * MAX_IMAGES);
         }
         assert_eq!(pool.free.capacity(), MAX_IMAGES);
-        assert_eq!(pool.held, 128 * MAX_IMAGES);
+    }
+
+    /// A free buffer that is long enough is used, the shortest such; one that is not makes
+    /// way for one that is, so sizes only rise.
+    #[test]
+    fn the_shortest_free_buffer_that_fits_is_used_and_a_short_one_makes_way() {
+        let mut pool = FragmentAssembler::new().pool;
+        let (small, large) = (pool.take(64), pool.take(256));
+        pool.give_back(large);
+        pool.give_back(small);
+        assert_eq!(pool.take(32).capacity(), 64);
+        let large = pool.take(128);
+        assert_eq!(large.capacity(), 256);
+        pool.give_back(large);
+        assert_eq!(pool.take(512).capacity(), 512);
+        assert_eq!(pool.held, 64 + 512);
     }
 }
