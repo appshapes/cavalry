@@ -17,18 +17,18 @@ read from the repository at d5909f3. This ADR is the decision the survey needs: 
 page says when a person outside AppShapes can be handed Cavalry, so every slice ends
 at its own acceptance test and nothing says which slice is the last before a stranger.
 
-What the repository already says about that line. ADR 0003 kept every crate
-`publish = false` and gave the reason: "Publish `0.1.0` now. Lost: nothing works. A
-crate on crates.io whose binary prints 'not built yet' lies to `cargo install`". The
-brief, `docs/explanation/why-cavalry.md`, says "durable log and Raft replication are
-core components from the first release, not a phase two", and "One lighthouse customer
-before a public launch". ADR 0052's Revisit names what follows the fifth slice: "a new
-ADR for the sixth slice, the first release (ADR 0003's Revisit: `publish` flipped, the
-five registries, the version the ABI freezes at, `conformance/upgrade/` over released
-versions) or `cavalry-control`'s export, discovery and `console`". ADR 0051 and ADR
-0057 say the first release is what freezes the C ABI. Invariant 6 names the reader: a
-competent engineer who has never seen Aeron, in another time zone, with nobody to ask,
-who runs Cavalry in ten minutes from the repository alone.
+What the repository already says about that line. ADR 0003 kept every crate `publish =
+false` and gave the reason: "Publish `0.1.0` now. Lost: nothing works. A crate on
+crates.io whose binary prints 'not built yet' lies to `cargo install`". The brief,
+`docs/explanation/why-cavalry.md`, says "durable log and Raft replication are core
+components from the first release, not a phase two", and "One lighthouse customer before
+a public launch". ADR 0052's Revisit names what follows the fifth slice: "a new ADR for
+the sixth slice, the first release (ADR 0003's Revisit: `publish` flipped, the five
+registries, the version the ABI freezes at, `conformance/upgrade/` over released
+versions) or `cavalry-control`'s export, discovery and `console`". ADR 0051 and ADR 0057
+say the first release is what freezes the C ABI. Invariant 6 names the reader: a
+competent engineer who has never used a transport of this kind, in another time zone,
+with nobody to ask, who runs Cavalry in ten minutes from the repository alone.
 
 What exists at d5909f3, in the survey's words. Four slices work and are gated:
 publish and subscribe over shared memory (ADR 0007), the durable log and replay (ADR
@@ -95,15 +95,15 @@ a condition nothing checks is a hope (`CLAUDE.md`, Gates).
    page: p50, p99, p99.99 and max per gated row, with the host named. Proved by
    `just docs`, `just lint-docs` and `just quickstart`.
 
-Out of the finish line, each with its reason and each a slice or a Revisit clause
-after it: wire encryption; the OpenTelemetry export, the console and discovery in
-`cavalry-control`; topics and request and reply; the Kubernetes operator and Helm
-chart; kernel bypass; multicast, the `tagged` strategy and the dynamic control mode;
-dynamic cluster membership and the session challenge; a benchmark page against Aeron
-on the same hardware; a platform beyond the two CI gates; a compatibility promise
-longer than one version to the next. The survey gives the order this ADR recommends
-for them and does not decide it: each is its own slice ADR when the one before it
-ends, as the five so far were.
+Out of the finish line, each with its reason and each a slice or a Revisit clause after
+it: wire encryption; the OpenTelemetry export, the console and discovery in
+`cavalry-control`; topics and request and reply; the Kubernetes operator and Helm chart;
+kernel bypass; multicast, the `tagged` strategy and the dynamic control mode; dynamic
+cluster membership and the session challenge; a benchmark page with a comparison on the
+same hardware; a platform beyond the two CI gates; a compatibility promise longer than
+one version to the next. The survey gives the order this ADR recommends for them and
+does not decide it: each is its own slice ADR when the one before it ends, as the five
+so far were.
 
 What needs a person's hand is listed in the survey and is three things: `kip`'s runner
 and the lab's network for card 232, which ADR 0052 already sends to Rjae on that
@@ -123,14 +123,13 @@ and the testers themselves, whom to invite, which no gate can answer.
   tester who must install a Rust toolchain and build a shared library to try it is
   being asked for the expertise the product says it removes. The install is the
   first minute of the ten, and it is the part no outsider has tried.
-- **The line after wire encryption, since the README says "Encrypted".** Lost for
-  the line, kept as the slice this ADR recommends first after it. A tester evaluates
-  on a network of their own, where the missing part is said plainly (condition 6);
-  `spec/udp.md` already reserves Aeron's encrypted frame types, and condition 4
-  builds the gate that lets a later version turn encryption on beside peers of 0.1.0.
-  The cost is real: until that slice lands the README's first paragraph promises
-  more than a release keeps, which is why condition 6 makes the status paragraph say
-  so.
+- **The line after wire encryption, since the README says "Encrypted".** Lost for the
+  line, kept as the slice this ADR recommends first after it. A tester evaluates on a
+  network of their own, where the missing part is said plainly (condition 6);
+  `spec/udp.md` already reserves the encrypted frame types, and condition 4 builds the
+  gate that lets a later version turn encryption on beside peers of 0.1.0. The cost is
+  real: until that slice lands the README's first paragraph promises more than a release
+  keeps, which is why condition 6 makes the status paragraph say so.
 - **`cavalry-control`'s export, discovery and console as the sixth slice, the
   release seventh.** ADR 0052's other candidate. Lost: counters and `doctor` already
   hold invariant 4 for one host and for a cluster, an export serves a tester who is
@@ -143,9 +142,9 @@ and the testers themselves, whom to invite, which no gate can answer.
 - **A date as the line.** Lost: `CLAUDE.md` says the gates are the enforcement, and a
   date is not a condition a gate can check. The survey carries an estimate and names
   what it rests on.
-- **The public launch as the line, with the benchmark page against Aeron and a
-  lighthouse customer.** Lost: the brief orders them, "One lighthouse customer before
-  a public launch", and the lighthouse customer comes from the testers.
+- **The public launch as the line, with the benchmark page and a lighthouse customer.**
+  Lost: the brief orders them, "One lighthouse customer before a public launch", and the
+  lighthouse customer comes from the testers.
 - **Version 1.0.0 for the first release.** Lost: ADR 0003 set the family's version
   to 0.1.0, and a 0.x version says what is true, that a surface can still move with
   a version bump and a tested upgrade.

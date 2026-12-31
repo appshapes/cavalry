@@ -1,4 +1,4 @@
-# 0062. Add a client's counter with Aeron's counter commands, as client protocol version 7
+# 0062. Add a client's counter with counter commands, as client protocol version 7
 
 - **Status:** Accepted
 - **Date:** 2026-11-10
@@ -12,45 +12,29 @@
 Card 227 builds the replicated log (ADR 0052, feature 3). Its consensus module is
 `cavalry-raft`, and it reaches the driver as every program does, as a client: it adds
 the log publication, the consensus publications and the subscriptions, and arms the
-recordings, through the commands of `spec/client-protocol.md`. In Aeron, the consensus
-module is a client of the media driver in the same way. ADR 0052 asks that module for
-counters: the commit position "published as a counter", "the crate's counters and a
+recordings, through the commands of `spec/client-protocol.md`. ADR 0052 asks that module
+for counters: the commit position "published as a counter", "the crate's counters and a
 `[[state_machine]]` for the member's role", and `doctor` "explaining a stalled commit
 from the append positions". Invariant 4 asks the same of every state transition.
 
 A client cannot do that today. The driver is the only writer of a metadata record
 (`spec/counters-file.md`, "Metadata record"), and no command asks it to write one for a
-client. `spec/counters-file.md` already says whose a value may be: "a counter's value
-is written by the counter's owner, the driver or the client the driver allocated it
-for". The one counter a client owns today is its subscriber position, which the
-driver allocates for an image. ADR 0019 left the rest to a later version: "when a
-client needs a counter of its own, which adds Aeron's add counter and remove counter
-commands and their events". ADR 0046 and ADR 0051 repeat the clause for the clients
-and the C ABI. `spec/client-protocol.md` reserves the numbers: command type ids 9 and
-10, event type ids 3848 and 3849, and error code 5.
-
-What Aeron does, read on 2026-11-10 at `master`, commit a62440f.
-`ControlProtocolEvents`: `ADD_COUNTER` is `0x09`, `REMOVE_COUNTER` is `0x0A`,
-`ON_COUNTER_READY` is `0x0F08` and `ON_UNAVAILABLE_COUNTER` is `0x0F09`.
-`CounterMessageFlyweight`: the client id, the correlation id, the counter type id as
-an i32, the key length and the key's bytes aligned to four, the label length and the
-label. `RemoveCounterFlyweight`: the client id, the correlation id and the counter's
-registration id. `CounterUpdateFlyweight`, for both events: a correlation id and the
-counter id as an i32. `DriverConductor.onAddCounter` allocates the counter with the
-type id, key and label the client gave, whatever they are, links it to the client and
-sends counter ready. `onRemoveCounter` answers a registration it does not hold with
-`UNKNOWN_COUNTER`, error code 5, and otherwise sends operation success, then
-unavailable counter, then frees the counter. `CounterLink.onTimeEvent` sends
-unavailable counter for each counter of a client that timed out, and frees it. Aeron
-does not check that the client that removes a counter is the one that added it.
+client. `spec/counters-file.md` already says whose a value may be: "a counter's value is
+written by the counter's owner, the driver or the client the driver allocated it for".
+The one counter a client owns today is its subscriber position, which the driver
+allocates for an image. ADR 0019 left the rest to a later version, for when a client
+needs a counter of its own: the commands to add and to remove a counter, and their
+events. ADR 0046 and ADR 0051 repeat the clause for the clients and the C ABI.
+`spec/client-protocol.md` reserves the numbers: command type ids 9 and 10, event type
+ids 3848 and 3849, and error code 5.
 
 The counters file has room. `spec/client-protocol.md`, "Sizes", sizes it so that the
 registries fill before it does: they come to 15,899 of its 16,384 records.
 
 ## Decision
 
-Client protocol version 7 adds two commands and two events under Aeron's numbers and
-with Aeron's fields, and takes Aeron's error code 5.
+Client protocol version 7 adds two commands and two events under the numbers the page
+reserves, and takes the reserved error code 5.
 
 `add counter`, type id 9: the client id, the correlation id, the counter type id, the
 key and the label. The driver registers the counter under the command's correlation
@@ -89,9 +73,9 @@ registration is answered as an unknown one, as `remove publication` and `remove
 subscription` are.
 
 The driver does not compare a counter with those it holds: two adds of one type id and
-key are two counters, as in Aeron. It writes the label the client gave and checks only
-its length and that it is UTF-8; `counters.toml`'s rule for an instance counter's
-label, the name, a space and the key's text, is the client's to follow.
+key are two counters. It writes the label the client gave and checks only its length and
+that it is UTF-8; `counters.toml`'s rule for an instance counter's label, the name, a
+space and the key's text, is the client's to follow.
 
 `spec/counters-file.md` keeps version 0. No byte of the file moves, the driver still
 writes every metadata record, and a type id is still the `id` of a counter in
@@ -117,22 +101,21 @@ commands with error code 11 until the next change; the `client` scope in
   module that writes it, so `doctor` would read a commit position that nothing is
   moving as a stalled commit. With `add counter`, a counter is there while its owner
   is, and the three earlier ADRs that foresaw this need all named the commands.
-- **Any type id, as Aeron.** Lost for this version: a counter `counters.toml` does not
-  list is one the reference page and `doctor` cannot name, and no user has asked for
-  one, so the rule that every counter is generated from one file holds a version
-  longer. Lifting it later refuses nothing that this version accepts.
-- **Cavalry's own type id range for the two commands, from 264.** Lost: the page keeps
-  Aeron's numbers for Aeron's commands, as version 5 took 7 and 8, and reserved 9 and
-  10 for these.
+- **Any type id.** Lost for this version: a counter `counters.toml` does not list is one
+  the reference page and `doctor` cannot name, and no user has asked for one, so the
+  rule that every counter is generated from one file holds a version longer. Lifting it
+  later refuses nothing that this version accepts.
+- **Type ids from the second range for the two commands, from 264.** Lost: the page
+  reserved 9 and 10 for these, as version 5 took 7 and 8.
 - **The key and the label left out, the driver deriving both from `counters.toml`.**
   Lost: the key is the instance, a member id for the cluster's counters, and only the
-  client knows it; and Aeron's layout carries both.
+  client knows it.
 - **No `unavailable counter`, the owner alone learning of a removal.** Lost: a
   service reads the commit position its member's consensus module owns, and it must
   stop reading a counter id before the record is reused. The event is how any reader
   of another client's counter learns that.
-- **`unavailable counter` before `operation success`.** Lost: Aeron sends operation
-  success first, and nothing in Cavalry needs the other order.
+- **`unavailable counter` before `operation success`.** Lost: nothing in Cavalry needs
+  that order.
 - **A registry per client, or no registry.** Lost: the counters file is one bound for
   all clients, and "Sizes" must add up under it; one registry of 256 does.
 - **`spec/counters-file.md` to version 1.** Lost: a reader rejects a version it does
@@ -145,15 +128,11 @@ commands with error code 11 until the next change; the `client` scope in
 
 None measured: a protocol decision. What informed it: ADR 0019's, ADR 0046's and ADR
 0051's Revisit clauses; ADR 0052's feature 3 and ADR 0058's cluster protocol;
-`spec/client-protocol.md` version 6, its reserved ids and codes and its "Sizes";
-`spec/counters-file.md`; and Aeron's `ControlProtocolEvents`, `ErrorCode`,
-`CounterMessageFlyweight`, `CounterUpdateFlyweight`, `RemoveCounterFlyweight`,
-`ClientCommandAdapter`, `DriverConductor` and `CounterLink`, read on 2026-11-10 at
-commit a62440f. The numbers in card 227's hand-over notes, 12 and 13 for the two
-commands, were wrong: 12 and 13 are Aeron's receive destination commands, and the
-source gives 9 and 10. What the implementation proves goes in the commit messages:
-the vectors decoded and encoded by `cavalry-proto`, the registry at capacity, and a
-counter freed at its owner's close and timeout.
+`spec/client-protocol.md` version 6, its reserved ids and codes and its "Sizes"; and
+`spec/counters-file.md`. The numbers in card 227's hand-over notes, 12 and 13 for the
+two commands, were wrong: the page reserves 9 and 10. What the implementation proves
+goes in the commit messages: the vectors decoded and encoded by `cavalry-proto`, the
+registry at capacity, and a counter freed at its owner's close and timeout.
 
 ## Consequences
 
@@ -171,12 +150,12 @@ freed, the hazard a subscriber position already has, bounded the same way by the
 counter reuse timeout and by the `client timeout` event; an application cannot yet
 add a counter of its own.
 
-Revisit: when a user needs a counter of an application's own, for a range of type
-ids that `counters.toml` never assigns; when a reader must tell that a counter id was
-reused under it, for Aeron's registration id and owner id in the value slot, which is
-a new version of `spec/counters-file.md`; when the C ABI's next version is cut, for
-the two functions and the name of error code 5; when the registry of 256 fills, for
-its size against the counters file's.
+Revisit: when a user needs a counter of an application's own, for a range of type ids
+that `counters.toml` never assigns; when a reader must tell that a counter id was reused
+under it, for a registration id and an owner id in the value slot, which is a new
+version of `spec/counters-file.md`; when the C ABI's next version is cut, for the two
+functions and the name of error code 5; when the registry of 256 fills, for its size
+against the counters file's.
 
 ## References
 
@@ -184,11 +163,4 @@ its size against the counters file's.
   "What the driver rejects"; `spec/counters-file.md`, "Metadata record" and
   "`counters.toml`"
 - ADR 0012, ADR 0019, ADR 0046, ADR 0051, ADR 0052, ADR 0053, ADR 0058
-- Aeron at commit a62440f, read 2026-11-10:
-  `aeron-client/src/main/java/io/aeron/command/ControlProtocolEvents.java`,
-  `CounterMessageFlyweight.java`, `CounterUpdateFlyweight.java` and
-  `RemoveCounterFlyweight.java`; `aeron-client/src/main/java/io/aeron/ErrorCode.java`;
-  `aeron-driver/src/main/java/io/aeron/driver/DriverConductor.java`,
-  `ClientCommandAdapter.java` and `CounterLink.java`
-  (<https://github.com/aeron-io/aeron>)
 - AppShapes Trello card 227

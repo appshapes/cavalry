@@ -103,13 +103,12 @@ recording and a client's counter stay out, and "Out of this version" names each.
   .NET's unmanaged entry point and Go's exported function, each a per-message path
   with its own allocation check (ADR 0046). The position in the header costs one
   field in a struct the poll already builds on its stack for each fragment.
-- **`cavalry_header_position`, Aeron's name, for every header.** Lost for this
-  version. Aeron's function returns the position after the frame, and for a
-  subscription's header it needs the image's position context, which the Rust
-  subscription's poll does not hand its handler; giving it would change the path
-  every subscriber's message takes. A function under Aeron's name that failed for a
-  subscription's header would compile in a ported program and fail when it ran. The
-  page keeps the function under "Out of this version".
+- **`cavalry_header_position`, for every header.** Lost for this version. The function
+  would return the position after the frame, and for a subscription's header it would
+  need the image's position context, which the Rust subscription's poll does not hand
+  its handler; giving it would change the path every subscriber's message takes. A
+  function that failed for a subscription's header would compile in a program and fail
+  when it ran. The page keeps the function under "Out of this version".
 - **The committed log's constants carrying `initial_term_id` and
   `position_bits_to_shift`, as an image's do, and the caller computing the position.**
   Lost: the handle learns them when the replay's image joins, after the open has

@@ -20,19 +20,19 @@ Building it found three things that sentence does not survive.
 
 The leader has no such subscription to add. The leader's `log` endpoint is the control
 address of its own log publication (`spec/cluster.md`, "Members and streams"), and the
-publication sends to the other members' endpoints. Nothing sends the log to the
-leader's host. Aeron's answer is a spy subscription, which reads a publication's log
-buffer on the publisher's own driver. Cavalry has none: `spec/udp.md` and
-`spec/client-protocol.md` name no such channel.
+publication sends to the other members' endpoints. Nothing sends the log to the leader's
+host. A spy subscription would, one that reads a publication's log buffer on the
+publisher's own driver. Cavalry has none: `spec/udp.md` and `spec/client-protocol.md`
+name no such channel.
 
 A subscription joins a stream where the stream is when the subscription arrives
-(`spec/client-protocol.md`, "Commands": a subscription added later "joins there and
-sees nothing before it"). A service is a process of its own, in any of five languages,
-started by an operator. If it starts after the leader's first frame, or stops and
-starts again, a subscription on the log gives it the log from the middle. Aeron closes
-that gap with a service container that the consensus module starts, joins to the log
-and waits for, over a control protocol of its own. That protocol is the kind of thing
-an operator has to understand when it fails.
+(`spec/client-protocol.md`, "Commands": a subscription added later "joins there and sees
+nothing before it"). A service is a process of its own, in any of five languages,
+started by an operator. If it starts after the leader's first frame, or stops and starts
+again, a subscription on the log gives it the log from the middle. A service container
+that the consensus module starts, joins to the log and waits for, over a control
+protocol of its own, would close that gap. That protocol is the kind of thing an
+operator has to understand when it fails.
 
 A follower's image holds what arrived, not what is on its disk. A member counts for a
 commit by its recording's synced position (ADR 0060), so what a member has durably is
@@ -76,11 +76,10 @@ that the recording does not hold.
 The client API gains two things.
 
 - `Subscription::bounded_poll(session_id, handler, limit_position, fragment_limit)`
-  polls one image, the one of `session_id`, and delivers no frame that begins at or
-  past `limit_position`. In Aeron, this is `Image.boundedPoll`. `spec/log-buffer.md`,
-  "Reading", says what a bounded read is. A bound cannot be applied after the read:
-  a frame a poll has delivered is behind the image's position and cannot be handed
-  back.
+  polls one image, the one of `session_id`, and delivers no frame that begins at or past
+  `limit_position`. `spec/log-buffer.md`, "Reading", says what a bounded read is. A
+  bound cannot be applied after the read: a frame a poll has delivered is behind the
+  image's position and cannot be handed back.
 - `Cavalry::committed_log(position)` returns a `CommittedLog`, or nothing while the
   driver hosts no member that has a recording of its log. It finds the member's two
   counters, adds the subscription, and starts the following replay of the recording
@@ -136,14 +135,13 @@ under an ADR of their own.
   host, a service that arrives late or returns has missed entries, and an image is
   ahead of what the member holds durably. A follower's service could use it and the
   leader's could not, which is two paths to test and to explain.
-- **A spy subscription for the leader's service, as Aeron has.** Lost. It is a new
-  channel form in `spec/udp.md` and in the driver for one reader, and it leaves the
-  second reason standing: a spy joins where the publication is.
-- **A service container the consensus module starts and waits for, Aeron's
-  `ClusteredServiceContainer` with its join log and service ack messages.** Lost in
-  this version. It exists to order a service's start against the log's, and the
-  recording removes the need for an order. A snapshot, card 230's, will need the
-  service to answer the member, and that ADR decides how.
+- **A spy subscription for the leader's service.** Lost. It is a new channel form in
+  `spec/udp.md` and in the driver for one reader, and it leaves the second reason
+  standing: a spy joins where the publication is.
+- **A service container the consensus module starts and waits for, with messages to join
+  the log and to acknowledge.** Lost in this version. It exists to order a service's
+  start against the log's, and the recording removes the need for an order. A snapshot,
+  card 230's, will need the service to answer the member, and that ADR decides how.
 - **The consensus module publishes each committed entry on an IPC stream for
   services.** Lost. The module does not hold the entries: it would read its own log
   back, which is a replay, or keep each entry until it commits, a buffer whose bound
@@ -208,23 +206,21 @@ follower whose image was lost, or that heard nothing from its leader for the lea
 heartbeat timeout.
 
 To maintain. The reader's two counters by type and key, and the member's two rules of
-order. Card 228 decides how a reader passes from one term to the next. If a term's
-log is a recording of its own, the counter names it and a service opens the log again
-there. If a member's log stays in one recording across terms, as Aeron extends its
-recording, the id alone no longer says that the log changed under a reader, and that
-ADR gives the counter something that does. Card 228 also truncates a follower's
-uncommitted entries, which the driver refuses while a replay reads the recording
-(`spec/client-protocol.md`, code 24); the recording's stop ends this replay first, at
-the stop position. Cards 228 and 230 also decide how a service reads a log of more
-than one recording: which recordings hold the positions below the one the member
-names, how a service finds them, when it may take their entries as committed, and so
-what it does where `start replay` answers code 23 today. A member has more than one
-recording after it joined the log again, which this version already has, after a
-later term (card 228) and after a replicated or caught-up span (card 230). Services
-on one driver share stream 104 and each reads past the
-others' replays: a subscription on one session, Aeron's `session-id` key, would end
-that, and is worth its change to the channel URI when a member hosts enough services
-for it to show in a measurement.
+order. Card 228 decides how a reader passes from one term to the next. If a term's log
+is a recording of its own, the counter names it and a service opens the log again there.
+If a member's log stays in one recording across terms, the id alone no longer says that
+the log changed under a reader, and that ADR gives the counter something that does. Card
+228 also truncates a follower's uncommitted entries, which the driver refuses while a
+replay reads the recording (`spec/client-protocol.md`, code 24); the recording's stop
+ends this replay first, at the stop position. Cards 228 and 230 also decide how a
+service reads a log of more than one recording: which recordings hold the positions
+below the one the member names, how a service finds them, when it may take their entries
+as committed, and so what it does where `start replay` answers code 23 today. A member
+has more than one recording after it joined the log again, which this version already
+has, after a later term (card 228) and after a replicated or caught-up span (card 230).
+Services on one driver share stream 104 and each reads past the others' replays: a
+subscription on one session, a `session-id` key, would end that, and is worth its change
+to the channel URI when a member hosts enough services for it to show in a measurement.
 
 Revisit when the bench measures the time from a commit to a service's read as larger
 than one sync, or when a service needs the log sooner than its member's disk has it.
@@ -238,5 +234,4 @@ than one sync, or when a service needs the log sooner than its member's disk has
 - `spec/cluster.md`, "The service", "The log", "Counters" and states 6 and 10 of
   "Roles and the election"; `spec/log-buffer.md`, "Reading";
   `spec/client-protocol.md`, "Commands", start replay.
-- Aeron: `Image.boundedPoll`, `BoundedLogAdapter`, `ClusteredServiceContainer`.
 - Card 227.

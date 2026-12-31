@@ -132,16 +132,14 @@ so. Leader ready still waits for every member heard (ADR 0081).
 - **Count it in no counter of its own, since init counts `cluster.elections`.** Lost.
   The move from closed to init would have no counter, which the transitions test
   refuses, and the cause of the election would be in no counter at all.
-- **Leave leader ready with no rule for a lost quorum, and have a leader in leader
-  ready begin again on a commit position of a higher term.** That is Aeron's rule:
-  `Election.onCommitPosition` raises "new leader detected due to commit position" in
-  `LEADER_READY`, and its `leaderReady` has no quorum check. Lost for this change.
-  The page already implied the quorum's rule for leader ready, in "The appointed
-  leader", and that rule frees the same leader at most one leader heartbeat timeout
-  later: a quorum elects another leader only after that long without this one, and
-  in that time no member reports to it. A rule for a commit position read during an
-  election is new text in "Messages outside an election"; a fault test over drivers
-  that shows the ten seconds matter is the reason to add it.
+- **Leave leader ready with no rule for a lost quorum, and have a leader in leader ready
+  begin again on a commit position of a higher term.** Lost for this change. The page
+  already implied the quorum's rule for leader ready, in "The appointed leader", and
+  that rule frees the same leader at most one leader heartbeat timeout later: a quorum
+  elects another leader only after that long without this one, and in that time no
+  member reports to it. A rule for a commit position read during an election is new text
+  in "Messages outside an election"; a fault test over drivers that shows the ten
+  seconds matter is the reason to add it.
 - **Give up the log when the member next leads, in `add_log`.** Lost. The old
   publication would stay open for as long as the member follows, with a recording
   that goes on, and a follower's image of it would end only by the image liveness
@@ -224,9 +222,6 @@ so. Leader ready still waits for every member heard (ADR 0081).
   the election and what card 228 builds of it.
 - [ADR 0067](0067-register-the-elections-state-machine-with-its-core-and-count-each-step.md),
   the election's state machine in `counters.toml`.
-- [ADR 0058](0058-specify-the-cluster-protocol.md), the protocol,
-  Raft's step-down and the departures from Aeron.
-- Aeron's `Election.java`, `onCommitPosition` and `leaderReady`, read on 2026-11-11:
-  <https://github.com/aeron-io/aeron/blob/master/aeron-cluster/src/main/java/io/aeron/cluster/Election.java>.
+- [ADR 0058](0058-specify-the-cluster-protocol.md), the protocol and Raft's step-down.
 - Pull request 210, the module's refusal of a second term while it holds the first's
   log publication; pull request 213, the role that moves with the election.
