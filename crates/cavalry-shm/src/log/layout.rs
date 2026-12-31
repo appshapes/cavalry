@@ -1,3 +1,7 @@
+// Parts of this file follow algorithms in Aeron and Agrona, Copyright 2014-2025 Real
+// Logic Limited, licensed under the Apache License, Version 2.0. They were rewritten in
+// Rust and changed. The NOTICE file has the whole notice.
+
 //! The bytes and the arithmetic of `spec/log-buffer.md`, version 0, on plain values: the
 //! constants, the header encoding, the tail packing, the position arithmetic, the claim
 //! arithmetic and the claim header's bytes, with the reader checks in the spec's order.

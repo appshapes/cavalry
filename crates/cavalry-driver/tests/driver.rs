@@ -760,7 +760,7 @@ fn refused_commands_get_the_spec_error_codes_and_count() {
     let driver = Driver::start(dir.path(), dir.path().join("log")).expect("starts");
     let mut client = Client::attach(dir.path());
 
-    // An unknown type, 12, the first of Aeron's ids this version has not taken, now
+    // An unknown type, 12, the first id this version has not taken, now
     // that version 5 took 7 and 8 (ADR 0053) and version 7 took 9 and 10 (ADR 0062):
     // code 6.
     let unknown_type = client.correlation_id();

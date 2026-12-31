@@ -9,8 +9,7 @@
 # An empty value is an unset one. Zero configuration is the primary supported
 # configuration: every key here argues why its default cannot always be right.
 #
-# name:             lowercase, dotted, Aeron's name without its `aeron.` prefix where
-#                   the concept matches.
+# name:             lowercase, dotted, in the glossary's words for the concept.
 # type:             "path"; "enum" with `values`, the names it takes, in the order
 #                   that numbers them where a counter records the value; "string", any
 #                   text; or "integer", a whole number.

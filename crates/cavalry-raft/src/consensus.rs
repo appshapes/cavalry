@@ -1,3 +1,7 @@
+// Parts of this file follow algorithms in Aeron and Agrona, Copyright 2014-2025 Real
+// Logic Limited, licensed under the Apache License, Version 2.0. They were rewritten in
+// Rust and changed. The NOTICE file has the whole notice.
+
 //! The core of a cluster member: the state machine of `spec/cluster.md`, "Roles and the
 //! election". A member, made with [`Consensus::with_election`], canvasses, nominates
 //! itself, and wins or loses a ballot. As the leader it holds an election when it loses
@@ -3224,7 +3228,7 @@ impl Consensus {
                 log_session_id: log.session_id,
                 app_version: 0,
                 // Whether this term is of the leader's first election since it
-                // started, as Aeron's leader sends its own node startup (ADR 0089).
+                // started (ADR 0089).
                 is_startup: self.led_from_start,
                 commit_position: self.commit_position,
             },

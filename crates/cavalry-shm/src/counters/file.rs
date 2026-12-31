@@ -455,7 +455,7 @@ impl fmt::Debug for Counter {
 /// and reads any counter. It never allocates or frees a record: the header and the
 /// metadata records are the driver's alone, and [`CountersFile`] is the driver's type.
 /// Writing a counter that is not this client's is a protocol violation the driver's
-/// bounds checks catch (ADR 0010); nothing here can stop it, as nothing in Aeron can.
+/// bounds checks catch (ADR 0010); nothing here can stop it.
 pub struct CountersWriter {
     mapped: Arc<Mapped>,
 }

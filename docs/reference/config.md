@@ -13,8 +13,6 @@ A key is read from these, and the first that is set wins:
 
 There is no configuration file to write. `config.toml` in the repository is the registry this page and the code are generated from, not a file an operator edits. A value a key does not take stops the command before anything starts, with a message that names the key, the value, the values it takes and this page. A secret, when the first one exists, has no flag and no default, is read from its environment variable or from the file named by the variable with the suffix `_FILE`, and `doctor` reports it as set or unset, never its value.
 
-In Aeron, the keys are system properties in the Java driver, `aeron.dir`, and environment variables in the C driver, `AERON_DIR` ([glossary](../glossary.md)).
-
 ## The keys
 
 | Key | Type | Default | Environment variable | Flag | Doctor check |

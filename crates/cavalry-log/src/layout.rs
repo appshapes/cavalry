@@ -1,3 +1,7 @@
+// Parts of this file follow algorithms in Aeron and Agrona, Copyright 2014-2025 Real
+// Logic Limited, licensed under the Apache License, Version 2.0. They were rewritten in
+// Rust and changed. The NOTICE file has the whole notice.
+
 //! The durable log's on-disk layouts, version 0: the catalog header and its descriptors,
 //! the time index header and its entries, and the arithmetic from a position to its
 //! segment file (`spec/durable-log.md`; ADR 0024). Pure functions over byte slices, no
@@ -1113,9 +1117,9 @@ pub struct Located {
     pub term_offset: i32,
 }
 
-/// Locates `position` in recording `descriptor`, by Aeron's rule: the first segment
-/// starts at the start position's term base, and each next one a segment file length
-/// further.
+/// Locates `position` in recording `descriptor`, by the rule for segment base positions
+/// (`spec/durable-log.md`, "Segment files"): the first segment starts at the start
+/// position's term base, and each next one a segment file length further.
 pub fn locate(descriptor: &Descriptor, position: i64) -> Result<Located, LayoutError> {
     if position < descriptor.start_position || position % FRAME_ALIGNMENT != 0 {
         return Err(LayoutError::Position { found: position });

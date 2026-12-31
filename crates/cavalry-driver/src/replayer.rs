@@ -1336,7 +1336,7 @@ fn cut_segment(dir: &Path, descriptor: &Descriptor, position: i64) -> Result<(),
     Ok(())
 }
 
-/// Opens the segment file that holds `position`, by Aeron's rule for segment base
+/// Opens the segment file that holds `position`, by the rule for segment base
 /// positions (`spec/durable-log.md`, "Segment files"), on a path formatted in place.
 fn roll(dir: &Path, replay: &mut Replay, position: i64) -> Result<(), std::io::Error> {
     let term_length = i64::from(replay.descriptor.term_length());

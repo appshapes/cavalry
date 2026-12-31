@@ -301,7 +301,7 @@ impl CommandRing {
     /// is alive, the error is [`CommandRingError::Io`] and says which. `unblock_timeout`
     /// is how long the head must stand still with the tail beyond it before
     /// [`Consumer::unblock`] treats the claim at the head as a dead client's: the client
-    /// liveness timeout, 10 s in Aeron (`spec/command-ring.md`, "Unblocking").
+    /// liveness timeout, 10 s (`spec/command-ring.md`, "Unblocking").
     pub fn consumer(&self, unblock_timeout: Duration) -> Result<Consumer, CommandRingError> {
         self.mapped.require_writable()?;
         if !self.mapped.created {

@@ -57,7 +57,6 @@ pub const SLOT_LENGTH: usize = SLOT_HEADER_LENGTH + MAX_ENTRIES * ENTRY_LENGTH;
 /// The file's length in bytes, fixed: the header and two slots.
 pub const FILE_LENGTH: usize = HEADER_LENGTH + 2 * SLOT_LENGTH;
 /// The service id of a snapshot of the member's own state, its consensus module's.
-/// In Aeron, this is the consensus module's `SERVICE_ID`.
 pub const CONSENSUS_MODULE: i32 = -1;
 /// A position's alignment: a frame's (`spec/log-buffer.md`, "Positions").
 const ALIGNMENT: i64 = 32;
