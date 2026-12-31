@@ -274,4 +274,5 @@ page, before the four, is the book's root, `index.html`, which says what each ki
 - [0204. Change the words of the spec pages, and no page's version](decisions/0204-change-the-words-of-the-spec-pages-and-no-pages-version.md)
 - [0206. Word the promise as industry-leading low latency](decisions/0206-word-the-promise-as-industry-leading-low-latency.md)
 - [0207. Correct two statements of ADR 0204, and describe four functions in plain words](decisions/0207-correct-two-statements-of-adr-0204-and-describe-four-functions-in-plain-words.md)
+- [0208. Treat a phrase that stands in for a product as its name](decisions/0208-treat-a-phrase-that-stands-in-for-a-product-as-its-name.md)
 - [0209. Reword the decision records before the first tag, and hold what the edit may change](decisions/0209-reword-the-decision-records-before-the-first-tag.md)
