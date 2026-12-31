@@ -20,9 +20,10 @@ A file that is not UTF-8 text is read by its path alone.
     python3 scripts/lint-names.py --digest     the entry for the word on stdin, for NAMES,
                                                or for the words on it, for PHRASES
 
-One thing may name another project: a licence's notice (ADR 0203). Its text and the list of
-the source files that carry it are in `scripts/notices.py`, in assignments whose names
-begin with SOURCE_NOTICE, and this check reads them there. It passes over those
+One thing may name another project: a licence's notice (ADR 0203). The whole of it is the
+file NOTICE. The lines that a source file begins with, and the list of those files, are in
+`scripts/notices.py`, in assignments whose names begin with SOURCE_NOTICE, and this check
+reads them there. It passes over those
 assignments, and over the lines of SOURCE_NOTICE where they are the first lines of a file
 in SOURCE_NOTICE_FILES. A file on that list that does not begin with them is a finding.
 
@@ -75,7 +76,7 @@ ORDINARY = {
 
 # Read for good by nobody here: a notice that a licence asks for stays as the licence
 # wants it, whatever it names (ADR 0203).
-LEAVES = ("THIRD-PARTY-NOTICES.txt", "LICENSE")
+LEAVES = ("NOTICE", "THIRD-PARTY-NOTICES.txt", "LICENSE")
 
 # Not read yet. Each entry goes with the change that takes the names out of it, and the
 # last of the first step goes before the tag v0.1.0 (work item 810). `docs/decisions/`

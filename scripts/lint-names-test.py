@@ -80,6 +80,11 @@ class Names(unittest.TestCase):
         self.assertEqual(self.lint.read(path, self.NOTICE, self.find, notice.passes(path, self.NOTICE)),
                          [f"{path}:8 names `blorpo`"])
 
+    def test_a_licences_own_files_are_left_out_by_their_name_wherever_they_lie(self):
+        for path in ("NOTICE", "crates/x/NOTICE", "crates/x/LICENSE", "clients/y/THIRD-PARTY-NOTICES.txt"):
+            self.assertIn(Path(path).name, self.lint.LEAVES)
+        self.assertNotIn(Path("docs/NOTICE.md").name, self.lint.LEAVES)
+
     def test_a_script_with_no_notice_passes_nothing(self):
         notice = self.lint.Notice("X = 1\n")
         self.assertEqual((notice.passes("src/a.rs", "// a\n"), notice.files), (set(), ()))

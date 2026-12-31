@@ -161,9 +161,8 @@ lint` for `async`, locks, the dependency allowlist and the padded slots.
 ## What a team finds, and what is absent
 
 Read on 2026-11-21 against what a team needs from a transport, a durable log and a
-cluster. "Feature
-n" is a feature of the roadmap below. "Out" is the list in ADR 0138 of what is after
-the line. "After the beta" is what ADR 0187 moved after it on 2026-12-13. By 0.1.0
+cluster. "Feature n" is a feature of the roadmap below. "Out" is the list in ADR 0138 of
+what is after the line. "After the beta" is what ADR 0187 moved after it on 2026-12-13. By 0.1.0
 the README's status paragraph is to name each such row as absent, with its
 workaround where there is one: work item 370 writes that paragraph, and at the
 commit of ADR 0187 it does not yet name them.
