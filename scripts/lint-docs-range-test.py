@@ -4,8 +4,10 @@ request's nor a push's: at a branch it is the branch's own change, and at the de
 branch or a tag the last commit (work item 479). And of a pull request's: it begins
 at the merge base, so a change that lands on the base during the run is not read as
 the pull request's (work item 568). And of what an Accepted record may change: its
-file name and another record's in a path, and no word (ADR 0203). In a made-up
-repository with a made-up origin.
+file name and another record's in a path, and no word (ADR 0203); and, for a record of
+`REWORDED`, the words that name another product and nothing of what the record is (work
+item 811, whose last share takes `Reworded` away). In a made-up repository with a made-up
+origin.
 
 Run by `just test` through `test-scripts`. Python 3.9 standard library and `git`
 (ADR 0003).
@@ -30,7 +32,9 @@ def load():
     return module
 
 
-class Range(unittest.TestCase):
+class Repository(unittest.TestCase):
+    """A made-up repository, with `scripts/lint-docs.py` pointed at it."""
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.root = Path(self.directory.name)
@@ -40,6 +44,7 @@ class Range(unittest.TestCase):
         self.git("update-ref", "refs/remotes/origin/master", self.master[-1])
         self.lint = load()
         self.lint.ROOT = self.root
+        self.lint.REWORDED = frozenset()  # the list is of the real repository's records
 
     def tearDown(self):
         for key, value in self.kept.items():
@@ -60,6 +65,8 @@ class Range(unittest.TestCase):
         self.git("commit", "-q", "-m", name)
         return self.git("rev-parse", "HEAD")
 
+
+class Range(Repository):
     def picked(self, event, ref, default=None):
         os.environ["GITHUB_EVENT_NAME"] = event
         os.environ["GITHUB_REF"] = ref
@@ -222,6 +229,184 @@ class Range(unittest.TestCase):
         found = self.changed_record(("0001-one.md", text), ("0001-uno.md", text.replace("See", "Read")))
         self.assertEqual(len(found), 1)
         self.assertIn("docs/decisions/0001-uno.md was Accepted", found[0])
+
+
+class Reworded(Repository):
+    """The one edit of an Accepted record's words (ADR 0203, "The two steps"), on a made-up
+    name. 0001 and 0004 are on the list, 0005 is not."""
+
+    BEFORE = """# %s. Copy Blorpo's rule
+
+- **Status:** Accepted
+- **Date:** 2026-10-09
+- **Supersedes:** ADR 0002, a departure
+  from Blorpo
+
+## Context
+
+Blorpo waits 10 s (ADR 0003).
+
+There is no key to turn
+it off, and it costs 600 ns.
+
+## Decision
+
+Wait 5 s, as Blorpo 1.44 does.
+
+- **Wait for good, as Blorpo.** Lost.
+- **Never wait.** Lost: it spins.
+
+### Detail
+
+See `docs/decisions/0002-old.md`.
+"""
+    AFTER = """# %s. Wait before a retry
+
+- **Status:** Accepted
+- **Date:** 2026-10-09
+- **Supersedes:** ADR 0002
+
+## Context
+
+The wait is bounded (ADR 0003).
+
+There is no key to turn it off,
+and it costs 600 ns.
+
+## Decision
+
+Wait 5 s.
+
+- **Never wait.** Lost: it spins.
+
+### Detail
+
+See `docs/decisions/0002-old.md`.
+"""
+
+    def setUp(self):
+        super().setUp()
+        self.names = self.lint.script("lint-names")
+        self.names.NAMES = ((6, self.names.digest("blorpo")),)
+        self.lint.REWORDED = frozenset(("0001", "0004"))
+        self.lint.ALSO_REWORDED = frozenset()
+        for number in ("0002", "0003"):
+            self.commit(f"docs/decisions/{number}-old.md", f"# {number}. Old\n\n- **Status:** Accepted\n")
+
+    def edit(self, after, before=None, number="0001"):
+        """The findings when a record goes from `before`, its text at UNWORDED, to `after`."""
+        path = f"docs/decisions/{number}-one.md"
+        self.lint.UNWORDED = self.commit(path, before or self.BEFORE % number)
+        return self.again(after, path)
+
+    def again(self, after, path="docs/decisions/0001-one.md"):
+        self.commit(path, after)
+        os.environ["LINT_DOCS_RANGE"] = "HEAD~1..HEAD"
+        self.lint.findings.clear()
+        self.lint.check_change()
+        return self.lint.findings
+
+    def broken(self, old, new, what):
+        after = self.AFTER % "0001"
+        self.assertEqual(after.count(old), 1, old)
+        with self.subTest(old=old, new=new):
+            found = self.edit(after.replace(old, new))
+            self.assertTrue(any(what in finding for finding in found), found)
+
+    def test_a_listed_record_may_lose_a_name_with_its_title_and_be_wrapped_again(self):
+        self.assertEqual(self.edit(self.AFTER % "0001"), [])
+
+    def test_a_record_that_is_not_on_the_list_may_not(self):
+        found = self.edit(self.AFTER % "0005", number="0005")
+        self.assertEqual(len(found), 1)
+        self.assertIn("changed beyond its Status line", found[0])
+
+    HELD = "a passage that named no product changed, moved or went"
+
+    def test_a_passage_that_named_no_product_stands(self):
+        self.broken("no key to turn", "a key to turn", self.HELD)
+        self.broken("600 ns", "250 ns", self.HELD)
+        self.broken("There is no key to turn it off,\nand it costs 600 ns.\n\n", "", self.HELD)
+        self.broken("Lost: it spins", "Chosen: it spins", self.HELD)
+
+    def test_the_number_the_date_the_status_and_the_headings_stand(self):
+        self.assertIn("its number in the title", self.edit(self.AFTER % "0004")[0])
+        for old, new in (("2026-10-09", "2026-10-10"), ("Status:** Accepted", "Status:** Rejected"),
+                         ("### Detail\n\n", ""), ("## Decision", "## Choice"), ("### Detail", "## Detail"),
+                         ("## Decision", "    ## Decision")):
+            self.broken(old, new, self.HELD)
+        swapped = (self.AFTER % "0001").replace("## Context", "@").replace("## Decision", "## Context")
+        self.assertTrue(any(self.HELD in f for f in self.edit(swapped.replace("@", "## Decision"))))
+
+    def test_a_title_that_named_no_product_stands(self):
+        plain = (self.BEFORE % "0001").replace("Copy Blorpo's rule", "Wait before a retry")
+        found = self.edit((self.AFTER % "0001").replace("Wait before a retry", "Never wait"), before=plain)
+        self.assertTrue(any(self.HELD in f for f in found), found)
+
+    def test_a_line_at_the_top_keeps_its_label(self):
+        self.broken("**Supersedes:** ADR 0002", "**Amends:** ADR 0002", "a label of the list at its top changed")
+
+    def test_no_passage_is_added(self):
+        self.broken("Wait 5 s.\n", "Wait 5 s.\n\nOr do not.\n\nAs you like.\n", "it gained a passage: 'As you like.'")
+        self.broken("it spins.\n", "it spins.\n\n<!--\n", "it gained a passage: '<!--'")
+
+    def test_a_passage_gains_no_number_from_another_passage(self):
+        """10 is in the record, in another passage; 7 is nowhere in it."""
+        self.broken("Wait 5 s", "Wait 10 s", "a passage gained a number: 10")
+        self.broken("Wait 5 s", "Wait 7 s", "a passage gained a number: 7")
+
+    def test_the_64_of_a_type_is_no_number(self):
+        self.assertEqual(self.edit((self.AFTER % "0001").replace("Wait 5 s", "Wait an `i64`")), [])
+
+    def test_a_listed_record_cites_what_it_cited(self):
+        self.broken(" (ADR 0003)", "", "cites changed: 0003")
+
+    def test_a_listed_record_keeps_no_name_and_none_of_two_words_over_a_line_break(self):
+        self.broken("The wait is bounded", "Blorpo waits", "it still names a product")
+        self.names.PHRASES = ((2, self.names.digest("plain words")),)
+        self.broken("The wait is", "The plain\nwords are", "it still names a product")
+
+    def test_a_second_edit_is_read_against_the_first_text(self):
+        """An edit after the rewording landed: a passage may come back as it was, and what
+        named no product still stands."""
+        lost = "There is no key to turn it off,\nand it costs 600 ns.\n\n"
+        self.assertEqual(len(self.edit((self.AFTER % "0001").replace(lost, ""))), 1)
+        self.assertEqual(self.again(self.AFTER % "0001"), [])
+        self.assertIn(self.HELD, self.again((self.AFTER % "0001").replace("600 ns", "250 ns"))[0])
+
+    def test_a_passage_on_the_second_list_may_change_and_adds_no_number(self):
+        block = "There is no key to turn it off, and it costs 600 ns."
+        self.lint.ALSO_REWORDED = frozenset({("0001", self.lint.digest(block))})
+        self.assertEqual(self.edit((self.AFTER % "0001").replace("There is no key", "No key is there")), [])
+        self.broken("600 ns", "250 ns", "a passage gained a number: 250")
+
+    def test_a_path_in_a_listed_record_may_follow_another_records_new_file_name(self):
+        self.lint.UNWORDED = self.commit("docs/decisions/0001-one.md", self.BEFORE % "0001")
+        self.git("mv", "docs/decisions/0002-old.md", "docs/decisions/0002-new.md")
+        self.assertEqual(self.again((self.AFTER % "0001").replace("0002-old", "0002-new")), [])
+
+    def test_a_listed_records_status_may_change_alone_as_any_records(self):
+        text = self.BEFORE % "0001"
+        self.assertEqual(self.edit(text.replace("Status:** Accepted", "Status:** Superseded by 0002")), [])
+
+    def test_a_listed_record_that_was_not_accepted_is_not_read(self):
+        before = (self.BEFORE % "0001").replace("Status:** Accepted", "Status:** Rejected")
+        self.assertEqual(self.edit("# 0001. Another\n\n- **Status:** Rejected\n", before=before), [])
+
+    def test_without_the_first_text_the_finding_says_what_to_fetch(self):
+        self.commit("docs/decisions/0001-one.md", self.BEFORE % "0001")
+        self.lint.UNWORDED = "0" * 40
+        self.assertIn("git fetch --unshallow", self.again(self.AFTER % "0001")[0])
+
+    def test_the_list_is_of_records_there_are_and_goes_when_none_of_them_names_a_product(self):
+        lint = load()
+        self.assertEqual(sorted(lint.REWORDED - {name[:4] for name in lint.record_names(None)}), [])
+        names = lint.script("lint-names")
+        find = names.finder(names.NAMES)
+        left = [p.name for p in (HERE.parent / "docs/decisions").glob("[0-9]*.md")
+                if p.name[:4] in lint.REWORDED and names.read(p.name, p.read_text(encoding="utf-8"), find)]
+        self.assertTrue(left, "no record of REWORDED names a product now: take away REWORDED, reworded and what "
+                              "only they use from scripts/lint-docs.py, with this class (work item 811)")
 
 
 if __name__ == "__main__":

@@ -49,7 +49,10 @@ Checks:
           a README; a change to spec/ needs an ADR in the same change whose Status is
           Accepted; an ADR that was already Accepted may change only its Status line,
           its own file name, and in a path a record's file name before the change for
-          the same record's after it (ADR 0203);
+          the same record's after it (ADR 0203). For the records of `REWORDED`, and until
+          work item 811's last share takes that list away, the words may change once
+          more, so that a record names no other product: `reworded` says what of such a
+          record is still held;
           and CHANGELOG.md gains no entry line, one that begins `- ` or two spaces,
           but a fold's, which moves it out of the entry files under changelog.d/ in
           the same change, and a correction's, which replaces a line where it
@@ -72,6 +75,7 @@ Standard library only, like scripts/lint-workspace.py (ADR 0003).
 from __future__ import annotations
 
 import functools
+import hashlib
 import html
 import importlib.util
 import json
@@ -102,6 +106,29 @@ LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 REF_DEF = re.compile(r"^\s*\[[^\]]+\]:\s*(\S+)", re.M)
 PUB_LINE = re.compile(r"^[+-]\s*pub\s")
 SCHEME = re.compile(r"^[a-z][a-z0-9+.-]*:")
+
+# The Accepted records whose words may change once more, so that they name no other
+# product (ADR 0203, "The two steps"; work item 811): the records in which
+# scripts/lint-names.py found a name at `UNWORDED`, the commit whose text each is read
+# against. `reworded` holds the rest of each. The last share of work item 811 takes all of
+# this away, with `blocks`, `reworded` and their tests.
+UNWORDED = "93666d0"
+REWORDED = frozenset("""
+    0001 0007 0008 0009 0010 0011 0012 0013 0014 0015 0016 0018 0019 0020 0021 0022 0023
+    0024 0025 0027 0030 0031 0039 0040 0041 0042 0043 0044 0045 0046 0051 0052 0053 0054
+    0057 0058 0059 0060 0061 0062 0063 0066 0067 0070 0072 0077 0078 0081 0082 0083 0085
+    0086 0087 0088 0089 0092 0096 0097 0098 0099 0103 0104 0105 0106 0108 0109 0111 0114
+    0115 0116 0117 0118 0121 0122 0123 0124 0128 0129 0130 0131 0134 0138 0139 0144 0145
+    0146 0147 0151 0152 0153 0164 0167 0174 0179 0187 0189 0190 0194 0196
+""".split())
+# The passages of those records that name no product and give one away, such as the name of
+# a function of its API: the record's number and the passage's `digest`.
+ALSO_REWORDED = frozenset({
+    ("0051", "073a3b7edcb5"),  # Revisit: the name of a function
+})
+STARTS = re.compile(r"\s*(?:[-*+] |\d+[.)] |\||#{1,6} )")
+LABEL = re.compile(r"^- \*\*([^*]+):\*\*", re.M)
+NUMBER = re.compile(r"(?<![A-Za-z\d])\d+(?:[.,]\d+)*")  # not the 64 of `i64`
 
 # The book's address, `BOOK` in crates/cavalry-proto/src/lib.rs, which a test there holds
 # equal to the address `doc_url!` writes (ADR 0197).
@@ -634,13 +661,100 @@ def record_at(rev: str, path: str) -> str | None:
 
 
 @functools.lru_cache(maxsize=None)
-def changelog():
-    """scripts/changelog.py, which holds the rule on what CHANGELOG.md may gain, loaded
-    once."""
-    spec = importlib.util.spec_from_file_location("changelog", Path(__file__).resolve().parent / "changelog.py")
+def script(name: str):
+    """Another script of this directory as a module, loaded once: changelog.py, which holds
+    the rule on what CHANGELOG.md may gain, and lint-names.py, which finds a product's name."""
+    path = Path(__file__).resolve().parent / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def changelog():
+    return script("changelog")
+
+
+def blocks(text: str) -> list[str]:
+    """A record's paragraphs, list items, table rows and headings, in order, each with its
+    indent and with its line breaks read as spaces, so that a text may be wrapped again. A
+    line inside a fence is a block as it stands."""
+    out, fence, open_block = [], False, False
+    for line in text.splitlines():
+        mark = line.lstrip().startswith(("```", "~~~"))
+        if mark or fence:
+            out.append(line)
+            fence, open_block = fence != mark, False
+        elif not line.strip():
+            open_block = False
+        elif open_block and not STARTS.match(line):
+            out[-1] += " " + " ".join(line.split())
+        else:
+            out.append(line[:len(line) - len(line.lstrip())] + " ".join(line.split()))
+            open_block = not line.startswith("#")
+    return out
+
+
+def by_number(text: str, records: set[str]) -> str:
+    """A record's text with each file name of a record in `records` read as its number, so
+    that a path may follow a rename."""
+    return RECORD_FILE.sub(lambda m: f"{m[1][:4]}-*.md" if m[1] in records else m[1], text)
+
+
+def reworded(path: str, before: str, after: str, records: set[str]) -> list[str]:
+    """What the edit of a record of `REWORDED` broke, empty when it broke nothing. `before`
+    is the record as `UNWORDED` has it, however often it was edited since, and `records`
+    the file names of the records there were.
+
+    A block that named no product stands as it stood and where it stood, a heading and a
+    line of the list at the top among them. A block that named one may change its words or
+    go; none is added, and it has no number that the blocks in its place did not have. The
+    list at the top keeps every label, the record cites the records it cited, and no name
+    is left.
+
+    It does not hold the meaning: in a block that named a product, a sentence can come to
+    say something else and pass. A second session reads each record against the one before
+    it for that."""
+    names = script("lint-names")
+    find = names.finder(names.NAMES)
+    named = lambda text: bool(names.read("", " ".join(text.split()), find))
+    old, new = blocks(before), blocks(after)
+    broke, at, gap = [], 0, []
+    if before.split(". ", 1)[0] != after.split(". ", 1)[0]:
+        broke.append("its number in the title changed")
+
+    def compare(was: list[str], now: list[str]) -> None:
+        if len(now) > len(was):
+            broke.append(f"it gained a passage: {now[len(was)].strip()[:60]!r}")
+        gained = set(NUMBER.findall(" ".join(now))) - set(NUMBER.findall(" ".join(was)))
+        if gained:
+            broke.append(f"a passage gained a number: {' '.join(sorted(gained))}")
+
+    for block in old:
+        if named(block) or (Path(path).name[:4], digest(block)) in ALSO_REWORDED:
+            gap.append(block)
+        elif block in new[at:]:
+            here = new.index(block, at)
+            compare(gap, new[at:here])
+            at, gap = here + 1, []
+        else:
+            broke.append(f"a passage that named no product changed, moved or went: {block.strip()[:60]!r} "
+                         f"(digest {digest(block)})")
+    compare(gap, new[at:])
+    labels = lambda text: LABEL.findall(text.split("\n## ", 1)[0])
+    if labels(before) != labels(after):
+        broke.append("a label of the list at its top changed")
+    numbers = {name[:4] for name in records}
+    cited = lambda text: numbers & set(re.findall(r"(?<!\d)\d{4}(?!\d)", text.split("\n", 1)[-1]))
+    if cited(before) != cited(after):
+        broke.append(f"the decision records it cites changed: {' '.join(sorted(cited(before) ^ cited(after)))}")
+    if named(after):
+        broke.append(f"it still names a product: run python3 scripts/lint-names.py {path}")
+    return broke
+
+
+def digest(block: str) -> str:
+    return hashlib.sha256(block.encode()).hexdigest()[:12]
 
 
 def check_change() -> tuple[str, int]:
@@ -689,7 +803,20 @@ def check_change() -> tuple[str, int]:
         after = content_at(head, f)
         if before is None or after is None or adr_status(before) != "Accepted":
             continue
-        if followed(before, record_names(base)) != followed(after, record_names(head)):
+        if followed(before, record_names(base)) == followed(after, record_names(head)):
+            continue
+        if Path(f).name[:4] in REWORDED:
+            original = record_at(UNWORDED, f)
+            if original is None:
+                find(f"change: {f} as {UNWORDED} has it could not be read, so its edit has no answer: fetch the "
+                     "whole history (git fetch --unshallow)")
+                continue
+            for broke in reworded(f, by_number(original, record_names(UNWORDED)), by_number(after, record_names(head)),
+                                  record_names(UNWORDED)):
+                find(f"change: {f} is an Accepted record, and against {UNWORDED} {broke}; a passage that named "
+                     "another product may lose the name, and nothing else of it may change (docs/decisions/"
+                     "0203-name-no-other-product-in-what-cavalry-publishes.md)")
+        else:
             find(f"change: {f} was Accepted at {base} and changed beyond its Status line and the "
                  "new file name of a record in a path; "
                  "accepted ADRs are immutable, write a new one (.claude/rules/docs.md)")
