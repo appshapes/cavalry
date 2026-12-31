@@ -1,0 +1,155 @@
+# 0200. Hand a Rust subscriber each message whole, and report the message it drops
+
+- **Status:** Accepted
+- **Date:** 2026-12-31
+- **Invariants affected:** 1, 2, 3, 6
+- **Supersedes:** none. Adds the section "Reassembling a message" to
+  `spec/log-buffer.md`, whose version stays 1.
+
+## Context
+
+A message longer than the MTU less 32 bytes is sent as fragments, each a data frame.
+`Subscription::poll` calls its handler once for each frame, so a program that sends long
+messages must join them itself. ADR 0138 counts that among what an Aeron user reaches
+for first (condition 2, feature 7), and ADR 0187 left it for after the beta. It is
+requirement R3 of Cavalry's page on the Brigade Board. This is its first part, for Rust.
+ADR 0195 binds it: a 0.1.x release moves no version, adds no variant to a public enum
+and breaks no call.
+
+Aeron's `FragmentAssembler` wraps the program's handler. It passes a message in one
+frame through. It copies a longer one into a buffer for its session, which grows, and
+hands it on at its END flag. `ControlledFragmentAssembler` does the same for a controlled
+poll. When a fragment does not follow the one before, or the
+first was never seen, it drops the message and tells nobody. Invariant 1 does not allow
+that: a message is delivered once, or its absence is reported.
+
+What a reader can meet, read in the driver and tried in
+`crates/cavalry-client/tests/fragment_assembler.rs`:
+
+- A `cavalry:ipc` image joins at the producer position, which is the end of a whole
+  offer, so never inside a message.
+- A subscription added to a live `cavalry:udp` image joins at its rebuild position
+  (ADR 0145), which can be inside a message. A replay starts at any frame it is told.
+- A publisher that dies inside an offer leaves its first fragments committed. After
+  15 s the driver puts padding where the rest would be, and padding reaches no handler.
+- A message may be longer than a receiver window, so a reader that waited for all of a
+  message before it read any would wait for ever.
+
+## Decision
+
+`cavalry-client` gains `FragmentAssembler`, which `cavalry` exports. A program makes one
+beside a subscription and calls `assembler.poll(&mut subscription, handler,
+fragment_limit)`, with the handler that `Subscription::poll` takes, or
+`assembler.controlled_poll`, with the handler that `Subscription::controlled_poll` takes.
+`Subscription::poll` does what it did.
+
+**What the handler is given.** A message in one frame, as the view into the log it is. A
+longer one once, from the assembler's buffer, with the header that one frame holding all
+of it would have: the first fragment's place, ids and reserved value, 32 bytes and the
+message's length, and the BEGIN and END flags. That is Aeron's `completeHeader`. Work
+item 805 says that Aeron hands on the last fragment's header, and its source says
+otherwise. The position that the header names is where the message begins, so a replay
+from it gives the message whole; one from the last fragment's would begin inside it. An
+abort leaves the whole message, and the next read hands it over again.
+
+**How a dropped message is reported.** The poll that finds the break returns
+`AssemblyFault::MessageDropped`, with the session id, the position of the first fragment
+read, and one of four reasons: `no-begin`, `cut-short`, `too-long` and `image-gone`. It
+returns at the break, before any later message of that image, so nothing is merged and
+the place is known. The next poll goes on. `AssemblyFault` is a type of its own, whose
+other variant carries the subscription's `Fault`: a new variant of `Fault` would be
+0.2.0 (ADR 0195).
+
+**When buffers are made, and their bound.** A buffer is made when a long message begins
+and no free one fits. It is as long as the longest message its image's log allows, the
+lesser of a term ÷ 8 and 16 MiB, so it never grows under a message. Its unwritten pages
+are not resident. It goes back to a pool at the message's end, and there are never more
+buffers than messages were in assembly at once, 256 at the most, one for each image. All
+of them together take 256 MiB at the most, or the limit given to
+`FragmentAssembler::with_memory_limit`, and one is always allowed.
+
+**What happens at the bound.** The image whose message finds no room is left at that
+message's first frame, as an aborted fragment is. Its position does not move, so its
+publisher is back-pressured. Nothing is dropped and nothing grows. Images are served in
+the order they began to wait, so none starves. `FragmentAssembler::waiting` counts them.
+
+**What frees the buffer of an image that has gone.** The assembler's next poll. The
+subscription counts the images it gives up, and an assembler that finds the count moved
+looks for its images, reports a message left unfinished as `image-gone`, and takes the
+buffer back. What it knows is kept by the image's correlation id, which a driver gives
+once, and not by its session id, so a session that comes back on a new image never
+meets the old one's fragments.
+
+**What is covered.** `poll` and `controlled_poll`. `bounded_poll` and
+`bounded_controlled_poll` are not: they read a cluster's log, whose entries are one frame
+each in this version, and a limit inside a message would hold part of it. A later version
+can add them.
+
+**Why the page's version stays 1.** No byte of the file, the layout or the wire changes,
+and every reader of version 1 reads what it read. The new section describes a reader
+that a client may offer above "Reading". It says that a reader that hands on each frame
+conforms, as the five other clients' do, so no conformance vector or test changes.
+
+## Alternatives considered
+
+- **A closure that wraps the handler, for `Subscription::poll` to call, as in Aeron.**
+  Lost: a handler sees frames alone. It learns neither that padding ended a message nor
+  that an image has gone, so it would report late or never, and would hold the buffer.
+- **A second handler, or a `Result` in the handler, for the report.** Lost: every other
+  fault of a subscriber is the poll's own answer (ADR 0021), which `?` carries and a
+  binding turns into an exception.
+- **An assembler that owns the subscription.** It would rule out a second poll beside
+  it. Lost: a program would reach its subscription through another type, and the C ABI's
+  handle, the next part, holds a subscription already. A second poll is reported as
+  `cut-short` instead.
+- **Wait for the whole message in the log, and copy it once.** One buffer for each
+  subscription. Lost: a message longer than the receiver window never comes whole.
+- **A buffer for every image at its join.** Lost: 256 images of `cavalry:ipc` are 2 GiB
+  for streams that may never carry a long message.
+- **Drop the message at the bound and report it.** Lost: the publisher can be held
+  instead, which loses nothing (invariant 3).
+- **A buffer that grows from small, as Aeron's.** Lost: it copies the message again at
+  each growth, inside a poll, and unwritten pages cost nothing.
+- **A counter in the counters file.** Lost for now: the client would add it through a
+  command, which every assembler would then wait for, and the program that polls is told
+  already.
+
+## Evidence
+
+- `crates/cavalry-client/tests/fragment_assembler.rs`, ten tests against a real driver:
+  the memory limit with two publishers; a replay and a second `cavalry:udp`
+  subscription that begin inside a message, each told once; a message cut by padding,
+  by the next message and by a second poll; one too long; an image that goes, a client
+  that closes and another subscription; aborts and breaks; six lengths, 0 bytes to the
+  longest allowed, over `cavalry:ipc` and `cavalry:udp`; two publishers' messages of 20
+  fragments, read 7 fragments at a time.
+- `crates/cavalry-client/tests/fragment_assembler_allocations.rs`: 6,000 messages on
+  each transport from two publishers, two in three of them of ten fragments, with no
+  allocation and no reallocation in the process.
+- No latency was measured, and none is claimed.
+
+## Consequences
+
+A Rust program reads long messages with one more line. The cost for a message in one
+frame is a look at its flags; for a longer one it is one copy. A program that polls
+through the assembler handles one more fault, which a subscriber that joins a busy UDP
+stream can meet at its start.
+
+A buffer is made inside a poll, the first time messages need it. A program whose first
+long message must not wait for the allocator sends one before it measures. Near the
+limit, with streams of different term lengths, a small buffer can be given up for a
+larger one more than once.
+
+R3 does not hold yet: the C ABI and the five clients are the next part, which is 0.2.0.
+
+Revisit: when that part is built, which may want the bounded polls or a copy into the
+caller's buffer; or when an operator needs dropped messages from the counters file.
+
+## References
+
+- Work item 805 on the Brigade Board, under roadmap item 519
+- `spec/log-buffer.md`, "Reassembling a message" and "Reading"; `spec/frame.md`, "Flags"
+- ADRs 0021, 0114, 0138, 0145, 0187 and 0195
+- [Read messages longer than one frame](../how-to/read-messages-longer-than-one-frame.md)
+- Aeron, `aeron-client/src/main/java/io/aeron/{FragmentAssembler,
+  ControlledFragmentAssembler,BufferBuilder}.java`, read at `master` on 2026-12-31

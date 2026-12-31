@@ -230,6 +230,45 @@ leader of a cluster reads its ingress stream so, and leaves a session message it
 cannot append yet unread, so that the log's back pressure reaches the client
 (`spec/cluster.md`, "Sessions"; ADR 0114).
 
+## Reassembling a message
+
+A reader hands on each data frame by itself, as "Reading" says, and with that it
+conforms to this page. A client may offer a second reader above it, one that *reassembles*:
+it hands its program each message whole, however many fragments carried it. In Aeron,
+this is `FragmentAssembler`. This section says what such a reader does, and asks
+nothing of a reader that hands on frames (ADR 0200).
+
+A frame whose flags hold BEGIN and END is a message, and is handed on as it is. Any
+other message begins at a frame with BEGIN, goes on in the data frames that follow it in
+the same image, each at the position where the one before it ended, and is whole at the
+first of them with END. The reader keeps the fragments' bodies apart for each image,
+joins them in order, and hands the message on once, when it has read the last fragment,
+with the header one frame holding all of it would have: the first fragment's term offset,
+ids and reserved value, a frame length of 32 and the message's length, and the flags of
+the first and the last together.
+
+A message is *broken* when the reader cannot have all of its fragments:
+
+- its first frame is not one the reader was given: a data frame without BEGIN comes
+  where no message is in progress. A subscription that joins a live `cavalry:udp` image
+  at its rebuild position (`spec/udp.md`, "The receiver", step 5) and a replay that
+  starts at a frame inside a message (`spec/client-protocol.md`, "Commands") both begin
+  so;
+- the frame after one of its fragments is not at that fragment's end, or has BEGIN: its
+  publisher stopped inside the offer, and the driver's unblocking put padding where the
+  rest would be;
+- its fragments add up to more than the longest message of the image's log ("Claim,
+  commit and abort");
+- its image goes before its last fragment comes.
+
+A reassembling reader hands on no part of a broken message, and reports its absence to
+its program, once for each break, before it hands on a later message of that image. The
+data frames without BEGIN that follow a break, up to and with the next that has END, are
+the broken message's, and are not reported again.
+
+What the reader keeps is bounded. A reader that has no room for a message that begins
+leaves its first frame unread, as a controlled read's abort does, and drops nothing.
+
 ## The receiver
 
 An image, type 2, is the log the driver's receiver rebuilds from a stream that arrives

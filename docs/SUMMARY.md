@@ -51,6 +51,7 @@ page, before the four, is the book's root, `index.html`, which says what each ki
 - [Report a problem](how-to/report-a-problem.md)
 - [Publish the book](how-to/publish-the-book.md)
 - [Cut a release](how-to/cut-a-release.md)
+- [Read messages longer than one frame](how-to/read-messages-longer-than-one-frame.md)
 
 # Reference
 
@@ -270,3 +271,4 @@ page, before the four, is the book's root, `index.html`, which says what each ki
 - [0196. Ship the driver as one release file for each platform](decisions/0196-ship-the-driver-as-one-release-file-for-each-platform.md)
 - [0197. Publish each version's book at a URL, and name its pages by it in every message](decisions/0197-publish-each-versions-book-at-a-url-and-name-its-pages-by-it-in-every-message.md)
 - [0198. Release from a tag through one approval, and read every registry before each publish](decisions/0198-release-from-a-tag-through-one-approval-and-read-every-registry-before-each-publish.md)
+- [0200. Hand a Rust subscriber each message whole, and report the message it drops](decisions/0200-hand-a-rust-subscriber-each-message-whole-and-report-the-message-it-drops.md)

@@ -33,6 +33,9 @@ pub(crate) const RETIRE_QUEUE: usize = 64;
 /// unread.
 pub const MAX_IMAGES: usize = 256;
 
+/// The next [`Subscription::identity`]; 0 is no subscription's.
+static NEXT_IDENTITY: AtomicU64 = AtomicU64::new(1);
+
 /// What the conductor hands a subscription: an image the driver announced, opened, or
 /// one it withdrew.
 pub(crate) enum ImageEvent {
@@ -276,12 +279,16 @@ impl std::error::Error for Fault {}
 
 /// One publisher's stream as this subscription sees it.
 pub struct Image {
-    correlation_id: i64,
-    session_id: i32,
+    pub(crate) correlation_id: i64,
+    pub(crate) session_id: i32,
     source_identity: String,
-    reader: TermReader,
-    position: Counter,
+    pub(crate) reader: TermReader,
+    pub(crate) position: Counter,
     log: LogBuffers,
+    /// The image's place among the subscription's [`MAX_IMAGES`], its own from its join
+    /// to its end: where a [`FragmentAssembler`](crate::FragmentAssembler) keeps what it
+    /// knows of the image, found with no search (ADR 0200).
+    pub(crate) slot: usize,
 }
 
 impl Image {
@@ -334,6 +341,12 @@ impl Image {
         self.log.positions()
     }
 
+    /// The longest message this image's publication can offer
+    /// (`spec/log-buffer.md`, "Claim, commit and abort").
+    pub(crate) fn max_message_length(&self) -> usize {
+        self.log.header().max_message_length() as usize
+    }
+
     fn retire(self) -> Retired {
         // On the thread that polls, between two polls: the position's handle is
         // given up here, which stores its release word, and nothing stores this
@@ -363,7 +376,15 @@ pub struct Subscription {
     client_id: i64,
     shared: Arc<Shared>,
     producer: Producer,
-    images: Vec<Image>,
+    pub(crate) images: Vec<Image>,
+    /// The places of [`MAX_IMAGES`] that no image holds ([`Image::slot`]).
+    free_slots: Vec<usize>,
+    /// How many images have gone from this subscription: an assembler that finds it
+    /// where it last saw it has no image to look for (ADR 0200).
+    pub(crate) images_gone: u64,
+    /// Which subscription of this process this is, never given twice: a registration id
+    /// is one driver's, and a process may be a client of two.
+    pub(crate) identity: u64,
     incoming: spsc::Consumer<ImageEvent>,
     retired: spsc::Producer<Retired>,
     next: usize,
@@ -401,6 +422,9 @@ impl Subscription {
             shared,
             producer,
             images: Vec::with_capacity(MAX_IMAGES),
+            free_slots: (0..MAX_IMAGES).rev().collect(),
+            images_gone: 0,
+            identity: NEXT_IDENTITY.fetch_add(1, Ordering::Relaxed),
             incoming,
             retired,
             next: 0,
@@ -415,7 +439,7 @@ impl Subscription {
     /// Whether the client is closed. The first call that finds it so stores the
     /// release word of every image this subscription holds, and of every image queued
     /// for it: this thread polls, and stores, no more, and says so (ADR 0179).
-    fn closed(&mut self) -> bool {
+    pub(crate) fn closed(&mut self) -> bool {
         if self.shared.closed().is_none() {
             return false;
         }
@@ -756,10 +780,30 @@ impl Subscription {
         }
     }
 
+    /// Where the next read across the images starts, one image further along each call,
+    /// of `count` images, 1 or more.
+    pub(crate) fn turn(&mut self, count: usize) -> usize {
+        let start = self.next % count;
+        self.next = (start + 1) % count;
+        start
+    }
+
+    /// Takes out the image at `index`, whose read failed a check, and says so.
+    pub(crate) fn retire_faulted(&mut self, index: usize, error: &LogError) -> Fault {
+        let image = self.images.swap_remove(index);
+        let fault = Fault::Image {
+            session_id: image.session_id,
+            position: image.position(),
+            reason: error.reason(),
+        };
+        self.retire(image);
+        fault
+    }
+
     /// Applies what the conductor queued: new images join, withdrawn ones go. The
     /// images the driver refused since the last poll come first, as one fault; the
     /// queue's events are applied at the next poll (ADR 0190).
-    fn apply_events(&mut self) -> Result<(), Fault> {
+    pub(crate) fn apply_events(&mut self) -> Result<(), Fault> {
         if let Some((error_code, count)) = self.refusals.take() {
             return Err(Fault::ImageRefused { error_code, count });
         }
@@ -772,14 +816,16 @@ impl Subscription {
                     position,
                     source_identity,
                 } => {
-                    if self.images.len() >= MAX_IMAGES {
+                    // Every image holds one of the `MAX_IMAGES` places.
+                    let Some(slot) = self.free_slots.pop() else {
                         self.retire_parts(log, position);
                         return Err(Fault::ImagesFull { session_id });
-                    }
+                    };
                     let join = position.load_acquire();
                     let reader = match log.reader(join) {
                         Ok(reader) => reader,
                         Err(error) => {
+                            self.free_slots.push(slot);
                             self.retire_parts(log, position);
                             return Err(Fault::Image {
                                 session_id,
@@ -795,6 +841,7 @@ impl Subscription {
                         reader,
                         position,
                         log,
+                        slot,
                     });
                 }
                 ImageEvent::Unavailable { correlation_id } => {
@@ -823,6 +870,8 @@ impl Subscription {
     /// mapping is dropped here, which unmaps on this thread: rare, since the conductor
     /// drains the queue on every cycle, and said here.
     fn retire(&mut self, image: Image) {
+        self.free_slots.push(image.slot);
+        self.images_gone = self.images_gone.wrapping_add(1);
         let retired = image.retire();
         if let Err(retired) = self.retired.offer(retired) {
             drop(retired);

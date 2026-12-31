@@ -58,7 +58,9 @@ and 0.1.0 does not keep all of it:
   ([ADR 0139](docs/decisions/0139-run-the-latency-gate-each-night-as-a-coarse-check.md)).
 - **What an Aeron user reaches for first, and 0.1.0 lacks**
   ([ADR 0187](docs/decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md), condition 2):
-  a whole message handed to a subscriber when it was sent in fragments; a list and a
+  a whole message handed to a subscriber when it was sent in fragments, which Rust has
+  since 0.1.0 ([how](docs/how-to/read-messages-longer-than-one-frame.md)) and the other
+  five languages do not; a list and a
   description of recordings; `cavalry counters`; more than 10 sessions of a cluster; a
   session message longer than one frame; a term length on `cavalry:ipc`; and a page
   for the reader who comes from Aeron, with a reference of the channel parameters.
