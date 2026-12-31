@@ -50,9 +50,10 @@ for each open session by rising id, a section marker, the program's bytes, 1,024
 to a message, and an end marker. It stops the recording when the recorder has
 written to the end, and checks that it stopped there. Then it sends its member a
 service ack (template 33) on `cavalry:ipc` and the consensus module stream, 105,
-with the position, the action's time and the recording's id. Each step is
-bounded by the snapshot timeout, 1 s without progress, and a state is at most
-1 GiB.
+with the position, the action's time and the recording's id. This record gives no
+further reason for the numbers of the two streams, the marker's type and the two
+templates. Each step is bounded by the snapshot timeout, 1 s without progress,
+and a state is at most 1 GiB.
 
 A member subscribes to the consensus module stream from its start and reads at
 most 10 messages of it in a duty cycle. It lists a service's snapshot for an ack

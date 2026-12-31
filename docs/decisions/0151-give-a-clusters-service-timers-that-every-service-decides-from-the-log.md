@@ -69,7 +69,8 @@ The service's snapshot holds its timers. This is version 2 of `spec/cluster.md`,
    it leads with its election closed it appends a timer event, template 20, for a
    timer whose deadline its wall clock has reached, and marks the timer so that it
    appends no second event for it. A schedule timer for the id takes the mark off,
-   whatever its deadline.
+   whatever its deadline. This record gives no further reason for the numbers and the
+   layouts of the two messages.
 5. **Two rules tell the member**, and nothing else does. After an entry is taken,
    what the entry changed: a cancel for each timer that is pending no more, held at
    most 1,024 unsent, and a schedule for each that is new or has another deadline.
@@ -84,7 +85,8 @@ The service's snapshot holds its timers. This is version 2 of `spec/cluster.md`,
    A full table with no such timer holds more than its service has pending, so
    some of it is pending nowhere, and the member cannot tell which.
 7. **A service's snapshot holds its timers**, as the timer record, template 104,
-   between its client sessions and its section marker. A snapshot with no timer
+   between its client sessions and its section marker. This record gives no further
+   reason for the record's number. A snapshot with no timer
    pending is byte for byte version 1's. The member's snapshot does not change, and
    no file of `spec/durable-log.md` does.
 8. **A leader of version 2 appends a timer event whatever the versions of the other

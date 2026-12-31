@@ -72,10 +72,11 @@ reads. It knows by the image of the leader's egress publication, the one the ok 
 or the last new leader event came on: when that image is gone from the response
 channel, the leader is lost. The session then keeps offering its keepalive and waits
 for a new leader event for twice the leader heartbeat timeout the ok event gave it,
-20 s. A new leader event in that time turns the session as any does. With none, the
-session closes itself, `closed()` gives `NO LEADER`, and the program may connect
-again. The page's field "so that a client knows how long a silent leader may be" is
-that timeout, and until now nothing read it.
+20 s. This record gives no further reason for the length of that wait. A new leader
+event in that time turns the session as any does. With none, the session closes
+itself, `closed()` gives `NO LEADER`, and the program may connect again. The page's
+field "so that a client knows how long a silent leader may be" is that timeout, and
+until now nothing read it.
 
 `ClusterSession::close()` sends a session close and closes the publications and the
 subscription.

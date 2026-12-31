@@ -52,11 +52,12 @@ snapshots, the newest, in the order they were listed. A sixty-fifth leaves out t
 oldest, whose recording stays in the catalog. An entry is 48 bytes, with these
 fields in this order: the recording id, the leadership term id, the term base log
 position, the log position, the timestamp and the service id, −1 for the consensus
-module's own state. The entries of one service id rise in position, and their terms
-never fall. Two service ids have no order between them. The consensus module is the
-file's only writer. `cavalry-log` reads and writes it, `snapshots::SnapshotsFile`:
-`open` creates the file when there is none, `list` adds one snapshot and syncs, and
-`newest` gives the last entry of a service id. No member writes the file yet.
+module's own state. This record gives no further reason for that order or for the −1.
+The entries of one service id rise in position, and their terms never fall. Two
+service ids have no order between them. The consensus module is the file's only
+writer. `cavalry-log` reads and writes it, `snapshots::SnapshotsFile`: `open` creates
+the file when there is none, `list` adds one snapshot and syncs, and `newest` gives
+the last entry of a service id. No member writes the file yet.
 
 ## Alternatives considered
 
