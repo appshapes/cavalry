@@ -582,24 +582,27 @@ committed once a quorum, two of three, has it on disk.
   same log directory once the directory can be written. A count that no longer
   rises is a fault that has passed.
 - `WARN cluster.log_recordings_forgotten`: the member's log is in more than 1,024
-  recordings, and it has forgotten the oldest. It runs on. Before you stop it, [ask the
-  cluster for a snapshot](ask-for-a-snapshot.md), so that it can start again. After 5 s
-  run `cavalry doctor` on this member: its commit position is at or past the position
-  that the command printed, and `WARN cluster.snapshots_failed` is absent or its count
-  has not risen. If the count rose, ask again. The program beside the member needs a
-  [snapshot of its own](take-a-services-snapshot.md): without one it cannot start again
-  beside this log. Two requests fail meanwhile. A member that asks it for the log below
-  the oldest recording it kept receives none, and counts
-  `cluster.log_replications_unavailable` when its wait ends. A service that asks for that
-  part of the log is refused by start replay with code 23. The member starts again on
-  this log directory from its newest snapshot, when that snapshot is of a position at or
-  above where its log now begins. When it is not, `cavalry run` refuses the member with
-  `member refused (log-forgotten)`, above, and the cluster goes on with the other two. To
-  have three members again then, do as that entry says, for one member at a time. Before
-  you stop another, wait until `cavalry doctor` on this one says `election closed` in its
-  `note cluster-member` line and prints no `WARN cluster.vote_floor`. The gauge
-  `cluster.vote_floor` alone does not tell: it reads −1 too on a member that holds
-  nothing yet.
+  recordings, and it has forgotten the oldest. It runs on. Before you stop it, it needs a
+  new snapshot, so that it can start again. Run `cavalry doctor` on this member, and
+  write down the count of `WARN cluster.snapshots_failed`, 0 when the line is absent.
+  Then [ask the cluster for a snapshot](ask-for-a-snapshot.md), and after 5 s run
+  `cavalry doctor` on this member again. Stop it only when its `note cluster-member` line
+  says `election closed`, its append position and its commit position are both at or past
+  the position that the command printed, and the count has not risen. If the count rose,
+  ask again. If a position is lower or the election is open, wait and run `cavalry
+  doctor` again. The program beside the member needs a [snapshot of its
+  own](take-a-services-snapshot.md): without one it cannot start again beside this log.
+  Two requests fail meanwhile. A member that asks it for the log below the oldest
+  recording it kept receives none, and counts `cluster.log_replications_unavailable` when
+  its wait ends. A service that asks for that part of the log is refused by start replay
+  with code 23. The member starts again on this log directory from its newest snapshot,
+  when that snapshot is of a position at or above where its log now begins. When it is
+  not, `cavalry run` refuses the member with `member refused (log-forgotten)`, above, and
+  the cluster goes on with the other two. To have three members again then, do as that
+  entry says, for one member at a time. Before you stop another, wait until `cavalry
+  doctor` on this one says `election closed` in its `note cluster-member` line and prints
+  no `WARN cluster.vote_floor`. The gauge `cluster.vote_floor` alone does not tell: it
+  reads −1 too on a member that holds nothing yet.
 - `WARN cluster.snapshots_failed`: the member gave up a snapshot of its sessions
   that the leader's log asked for, and the count says how many times. The member's
   log is whole, nothing committed is lost, and the member runs on. Read three
