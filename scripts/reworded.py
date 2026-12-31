@@ -17,10 +17,12 @@ with the others, and no check can say whether it had to. So the script prints
     fewer      where a run of passages that named a product has fewer passages now: how
                many there were and are, and how each that there was begins
     numbers    the numbers of such a run that are not in its place now
+    list       a passage before a list or a table that named a product, when the first
+               item stands: read whether the list is still of what the passage says
     gone       a sentence that named no product and is gone
 
 A decision whose own sentence named the product, "Wait 5 s, as X does.", shows in the
-first two alone.
+first two alone, and in neither when it has no number and another passage took its place.
 
 A sentence is listed when less than 6 in 10 of its runs of four words are in the record
 now. Each record is read against its text at `UNWORDED`, as the gate reads it. The last
@@ -65,11 +67,15 @@ def gone(before: list[str], after: str, named) -> list[str]:
     return out
 
 
-def left(pairs: list[tuple[list[str], list[str]]], number) -> list[str]:
+def left(pairs: list[tuple], lint) -> list[str]:
     """For each run of blocks that named a product and what stands in its place: that it has
-    fewer blocks, and the numbers that left it, each once and in the order they stood."""
-    out = []
-    for was, now in pairs:
+    fewer blocks, the numbers that left it, each once and in the order they stood, and that
+    it leads to a list or a table that stands."""
+    out, number, mark = [], lint.NUMBER, lambda block: lint.kind(block)[1]
+    for was, now, then in pairs:
+        if was and then and not mark(was[-1]) and mark(then)[:1] in tuple("-*+|0123456789"):
+            out.append(f"list: {was[-1].strip()[-70:]!r} is now {now[-1].strip()[-70:] if now else ''!r}, before "
+                       f"{then.strip()[:50]!r}")
         if len(now) < len(was):
             out.append(f"fewer: {len(was)} passage(s), now {len(now)}: "
                        + " / ".join(repr(block.strip()[:70]) for block in was))
@@ -103,7 +109,7 @@ def main(argv: list[str]) -> int:
         then = lint.record_names(lint.UNWORDED)
         pairs, _ = lint.stretches(lint.rel(path), lint.by_number(before, then),
                                   lint.by_number(after, lint.record_names(None)), named)
-        for line in left(pairs, lint.NUMBER):
+        for line in left(pairs, lint):
             print(f"{number}: {line}")
         for sentence in gone(lint.blocks(before), after, named):
             print(f"{number}: gone: {sentence}")

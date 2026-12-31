@@ -253,10 +253,13 @@ class Specification(Repository):
     def test_a_new_accepted_record_answers_for_it(self):
         self.assertEqual(self.findings_of(("docs/decisions/0002-two.md", "# 0002. Two\n\n- **Status:** Accepted\n")), [])
 
+    def test_a_page_that_is_no_record_does_not(self):
+        self.assertEqual(len(self.findings_of(("docs/decisions/notes.md", "- **Status:** Accepted\n"))), 1)
+
     def test_an_old_record_that_was_reworded_does_not(self):
         found = self.findings_of(("docs/decisions/0001-one.md", "# 0001. Wait\n\n- **Status:** Accepted\n"))
         self.assertEqual(len(found), 1, found)
-        self.assertIn("a record that was Accepted before the change does not count", found[0])
+        self.assertIn("a record that was there before the change does not count", found[0])
 
 
 class Titles(Repository):
@@ -409,6 +412,35 @@ See `docs/decisions/0002-old.md`.
         self.broken("Wait 5 s.\n", "Wait 5 s.\n\n## Decision\n", self.KIND)
         self.broken("Wait 5 s.\n", "Wait 5 s.\n---\n", self.KIND)
 
+    LIST = """
+1. **One.** Blorpo's.
+2. **Two.** Blorpo's.
+   - Under two.
+3. **Three.** Ours.
+"""
+
+    def test_an_item_that_others_stand_under_or_count_from_does_not_go(self):
+        before = self.BEFORE % "0001" + self.LIST
+        kept = self.AFTER % "0001" + self.LIST.replace(" Blorpo's", " His")
+        self.assertEqual(self.edit(kept, before=before), [])
+        found = self.edit(kept.replace("2. **Two.** His.\n", ""), before=before)
+        self.assertTrue(any("other numbers" in f for f in found), found)
+        found = self.edit(self.AFTER % "0001" + "\n   - Under two.\n3. **Three.** Ours.\n", before=before)
+        self.assertTrue(any("stands under: '- Under two.'" in f for f in found), found)
+
+    def test_a_wrapped_line_that_begins_with_a_number_is_no_item(self):
+        blocks = self.lint.blocks
+        self.assertEqual(blocks("At most\n16384. The rest"), ["At most 16384. The rest"])
+        self.assertEqual(blocks("- At most\n  7. The rest"), ["- At most 7. The rest"])
+        self.assertEqual(blocks("1. a\n2. b\n   - c\n3. d"), ["1. a", "2. b", "   - c", "3. d"])
+
+    def test_the_script_shows_a_passage_that_leads_to_a_list(self):
+        find = self.names.finder(self.names.NAMES)
+        pairs, _ = self.lint.stretches("0001-one.md", "Blorpo's clients:\n\n- C does.\n", "The clients:\n\n- C does.\n",
+                                       lambda t: bool(self.names.read("", t, find)))
+        self.assertEqual(self.reworded_script().left(pairs, self.lint),
+                         ["list: \"Blorpo's clients:\" is now 'The clients:', before '- C does.'"])
+
     def test_a_passage_gains_no_html(self):
         self.broken("Wait 5 s.\n", "<!--\n", "gained an HTML tag or comment: <!--")
         self.broken("Wait 5 s.\n", "Wait 5 s.\n<!--\n", "gained an HTML tag or comment: <!--")
@@ -478,7 +510,7 @@ See `docs/decisions/0002-old.md`.
         pairs, lost = self.lint.stretches("0001-one.md", self.BEFORE % "0001", after,
                                           lambda t: bool(self.names.read("", t, find)))
         self.assertEqual(lost, [])
-        self.assertEqual(self.reworded_script().left(pairs, self.lint.NUMBER), [
+        self.assertEqual(self.reworded_script().left(pairs, self.lint), [
             "numbers: 10: from 'Blorpo waits 10 s (ADR 0003).'",
             "fewer: 2 passage(s), now 0: 'Wait 5 s, as Blorpo 1.44 does.' / '- **Wait for good, as Blorpo.** Lost.'",
             "numbers: 5 1.44: from 'Wait 5 s, as Blorpo 1.44 does.'"])
