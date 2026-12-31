@@ -109,7 +109,19 @@ SOURCE_NOTICE = (
     "// Logic Limited, licensed under the Apache License, Version 2.0. They were rewritten in",
     "// Rust and changed. The NOTICE file has the whole notice.",
 )
-SOURCE_NOTICE_FILES = ()
+SOURCE_NOTICE_FILES = (
+    "crates/cavalry-driver/src/sender.rs",
+    "crates/cavalry-log/src/layout.rs",
+    "crates/cavalry-proto/src/cluster.rs",
+    "crates/cavalry-raft/src/consensus.rs",
+    "crates/cavalry-shm/src/broadcast/cells.rs",
+    "crates/cavalry-shm/src/broadcast/layout.rs",
+    "crates/cavalry-shm/src/command_ring/cells.rs",
+    "crates/cavalry-shm/src/command_ring/layout.rs",
+    "crates/cavalry-shm/src/log/file.rs",
+    "crates/cavalry-shm/src/log/layout.rs",
+    "crates/cavalry-shm/src/spsc.rs",
+)
 
 RULE = "-" * 80
 

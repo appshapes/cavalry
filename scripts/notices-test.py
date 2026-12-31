@@ -9,6 +9,7 @@ import contextlib
 import importlib.util
 import io
 import os
+import re
 import tempfile
 import unittest
 
@@ -185,6 +186,13 @@ class Render(unittest.TestCase):
         for name in ("NOTICE", "LICENSE"):
             with open(os.path.join(ROOT, name), encoding="utf-8") as handle:
                 self.assertIn(handle.read().strip("\n"), text)
+
+    def test_notice_and_the_list_of_source_files_name_the_same_files(self):
+        with open(os.path.join(ROOT, "NOTICE"), encoding="utf-8") as handle:
+            notice = " ".join(handle.read().split())
+        named = [f"crates/{crate}/src/{file}" for crate, files in re.findall(r"(cavalry-[a-z]+) \(([^)]*)\)", notice)
+                 for file in files.split(", ")]
+        self.assertEqual(sorted(named), sorted(notices.SOURCE_NOTICE_FILES))
 
     def test_stops_and_names_the_file_when_notice_is_gone(self):
         saved = notices.ROOT
