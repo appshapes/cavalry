@@ -99,11 +99,11 @@ Out of the finish line, each with its reason and each a slice or a Revisit claus
 it: wire encryption; the OpenTelemetry export, the console and discovery in
 `cavalry-control`; topics and request and reply; the Kubernetes operator and Helm chart;
 kernel bypass; multicast, the `tagged` strategy and the dynamic control mode; dynamic
-cluster membership and the session challenge; a benchmark page against another product
-on the same hardware; a platform beyond the two CI gates; a compatibility promise longer
-than one version to the next. The survey gives the order this ADR recommends for them
-and does not decide it: each is its own slice ADR when the one before it ends, as the
-five so far were.
+cluster membership and the session challenge; a benchmark page with a comparison on the
+same hardware; a platform beyond the two CI gates; a compatibility promise longer than
+one version to the next. The survey gives the order this ADR recommends for them and
+does not decide it: each is its own slice ADR when the one before it ends, as the five
+so far were.
 
 What needs a person's hand is listed in the survey and is three things: `kip`'s runner
 and the lab's network for card 232, which ADR 0052 already sends to Rjae on that
