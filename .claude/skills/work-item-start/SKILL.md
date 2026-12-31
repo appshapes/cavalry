@@ -53,6 +53,8 @@ brigade work-item move <number> doing       # or done; a list by its key or its 
 brigade work-item comment <number> <<'EOF'
 <the comment>
 EOF
+brigade release Cavalry                     # the project's releases; the one to come is not out
+brigade work-item release <number> Cavalry <version>    # it goes out in that one
 ```
 
 A refusal is final: print it once and stop, never retry it in another form. A work item's
@@ -157,11 +159,16 @@ recipient's address or customer name goes on it (the command refuses a credentia
    is not the squash's own run, that it is the next one that started and which landings it
    covers, what changed, every existing file touched and why, how each "Done when" item was
    checked, what of its scratch was kept and why (an entry by its name, never by a path
-   on this machine), and what is still open and who owns it. A comment holds at most
+   on this machine), the release it goes out in, or that it goes into none and why, and
+   what is still open and who owns it. A comment holds at most
    4,000 characters (`too_long`): say it in fewer words, and leave the long account to the
    pull request's body, which the comment names. No secrets, no addresses, no local paths,
    and no `Session stamp:` line: the board records the member and the session of every
-   comment itself. Then `brigade work-item move <number> done`. A work item is finished
+   comment itself. Then `brigade work-item move <number> done`, and after it, when the work
+   item changes something a user of the release gets, `brigade work-item release <number>
+   Cavalry <version>` with the release to come, the one `brigade release Cavalry` shows as
+   not out. One that changes a test, a gate, a workflow, a rule or a decision alone goes
+   into none (`CLAUDE.md`, Working rules for agents; ADR 0199). A work item is finished
    when it is on `master` with CI green. Do not close it: `brigade work-item close` takes
    it off the board's lists, and closing is the owner's word. When a "Done when" item is
    not met, it stays in Doing, and the comment says what is open and whose it is. Then
