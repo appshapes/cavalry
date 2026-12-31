@@ -772,7 +772,13 @@ fn a_leader_whose_recording_stopped_leads_on_until_a_quorum_can_vote() {
         assert_eq!(leader.commit_position(), commit, "nothing more commits");
         assert_eq!(leader.leader_recordings_stopped(), 0);
     }
-    // It has reached it: its floor is gone, and it can vote for a leader.
+    // It has reached it. A report it sent before then comes late, and is within the
+    // interval in which it is not answered again: its next report still says that its
+    // floor is gone, and that it can vote for a leader.
+    read(&mut leader, &mut io, ms + 9, &report(1, 96, 0));
+    read(&mut leader, &mut io, ms + 9, &report(1, 96, floor));
+    work(&mut leader, &mut io, ms + 9);
+    assert_eq!(leader.role(), Role::Leader);
     read(&mut leader, &mut io, ms + 10, &report(1, 96, 0));
     work(&mut leader, &mut io, ms + 10);
     assert_eq!(leader.role(), Role::Follower);

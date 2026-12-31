@@ -23,10 +23,12 @@ use elected_cluster::Safety;
 /// The members.
 const IDS: [i32; 3] = [0, 1, 2];
 
-/// The seeds `just test` runs. At 103, 140 and 160 the search, with a leader that gives
+/// The seeds `just test` runs. At 103 and 140 the search, with a leader that gives
 /// up whoever can vote, ends with a cluster that elects nobody, two of its members
-/// holding a vote floor; 137, 150 and 223 of the first 300 seeds do so too.
-const SEEDS: [u64; 3] = [103, 140, 160];
+/// holding a vote floor; 137, 150, 160 and 223 of the first 300 seeds do so too. At 184
+/// it ends with a leader that cannot write and never gives up, when that leader takes a
+/// follower's report that came late for a floor the follower still holds.
+const SEEDS: [u64; 3] = [103, 140, 184];
 
 /// How long the cluster may take to commit once the other faults have ended: the
 /// startup canvass of a member started again last, 60 s, and the times a member with

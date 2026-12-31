@@ -993,8 +993,8 @@ vote for another, as far as it can tell. It counts itself, and each other voter 
 active, whose last report was of a log that holds something, and that holds no vote
 floor ("A member that lost its log"). A voter holds one, for this rule, from the append
 position with the floor flag that it sends this leader until one without that flag and
-without the catch-up flag, at or past the last floor answer sent to it, while this
-leader runs no replay to it. A member clears its floor only behind a leader, so a leader
+without the catch-up flag, at or past this leader's append position as it was when the
+last one with the flag arrived, while this leader runs no replay to it. A member clears its floor only behind a leader, so a leader
 that left a new cluster's followers with their floors would leave a cluster that elects
 nobody again.
 

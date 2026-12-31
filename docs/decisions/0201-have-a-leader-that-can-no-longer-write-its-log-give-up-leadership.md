@@ -41,7 +41,9 @@ The rest is the election's. The rule changes who stands and when, and no vote: a
 
 A new cluster's followers take their first leader with their logs empty, so each holds a vote floor, and votes for nobody, until that leader has answered it (ADR 0161, ADR 0163). A leader that gave up in those first moments left a cluster that could never elect again. The seeded search found it: 6 of its first 300 seeds ended with no leader, each with two members that held a floor. Without the rule of this record, the same seeds passed that moment and went on. So the fault was this rule's, and not the price ADR 0161 names for a first leader that is lost for good.
 
-A leader can tell. A member that holds a floor says so in each append position until it has the leader's answer, and the leader knows the position it answered. It takes the floor as cleared when the member reports at or past that position with no flag and no replay running to it. While it waits, it commits nothing, as before this record.
+A leader can tell. A member that holds a floor says so in each append position until it has the leader's answer. Every answer is at or below the leader's append position when the last such report arrived. So the leader takes the floor as cleared when the member reports at or past that position with no flag, and no replay runs to it. A report that comes late can only make the leader wait for the member's next one. While it waits, it commits nothing, as before this record.
+
+The bound is that position and not "until an answer is sent". The search found why, at seed 184: a report that came late, too soon after the last answer to be answered again, was the last with the flag, and a leader that waited for its next answer waited for ever.
 
 The other cases in which a member withholds were read against this rule:
 

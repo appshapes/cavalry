@@ -937,8 +937,8 @@ struct Peer {
     answered_ns: Option<u64>,
     /// The append position this peer must report before this leader takes it that the
     /// peer holds no vote floor, −1 when it has not asked this leader for a floor
-    /// answer: the position last answered, or a bound no log reaches before the first
-    /// answer is sent (ADR 0201).
+    /// answer or has since reached it: this leader's own append position when it last
+    /// asked, which is at or past every answer sent to it before (ADR 0201).
     floor_until: i64,
 }
 
@@ -1685,10 +1685,12 @@ impl Consensus {
                     // names its present run's session was written after this leader
                     // read that run (ADR 0163).
                     if flags & APPEND_POSITION_FLAG_FLOOR != 0 {
-                        if let Some(peer) = self.peers.get_mut(index)
-                            && peer.floor_until < 0
-                        {
-                            peer.floor_until = i64::MAX;
+                        // Set whether or not an answer goes out now: a report that
+                        // comes late, within an interval of the last answer, is the
+                        // last with the flag from a member that has taken it.
+                        let own = self.append_position;
+                        if let Some(peer) = self.peers.get_mut(index) {
+                            peer.floor_until = peer.floor_until.max(own);
                         }
                         if let Some(session_id) = self.reading_session {
                             self.answer_floor(index, follower_member_id, session_id, clock, io);
