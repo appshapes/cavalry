@@ -547,9 +547,9 @@ runs, on both bench hosts.
 Image handlers and the invoker mode (ADR 0021's Revisit); counters and `add counter`
 (ADR 0019's Revisit); the channel status as a function, which the counters file holds;
 a vectored offer, the controlled and block polls and the fragment assemblers;
-destinations;
-`revoke` and `append_padding`; `local_sockaddrs`; `print_counters` and the functions
-that open the counters file without a client,
+destinations; ending a publication at once, without the linger of a close, and padding
+it on request; the local addresses that a publication or a subscription is bound to;
+printing the counters; opening the counters file without a client,
 which `cavalry doctor` serves; `cavalry_header_position` and the position context
 in the header's values, which the Rust handler's header does not carry (Context);
 `Cavalry::counters()`, with the counters; and the `reason()` names of `Offer`,

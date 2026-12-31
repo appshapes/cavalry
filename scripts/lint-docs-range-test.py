@@ -231,6 +231,25 @@ class Range(Repository):
         self.assertIn("docs/decisions/0001-uno.md was Accepted", found[0])
 
 
+class Titles(Repository):
+    """docs/SUMMARY.md lists a decision record under the record's own title."""
+
+    def listed(self, title):
+        self.lint.SUMMARY = self.root / "docs/SUMMARY.md"
+        self.lint.DECISIONS = self.root / "docs/decisions"
+        self.commit("docs/decisions/0001-one.md", "# 0001. Wait `n` times\n\n- **Status:** Accepted\n")
+        self.commit("docs/SUMMARY.md", f"- [{title}](decisions/0001-one.md)\n")
+        self.lint.findings.clear()
+        self.lint.check_adrs()
+        return self.lint.findings
+
+    def test_the_title_there_is_the_records(self):
+        self.assertEqual(self.listed("0001. Wait `n` times"), [])
+        found = self.listed("0001. Wait")
+        self.assertEqual(len(found), 1)
+        self.assertIn("- [0001. Wait `n` times](decisions/0001-one.md)", found[0])
+
+
 class Reworded(Repository):
     """The one edit of an Accepted record's words (ADR 0203, "The two steps"), on a made-up
     name. 0001 and 0004 are on the list, 0005 is not."""
@@ -397,6 +416,15 @@ See `docs/decisions/0002-old.md`.
         self.commit("docs/decisions/0001-one.md", self.BEFORE % "0001")
         self.lint.UNWORDED = "0" * 40
         self.assertIn("git fetch --unshallow", self.again(self.AFTER % "0001")[0])
+
+    def test_the_script_lists_a_sentence_of_our_own_that_went_with_a_name(self):
+        spec = importlib.util.spec_from_file_location("reworded", HERE / "reworded.py")
+        script = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(script)
+        find = self.names.finder(self.names.NAMES)
+        before = ["Blorpo waits 10 s. We wait 5 s, since a member answers within 2 s. The wait is bounded."]
+        self.assertEqual(script.gone(before, "The wait\nis bounded.", lambda t: bool(self.names.read("", t, find))),
+                         ["We wait 5 s, since a member answers within 2 s."])
 
     def test_the_list_is_of_records_there_are_and_goes_when_none_of_them_names_a_product(self):
         lint = load()

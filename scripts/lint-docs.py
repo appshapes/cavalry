@@ -35,7 +35,8 @@ Checks:
           names a file of the book and an id of that page (ADR 0197)
   adrs    every file in docs/decisions/ is NNNN-title.md with a matching "# NNNN." title
           and a Status of Accepted, Superseded by NNNN or Rejected; numbers are
-          unique. A file is never Proposed: a decision that waits is a work item on
+          unique; and docs/SUMMARY.md lists each under its title, word for word. A file
+          is never Proposed: a decision that waits is a work item on
           the Brigade Board (.claude/rules/docs.md, Decisions; ADR 0119)
   glossary
           the first dotted segment of every counter name in counters.toml, underscores
@@ -111,7 +112,7 @@ SCHEME = re.compile(r"^[a-z][a-z0-9+.-]*:")
 # product (ADR 0203, "The two steps"; work item 811): the records in which
 # scripts/lint-names.py found a name at `UNWORDED`, the commit whose text each is read
 # against. `reworded` holds the rest of each. The last share of work item 811 takes all of
-# this away, with `blocks`, `reworded` and their tests.
+# this away, with `blocks`, `reworded`, their tests and scripts/reworded.py.
 UNWORDED = "93666d0"
 REWORDED = frozenset("""
     0001 0007 0008 0009 0010 0011 0012 0013 0014 0015 0016 0018 0019 0020 0021 0022 0023
@@ -457,6 +458,7 @@ def adr_status(text: str) -> str | None:
 def check_adrs() -> int:
     seen: dict[str, Path] = {}
     files = sorted(p for p in DECISIONS.glob("*.md") if p.name != "0000-template.md")
+    summary = SUMMARY.read_text(encoding="utf-8") if SUMMARY.exists() else ""
     for p in files:
         m = ADR_NAME.match(p.name)
         if not m:
@@ -470,6 +472,9 @@ def check_adrs() -> int:
         first = text.splitlines()[0] if text else ""
         if not first.startswith(f"# {num}. "):
             find(f"adrs: {rel(p)} first line must start with '# {num}. '")
+        elif f"(decisions/{p.name})" in summary and f"[{first[2:]}](decisions/{p.name})" not in summary:
+            find(f"adrs: docs/SUMMARY.md lists {rel(p)} under another title than its own: write its line as "
+                 f"- [{first[2:]}](decisions/{p.name})")
         if adr_status(text) is None:
             if any(PROPOSED.match(line) for line in text.splitlines()):
                 find(f"adrs: {rel(p)} has the Status Proposed, which a file does not carry: "
