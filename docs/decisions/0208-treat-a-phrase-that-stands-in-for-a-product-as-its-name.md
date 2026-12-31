@@ -26,10 +26,10 @@ the sentence becomes. The places that change with this record:
 
 - `spec/command-ring.md`, "Unblocking", step 3: when the scan ends at the tail's index the
   driver writes nothing, because the next claim will bound the gap.
-- `spec/command-ring.md`, "When the ring is full": a record that fits neither before the
-  end of the ring nor at its start leaves only the padding record to the end, so that the
-  next claim begins at index 0. The citation of ADR 0014 there goes too: it stood behind
-  the clause, and that record does not describe this case.
+- `spec/command-ring.md`, "When the ring is full": when the ring has room in all, a record
+  that fits neither before its end nor at its start leaves only the padding record to the
+  end, so that the next claim begins at index 0. The citation of ADR 0014 there goes too:
+  it stood behind the clause, and that record does not describe this case.
 - `crates/cavalry-shm/src/command_ring/file.rs`, a comment on the message slice of a claim:
   a live producer that stalls for longer than the unblock timeout breaks the assumption
   that the page states.

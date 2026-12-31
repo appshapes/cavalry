@@ -419,11 +419,11 @@ impl Producer {
     /// anything is read; a closed or stopped driver is [`CommandRingError::DriverClosed`]
     /// or [`CommandRingError::DriverTimeout`]; a ring with too few free bytes is
     /// [`CommandRingError::Full`]; a corrupt tail is [`CommandRingError::Tail`]. Nothing
-    /// is written on any of them, with one exception: a `Full` for a record that fits
-    /// neither before the end of the ring nor at its start leaves a padding record to the
-    /// end. A record whose index the driver padded before the claim word landed is
-    /// [`CommandRingError::Unblocked`]: the tail has moved past it, and the caller claims
-    /// again (ADR 0018).
+    /// is written on any of them, with one exception: when the ring has enough free bytes
+    /// in all, but too few before its end and too few at its start, `Full` leaves a
+    /// padding record to the end. A record whose index the driver padded before the claim
+    /// word landed is [`CommandRingError::Unblocked`]: the tail has moved past it, and the
+    /// caller claims again (ADR 0018).
     pub fn try_claim(
         &mut self,
         type_id: i32,
