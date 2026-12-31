@@ -1,3 +1,7 @@
+// Parts of this file follow algorithms in Aeron and Agrona, Copyright 2014-2025 Real
+// Logic Limited, licensed under the Apache License, Version 2.0. They were rewritten in
+// Rust and changed. THIRD-PARTY-NOTICES.txt has the whole notice.
+
 //! The log buffer on disk: creating it, mapping it, the publisher's appender, the
 //! subscriber's reader, the replayer's writer and the driver's duties, each over the
 //! cells of `cells`. Every `unsafe` block that touches a mapping is in this module;
@@ -1134,9 +1138,8 @@ pub struct Poll {
 }
 
 /// What the handler of a controlled read does with the data frame it was given
-/// (`spec/log-buffer.md`, "Reading"; ADR 0114). In Aeron, this is
-/// `ControlledFragmentHandler.Action`, without its `COMMIT`: a read stores its
-/// position once, when it ends.
+/// (`spec/log-buffer.md`, "Reading"; ADR 0114). None of them stores the position in
+/// the middle of a read: a read stores its position once, when it ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Action {
     /// The frame is taken and the read goes on to the next.
@@ -1255,7 +1258,7 @@ impl TermReader {
     /// "Reading"; ADR 0066): the read also stops before the first frame that begins at
     /// or past the limit, committed or not, and a frame that begins below it is
     /// delivered whole. A limit at or below the reader's position reads nothing, and
-    /// the position never moves back. In Aeron, this is `Image.boundedPoll`.
+    /// the position never moves back.
     ///
     /// A loop of its own and not a parameter of [`TermReader::poll`]: that loop is the
     /// subscriber's per-message path and its shape is measured, as its comment says,
@@ -1318,7 +1321,7 @@ impl TermReader {
     /// position stays at the frame's first byte, the frame is not counted, and the
     /// next read hands the same frame to its handler again. Padding below a frame
     /// that is not taken is passed, as in any read. A `limit_position` of `i64::MAX`
-    /// reads with no bound. In Aeron, this is `Image.boundedControlledPoll`.
+    /// reads with no bound.
     ///
     /// It is for a reader that learns from a frame whether it can take it: a frame it
     /// must write somewhere that has no room now, or one that ends what the frames
@@ -1384,12 +1387,12 @@ impl TermReader {
         })
     }
 
-    /// Scans a block of committed frames from the position, as Aeron's
-    /// `TermBlockScanner` does behind `Image.rawPoll`: it loads each frame's length with
-    /// an acquire load and checks the frame as `spec/frame.md` says, as [`TermReader::poll`]
-    /// does, and takes whole frames in order until the next would carry the block past
-    /// `limit` bytes, the term ends, or a frame is not yet committed. The first committed
-    /// frame is always taken, so a block makes progress under any limit. A padding frame
+    /// Scans a block of committed frames from the position: it loads each frame's length
+    /// with an acquire load and checks the frame as `spec/frame.md` says, as
+    /// [`TermReader::poll`] does, and takes whole frames in order until the next would
+    /// carry the block past `limit` bytes, the term ends, or a frame is not yet
+    /// committed. The first committed frame is always taken, so a block makes progress
+    /// under any limit. A padding frame
     /// at the position is a block of its own, with its header as the bytes and its
     /// aligned length as the length; a padding frame after the first frame ends the
     /// block before it. A frame that fails a check is [`LogError::Frame`], and nothing is

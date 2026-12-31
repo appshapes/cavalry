@@ -118,9 +118,6 @@ them after the beta.
   operator does about each.
 - May use `async` and an executor: nothing a message passes through lives here.
 
-In Aeron, this is AeronStat and hand-written tooling: the open project has no admin API
-and no OpenTelemetry export ([glossary](../../docs/glossary.md)).
-
 ## What it must never do
 
 - Sit on the path a message takes. The data plane never waits on this crate, and no

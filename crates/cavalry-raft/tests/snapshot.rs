@@ -3571,8 +3571,8 @@ fn a_leader_takes_a_control_toggle_once_and_every_member_takes_its_snapshot() {
         assert_eq!(toggle_taken(member), (-1, -1), "no toggle taken yet");
     }
 
-    // A toggle beside a follower, and one beside the leader that holds Aeron's
-    // suspend, 2: neither is taken, however long they stay.
+    // A toggle beside a follower, and one beside the leader that holds 2, suspend, on
+    // which this version does not act: neither is taken, however long they stay.
     let beside_follower = Toggle::add(&members[1], CONTROL_TOGGLE_SNAPSHOT);
     let suspend = Toggle::add(&members[0], 2);
     run_past_a_whole_look(&mut members);

@@ -1113,9 +1113,9 @@ pub struct Located {
     pub term_offset: i32,
 }
 
-/// Locates `position` in recording `descriptor`, by Aeron's rule: the first segment
-/// starts at the start position's term base, and each next one a segment file length
-/// further.
+/// Locates `position` in recording `descriptor`, by the rule for segment base positions
+/// (`spec/durable-log.md`, "Segment files"): the first segment starts at the start
+/// position's term base, and each next one a segment file length further.
 pub fn locate(descriptor: &Descriptor, position: i64) -> Result<Located, LayoutError> {
     if position < descriptor.start_position || position % FRAME_ALIGNMENT != 0 {
         return Err(LayoutError::Position { found: position });

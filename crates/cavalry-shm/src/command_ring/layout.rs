@@ -1,3 +1,7 @@
+// Parts of this file follow algorithms in Aeron and Agrona, Copyright 2014-2025 Real
+// Logic Limited, licensed under the Apache License, Version 2.0. They were rewritten in
+// Rust and changed. THIRD-PARTY-NOTICES.txt has the whole notice.
+
 //! The bytes and the arithmetic of `spec/command-ring.md`, version 1, on plain values:
 //! the constants, the header encoding and its checks, the record header, and the claim,
 //! commit, unblock and read arithmetic, each as a function a caller feeds the values it

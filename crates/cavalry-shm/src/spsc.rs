@@ -3,8 +3,7 @@
 //! queues; invariant 3: a fixed capacity and a stated behaviour when full). The client's
 //! conductor thread hands the user's thread the images the driver announced through one
 //! of these, and gets the mappings back through another, so that neither thread opens,
-//! unmaps or waits on the other (ADR 0021). In Agrona, this is
-//! `OneToOneConcurrentArrayQueue`, with `offer` and `poll` (`docs/glossary.md`).
+//! unmaps or waits on the other (ADR 0021).
 //!
 //! The protocol is the classic one: the producer owns `tail`, the consumer owns `head`,
 //! both count up without wrapping, and a slot is `position % capacity`. The producer

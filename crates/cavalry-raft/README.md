@@ -540,9 +540,6 @@ commit path runs per message.
   start from a peer's snapshot, for a member that lost its log directory beside
   members whose logs no longer begin at position 0 (work item 365).
 
-In Aeron, this is Cluster, with Cluster Standby as a paid component
-([glossary](../../docs/glossary.md)).
-
 ### What the sessions do not do yet
 
 A message of the session protocol is one frame. A client's message and a service's

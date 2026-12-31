@@ -89,9 +89,6 @@ Data plane.
   `&'static str` made at compile time, and `BOOK` is the address every version's book
   is under (ADR 0197). Every error message and every `doctor` finding ends with one.
 
-In Aeron, this is the transport protocol specification and its frame layouts
-([glossary](../../docs/glossary.md)).
-
 ## What it must never do
 
 - Implement behaviour that `spec/` does not specify. Unspecified behaviour is a bug in

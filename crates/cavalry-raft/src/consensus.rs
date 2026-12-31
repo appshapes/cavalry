@@ -3224,7 +3224,7 @@ impl Consensus {
                 log_session_id: log.session_id,
                 app_version: 0,
                 // Whether this term is of the leader's first election since it
-                // started, as Aeron's leader sends its own node startup (ADR 0089).
+                // started (ADR 0089).
                 is_startup: self.led_from_start,
                 commit_position: self.commit_position,
             },

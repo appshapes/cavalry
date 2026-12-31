@@ -92,7 +92,7 @@ pub struct Config {
     /// streams"; ADR 0060).
     pub cluster_members: Option<String>,
     /// `cluster.member.id`: this driver's member id in the members string; `None` for
-    /// no member, the key unset or set to −1, its default and Aeron's null value
+    /// no member, the key unset or set to −1, its default and the protocol's null value
     /// (`spec/cluster.md`, "Values"; ADR 0060).
     pub cluster_member_id: Option<i32>,
 }

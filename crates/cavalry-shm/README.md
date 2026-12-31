@@ -107,9 +107,6 @@ the two crates where `unsafe` is permitted.
   name could map another driver's file (`spec/client-protocol.md`, "The driver
   directory" and "The records a client writes"; ADR 0179).
 
-In Aeron, this is the log buffer layout and the CnC file, which Agrona provides
-([glossary](../../docs/glossary.md)).
-
 ## What it must never do
 
 - Carry an `unsafe` block without a `// SAFETY:` comment naming the invariant and where
@@ -192,7 +189,7 @@ The counters file has its own example, the doctest of the `counters` module.
   duties and the checks a reader runs, in order. The book shows the same page as
   [`docs/reference/log-buffer.md`](../../docs/reference/log-buffer.md).
   [ADR 0013](../../docs/decisions/0013-lay-out-the-log-buffer.md) is why the layout is
-  Aeron's and why positions are counters.
+  this one and why positions are counters.
   [`spec/vectors/log-buffer.json`](../../spec/vectors/log-buffer.json) runs in
   `tests/log_buffer_conformance.rs` on every `just test`; `tests/log_buffer.rs` is the
   file on disk, the full term first.
@@ -204,7 +201,7 @@ The counters file has its own example, the doctest of the `counters` module.
   [`docs/reference/command-ring.md`](../../docs/reference/command-ring.md) and
   [`docs/reference/broadcast-buffer.md`](../../docs/reference/broadcast-buffer.md).
   [ADR 0014](../../docs/decisions/0014-lay-out-the-command-ring-and-broadcast-buffer.md)
-  is why both are Agrona's rings behind a Cavalry header and what Cavalry added. Their
+  is why the two are laid out this way behind a Cavalry header. Their
   vectors run in `tests/command_ring_conformance.rs` and
   `tests/broadcast_buffer_conformance.rs` on every `just test`; `tests/command_ring.rs`
   and `tests/broadcast_buffer.rs` are the files on disk, the full ring and the lapped
@@ -220,7 +217,7 @@ The counters file has its own example, the doctest of the `counters` module.
   every mapping is made resident when it is made, with the trace that found the faults;
   `tests/pre_touch.rs` reads the residency back from `/proc/self/smaps` on Linux.
 - [ADR 0012](../../docs/decisions/0012-lay-out-the-counters-file.md), why the layout is
-  Aeron's records behind a Cavalry header and why `memmap2` maps it;
+  these records behind a Cavalry header and why `memmap2` maps it;
   [ADR 0010](../../docs/decisions/0010-validate-peer-written-shared-memory.md), why
   every peer-written field is checked against a bound; and
   [ADR 0011](../../docs/decisions/0011-pad-peer-shared-fields-to-128-bytes.md), why a
