@@ -89,8 +89,6 @@ WAITS = (
     "clients/go/README.md", "clients/jvm/README.md", "clients/dotnet/README.md",
     # 810, parts 3 and 4
     "clients/", "conformance/", "crates/", "counters.toml", "config.toml", "docs/reference/",
-    # 810, part 5
-    "spec/",
 )
 
 RUN = re.compile(r"[a-z0-9]+")
