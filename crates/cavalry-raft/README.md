@@ -599,7 +599,7 @@ for member in [0, 1, 2] {
   the members string and the streams, the log's entries and their positions, the
   consensus messages, the session protocol, the election's states, the timeouts and
   what a reader rejects; its vectors are `spec/vectors/cluster.json`.
-- [ADR 0058](../../docs/decisions/0058-specify-the-cluster-protocol-from-aerons-codecs.md),
+- [ADR 0058](../../docs/decisions/0058-specify-the-cluster-protocol.md),
   why the protocol is Aeron Cluster's field for field under a header of Cavalry's own,
   and [ADR 0052](../../docs/decisions/0052-build-raft-on-the-durable-log-fifth.md), the
   slice's eight features in order, of which this crate's are the third to the seventh.

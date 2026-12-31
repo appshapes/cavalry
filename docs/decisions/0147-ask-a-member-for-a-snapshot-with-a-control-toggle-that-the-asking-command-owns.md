@@ -232,7 +232,7 @@ it: the round of feature 6 needs it, and nothing else of feature 5 moves.
 - `crates/cavalry-raft/src/toggle.rs`, `src/module.rs` (`take_control_toggle`),
   `tests/snapshot.rs`; `crates/cavalry-proto/src/cluster.rs` (`control_toggle_key`,
   `control_toggle_id`); `counters.toml`.
-- [ADR 0138](0138-draw-the-finish-line-at-a-beta-that-is-an-alternative-to-aeron-and-build-it-sixth.md),
+- [ADR 0138](0138-draw-the-finish-line-at-a-beta-and-build-it-sixth.md),
   the feature order;
   [ADR 0136](0136-run-the-versions-of-one-major-as-one-cluster-and-upgrade-from-the-last-tree-of-the-version-before.md),
   what a version of one major may change;

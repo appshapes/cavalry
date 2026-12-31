@@ -850,7 +850,7 @@ Until then the newest entries are there.
   buffer version 1 with the image type and the receiver window, and client protocol
   version 4 with the `cavalry:udp` channel, the channel status indicator id and error
   codes 4 and 9; the pages, their vectors and the two crates land with the acceptance
-  ([ADR 0040](docs/decisions/0040-adopt-aerons-transport-frames-as-the-udp-transport.md);
+  ([ADR 0040](docs/decisions/0040-adopt-the-control-frames-and-rules-of-the-udp-transport.md);
   card 179).
 - ADR 0040 Accepted: the UDP transport's wire format is specified. `spec/udp.md`
   version 0 has Aeron's control frames field for field, the setup frame, the status
@@ -867,7 +867,7 @@ Until then the newest entries are there.
   code 1 and the reason. A version 3 client closes on a version 4 driver's first
   `publication ready`; restart clients before the driver. The soak host's samples
   double with the counters file, to about 9 GB a day
-  ([ADR 0040](docs/decisions/0040-adopt-aerons-transport-frames-as-the-udp-transport.md);
+  ([ADR 0040](docs/decisions/0040-adopt-the-control-frames-and-rules-of-the-udp-transport.md);
   card 179).
 - ADR 0041, Proposed: the UDP sender is the driver's fourth dedicated thread,
   `DriverThread::Sender`, linked to the conductor by two bounded queues as the recorder
@@ -1244,7 +1244,7 @@ Until then the newest entries are there.
   pinned tool of `just lint` and not a dependency, `conformance/c/` is the first
   runner, and two bench rows run through the ABI. The page, the crate, the runner and
   the rows land with the acceptance
-  ([ADR 0051](docs/decisions/0051-expose-the-client-api-as-a-c-abi-with-aerons-names.md);
+  ([ADR 0051](docs/decisions/0051-expose-the-client-api-as-a-c-abi.md);
   card 204).
 - The driver's replayer removes a purged, truncated or deleted recording's segment
   files without allocating, while the log directory's path is at most 337 bytes, the
@@ -1277,7 +1277,7 @@ Until then the newest entries are there.
   runs first; `spec/vectors/c-abi.json`, written by `spec/vectors/c-abi.py`, will hold
   the committed header to the page once `cavalry-ffi`'s test reads it. `spec/README.md` admits an ABI page and its kind of
   vector, and `spec/client-protocol.md` keeps its error codes below 100 for the ABI
-  ([ADR 0051](docs/decisions/0051-expose-the-client-api-as-a-c-abi-with-aerons-names.md);
+  ([ADR 0051](docs/decisions/0051-expose-the-client-api-as-a-c-abi.md);
   card 204).
 - `CLAUDE.md`'s working rules say which decisions a session makes and which it sends:
   a choice between options is the session's own, on its recommendation, recorded with
@@ -1312,7 +1312,7 @@ Until then the newest entries are there.
   per-message functions, and its README's example calls the ABI from Rust with an
   embedded driver. `CLAUDE.md`'s definition of the data plane gains the boundary's
   three parts
-  ([ADR 0051](docs/decisions/0051-expose-the-client-api-as-a-c-abi-with-aerons-names.md);
+  ([ADR 0051](docs/decisions/0051-expose-the-client-api-as-a-c-abi.md);
   card 204).
 - The bench's client rows no longer count the driver's conductor retiring the
   subscriber's subscription inside the measured loop: the subscriber thread hands its
@@ -1348,14 +1348,14 @@ Until then the newest entries are there.
   program with the runner's C compiler, and runs it against a driver on a directory
   of its own; `just conformance` runs it after the Rust vector suites, with
   `cavalry-ffi`'s header test among them
-  ([ADR 0051](docs/decisions/0051-expose-the-client-api-as-a-c-abi-with-aerons-names.md);
+  ([ADR 0051](docs/decisions/0051-expose-the-client-api-as-a-c-abi.md);
   card 204).
 - `just bench` measures the client path through the C ABI, `claim_commit_32_ffi` and
   `one_way_32_ffi`: `cavalry-ffi`'s `extern "C"` functions in the bench's own binary,
   behind the crate's `harness` module, with the client rows' driver, pins, warm-up and
   allocation window, so the two sets of rows differ by the boundary alone; the rows
   join each host's baseline as ADR 0033's rule for a new row has it
-  ([ADR 0051](docs/decisions/0051-expose-the-client-api-as-a-c-abi-with-aerons-names.md);
+  ([ADR 0051](docs/decisions/0051-expose-the-client-api-as-a-c-abi.md);
   card 204).
 - `cavalry-ffi` takes its reviews' notes: `cavalry_replay_ended` refuses a null
   `position` or `reason` as it refuses any null required pointer; the
@@ -1632,13 +1632,13 @@ Until then the newest entries are there.
   snapshot marker, the election's eighteen states, the quorum and commit position rules,
   the sessions, Aeron's timeouts as constants and what a reader rejects, with 181 vectors
   from `spec/vectors/cluster.py` and a glossary row per term
-  ([ADR 0058](docs/decisions/0058-specify-the-cluster-protocol-from-aerons-codecs.md);
+  ([ADR 0058](docs/decisions/0058-specify-the-cluster-protocol.md);
   `docs/reference/cluster.md`; card 226).
 - `cavalry-proto` reads and writes every message of `spec/cluster.md` in `cluster`, the
   members string and the protocol's arithmetic, allocating nothing, and `just
   conformance` runs its 181 vectors through `tests/cluster_conformance.rs`, with a
   no-panic test on every commit and a `cluster` fuzz target under `just fuzz`
-  ([ADR 0058](docs/decisions/0058-specify-the-cluster-protocol-from-aerons-codecs.md);
+  ([ADR 0058](docs/decisions/0058-specify-the-cluster-protocol.md);
   card 226).
 - `spec/udp.md` version 2 adds the position keys `init-term-id`, `term-id` and
   `term-offset`, which create a publication at a position, and `spec/client-protocol.md`
@@ -1712,7 +1712,7 @@ Until then the newest entries are there.
   and the two events over 28 new vectors, 143 in all, and the driver answers both
   commands with code 11 until its registry lands, the second of the ADR's three
   changes
-  ([ADR 0062](docs/decisions/0062-add-a-clients-counter-with-aerons-counter-commands.md);
+  ([ADR 0062](docs/decisions/0062-add-a-clients-counter-with-counter-commands.md);
   card 227).
 - The driver adds and frees a client's counter: `add counter` allocates a record of
   the counters file with the type id, key and label the client gave and answers
@@ -1723,7 +1723,7 @@ Until then the newest entries are there.
   `counters.toml` gains the scope `client` and its first counter,
   `cluster.commit_position`, which a cluster member's consensus module will add; the
   code 11 the driver answered both commands with is gone
-  ([ADR 0062](docs/decisions/0062-add-a-clients-counter-with-aerons-counter-commands.md);
+  ([ADR 0062](docs/decisions/0062-add-a-clients-counter-with-counter-commands.md);
   card 227).
 - The Rust client adds a counter: `Cavalry::add_counter(type_id, key, label)` returns a
   `Counter` the client owns, whose value it alone writes, with `store_release` for a
@@ -1732,7 +1732,7 @@ Until then the newest entries are there.
   the `Counter` is closed or dropped and when the client closes or is timed out, and a
   `Counter` stores nothing once its client is closed. A key or a label past its bound
   is refused before anything is sent. `cavalry` re-exports `Counter`
-  ([ADR 0062](docs/decisions/0062-add-a-clients-counter-with-aerons-counter-commands.md);
+  ([ADR 0062](docs/decisions/0062-add-a-clients-counter-with-counter-commands.md);
   card 227).
 - A driver's session ids start at a random i32, as `spec/client-protocol.md` has
   always said. The first id came from the driver's clock, in steps of 256 ns, so two
@@ -3323,7 +3323,7 @@ Until then the newest entries are there.
   is superseded, and the gate across three hosts runs each night and for the release
   candidate instead of at every push. The survey page was read again at 20741de3,
   and the README's status now says that the cluster works on one host
-  ([ADR 0138](docs/decisions/0138-draw-the-finish-line-at-a-beta-that-is-an-alternative-to-aeron-and-build-it-sixth.md);
+  ([ADR 0138](docs/decisions/0138-draw-the-finish-line-at-a-beta-and-build-it-sixth.md);
   [Where is Cavalry, and what is left before the beta?](docs/explanation/where-cavalry-is-and-what-is-left.md);
   work item 360).
 - The latency gate no longer paces a change. No pull request and no push takes a bench
@@ -3366,7 +3366,7 @@ Until then the newest entries are there.
   padding
   ([What does Brigade's server rely on?](docs/explanation/what-brigades-server-relies-on.md);
   [Change a call that Brigade's server makes](docs/how-to/change-a-call-that-brigades-server-makes.md);
-  [ADR 0138](docs/decisions/0138-draw-the-finish-line-at-a-beta-that-is-an-alternative-to-aeron-and-build-it-sixth.md),
+  [ADR 0138](docs/decisions/0138-draw-the-finish-line-at-a-beta-and-build-it-sixth.md),
   condition 9; work item 362).
 - `just conformance` holds that a log directory written by an older build opens under
   this one in place. `conformance/upgrade/log-directory.sh` builds the tree that
@@ -3396,7 +3396,7 @@ Until then the newest entries are there.
   a laptop
   ([Read the nightly run of Brigade's server](docs/how-to/read-the-nightly-run-of-brigades-server.md);
   [ADR 0142](docs/decisions/0142-build-brigades-server-against-master-each-night-through-a-cargo-patch.md);
-  [ADR 0138](docs/decisions/0138-draw-the-finish-line-at-a-beta-that-is-an-alternative-to-aeron-and-build-it-sixth.md),
+  [ADR 0138](docs/decisions/0138-draw-the-finish-line-at-a-beta-and-build-it-sixth.md),
   feature 2; work item 362).
 - A cluster member lists a snapshot of its consensus module only once its own log has
   synced to the snapshot's position, up to 2 s after the snapshot's recording stops,

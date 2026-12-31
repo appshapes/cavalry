@@ -71,7 +71,7 @@ the two crates where `unsafe` is permitted.
   construction, whose `offer` returns the item when the queue is full and whose `poll`
   returns `None` when it is empty. The client's conductor hands the user's thread its
   images through one, and gets the mappings back through another
-  ([ADR 0021](../../docs/decisions/0021-shape-the-client-api-after-aerons.md)). The
+  ([ADR 0021](../../docs/decisions/0021-shape-the-client-api-with-a-conductor-thread-and-no-lock.md)). The
   MPSC queue between the driver's own threads comes with the sender and receiver.
 - Owns the counters file, the shared-memory file where the driver publishes every
   counter. It is the primary instrument: cheaper than a log line, and it survives a

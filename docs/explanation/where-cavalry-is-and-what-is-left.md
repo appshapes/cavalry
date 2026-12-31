@@ -5,7 +5,7 @@ and what work is left before a team can use it in place of Aeron. It was read ag
 for work item 360 on 2026-11-21, against `master` at commit 20741de3. Every state on
 this page is the state at that commit, but for a state that a feature changed when it
 landed, which gives the date. The line itself is decided in
-[ADR 0138](../decisions/0138-draw-the-finish-line-at-a-beta-that-is-an-alternative-to-aeron-and-build-it-sixth.md);
+[ADR 0138](../decisions/0138-draw-the-finish-line-at-a-beta-and-build-it-sixth.md);
 this page is the reading of the repository behind that decision, and the order of the
 work that reaches the line. On 2026-12-13 [ADR 0187](../decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md) redrew that line by the owner's
 rulings of that day: the cluster's high availability beyond the failover on `master`,
@@ -489,7 +489,7 @@ Revisit fires, and this page becomes the survey for the slice after it.
 
 ## Decisions behind this page
 
-- [ADR 0138](../decisions/0138-draw-the-finish-line-at-a-beta-that-is-an-alternative-to-aeron-and-build-it-sixth.md),
+- [ADR 0138](../decisions/0138-draw-the-finish-line-at-a-beta-and-build-it-sixth.md),
   the finish line and the sixth slice.
 - [ADR 0187](../decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md), the finish line redrawn by the owner's rulings of 2026-12-13, and what
   it leaves for after the beta.

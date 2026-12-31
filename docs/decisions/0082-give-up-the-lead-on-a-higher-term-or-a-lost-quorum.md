@@ -224,7 +224,7 @@ so. Leader ready still waits for every member heard (ADR 0081).
   the election and what card 228 builds of it.
 - [ADR 0067](0067-register-the-elections-state-machine-with-its-core-and-count-each-step.md),
   the election's state machine in `counters.toml`.
-- [ADR 0058](0058-specify-the-cluster-protocol-from-aerons-codecs.md), the protocol,
+- [ADR 0058](0058-specify-the-cluster-protocol.md), the protocol,
   Raft's step-down and the departures from Aeron.
 - Aeron's `Election.java`, `onCommitPosition` and `leaderReady`, read on 2026-11-11:
   <https://github.com/aeron-io/aeron/blob/master/aeron-cluster/src/main/java/io/aeron/cluster/Election.java>.
