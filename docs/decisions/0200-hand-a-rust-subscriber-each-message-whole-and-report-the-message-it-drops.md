@@ -98,8 +98,9 @@ conforms, as the five other clients' do, so no conformance vector or test change
 
 ## Alternatives considered
 
-- **A closure that wraps the handler, for `Subscription::poll` to call.** Lost: a handler sees frames alone. It learns neither that padding ended a message nor
-  that an image has gone, so it would report late or never, and would hold the buffer.
+- **A closure that wraps the handler, for `Subscription::poll` to call.** Lost: a handler
+  sees frames alone. It learns neither that padding ended a message nor that an image has
+  gone, so it would report late or never, and would hold the buffer.
 - **A second handler, or a `Result` in the handler, for the report.** Lost: every other
   fault of a subscriber is the poll's own answer (ADR 0021), which `?` carries and a
   binding turns into an exception.
@@ -119,8 +120,8 @@ conforms, as the five other clients' do, so no conformance vector or test change
   the message with it, unreported (invariant 1).
 - **The same limit, with the message dropped and reported.** Lost: it drops messages that
   the subscriber had the means to read, to save a small part of what its logs take.
-- **A buffer that grows from small.** Lost: it copies the message again at
-  each growth, inside a poll, and unwritten pages cost nothing.
+- **A buffer that grows from small.** Lost: it copies the message again at each growth,
+  inside a poll, and unwritten pages cost nothing.
 - **A counter in the counters file.** Lost for now: the client would add it through a
   command, which every assembler would then wait for, and the program that polls is told
   already.
