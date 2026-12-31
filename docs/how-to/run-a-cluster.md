@@ -293,8 +293,8 @@ committed once a quorum, two of three, has it on disk.
   stopped, this member withholds its vote, so the cluster elects no leader and commits
   nothing. Once the leader runs again, it can be elected again. The other member can be
   elected only if its log holds everything that the leader's log does. Leave all three
-  running: this member catches up if the other one comes to lead. Until then the cluster
-  tolerates no failed member.
+  running: this member can catch up if the other one comes to lead. Until then the
+  cluster tolerates no failed member.
 
   When neither of the other two has a log that begins at position 0, this member cannot
   come back to this cluster in this version. You then have two choices:
@@ -590,7 +590,10 @@ committed once a quorum, two of three, has it on disk.
   says `election closed`, its append position and its commit position are both at or past
   the position that the command printed, and the count has not risen. If the count rose,
   ask again. If a position is lower or the election is open, wait and run `cavalry
-  doctor` again. The program beside the member needs a [snapshot of its
+  doctor` again. These signs do not prove that a member has the snapshot when it started
+  moments ago and has not read its log so far. If it is refused after all, the entry
+  `member refused (log-forgotten)` above says what to do, and the cluster goes on with
+  the other two. The program beside the member needs a [snapshot of its
   own](take-a-services-snapshot.md): without one it cannot start again beside this log.
   Two requests fail meanwhile. A member that asks it for the log below the oldest
   recording it kept receives none, and counts `cluster.log_replications_unavailable` when
@@ -734,8 +737,8 @@ committed once a quorum, two of three, has it on disk.
     about: while it is stopped, this member withholds its vote, so the cluster elects no
     leader and commits nothing. Once the leader runs again, it can be elected again. The
     other member can be elected only if its log holds everything that the leader's log
-    does. Leave all three running: this member catches up if the other one comes to lead.
-    Until then the cluster tolerates no failed member.
+    does. Leave all three running: this member can catch up if the other one comes to
+    lead. Until then the cluster tolerates no failed member.
 
   When neither of the other two has a log that reaches back that far, this member cannot
   catch up in this version. You then have two choices:
