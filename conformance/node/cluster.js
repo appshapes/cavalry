@@ -190,7 +190,7 @@ class Served {
     if (!this.handed.has(payload)) this.handed.set(payload, []);
     const handed = this.handed.get(payload);
     handed.push(entry.position);
-    if (this.noActionOn === payload && handed.length === 1) return 3; // Aeron's COMMIT, which Cavalry has no action for
+    if (this.noActionOn === payload && handed.length === 1) return 3; // no action has this value
     if (this.promiseOn === payload && handed.length === 1) return Promise.resolve(cavalry.CONTINUE);
     if (this.trueOn === payload && handed.length === 1) return true;
     if (this.edgesOn === payload && this.edges === null) {

@@ -229,7 +229,7 @@ public final class ClusterRound {
             positions.add(entry.position());
             boolean first = positions.size() == 1;
             if (payload.equals(noActionOn) && first) {
-                return 3; // Aeron's COMMIT, which Cavalry has no action for
+                return 3; // no action has this value
             }
             if (payload.equals(edgesOn) && edges == null) {
                 int tooLong = service.reply(entry.sessionId(), MemorySegment.ofArray(new byte[1345]));

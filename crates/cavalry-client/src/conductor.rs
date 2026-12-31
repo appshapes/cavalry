@@ -251,7 +251,8 @@ pub(crate) const fn nanos(duration: Duration) -> i64 {
     }
 }
 
-/// Aeron's backoff: spins, then yields, then parks from a microsecond to a millisecond.
+/// The conductor's backoff: spins, then yields, then parks from a microsecond to a
+/// millisecond.
 ///
 /// The park is [`std::thread::park_timeout`], not a sleep, so that the client's close
 /// can end it: an unpark of the conductor's thread makes the park return at once. The

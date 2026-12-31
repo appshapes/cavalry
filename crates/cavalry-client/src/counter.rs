@@ -1,6 +1,5 @@
 //! [`Counter`]: a counter a client added and owns (`spec/client-protocol.md`,
-//! "Commands", add counter; ADR 0062). In Aeron, this is `Counter`, from
-//! `Aeron.addCounter` (`docs/glossary.md`).
+//! "Commands", add counter; ADR 0062).
 
 use std::fmt;
 use std::sync::Arc;
