@@ -52,9 +52,10 @@ description of Cavalry. It stays where the licence wants it, whatever it names. 
 Apache-2.0 projects whose source was read when the buffers were designed. No text was
 found that was taken from them. Whether the notice is owed is a lawyer's question, and the owner chose to
 carry it either way: it costs some lines, and a published crate cannot be withdrawn. The
-notice is an entry in `THIRD-PARTY-NOTICES.txt` and three lines at the top of each source
-file that holds such a function. Its text and the list of those files have one home,
-`scripts/notices.py`. Nothing else in those files names the projects.
+whole notice is the file `NOTICE` at the repository's root, which each crate that holds
+such a function carries too, and `THIRD-PARTY-NOTICES.txt` repeats it. Each source file
+that holds such a function begins with three lines that say so. `scripts/notices.py` has
+those lines and the list of those files. Nothing else names the projects.
 
 **The two steps**
 
@@ -82,9 +83,9 @@ elsewhere. The vocabulary in `CLAUDE.md` is a list that stands alone.
 **A check in `just lint` holds it,** which the next change of work item 810 adds. It reads
 every tracked file and fails on such a name. It holds the names as digests, so that its
 own file names none. It leaves out `docs/decisions/` until the second step has landed.
-For good it passes over the licence's notice alone: `THIRD-PARTY-NOTICES.txt` and its
-copies, the `LICENSE` files, the notice's text in `scripts/notices.py`, and the three
-lines at the top of a file on that script's list.
+For good it passes over the licences' own texts alone: the files `NOTICE`,
+`THIRD-PARTY-NOTICES.txt` and `LICENSE` and their copies, the three lines in
+`scripts/notices.py`, and those lines at the top of a file on that script's list.
 
 ## Alternatives considered
 
