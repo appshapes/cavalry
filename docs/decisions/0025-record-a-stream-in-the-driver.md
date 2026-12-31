@@ -174,9 +174,9 @@ ten-minute path publishes.
   for its feature, so the UDP slice and a later counter feature could not take their
   commands under the numbers kept for them. The same rule already puts the new error
   codes past the ones kept.
-- **The recording commands right after the ids kept so far, command 19 and event
-  `0x0F0E`.** Lost: a later feature that adds an id to a run would want the number
-  Cavalry had shipped; a second range, with room between it and the run, never collides.
+- **The recording commands inside ADR 0019's runs, at command 19 and event `0x0F0E`.**
+  Lost: a later feature that adds an id to a run would want the number Cavalry had
+  shipped; a second range, with room between it and the run, never collides.
 - **Ids numbered from 1 in a space of their own.** Lost: in the client protocol they
   would land among the ids kept for the driver commands.
 - **A separate archive process with its own control protocol.** Lost in ADR 0023; it
@@ -247,11 +247,11 @@ ten-minute path publishes.
   tens of milliseconds on a disk or a cloud volume, and the recorder, and through the
   limit the publisher, would run at the disk's sync rate; the recording is a side effect
   of the stream and must not set its pace.
-- **A sync key with levels from the start.** Lost for this version: no detection can set
-  an application's durability need right, so the key would be a knob set by
-  documentation; it is a Revisit, with its reason and a doctor check that times a sync
-  against the window at the observed rate, when a user needs no sync or a sync per
-  write.
+- **A sync key from the start, with levels from no sync to a sync per write.** Lost for
+  this version: no detection can set an application's durability need right, so the key
+  would be a knob set by documentation; it is a Revisit, with its reason and a doctor
+  check that times a sync against the window at the observed rate, when a user needs no
+  sync or a sync per write.
 
 ## Evidence
 
@@ -293,7 +293,7 @@ Revisit: when the bench shows the recorder's writes on the raw rows, for the sep
 process; when a user needs no sync or a sync per write, for the `log.sync` key with its
 doctor check; when UDP records a channel with a source location; when card 94's replay
 needs a recording's extent while it is live, which the two gauges give it; before the
-first release, for the client's rule on an unknown event type in Cavalry's range, which
+first release, for the client's rule on an unknown event type in the second range, which
 becomes skip-with-counter so that mixed versions run through an upgrade (invariant 3).
 
 ## References

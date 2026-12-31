@@ -18,10 +18,10 @@ out of range. The driver runs for months and outlives every client; a client may
 a buggy binding, a process of another user with access to the file, or an attacker.
 `docs/explanation/why-cavalry.md` sells memory safety as a compliance feature.
 
-A layout can be read by a model that trusts its peers. That model checks the term length
-and the page size when a log is mapped, caps an unpacked term offset at the term length,
-and stops reading at a non-positive frame length, and otherwise assumes the client and
-the driver were deployed by the same team.
+One way to read a layout is to trust its peers. That way checks the term length and the
+page size when a log is mapped, caps an unpacked term offset at the term length, and
+stops reading at a non-positive frame length, and otherwise assumes the client and the
+driver were deployed by the same team.
 
 A forged field shows the failure class. With a reader position forged in the last seven
 bytes of a term and a frame length near the maximum, a subtraction wraps to about 4 GiB

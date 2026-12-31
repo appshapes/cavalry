@@ -18,9 +18,9 @@ not trust, so ADR 0010's table of writer, readers and bound applies to every fie
 ADR 0011's 128-byte slot to every field one party writes and another reads in its hot
 loop. Card 78's verdict already decided which designs to take: a many-to-one ring buffer
 with an unblock protocol and a consumer heartbeat for the client-to-driver path, because
-without them the ring is blocked for good when a producer dies, and a broadcast buffer
-for the driver-to-client path, control plane only, because a lapped receiver cannot say
-what it lost.
+without an unblock the ring is blocked for good when a producer dies, and a broadcast
+buffer for the driver-to-client path, control plane only, because a lapped receiver
+cannot say what it lost.
 
 The designs are these. The many-to-one ring buffer is a power-of-two ring followed by a
 trailer of five longs 128 bytes apart, tail position, head cache position, head
@@ -36,22 +36,21 @@ trailer. The broadcast buffer is a power-of-two ring followed by a trailer of th
 longs, tail intent, tail and latest; the transmitter stores the tail intent with a
 release store and a release fence before it writes, pads to the end when a record would
 cross it, and releases the latest and then the tail; a receiver joins at the latest
-record, treats a cursor too far behind the tail intent as lapped, and validates after it
-copied a record out with an acquire fence and the tail intent again. A client takes a
-correlation id, claims and commits a command per call and reads the heartbeat for its
-driver timeout; the driver's conductor stores the heartbeat on its timer, stores −1 when
-it closes, and unblocks the ring once the head has not moved for the client liveness
-timeout, counting it; the driver transmits each event, and the client closes when the
-receiver reports a lap or the heartbeat is older than the driver timeout. The defaults
-are a 1 MiB ring each, a 10 s client liveness timeout and a 10 s driver timeout. This
-record gives no further reason for these values.
+record, treats a cursor capacity or more behind the tail intent as lapped and moves to
+the latest record, and validates after it copied a record out with an acquire fence and
+the tail intent again. A client takes a correlation id, claims and commits a command per
+call and reads the heartbeat for its driver timeout; the driver's conductor stores the
+heartbeat on its timer, stores −1 when it closes, and unblocks the ring once the head
+has not moved for the client liveness timeout, counting it; the driver transmits each
+event, and the client closes when the receiver reports a lap or the heartbeat is older
+than the driver timeout.
 
 Two behaviours would leave holes a Cavalry layout cannot leave. The first is an unblock
 that scans a zero gap only up to the first nonzero word, and returns without writing
 when it reaches the limit with only zeros: a producer that dies between its
 compare-and-swap and its first store, at the end of the ring, blocks the ring for good.
 The second is a record header of two plain 4-byte stores after the release store of the
-negative length, so that a reader may see a length whose type is not yet written.
+negative length, which lets a reader see a length whose type is not yet written.
 
 ## Decision
 
@@ -108,8 +107,8 @@ buffer.
   found from the kernel's file size; one shape for every layout whose data is a ring.
 - **A trailer of five longs 128 bytes apart with no header, and one of three longs 8
   bytes apart.** Lost: every Cavalry layout carries a magic and a version, and ADR 0011
-  gives each peer-shared hot field its own 128 bytes; the command ring's trailer is 768
-  bytes either way, and the broadcast buffer's is 512, not 128.
+  gives each peer-shared hot field its own 128 bytes; with the header, the command
+  ring's trailer is 768 bytes and the broadcast buffer's 512.
 - **One command ring per client.** Lost: the driver would poll one ring per client on
   every duty cycle, a file and a mapping per client for what one ring carries.
 - **A per-client event ring instead of the broadcast buffer, so that no event is ever

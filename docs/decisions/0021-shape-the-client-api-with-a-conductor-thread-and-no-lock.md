@@ -141,8 +141,8 @@ to the budget from here on.
 
 ## Consequences
 
-Easier: a user reads the ten-minute path; the C ABI in `cavalry-ffi` wraps the same
-handles; no lock anywhere on the data plane. Harder: a second SPSC primitive in
+Easier: a user learns the API from the ten-minute path; the C ABI in `cavalry-ffi` wraps
+the same handles; no lock anywhere on the data plane. Harder: a second SPSC primitive in
 `cavalry-shm` to model and keep; one operation in flight per client; the image queues'
 capacities are fixed. To maintain: the conductor's state machine and its tests against
 the driver.

@@ -16,15 +16,15 @@ that "adds to" the shared-memory path with the fewest new parts. Three facts, we
 
 Invariant 1 ranks first, and its gate is the one still unbuilt: `just replay-check`,
 "replays a recorded log twice and diffs state", prints `not built yet`, while every
-other gate of `CLAUDE.md`'s table is real. `docs/explanation/why-cavalry.md` says the
-product is above the wire, the durable log and Raft, and "the deterministic-replay
-guarantee (same log in, same state out) is the headline promise". The on-disk format
-cannot be undone, which `CLAUDE.md` says to stop and write up rather than choose; it is
-best decided while the data path is one transport on one host. And UDP cannot be gated
-yet: ADR 0016's Revisit needs a second dedicated host for a sender and a receiver, the
-one candidate looked at on 2026-10-13 (`bar`, card 90) is a shared machine on Wi-Fi, and
-the dedicated host is card 91, which does not exist; the durable log is gated on the
-hosts that exist.
+other gate of `CLAUDE.md`'s table is real. `docs/explanation/why-cavalry.md` says that
+the product is what is above the wire, the durable log and Raft among it, and that "the
+deterministic-replay guarantee (same log in, same state out) is the headline promise".
+The on-disk format cannot be undone, which `CLAUDE.md` says to stop and write up rather
+than choose; it is best decided while the data path is one transport on one host. And
+UDP cannot be gated yet: ADR 0016's Revisit needs a second dedicated host for a sender
+and a receiver, the one candidate looked at on 2026-10-13 (`bar`, card 90) is a shared
+machine on Wi-Fi, and the dedicated host is card 91, which does not exist; the durable
+log is gated on the hosts that exist.
 
 What the crate already promises, in `crates/cavalry-log/README.md` since ADR 0003: a
 stream recorded to disk as an ordered, replayable log, written by the driver; replay

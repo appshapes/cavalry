@@ -247,7 +247,7 @@ truncated, and no recording starts.
 - **The time index inside the catalog.** Lost: it grows with the recording, and the
   catalog's bound is per recording, not per millisecond.
 - **A segment equal to one term.** Lost: a segment of two terms halves the files to open
-  and roll, and the default of two 64 MiB terms is 128 MiB.
+  and roll, and the recorder's 128 MiB is two 64 MiB terms.
 
 ## Evidence
 

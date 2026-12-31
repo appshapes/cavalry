@@ -28,8 +28,8 @@ rotates by compare-and-swapping the next tail and then the active term count. A
 subscriber reads frames until a length of 0 or less and publishes its position with a
 release store. The driver keeps the publisher limit at the minimum subscriber position
 plus a window of at most half a term, zeroes consumed bytes with the first eight bytes
-last, and unblocks a stale claim after a timeout. Positions are counters in the counters
-file, written by their owners, the client included.
+last, and unblocks a stale claim after a timeout. Positions are to be counters in the
+counters file, written by their owners, the client included.
 
 Cavalry's counters file (ADR 0012) said the driver is its only writer, and anticipated
 in its Revisit clause the day a client needs to own a counter. A subscriber must
@@ -56,7 +56,7 @@ ADR 0012, magic `CVLYLOGB`, version and type, written magic-last, with a reader 
 runs eleven named checks in order and a table of writer, readers and bound for every
 field (ADR 0010). Every field written after creation, the three tails, the active term
 count, the end-of-stream position and the connected flag, has a 128-byte slot (ADR
-0011), and the fields for UDP, cluster and driver parameters are reserved zero bytes
+0011), and the places for UDP, cluster and driver parameters are reserved zero bytes
 until the slice that needs them. And the publisher limit, publisher position and
 subscriber positions are instance counters in the counters file, `publication.limit`,
 `publication.position` and `subscription.position`, written by their owners: this ADR
