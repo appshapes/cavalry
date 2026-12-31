@@ -113,13 +113,13 @@ for publications.
   of. The member would still join 5 s late after every step-down, and every other
   client that met the case would need the same loop.
 - **A leader's log publication with no control address bound**, so that only a
-  follower's subscription ever binds the `log` endpoint. Aeron's manual control mode
-  allows that. Two pages rule it out. `spec/udp.md`, "The channel URI", says that
-  `control` and `control-mode` come together, and "What a reader rejects" refuses
-  `control-mode` without a control address, under `control`. `spec/cluster.md`, "The
-  log", names the leader's channel as `control=<its log endpoint>`. Taking it would
-  move the UDP page to version 5, change the cluster protocol's channel, and change
-  where a follower's status messages go.
+  follower's subscription ever binds the `log` endpoint. Two pages rule it out.
+  `spec/udp.md`, "The channel URI", says that `control` and `control-mode` come
+  together, and "What a reader rejects" refuses `control-mode` without a control
+  address, under `control`. `spec/cluster.md`, "The log", names the leader's channel
+  as `control=<its log endpoint>`. Taking it would move the UDP page to version 5,
+  change the cluster protocol's channel, and change where a follower's status
+  messages go.
 - **Bind the receive socket beside the send socket**, with `SO_REUSEPORT` or
   `SO_REUSEADDR`. Two UDP sockets on one address share its datagrams. Under
   `SO_REUSEPORT` the kernel splits them between the sockets, and under `SO_REUSEADDR`

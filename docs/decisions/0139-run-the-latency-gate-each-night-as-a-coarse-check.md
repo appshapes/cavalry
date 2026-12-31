@@ -1,4 +1,4 @@
-# 0139. Run the latency gate each night as a coarse check, until the slice that measures Cavalry against Aeron
+# 0139. Run the latency gate each night as a coarse check, until a later ADR arms it again
 
 - **Status:** Accepted
 - **Date:** 2026-11-21
@@ -23,7 +23,7 @@ more than 50% above the slowest run recorded. The allocation tests and the lints
 async, locks and dependencies stay in every pull request. No histograms in commit
 messages and no re-records. A failure two nights in a row becomes one work item." The
 ruling follows the owner's of 2026-11-15 on work item 358: the features come first, and
-the numbers are worked on when Cavalry must meet or beat Aeron's.
+the numbers are worked on when Cavalry must meet or beat another product's.
 
 How the gate ran until this ADR. Every push and every pull request that touched a
 path able to move the bench took both bench hosts, `bench` and `grip`: `bench (linux)`
@@ -62,7 +62,7 @@ compares at a coarse size: a gated row fails when its p99.99 is more than 50 per
 and more than one step of the clock, above the slowest run recorded for its profile.
 The per-message rules of invariant 2 stay enforced in every pull request by the tests
 and lints that need no quiet host. This holds until the ADR of the slice after the
-beta, in which Cavalry is measured against Aeron, arms the gate again.
+beta arms the gate again.
 
 1. **The workflow.** `bench.yml` runs the four jobs that `ci.yml` held, under the same
    names: `bench (linux)` and `bench (grip)`, then the pair `bench (udp)` and `bench
@@ -187,12 +187,11 @@ the repository's retention, so the nights are a record of a week and not of the 
 a red night shows on the commit that was `master`'s head at 07:17 UTC, whoever's it
 was.
 
-Revisit: when 0.1.0 is published, with the ADR of the slice that measures Cavalry
-against Aeron, which sets the size back, decides whether a change takes a host again
-and whether a bench check is required again, and settles what work items 198 and 358
-found first; when two nights in a row are red on one row, for the task of Decision 5;
-when the nightly run is red more than once a week with no change behind it, for the
-size.
+Revisit: when 0.1.0 is published, with the ADR of the slice after the beta, which
+sets the size back, decides whether a change takes a host again and whether a bench
+check is required again, and settles what work items 198 and 358 found first; when
+two nights in a row are red on one row, for the task of Decision 5; when the nightly
+run is red more than once a week with no change behind it, for the size.
 
 ## References
 

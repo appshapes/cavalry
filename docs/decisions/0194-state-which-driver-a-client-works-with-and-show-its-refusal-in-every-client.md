@@ -86,10 +86,7 @@ reads.
 - **A version handshake in the first command**, the client's version in its first
   command and the driver's answer. It lost because it is a wire change, which moves
   the client protocol's version, and 0.1.0 freezes that surface. The files' versions
-  already refuse before any command. In Aeron, a client compares the major part of the
-  CnC file's semantic version with its own when it connects, and refuses a driver
-  whose major part differs: a like check on a file, at the same moment, though Aeron
-  accepts another minor version where Cavalry needs the same number.
+  already refuse before any command.
 - **Promising a range of pairs for 0.1.0**, a client of one release against the
   driver of the next. It lost because 0.1.0 is the first release, so there is no other
   release to pair with. A promise needs a run of a client against a driver of another

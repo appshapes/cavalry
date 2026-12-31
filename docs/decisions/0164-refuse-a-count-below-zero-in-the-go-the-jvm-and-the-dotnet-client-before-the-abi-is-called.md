@@ -39,29 +39,17 @@ So each is wrong and none is harmful: nothing is lost, handed over twice or read
 its end. The caller of a claim is told of a length it never gave, and the caller of a
 poll that asked for −1 fragments is handed every fragment that is ready.
 
-Aeron's own clients, read from its sources:
-
-- Java: `tryClaim` calls `checkPayloadLength` first, which throws
-  `IllegalArgumentException("invalid length: " + length)` for a length below zero.
-  `poll` checks nothing: its loops run `while fragmentsRead < fragmentLimit`, so a
-  limit below zero reads nothing and returns 0.
-- C: both parameters are `size_t`.
-- The C++ wrapper's `poll` takes an `int` for the limit and casts it to
-  `std::size_t` unchecked, so for a limit it has the fault this ADR is about; its
-  `tryClaim` casts its length the same way.
-
 ## Decision
 
 **A count or a length below zero is refused before the ABI is called**, in the claim,
 the four polls and the image at an index of the Go, the JVM and the .NET client.
 
-1. **A claim's length below zero** is refused, as Aeron's Java client refuses it.
-2. **A fragment limit below zero** is refused too, and here Cavalry does not copy
-   Aeron's Java client, which reads nothing and returns 0. A poll that takes nothing
-   and says nothing leaves a poll loop that never receives, with no error to find; a
-   limit of 0 is still in range and reads nothing; and the Python and the Node client
-   refuse a negative limit already, under ADR 0162. A caller that passed −1 to mean no
-   limit, as the unchecked cast made it, is told to pass the count it means.
+1. **A claim's length below zero** is refused.
+2. **A fragment limit below zero** is refused too. A poll that takes nothing and says
+   nothing leaves a poll loop that never receives, with no error to find; a limit of 0
+   is still in range and reads nothing; and the Python and the Node client refuse a
+   negative limit already, under ADR 0162. A caller that passed −1 to mean no limit,
+   as the unchecked cast made it, is told to pass the count it means.
 3. **The refusal is each language's own form.**
    - JVM: `IllegalArgumentException`, thrown by `Abi.negative`.
    - .NET: `ArgumentOutOfRangeException`, thrown by `Abi.Negative`, with the
@@ -102,9 +90,8 @@ the four polls and the image at an index of the Go, the JVM and the .NET client.
 - **An unsigned type for the parameter.** The JVM has none. In Go and C# it moves the
   cast into the caller's code, `uint(n)` and `(uint) n`, where the same wrap happens
   out of the client's sight, and `len` and `Length` stay signed.
-- **Read a count below zero as zero**, as Aeron's Java poll does in effect. It is
-  another count than the caller gave, which is what ADR 0162 forbids, and it hides the
-  mistake where a refusal names it.
+- **Read a count below zero as zero.** It is another count than the caller gave, which
+  is what ADR 0162 forbids, and it hides the mistake where a refusal names it.
 - **Leave it, and say per function that the conversion is harmless.** The work item
   allows it, and by the run above the three answers are harmless. But the claim's
   error names a length of 18446744073709551615 bytes to a caller that passed −1, and
@@ -226,7 +213,3 @@ bench covers these clients; each runner's report is where its cost is seen.
   `clients/lint-test.py` and `clients/generate-test.py` for their tests, and the
   quickstart runner of each client under `conformance/` for the refusals through the
   real runtime.
-- Aeron's sources at its master, `aeron-client`: `Publication.java`,
-  `ConcurrentPublication.java`, `ExclusivePublication.java`, `Subscription.java`,
-  `Image.java`; `aeron_subscription.c`, `aeron_publication.c`; the C++ wrapper's
-  `Subscription.h` and `Publication.h`.

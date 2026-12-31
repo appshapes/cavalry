@@ -74,13 +74,6 @@ and nothing in the crate cloned one. A store into a counter the client added fir
 checks that the client is open, with one load. The check and the store are two steps,
 so the check was never a guard: a thread can be stopped between them.
 
-Aeron has the same shape. Read from its source on 2026-11-26: `Image.poll` stores the
-position with `subscriberPosition.setRelease` after a check of the image's own
-`isClosed` flag, with no check that the counter is still the image's; the client's
-conductor closes images on another thread, with no handshake with the thread that
-polls; the driver waits for nothing from the client before it frees a counter; and a
-freed counter is reused after `aeron.counters.free.to.reuse.timeout`, 1 s by default.
-
 ## Decision
 
 **A record whose value a client writes is given to another owner only when its
@@ -126,17 +119,17 @@ the directory of whichever driver holds it then. Every mapping a client makes la
 is a second handle on one it opened in that order. A client that cannot make and
 lock its file does not attach: a client without its lock sends no command.
 
-**A command that names a client that has gone is dropped.** The driver knows such a
-client until it has taken its lock, has nothing of its left to free, and has read the
-command ring up to where its producers stood when the lock was taken. A client
-writes a command before it lets go of its lock, so every command of a client that has
-gone is read and dropped before the driver forgets the client, by that order and by
-no wait. A ring that the driver found corrupt is read no more, and the driver then
-does not wait for it. The driver registers nobody for such a command and answers nothing, and
+**A command that names a client that has gone is dropped.** The driver knows such a client
+until it has taken its lock, has nothing of its left to free, and has read the command
+ring up to where its producers stood when the lock was taken. A client writes a command
+before it lets go of its lock, so every command of a client that has gone is read and
+dropped before the driver forgets the client, by that order and by no wait. A ring that
+the driver found corrupt is read no more, and the driver then does not wait for it. The
+driver registers nobody for such a command and answers nothing, and
 `client_protocol.dropped_command` counts it. A first command whose client's lock the
-driver can take is of a client that ended after it wrote the command, and is dropped
-the same way. Until this decision a command of a client the driver had forgotten was
-a new client's first, as it is in Aeron.
+driver can take is of a client that ended after it wrote the command, and is dropped the
+same way. Until this decision a command of a client the driver had forgotten was a new
+client's first.
 
 **One dependency.** `cavalry-shm` takes `nix` 0.32 with the feature `fs`, for
 `openat`, `open` with `O_DIRECTORY | O_NOFOLLOW`, and `unlinkat`: the standard
@@ -396,8 +389,7 @@ Harder:
   now says so.
 
 Not closed by this: a writer that never took part. A program that maps the counters
-file writable and stores into a record that was never its own is outside it, as it
-is outside Aeron's.
+file writable and stores into a record that was never its own is outside it.
 
 To maintain: the release word and the held state in `cavalry-shm`; the driver's held
 records and its tries at the locks; `Owned` and the client's lock in
@@ -425,6 +417,3 @@ above 0 is the sign.
   `let_go_released`, `try_locks` and `client_going`; `crates/cavalry-client/src/owned.rs`,
   `subscription.rs`, `conductor.rs`, and `client.rs` for the order a client attaches
   in; `crates/cavalry-shm/src/client_lock.rs`, the handle on `clients/`.
-- Aeron: `aeron-client/src/main/java/io/aeron/Image.java` and `ClientConductor.java`,
-  `aeron-driver/src/main/java/io/aeron/driver/Configuration.java`, and Agrona's
-  `org/agrona/concurrent/status/CountersManager.java`, at their `master` on 2026-11-26.

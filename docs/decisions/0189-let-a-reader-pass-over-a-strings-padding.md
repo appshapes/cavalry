@@ -32,14 +32,6 @@ log and not of these bytes. ADR 0010 has a reader treat every field its peer can
 untrusted input, and bound it before it uses it; padding is never used, so it has no
 bound to hold.
 
-Aeron's flyweights read a string by its length and do not look at the bytes after it.
-Most of Aeron's command strings come last in their message and have no padding. Where
-a field follows one, the field's offset is aligned past the string:
-`CounterMessageFlyweight.labelLengthOffset()` is the key's offset plus the key's length
-aligned to 4, and `ImageBuffersReadyFlyweight.sourceIdentityOffset()` aligns the same
-way. `CounterMessageFlyweight.keyBuffer(...)` writes no padding, so Aeron's padding is
-whatever the buffer held, and its readers pass over it.
-
 ## Decision
 
 A reader of a command or an event passes over a string's padding, and a bytes
@@ -66,8 +58,7 @@ what the key means.
   three reasons:
   - It makes a version 11 reader stricter. A message that a driver of this version
     takes would be refused by the next one. That is a wire change: a version bump, and
-    a mixed-version upgrade that must account for it (invariant 3). It would also have
-    to be weighed against Aeron's flyweights, which accept the message.
+    a mixed-version upgrade that must account for it (invariant 3).
   - Nothing is gained for delivery. Padding carries no value, the bytes are not
     recorded, and the only writer that sets padding is one that does not conform. Its
     commands still mean what their fields say.
@@ -123,7 +114,5 @@ what the key means.
 - `spec/vectors/client-protocol.py` and `spec/vectors/client-protocol.json`.
 - `crates/cavalry-proto/tests/client_protocol_conformance.rs` and
   `crates/cavalry-proto/tests/client_protocol_no_panic.rs`.
-- ADR 0010, which bounds every field a peer writes; ADR 0019, which adopted Aeron's
-  control protocol as the client protocol.
-- Aeron's `CounterMessageFlyweight` and `ImageBuffersReadyFlyweight`, in
-  `aeron-client`'s `io.aeron.command` package.
+- ADR 0010, which bounds every field a peer writes; ADR 0019, which adopted the
+  client protocol.

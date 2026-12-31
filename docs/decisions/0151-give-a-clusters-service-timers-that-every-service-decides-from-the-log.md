@@ -15,26 +15,18 @@
 ## Context
 
 Feature 6 gives a cluster's service timers in six languages (ADR 0138, condition 2;
-work item 419). In Aeron a service calls `scheduleTimer` and `cancelTimer`, which
-send the consensus module a message each; the module's timer service holds the
-timers; the leader appends a timer event when one expires, and every service is
-handed it in `onTimerEvent`. The module's snapshot holds the pending timers. A
-module that replays a timer event cancels that timer, and counts the event when it
-holds no such timer, so that the service's schedule, when it arrives, is dropped.
-Aeron's own words for the two calls are that each "is asynchronous and will race
-with the timer expiring", and that a caller loops until the send succeeds.
+work item 419). A service tells the member beside it of its timers, and the leader
+appends a timer event to the log when one expires.
 
-That design rests on things Aeron has and Cavalry does not. An Aeron consensus
-module and its services start together and the module tells them where to read.
-Here a service is a client of its member's driver that starts before its member,
-with it or after it, from position 0 or from its own snapshot, and a member does
-not know which services read its log (ADR 0066; ADR 0132). A member can start
-again while its service runs on, and two services can run beside one member. So
-what a member holds of the timers cannot be a function of the log: it is whatever
-the services beside it happened to send, in the order it arrived. With Aeron's rule
-that every timer event is handed to the program, a member that is behind, such as
-a new leader whose service has not yet read the last leader's events, hands a
-timer over twice, and one that is ahead hands over a timer its program cancelled.
+A service is a client of its member's driver that starts before its member, with it
+or after it, from position 0 or from its own snapshot, and a member does not know
+which services read its log (ADR 0066; ADR 0132). A member can start again while
+its service runs on, and two services can run beside one member. So what a member
+holds of the timers cannot be a function of the log: it is whatever the services
+beside it happened to send, in the order it arrived. If every timer event were
+handed to the program, a member that is behind, such as a new leader whose service
+has not yet read the last leader's events, would hand a timer over twice, and one
+that is ahead would hand over a timer its program cancelled.
 
 Invariant 1 asks more: a timer handed over once, at one position, the same beside
 every member, across a change of leader and a start from a snapshot, and the same
@@ -47,14 +39,13 @@ and the member beside it is an alarm clock whose mistakes cost an entry and no
 more. The service holds the pending timers, at most 1,024, as a function of the
 entries its program took; it hands a timer event over only when that timer is
 pending with a deadline at or before the event's timestamp, and passes every other
-event over. It tells the member on its driver what its timers are with Aeron's
-schedule timer and cancel timer, and the member, while it leads, appends a timer
-event for a timer whose deadline its clock has reached. What the member holds is
-soft state, in no snapshot, and the service sends it every pending timer again
-each second, so that nothing the member lacks or holds wrongly lasts longer. The
-service's snapshot holds its timers. This is version 2 of
-`spec/cluster.md`, 0.2.0, which adds to version 1 and changes nothing of it. In
-detail:
+event over. It tells the member on its driver what its timers are with the
+messages schedule timer and cancel timer, and the member, while it leads, appends
+a timer event for a timer whose deadline its clock has reached. What the member
+holds is soft state, in no snapshot, and the service sends it every pending timer
+again each second, so that nothing the member lacks or holds wrongly lasts longer.
+The service's snapshot holds its timers. This is version 2 of `spec/cluster.md`,
+0.2.0, which adds to version 1 and changes nothing of it. In detail:
 
 1. **A service holds the pending timers**, each a correlation id and a deadline in
    the cluster's time. Its program schedules and cancels from inside its handling
@@ -72,13 +63,13 @@ detail:
    more unless the last thing the handler did with its id was to schedule it.
    Every other timer event is passed over and counted. So nothing that any member
    appends can hand a timer over twice, before its deadline, or after its cancel.
-4. **The member on a service's driver is told** by Aeron's schedule timer and
-   cancel timer, templates 31 and 32 with Aeron's layouts, on the consensus module
-   stream. It holds what it was told, at most 2,048, as soft state: in no snapshot,
-   empty at a member's start. While it leads with its election closed it appends a
-   timer event, template 20, for a timer whose deadline its wall clock has reached,
-   and marks the timer so that it appends no second event for it. A schedule timer
-   for the id takes the mark off, whatever its deadline.
+4. **The member on a service's driver is told** by schedule timer and cancel timer,
+   templates 31 and 32, on the consensus module stream. It holds what it was told,
+   at most 2,048, as soft state: in no snapshot, empty at a member's start. While
+   it leads with its election closed it appends a timer event, template 20, for a
+   timer whose deadline its wall clock has reached, and marks the timer so that it
+   appends no second event for it. A schedule timer for the id takes the mark off,
+   whatever its deadline.
 5. **Two rules tell the member**, and nothing else does. After an entry is taken,
    what the entry changed: a cancel for each timer that is pending no more, held at
    most 1,024 unsent, and a schedule for each that is new or has another deadline.
@@ -92,7 +83,7 @@ detail:
    and with none removes them all**, and the refresh brings back what is pending.
    A full table with no such timer holds more than its service has pending, so
    some of it is pending nowhere, and the member cannot tell which.
-7. **A service's snapshot holds its timers**, as Aeron's timer record, template 104,
+7. **A service's snapshot holds its timers**, as the timer record, template 104,
    between its client sessions and its section marker. A snapshot with no timer
    pending is byte for byte version 1's. The member's snapshot does not change, and
    no file of `spec/durable-log.md` does.
@@ -107,36 +98,35 @@ detail:
    changes, for a member, client or service of an earlier version, which messages
    it rejects or what an entry does to the state it computes.
 
-Where this departs from Aeron: a passed-over event is not handed to the program,
-where Aeron hands over every event and its cancel races with the expiry; the
-timers are in the service's snapshot and not the consensus module's; schedule and
-cancel are calls on the service's table that take effect when the entry is taken,
-where Aeron's are sends that a program loops on; and a program may schedule while
-it handles an entry of any kind, a new leadership term event among them, where
-Aeron names four callbacks. A program that needs a timer from its beginning
-schedules it at the first entry it is handed, which for a service that reads from
-position 0 is the log's first new leadership term event.
+A passed-over event is not handed to the program; the timers are in the service's
+snapshot and not the consensus module's; schedule and cancel are calls on the
+service's table that take effect when the entry is taken; and a program may
+schedule while it handles an entry of any kind, a new leadership term event among
+them. A program that needs a timer from its beginning schedules it at the first
+entry it is handed, which for a service that reads from position 0 is the log's
+first new leadership term event.
 
 ## Alternatives considered
 
-- **Aeron's design as it is: the member's table is the truth, and every event is
-  handed over.** Lost, for the reason of "Context": here the table is not a function
-  of the log, and Aeron's count of replayed events that met no timer is a map with
-  no bound that pairs a count with an id, not an event with the schedule it is for.
+- **The member's table is the truth, and every event is handed over.** Lost, for the
+  reason of "Context": the table is not a function of the log, and a count of
+  replayed events that met no timer, kept so that a schedule that arrives after its
+  event is dropped, would be a map with no bound that pairs a count with an id, not
+  an event with the schedule it is for.
 - **Keep the member's table exact: stamp each schedule and cancel with the position
   of the entry that made it, and have the member drop what it has taken.** Lost. It
-  adds fields to Aeron's two messages, needs the timers in the member's snapshot and
-  a member that reads timer events itself in step with its service, and still has
-  two tables that must agree. With point 3 the member's table need not be right.
+  adds fields to the two messages, needs the timers in the member's snapshot and a
+  member that reads timer events itself in step with its service, and still has two
+  tables that must agree. With point 3 the member's table need not be right.
 - **The timers as counters the service owns, which a leader finds by reading the
   counters file**, as the control toggle is found (ADR 0147). Lost. A leader that
   reads 16 records a millisecond finds a timer a second late, and one that reads
   the whole file each duty cycle reads 16,384 records for nothing most of the time.
-- **Hold the pending timers in the member's snapshot**, as Aeron does. Lost. A member
-  with no service beside it would then append events for timers it took from its
-  snapshot, which is all it gains: such a leader answers no session either, and the
-  cost is a new record in the consensus module's snapshot, which the log-directory
-  gate holds across versions (ADR 0141).
+- **Hold the pending timers in the member's snapshot.** Lost. A member with no
+  service beside it would then append events for timers it took from its snapshot,
+  which is all it gains: such a leader answers no session either, and the cost is a
+  new record in the consensus module's snapshot, which the log-directory gate holds
+  across versions (ADR 0141).
 - **Hand every timer event to the program**, and let point 3 decide only what clears
   a timer. Lost. A program would then see an event after its cancel and one before
   the deadline it last scheduled, each only when a leader was behind: the rarest
@@ -362,7 +352,3 @@ position 0 is the log's first new leadership term event.
   [ADR 0124](0124-give-each-client-a-session-object-and-a-service-object-whose-handlers-failure-aborts-its-entry.md),
   a handler that does not take its entry.
 - `spec/cluster.md`, "The service", "Timers"; "Versions and the upgrade".
-- Aeron's `Cluster.scheduleTimer` and `cancelTimer`, whose documentation is quoted
-  in "Context", `ClusteredServiceAgent.scheduleTimer`,
-  `ConsensusModuleAgent.onScheduleTimer` and `onReplayTimerEvent`, and the codecs
-  `ScheduleTimer`, `CancelTimer`, `TimerEvent` and `Timer`.

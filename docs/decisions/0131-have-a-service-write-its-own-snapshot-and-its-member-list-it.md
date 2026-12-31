@@ -42,16 +42,17 @@ snapshot's position, the position after the action's entry. The program may give
 that state to `ClusterService::snapshot(client, state)` before its next poll. A
 program that gives none reads on, and no snapshot is taken for that action.
 
-`snapshot` is one call that waits for the driver. The service keeps one exclusive
-publication on `cavalry:ipc` and the service snapshot stream, 106, from its first
-snapshot. For each snapshot it starts a recording of that publication, and writes
-a marker of type id 2, a client session (Aeron's template 102) for each open
-session by rising id, a section marker, the program's bytes, 1,024 to a message,
-and an end marker. It stops the recording when the recorder has written to the
-end, and checks that it stopped there. Then it sends its member a service ack
-(Aeron's template 33) on `cavalry:ipc` and the consensus module stream, 105, with
-the position, the action's time and the recording's id. Each step is bounded by
-the snapshot timeout, 1 s without progress, and a state is at most 1 GiB.
+`snapshot` is one call that waits for the driver. The service keeps one
+exclusive publication on `cavalry:ipc` and the service snapshot stream, 106,
+from its first snapshot. For each snapshot it starts a recording of that
+publication, and writes a marker of type id 2, a client session (template 102)
+for each open session by rising id, a section marker, the program's bytes, 1,024
+to a message, and an end marker. It stops the recording when the recorder has
+written to the end, and checks that it stopped there. Then it sends its member a
+service ack (template 33) on `cavalry:ipc` and the consensus module stream, 105,
+with the position, the action's time and the recording's id. Each step is
+bounded by the snapshot timeout, 1 s without progress, and a state is at most
+1 GiB.
 
 A member subscribes to the consensus module stream from its start and reads at
 most 10 messages of it in a duty cycle. It lists a service's snapshot for an ack
@@ -84,20 +85,20 @@ for a snapshot, and the five clients, are work item 335.
   program with a state of some megabytes has. The Revisit names a state that does
   not fit memory twice.
 - **The program's bytes with no marker before them, or each piece in a message of
-  Cavalry's own.** Lost. With no marker a piece can read as a client session. A
-  wrapper is a template Aeron does not have. Aeron's own section mark, which no
-  snapshot used, says where the page's messages end: after it every message but
-  the last is the program's, by its place.
+  Cavalry's own.** Lost. With no marker a piece can read as a client session.
+  This record gives no further reason against a wrapper. The section mark, which
+  no snapshot used, says where the page's messages end: after it every message
+  but the last is the program's, by its place.
 - **The leader of the snapshot's term in the snapshot.** Lost. A service answers an
   entry when the term's event named its member and the member's counters say that
   it leads the term still (ADR 0118). The second implies the first, since one
   member leads a term. So a service that starts at a snapshot's term can take its
-  member's counters alone, and the snapshot needs no message that Aeron's lacks.
-  The start is the next change.
-- **The member waits for its services before its own snapshot counts, as Aeron's
-  consensus module does.** Lost. It needs the count of services, which a member
-  does not have and no key gives it (ADR 0066, invariant 5), and it makes a
-  member's snapshot fail for a service that is stopped.
+  member's counters alone, and the snapshot needs no message for it. The start is
+  the next change.
+- **The member waits for its services before its own snapshot counts.** Lost. It
+  needs the count of services, which a member does not have and no key gives it
+  (ADR 0066, invariant 5), and it makes a member's snapshot fail for a service
+  that is stopped.
 - **The member answers the ack.** Lost. An answer is a second stream, a wait in
   the service and a timeout, for a case the next action repairs: an ack that the
   member did not read is a snapshot that is in no list.

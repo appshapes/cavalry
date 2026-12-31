@@ -36,12 +36,6 @@ client handle has no state word, as every handle with a poll has. A handler that
 called a function of that client would make a second exclusive reference to one
 Rust `Cavalry`, which is undefined behaviour and not a wrong answer.
 
-Aeron has no C client for its cluster and no C service (ADR 0122). Its Java service
-is `ClusteredService.onSessionMessage`, which answers through
-`ClientSession.offer`. Its C client has the actions of a controlled poll,
-`aeron_controlled_fragment_handler_action_t`: `AERON_ACTION_ABORT` 1, `_BREAK` 2,
-`_COMMIT` 3 and `_CONTINUE` 4.
-
 Two of the five generators refused a type the ABI had nowhere else when version 4
 was written (ADR 0122). A signature is settled only once all five have a form for
 it.
@@ -63,16 +57,16 @@ the three other polls take. It returns the entries the handler took.
 values, and `cavalry_cluster_entry_values(header, values)` fills a
 `cavalry_cluster_entry_values_t`: the entry's position, its leadership term id, the
 cluster's time, its type as one of five defines, its session id, the leader of a
-new term and whether a closed session timed out, with −1 and `false` where an
-entry has none. `buffer` and `length` are a session message's payload.
+new term and whether a closed session timed out, with −1 and `false` where an entry
+has none. `buffer` and `length` are a session message's payload.
 `cavalry_cluster_service_reply(service, session_id, buffer, length)` is the Rust
 `Replies::reply`. It returns one of six reply codes, the Rust `Reply` in order from
 1, and −1 when it cannot answer. `cavalry_cluster_service_action(service, action)`
-is the `Action` the Rust handler returns, with Aeron's names on Aeron's values:
-`CAVALRY_ACTION_ABORT` 1, `CAVALRY_ACTION_BREAK` 2 and `CAVALRY_ACTION_CONTINUE` 4.
-A handler that does not call it continues, and the last call for an entry counts.
-Both functions are for the handler: from anywhere else each is −1 with a new code,
-145, `CAVALRY_ERR_CLUSTER_NO_ENTRY`.
+is the `Action` the Rust handler returns: `CAVALRY_ACTION_ABORT` 1,
+`CAVALRY_ACTION_BREAK` 2 and `CAVALRY_ACTION_CONTINUE` 4. This record gives no
+further reason for these values. A handler that does not call it continues, and the
+last call for an entry counts. Both functions are for the handler: from anywhere
+else each is −1 with a new code, 145, `CAVALRY_ERR_CLUSTER_NO_ENTRY`.
 
 **The poll holds its client.** The client handle gets a state word, set for the
 run of a service's poll. From inside the handler every function that takes that
@@ -143,13 +137,12 @@ not bind a cluster session's.
   0118), and may abort or break for a reason of its own. The ABI holds what the
   Rust API has.
 - **Two functions with no argument,** an abort and a break. No value could be
-  refused, so there would be no code 146. Lost: Aeron's C client names the actions
-  as values, and a program ported from it writes them. Each generated client's
-  handler will return one value, which its wrapper passes on: one function is one
-  binding, and a fourth action would need no new function.
-- **Aeron's `COMMIT`, 3.** Lost: a read here stores its position once, when it
-  ends (ADR 0114), and the Rust `Action` has no such variant. The value stays
-  free, so the three keep Aeron's numbers.
+  refused, so there would be no code 146. Lost: each generated client's handler
+  will return one value, which its wrapper passes on: one function is one binding,
+  and a fourth action would need no new function.
+- **A `COMMIT` action, 3, which stores the position before the poll ends.**
+  Lost: a read here stores its position once, when it ends (ADR 0114), and the
+  Rust `Action` has no such variant. The value stays free.
 - **`cavalry_committed_log_entry_position` refusing a service's header,** so that
   each kind of header has one reader. Lost: its refusal is `NO_POSITION`, which
   says that the header carries no position, and this one carries one.
@@ -222,8 +215,6 @@ not bind a cluster session's.
   the control plane, 5 s after an earlier window closed its publication. The test
   now closes no handle until its last window has ended, so that no window's
   length decides whether it holds another's linger.
-- Aeron, read on 2026-11-14 at `master`, version 1.55.0-SNAPSHOT: `aeronc.h` gives
-  `aeron_controlled_fragment_handler_action_t` the four values above.
 
 ## Consequences
 
@@ -260,6 +251,3 @@ frame of an entry; at the first release, which freezes the version (ADR 0003, AD
 - ADR 0003, ADR 0046, ADR 0051, ADR 0052, ADR 0070, ADR 0080, ADR 0114, ADR 0118,
   ADR 0121, ADR 0122
 - Work item 229 of the Brigade Board
-- Aeron, read 2026-11-14 at `master` (1.55.0-SNAPSHOT):
-  `aeron-client/src/main/c/aeronc.h`
-  (<https://github.com/aeron-io/aeron/blob/master/aeron-client/src/main/c/aeronc.h>)
