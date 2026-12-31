@@ -115,7 +115,7 @@ pub enum ClientError {
     Closed(Closed),
     /// The driver refused a command with an `error` event.
     Refused {
-        /// Aeron's code, when this version knows it.
+        /// The code, when this version knows it.
         code: Option<ErrorCode>,
         /// The code as sent.
         raw_code: i32,

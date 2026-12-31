@@ -545,20 +545,19 @@
 
 /*
  A service's handler: the entry is not taken, the poll ends, and the next poll
- begins with the same entry. Aeron's `AERON_ACTION_ABORT`, on its value.
+ begins with the same entry.
  */
 #define CAVALRY_ACTION_ABORT 1
 
 /*
- A service's handler: the entry is taken and the poll ends after it. Aeron's
- `AERON_ACTION_BREAK`, on its value.
+ A service's handler: the entry is taken and the poll ends after it.
  */
 #define CAVALRY_ACTION_BREAK 2
 
 /*
  A service's handler: the entry is taken and the poll goes on, which is what a
- handler that does not call `cavalry_cluster_service_action` does. Aeron's
- `AERON_ACTION_CONTINUE`, on its value; there is no 3, Aeron's `COMMIT`.
+ handler that does not call `cavalry_cluster_service_action` does.
+ There is no action 3.
  */
 #define CAVALRY_ACTION_CONTINUE 4
 
@@ -967,7 +966,7 @@ typedef struct {
 } cavalry_header_values_frame_t;
 
 /*
- What `cavalry_header_values` fills: the frame's fields, nested as Aeron's.
+ What `cavalry_header_values` fills: the frame's fields, nested in it.
  */
 typedef struct {
   /*
