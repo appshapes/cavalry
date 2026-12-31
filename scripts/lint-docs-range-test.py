@@ -195,6 +195,15 @@ class Range(unittest.TestCase):
                 found = self.renamed(self.RECORD % "old" + before + "\n", self.RECORD % "new" + after + "\n")
                 self.assertEqual(len(found), 1)
 
+    def test_a_records_file_name_and_its_number_alone_are_not_one(self):
+        """A number in the text is a word, and a record's file name is not one: neither
+        may become the other, for a renamed record or one that is not."""
+        for before, after in (("ADR 0002", "ADR 0002-new.md"), ("ADR 0002-old.md", "ADR 0002"),
+                              ("`0001-one.md`", "`0001`"), ("`0001`", "`0001-one.md`")):
+            with self.subTest(before=before, after=after):
+                found = self.renamed(self.RECORD % "old" + before + "\n", self.RECORD % "new" + after + "\n")
+                self.assertEqual(len(found), 1)
+
     def test_an_accepted_record_may_not_name_another_record_or_change_a_word(self):
         text = self.RECORD % "old"
         for after in (text.replace("0002-old", "0003-old"), text.replace("See", "Read")):
