@@ -5532,3 +5532,73 @@ fn a_leader_takes_a_control_toggle_only_between_its_own_snapshots() {
     toggle.close();
     command.close().expect("the command's client closes");
 }
+
+/// A leader whose own recording of its log stops while it leads gives up leadership, a
+/// member that can write leads the next term, and the cluster commits again with no
+/// step by an operator (ADR 0201; `spec/cluster.md`, "The commit position"). Before
+/// that rule it led on with its heartbeats, and its own append position held the commit
+/// position where the recording had stopped, for as long as it ran. The recording is
+/// stopped through the member's client, which reads the same `recording stopped` as for
+/// one the driver stopped at a write that failed.
+#[test]
+fn a_leader_whose_own_recording_stops_is_replaced_and_the_cluster_commits_again() {
+    let (_dir, mut members) = three("leader-recording-stopped");
+    members[0].1.offer(b"before").expect("the leader appends");
+    let end = 2 * 96;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while members
+        .iter()
+        .any(|(_, module)| module.commit_position() != end)
+    {
+        assert!(Instant::now() < deadline, "the entry was not committed");
+        run(&mut members, 1);
+    }
+    let term = members[0].1.leadership_term_id();
+    let recording_id = members[0]
+        .1
+        .log_recording_id()
+        .expect("the leader records its log");
+    members[0]
+        .1
+        .io
+        .client
+        .stop_recording(recording_id)
+        .expect("the driver stops the recording");
+
+    let stopped = Instant::now();
+    let next = loop {
+        run(&mut members, 1);
+        if let Some(next) = members.iter().position(|(_, module)| {
+            module.role() == Role::Leader
+                && module.election_state() == ElectionState::Closed
+                && module.leadership_term_id() > term
+        }) {
+            break next;
+        }
+        assert!(
+            stopped.elapsed() < Duration::from_secs(15),
+            "no member replaced a leader that cannot write its log"
+        );
+    };
+    assert_ne!(next, 0, "the member that gave up stands aside");
+    assert_eq!(members[0].1.leader_recordings_stopped(), 1);
+
+    let before = members[next].1.commit_position();
+    assert!(before >= end, "nothing committed is lost");
+    members[next].1.offer(b"after").expect("the leader appends");
+    while members
+        .iter()
+        .any(|(_, module)| module.commit_position() <= before)
+    {
+        assert!(
+            stopped.elapsed() < Duration::from_secs(25),
+            "the cluster did not commit again"
+        );
+        run(&mut members, 1);
+    }
+    eprintln!("committed again {:?} after the stop", stopped.elapsed());
+    for (driver, module) in members {
+        module.close().expect("the member closes");
+        driver.close().expect("the driver closes");
+    }
+}

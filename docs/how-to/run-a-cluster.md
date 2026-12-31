@@ -391,13 +391,19 @@ committed once a quorum, two of three, has it on disk.
 
   `cavalry run` tries the member's cycle again every 100 ms and stops the member
   after 10 s of failures on end. The other two elect a leader meanwhile.
-- The cluster commits nothing, every member runs, and `cavalry doctor` on the
-  leader's driver directory reports `recording-write-failed`: the leader could not
-  write its log, normally because the file system of its log directory is full. It
-  stays leader, and `cavalry run` prints nothing. Nothing committed is lost. Stop
-  that member with `SIGTERM`: the other two elect a leader and commit the entries they
-  hold. Room on the disk alone does not mend it, since the stopped recording does not
-  start again by itself. Free space before you start the member again.
+- `WARN cluster-recording-stopped` in `doctor`: this member led and could no longer
+  write its log, so it gave up leadership, as many times as the message says. The usual
+  cause is a log directory whose file system is full, and `recording-write-failed`
+  stands beside it then. The other two elect a leader and go on committing by
+  themselves, and nothing committed is lost. The member goes on running, and
+  `cavalry run` prints nothing. Room on the disk alone may not mend it, since a
+  recording that stopped does not start again. Free space on the file system of its log
+  directory, stop the member with `SIGTERM`, and start it again with the same
+  directories. Do that soon: while its disk is full, the other two are the only members
+  that can commit, and the loss of either stops the cluster. Until then the member
+  stands for leader only after a wait, 20 s the first time and twice as long after each,
+  up to 5,120 s, and each time it leads it makes a recording. It keeps the last 1,024 of
+  them, and `cluster.log_recordings_forgotten` counts those it lost.
 - `cavalry run: member refused (log-forgotten)`: the member's log no longer reaches
   back to where its start reads it from. A member that starts takes its sessions
   from its newest snapshot and reads its log from that snapshot's position, or from
@@ -488,8 +494,9 @@ committed once a quorum, two of three, has it on disk.
   not hold every failure. When more elections failed than the three count, the
   message says how many and what else fails an election: a step that made no
   progress for 10 s, a log the member cannot join its leader with, or, on a member
-  that led before its election closed, a term above its own or the loss of its
-  quorum, which `cluster.leader_quorum_losses` counts.
+  that led before its election closed, a term above its own, the loss of its
+  quorum, which `cluster.leader_quorum_losses` counts, or a recording of its log that
+  had stopped, which `cluster.leader_recordings_stopped` counts.
 - `note cluster-joining`: the member has taken its leader, which the message names
   from `cluster.leader_member_id`, and joins the leader's log. The message says what
   the state the member is in waits for: an image of the leader's log on the member's

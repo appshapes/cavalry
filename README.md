@@ -46,9 +46,9 @@ and 0.1.0 does not keep all of it:
 - **A cluster is not highly available in every way.** A leader whose process ends or
   whose host is lost is replaced in about 11 s. A leader stopped any other way, on
   purpose among them, has no stated bound. A leader whose log directory has no room
-  stays leader, and the cluster commits nothing until you stop that member; nothing
-  committed is lost, and `cavalry doctor` on that member reports
-  `recording-write-failed`. A lost voter is replaced only by a standby
+  gives up leadership at once, and the other members elect another; nothing committed
+  is lost. That member stays behind until you free space and start it again, and
+  `cavalry doctor` on it reports `cluster-recording-stopped`. A lost voter is replaced only by a standby
   that already runs, when the members are started again with a new members string, and
   not by a new member on a new host
   ([ADR 0187](docs/decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md),

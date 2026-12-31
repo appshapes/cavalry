@@ -52,12 +52,12 @@ use cavalry_shm::counters::CounterId;
 use cavalry_shm::counters::generated::{
     CLUSTER_APPEND_POSITION, CLUSTER_COMMIT_POSITION, CLUSTER_ELECTION_CAUSE,
     CLUSTER_ELECTION_STATE, CLUSTER_FLOOR_ANSWER, CLUSTER_LEADER_MEMBER_ID,
-    CLUSTER_LEADERSHIP_TERM_ID, CLUSTER_LOG_RECORDING_ID, CLUSTER_LOG_RECORDINGS_FORGOTTEN,
-    CLUSTER_LOG_RECORDINGS_LISTED, CLUSTER_LOG_RECORDINGS_UNSYNCED,
-    CLUSTER_LOG_RECORDINGS_UNWRITTEN, CLUSTER_MESSAGES_REJECTED, CLUSTER_PROTOCOL_VERSION,
-    CLUSTER_ROLE, CLUSTER_SESSIONS, CLUSTER_STANDBY, CLUSTER_TRUNCATION_OWED,
-    CLUSTER_TRUNCATIONS_FINISHED, CLUSTER_VOTE_FLOOR, CLUSTER_VOTERS, CLUSTER_VOTERS_UNHEARD,
-    COUNTERS,
+    CLUSTER_LEADER_RECORDINGS_STOPPED, CLUSTER_LEADERSHIP_TERM_ID, CLUSTER_LOG_RECORDING_ID,
+    CLUSTER_LOG_RECORDINGS_FORGOTTEN, CLUSTER_LOG_RECORDINGS_LISTED,
+    CLUSTER_LOG_RECORDINGS_UNSYNCED, CLUSTER_LOG_RECORDINGS_UNWRITTEN, CLUSTER_MESSAGES_REJECTED,
+    CLUSTER_PROTOCOL_VERSION, CLUSTER_ROLE, CLUSTER_SESSIONS, CLUSTER_STANDBY,
+    CLUSTER_TRUNCATION_OWED, CLUSTER_TRUNCATIONS_FINISHED, CLUSTER_VOTE_FLOOR, CLUSTER_VOTERS,
+    CLUSTER_VOTERS_UNHEARD, COUNTERS,
 };
 
 use crate::consensus::{
@@ -2172,6 +2172,12 @@ impl Io for ClientIo {
         Ok(Some(self.terms.log_leadership_term_id()))
     }
 
+    fn log_recording_stopped(&mut self) -> bool {
+        self.log_recording
+            .as_ref()
+            .is_some_and(|recording| recording.stop_position().is_some())
+    }
+
     fn append_position(&mut self) -> i64 {
         if let Some(recording) = self.log_recording.as_ref().filter(|_| self.log_listed) {
             ask_sync(&mut self.client, recording, &mut self.sync_asked_at);
@@ -2828,6 +2834,8 @@ struct Counters {
     leader_member_id: Stored,
     /// `cluster.election_cause`: why its last election began (ADR 0102).
     election_cause: Stored,
+    /// `cluster.leader_recordings_stopped` (ADR 0201).
+    leader_recordings_stopped: Stored,
     /// `cluster.voters` and `cluster.standby`: which members the member's own string
     /// gives a vote, and whether it marks the member itself a standby (ADR 0134).
     /// Stored once, when they are added: a member takes its string when it starts.
@@ -2912,7 +2920,12 @@ impl Counters {
             election_cause: add(
                 CLUSTER_ELECTION_CAUSE,
                 "cluster.election_cause",
-                i64::from(core.election_cause().code()),
+                i64::from(core.election_cause_code()),
+            )?,
+            leader_recordings_stopped: add(
+                CLUSTER_LEADER_RECORDINGS_STOPPED,
+                "cluster.leader_recordings_stopped",
+                count_value(core.leader_recordings_stopped()),
             )?,
             _voters: add(CLUSTER_VOTERS, "cluster.voters", core.voters())?,
             _standby: add(
@@ -3045,7 +3058,9 @@ impl Counters {
         self.leadership_term_id.store(core.leadership_term_id());
         self.leader_member_id.store(core.leader_gauge());
         self.election_cause
-            .store(i64::from(core.election_cause().code()));
+            .store(i64::from(core.election_cause_code()));
+        self.leader_recordings_stopped
+            .store(count_value(core.leader_recordings_stopped()));
         self.vote_floor.store(core.vote_floor());
         self.voters_unheard.store(core.voters_unheard());
         self.floor_answer.store(core.floor_answer());
@@ -4018,6 +4033,14 @@ impl ConsensusModule {
     /// What this member has counted, as its counters in the counters file say it.
     pub fn counts(&self) -> Counts {
         self.core.counts()
+    }
+
+    /// How many times since its start this member led, found that its recording of its
+    /// log had stopped, and gave up leadership: `cluster.leader_recordings_stopped`,
+    /// which [`ConsensusModule::counts`] does not hold (ADR 0201). Above 0, free space in
+    /// the log directory's file system and start the member again.
+    pub fn leader_recordings_stopped(&self) -> u64 {
+        self.core.leader_recordings_stopped()
     }
 
     /// The id of this member's recording of the log, once it has one: the leader's of

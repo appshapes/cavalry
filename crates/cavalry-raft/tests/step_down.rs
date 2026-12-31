@@ -11,7 +11,7 @@
 
 mod common;
 
-use cavalry_proto::cluster::{Message, Template};
+use cavalry_proto::cluster::{APPEND_POSITION_FLAG_FLOOR, Message, Template};
 use cavalry_raft::{Consensus, ElectionCause, ElectionState, Refused, Role};
 use common::{
     Call, Stub, append_position, at, canvass_position, hear_the_others, new_leadership_term,
@@ -585,4 +585,196 @@ fn a_member_waits_in_init_for_a_stop_that_is_not_yet_read_and_faults_nothing() {
     work(&mut leader, &mut io, ms + 3);
     assert_eq!(io.count(|call| *call == Call::RemoveLog), 3, "and read");
     assert_eq!(leader.election_state(), ElectionState::Canvass);
+}
+
+/// A leader whose own recording of its log has stopped can write nothing more, and its
+/// commit position can pass its own append position never, so it gives up leadership in
+/// the cycle that finds the stop, whatever the others have reported (ADR 0201). It
+/// sends no commit position on that cycle, gives its log up in init and canvasses.
+#[test]
+fn a_leader_whose_recording_stopped_gives_up_leadership_in_that_cycle() {
+    let mut io = Stub::new();
+    let mut leader = elector(1);
+    let ms = to_closed_leader(&mut leader, &mut io);
+    let before = leader.counts();
+    io.clear();
+    io.recording_stopped = true;
+    // Past the heartbeat interval, so that a leader that went on would send one.
+    work(&mut leader, &mut io, ms + 201);
+    assert_eq!(leader.election_state(), ElectionState::Init);
+    assert_eq!(leader.role(), Role::Follower);
+    assert_eq!(leader.election_cause(), ElectionCause::QuorumLost);
+    // The gauge tells it from a quorum lost, which the variant alone does not.
+    assert_eq!(leader.election_cause_code(), 6);
+    assert_eq!(leader.leader_gauge(), -1);
+    assert_eq!(io.made, 0, "nothing is sent: {:?}", io.calls);
+    let counts = leader.counts();
+    assert_eq!(leader.leader_recordings_stopped(), 1);
+    // Its election had closed: none failed, and no quorum was lost.
+    assert_eq!(counts.elections_failed, before.elections_failed);
+    assert_eq!(counts.leader_quorum_losses, 0);
+
+    work(&mut leader, &mut io, ms + 202);
+    assert_eq!(io.count(|call| *call == Call::RemoveLog), 1);
+    assert_eq!(leader.election_state(), ElectionState::Canvass);
+    assert_eq!(leader.leader_recordings_stopped(), 1, "once");
+}
+
+/// The same before its election has closed: in leader log replication and leader ready
+/// the election fails, counted in both counters, as for a lost quorum.
+#[test]
+fn a_leader_whose_recording_stopped_before_its_election_closed_fails_it() {
+    for reach in [to_leader_log_replication, to_leader_ready] {
+        let mut io = Stub::new();
+        let mut leader = elector(1);
+        let ms = reach(&mut leader, &mut io);
+        // A member that has recorded the term and holds no vote floor can vote.
+        read(&mut leader, &mut io, ms, &append_position(1, 0));
+        let before = leader.counts();
+        io.recording_stopped = true;
+        work(&mut leader, &mut io, ms);
+        assert_eq!(leader.election_state(), ElectionState::Init);
+        assert_eq!(leader.role(), Role::Follower);
+        assert_eq!(leader.election_cause(), ElectionCause::ElectionFailed);
+        assert_eq!(leader.leader_recordings_stopped(), 1);
+        assert_eq!(
+            leader.counts().elections_failed,
+            before.elections_failed + 1
+        );
+    }
+}
+
+/// The member stands aside for twice the leader heartbeat timeout after it gave up:
+/// both others have reported and neither is ahead, which makes any other member a
+/// candidate at once, and it does not nominate itself. It votes all the while. When the
+/// time has passed it stands again, so that a cluster in which its log alone is long
+/// enough to lead is not held for ever (ADR 0201).
+#[test]
+fn a_leader_that_gave_up_stands_aside_for_twenty_seconds_and_still_votes() {
+    let mut io = Stub::new();
+    let mut member = elector(1);
+    let ms = to_closed_leader(&mut member, &mut io);
+    io.recording_stopped = true;
+    work(&mut member, &mut io, ms);
+    let gave_up = ms;
+    work(&mut member, &mut io, ms + 1);
+    for other in [1, 2] {
+        read(&mut member, &mut io, ms + 2, &canvass_with(other, 0, 0));
+    }
+    for later in [2, 9_999, 10_001, 19_999] {
+        work(&mut member, &mut io, gave_up + later);
+        assert_eq!(member.election_state(), ElectionState::Canvass, "{later}");
+    }
+    work(&mut member, &mut io, gave_up + 20_000);
+    assert_eq!(member.election_state(), ElectionState::Nominate);
+
+    // One that stands aside answers a request vote as any member does.
+    let mut io = Stub::new();
+    let mut member = elector(1);
+    let ms = to_closed_leader(&mut member, &mut io);
+    io.recording_stopped = true;
+    work(&mut member, &mut io, ms);
+    work(&mut member, &mut io, ms + 1);
+    read(&mut member, &mut io, ms + 2, &request_vote(1, 1));
+    assert_eq!(member.counts().votes_for, 1);
+    assert_eq!(member.election_state(), ElectionState::FollowerBallot);
+}
+
+/// A cluster of one voter leads from init with nobody to canvass, so it waits there for
+/// the same time: without it, a member whose disk is full would begin a term, and write
+/// it to its record, in each pair of cycles (ADR 0201).
+#[test]
+fn a_cluster_of_one_whose_recording_stopped_leads_again_after_twenty_seconds() {
+    let mut io = Stub::new();
+    let mut member = Consensus::with_election(&[0], 0, 1).expect("a member");
+    for ms in 1..8 {
+        work(&mut member, &mut io, ms);
+    }
+    assert_eq!(member.election_state(), ElectionState::Closed);
+    assert_eq!(member.role(), Role::Leader);
+    let before = member.counts();
+    io.recording_stopped = true;
+    work(&mut member, &mut io, 100);
+    assert_eq!(member.role(), Role::Follower);
+    for later in [1, 2, 10_000, 19_999] {
+        work(&mut member, &mut io, 100 + later);
+        assert_eq!(member.election_state(), ElectionState::Init);
+        assert_eq!(member.counts().terms_led, before.terms_led);
+    }
+    work(&mut member, &mut io, 20_100);
+    assert_eq!(member.role(), Role::Leader);
+    assert_eq!(member.counts().terms_led, before.terms_led + 1);
+}
+
+/// Each time since its start that the member gives up it stands aside twice as long, up
+/// to 256 times 20 s: every term it leads makes a recording, and a member keeps 1,024
+/// of them, so a member alone on a full disk must not lead again at one pace for ever
+/// (ADR 0201).
+#[test]
+fn a_member_stands_aside_twice_as_long_each_time_up_to_a_bound() {
+    let mut io = Stub::new();
+    let mut member = Consensus::with_election(&[0], 0, 1).expect("a member");
+    let mut ms = 1;
+    for time in 0..12_u32 {
+        while member.election_state() != ElectionState::Closed {
+            work(&mut member, &mut io, ms);
+            ms += 1;
+        }
+        io.recording_stopped = true;
+        work(&mut member, &mut io, ms);
+        assert_eq!(member.role(), Role::Follower);
+        let wait = 20_000 << time.min(8);
+        work(&mut member, &mut io, ms + wait - 1);
+        assert_eq!(member.role(), Role::Follower, "time {time}");
+        ms += wait;
+        work(&mut member, &mut io, ms);
+        assert_eq!(member.role(), Role::Leader, "time {time}");
+        ms += 1;
+    }
+    assert_eq!(member.leader_recordings_stopped(), 12);
+}
+
+/// A leader whose recording has stopped leads on while no quorum could vote for
+/// another: a new cluster's followers each hold a vote floor until this leader has
+/// answered them, and a member that holds one votes for nobody. If it gave up then, the
+/// cluster would elect no leader again. It commits nothing meanwhile, and gives up in
+/// the cycle after one follower has shown that its floor is gone (ADR 0201).
+#[test]
+fn a_leader_whose_recording_stopped_leads_on_until_a_quorum_can_vote() {
+    let report = |member, position, flags| Message::AppendPosition {
+        leadership_term_id: 0,
+        log_position: position,
+        follower_member_id: member,
+        flags,
+    };
+    let floor = APPEND_POSITION_FLAG_FLOOR;
+    let mut io = Stub::new();
+    let mut leader = elector(1);
+    let ms = to_leader_log_replication(&mut leader, &mut io);
+    io.append_position = 96;
+    for step in 0..8 {
+        for (other, session) in [(1, 1001), (2, 1002)] {
+            leader
+                .on_message_in(at(ms + step), &report(other, 96, floor), session, &mut io)
+                .expect("no fault");
+        }
+        work(&mut leader, &mut io, ms + step);
+    }
+    assert_eq!(leader.election_state(), ElectionState::Closed);
+    let commit = leader.commit_position();
+    io.recording_stopped = true;
+    // Both hold a floor; then one has the answer and has not reached its position.
+    for (step, position, flags) in [(8, 192, floor), (9, 64, 0)] {
+        read(&mut leader, &mut io, ms + step, &report(1, position, flags));
+        read(&mut leader, &mut io, ms + step, &report(2, 192, floor));
+        work(&mut leader, &mut io, ms + step);
+        assert_eq!(leader.role(), Role::Leader, "step {step}");
+        assert_eq!(leader.commit_position(), commit, "nothing more commits");
+        assert_eq!(leader.leader_recordings_stopped(), 0);
+    }
+    // It has reached it: its floor is gone, and it can vote for a leader.
+    read(&mut leader, &mut io, ms + 10, &report(1, 96, 0));
+    work(&mut leader, &mut io, ms + 10);
+    assert_eq!(leader.role(), Role::Follower);
+    assert_eq!(leader.leader_recordings_stopped(), 1);
 }

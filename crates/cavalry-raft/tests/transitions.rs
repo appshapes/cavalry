@@ -1,10 +1,11 @@
 //! Every move of the election and of the role, checked against `counters.toml`
-//! (CLAUDE.md, invariant 4; ADR 0067, ADR 0081, ADR 0082, ADR 0086, ADR 0088). One call into a core, a
+//! (CLAUDE.md, invariant 4; ADR 0067, ADR 0081, ADR 0082, ADR 0086, ADR 0088, ADR 0201). One call into a core, a
 //! duty cycle or
 //! a message read, moves its election at most once and its role at most once. After
 //! every call the test checks that each move it made is a `[[transition]]` of its
 //! machine, `cluster_election` or `cluster_role`, and that a counter registered for it
-//! rose, read through [`Counts::by_counter`]. The paths below make every registered
+//! rose, read through [`Counts::by_counter`], or through
+//! [`Consensus::leader_recordings_stopped`], the one count that is not there. The paths below make every registered
 //! transition of both machines, and the test fails on a row that none of them made, so
 //! the registry and the core cannot drift apart in either direction.
 
@@ -83,8 +84,19 @@ fn name(state: impl Debug) -> String {
     out
 }
 
+/// What a core has counted: its counts, and its count of leaderships given up with its
+/// recording stopped, which [`Counts`] does not hold (ADR 0201).
+type Counted = (Counts, u64);
+
+fn counted(core: &Consensus) -> Counted {
+    (core.counts(), core.leader_recordings_stopped())
+}
+
 /// The value of the counter named `counter` among `counts`.
-fn value(counts: Counts, counter: &str) -> u64 {
+fn value((counts, recordings_stopped): Counted, counter: &str) -> u64 {
+    if counter == "cluster.leader_recordings_stopped" {
+        return recordings_stopped;
+    }
     let def = COUNTERS
         .iter()
         .find(|def| def.name == counter)
@@ -117,7 +129,7 @@ impl Machine {
 
     /// Checks the move, if any, from the state named `from` to the one named `to`, with
     /// the counts before the call and after it.
-    fn check(&mut self, from: String, to: String, counted: Counts, counts: Counts) {
+    fn check(&mut self, from: String, to: String, counted: Counted, counts: Counted) {
         if from == to {
             return;
         }
@@ -168,18 +180,18 @@ impl Watch {
 
     /// Checks the moves, if any, that one call made from `before` to `core`'s state
     /// and role.
-    fn check(&mut self, before: (ElectionState, Role, Counts), core: &Consensus) {
-        let (state, role, counted) = before;
-        let counts = core.counts();
+    fn check(&mut self, before: (ElectionState, Role, Counted), core: &Consensus) {
+        let (state, role, earlier) = before;
+        let counts = counted(core);
         self.election
-            .check(name(state), name(core.election_state()), counted, counts);
+            .check(name(state), name(core.election_state()), earlier, counts);
         self.role
-            .check(name(role), name(core.role()), counted, counts);
+            .check(name(role), name(core.role()), earlier, counts);
     }
 
     /// One duty cycle at `ms`, checked.
     fn work(&mut self, core: &mut Consensus, io: &mut Stub, ms: u64) {
-        let before = (core.election_state(), core.role(), core.counts());
+        let before = (core.election_state(), core.role(), counted(core));
         core.do_work(at(ms), io).expect("no fault");
         self.check(before, core);
     }
@@ -194,7 +206,7 @@ impl Watch {
         {
             hear_the_others(core, io, ms, leader_member_id);
         }
-        let before = (core.election_state(), core.role(), core.counts());
+        let before = (core.election_state(), core.role(), counted(core));
         core.on_message(at(ms), message, io).expect("no fault");
         self.check(before, core);
     }
@@ -861,6 +873,30 @@ fn every_transition_of_the_election_and_the_role_adds_one_to_a_counter_registere
     watch.work(&mut leader, &mut io, ms + 10_000);
     assert_eq!(leader.election_state(), ElectionState::Init);
     assert_eq!(leader.role(), Role::Follower);
+
+    // Its recording of its log has stopped, in each of the same three states: it gives
+    // up leadership, once a member that can vote has reported (ADR 0201).
+    let mut io = Stub::new();
+    let mut leader = elector(18);
+    let ms = to_closed_leader(&mut watch, &mut leader, &mut io, 1);
+    io.recording_stopped = true;
+    watch.work(&mut leader, &mut io, ms);
+    assert_eq!(leader.election_state(), ElectionState::Init);
+    let mut io = Stub::new();
+    let mut leader = elector(19);
+    let ms = to_leader_log_replication(&mut watch, &mut leader, &mut io, 1);
+    watch.read(&mut leader, &mut io, ms, &append_position(1, 0));
+    io.recording_stopped = true;
+    watch.work(&mut leader, &mut io, ms);
+    assert_eq!(leader.election_state(), ElectionState::Init);
+    let mut io = Stub::new();
+    let mut leader = elector(20);
+    let ms = to_leader_ready(&mut watch, &mut leader, &mut io, 1);
+    watch.read(&mut leader, &mut io, ms, &append_position(1, 0));
+    io.recording_stopped = true;
+    watch.work(&mut leader, &mut io, ms);
+    assert_eq!(leader.election_state(), ElectionState::Init);
+    assert_eq!(leader.leader_recordings_stopped(), 1);
 
     // A leader whose election has not closed fails it on a canvass position with a
     // term above its own, in leader log replication and in leader ready.

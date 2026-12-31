@@ -1194,6 +1194,14 @@ scope = "client"
 doc = "Times the active members of one cluster leader fell below a quorum, a member being active while its last report is younger than the leader heartbeat timeout, 10 s; the leader holds an election, beginning at init, a failed election when it was in leader log replication or leader ready (spec/cluster.md, The commit position; ADR 0082); key and label as cluster.elections."
 doctor = "The leader cannot commit while fewer than a quorum of members report to it: check that a majority of the members in the members string are running and that each reaches the leader's consensus endpoint."
 
+[[counter]]
+id = 212
+name = "cluster.leader_recordings_stopped"
+kind = "counter"
+scope = "client"
+doc = "Times one cluster leader found that its own recording of the log had stopped, because a write or a sync of it failed or someone stopped it, and gave up leadership on that duty cycle: it holds an election, beginning at init, a failed election when it was in leader log replication or leader ready, and stands for none itself for 20 s, twice as long each time since its start, up to 256 times 20 s (spec/cluster.md, The commit position; ADR 0201); key and label as cluster.elections."
+doctor = "This member led and could no longer write its log, so another member is to lead: read recording.write_failed on its driver. If that is above 0, the log directory has no room or its device reports errors: free space there or replace the device, then stop the member and start it again on the same log directory, since a recording that stopped does not start again. If it is 0, someone stopped the recording with stop recording: leave a member's recordings to the member. A count that goes on rising is a member that led again and still could not write."
+
 # Id 113 is retired and is never used again (ADR 0107). It was
 # `cluster.appointed_leader_behind`, which counted a member that an appointed leader
 # found holding a log ahead of its own. No member has counted it since a cluster
@@ -1431,8 +1439,8 @@ id = 141
 name = "cluster.election_cause"
 kind = "gauge"
 scope = "client"
-doc = "Why one cluster member's last election began, the election it is in or the one that closed last: 0 the member started; 1 it followed and its leader said nothing for the leader heartbeat timeout; 2 it followed and its image of the leader's log was no longer available; 3 it led and its active members fell below a quorum; 4 its election had closed and a message carried a term above its own; 5 its election before failed (spec/cluster.md, Counters; ADR 0077, ADR 0102); key: member id (i32), little-endian; label text: the member id in decimal."
-doctor = "0 is a start and nothing to act on. 1 and 2 on a follower say its leader stopped or could not be reached: look at the leader's process and at the path between the two members' consensus and log endpoints. 3 on a member that led says it could no longer hear a quorum: it is the member that was cut off. 4 says another member held a later term, which is what a member sees when it comes back from a partition. 5 says the election before this one did not close: read cluster.elections_failed and its text, and the counters that rise with a failed election for the rule that failed it, cluster.join_position_mismatches, cluster.truncations_refused and cluster.log_replications_unavailable, and on a member that led, cluster.leader_quorum_losses. An election that failed with none of them risen is a step that made no progress for the leader heartbeat timeout, 10 s, a leader that read a term above its own before its election had closed, or a log the member cannot join its leader with."
+doc = "Why one cluster member's last election began, the election it is in or the one that closed last: 0 the member started; 1 it followed and its leader said nothing for the leader heartbeat timeout; 2 it followed and its image of the leader's log was no longer available; 3 it led and its active members fell below a quorum; 4 its election had closed and a message carried a term above its own; 5 its election before failed; 6 it led and its recording of its log had stopped (spec/cluster.md, Counters; ADR 0077, ADR 0102, ADR 0201); key: member id (i32), little-endian; label text: the member id in decimal."
+doctor = "0 is a start and nothing to act on. 1 and 2 on a follower say its leader stopped or could not be reached: look at the leader's process and at the path between the two members' consensus and log endpoints. 3 on a member that led says it could no longer hear a quorum: it is the member that was cut off. 4 says another member held a later term, which is what a member sees when it comes back from a partition. 5 says the election before this one did not close: read cluster.elections_failed and its text, and the counters that rise with a failed election for the rule that failed it, cluster.join_position_mismatches, cluster.truncations_refused and cluster.log_replications_unavailable, and on a member that led, cluster.leader_quorum_losses and cluster.leader_recordings_stopped. 6 says the member led and could no longer write its log: read cluster.leader_recordings_stopped and its text. An election that failed with none of them risen is a step that made no progress for the leader heartbeat timeout, 10 s, a leader that read a term above its own before its election had closed, or a log the member cannot join its leader with."
 
 [[counter]]
 id = 142
@@ -2096,6 +2104,12 @@ counter = "cluster.leader_quorum_losses"
 machine = "cluster_role"
 from = "leader"
 to = "follower"
+counter = "cluster.leader_recordings_stopped"
+
+[[transition]]
+machine = "cluster_role"
+from = "leader"
+to = "follower"
 counter = "cluster.elections_failed"
 
 # The election as one member's core holds it, `cavalry_raft::ElectionState`
@@ -2338,6 +2352,12 @@ counter = "cluster.leader_quorum_losses"
 
 [[transition]]
 machine = "cluster_election"
+from = "closed"
+to = "init"
+counter = "cluster.leader_recordings_stopped"
+
+[[transition]]
+machine = "cluster_election"
 from = "leader_log_replication"
 to = "init"
 counter = "cluster.elections_failed"
@@ -2350,6 +2370,12 @@ counter = "cluster.leader_quorum_losses"
 
 [[transition]]
 machine = "cluster_election"
+from = "leader_log_replication"
+to = "init"
+counter = "cluster.leader_recordings_stopped"
+
+[[transition]]
+machine = "cluster_election"
 from = "leader_ready"
 to = "init"
 counter = "cluster.elections_failed"
@@ -2359,6 +2385,12 @@ machine = "cluster_election"
 from = "leader_ready"
 to = "init"
 counter = "cluster.leader_quorum_losses"
+
+[[transition]]
+machine = "cluster_election"
+from = "leader_ready"
+to = "init"
+counter = "cluster.leader_recordings_stopped"
 
 [[transition]]
 machine = "cluster_election"

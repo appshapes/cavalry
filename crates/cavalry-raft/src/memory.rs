@@ -253,6 +253,12 @@ struct Disk {
     /// The position up to which its recording is synced: its append position.
     synced: i64,
     sync_paused: bool,
+    /// Its log directory has no room ([`Cluster::fill`]): the next write to a recording
+    /// of the log stops that recording.
+    full: bool,
+    /// A write to its recording of the log failed, so that the recording has stopped:
+    /// nothing more reaches its log until it has left that log or replay.
+    recording_stopped: bool,
     /// Where one of its recordings of the log ends and the next begins, below where
     /// its log ends: what [`Cluster::end_recording`] marked. A replication's replay
     /// of its log ends at the first of these above where the replay began.
@@ -305,6 +311,8 @@ impl Disk {
             received: 0,
             synced: 0,
             sync_paused: false,
+            full: false,
+            recording_stopped: false,
             recording_ends: Vec::new(),
             cut_since_ns: None,
             image_lost: false,
@@ -316,6 +324,16 @@ impl Disk {
             truncation_fault: None,
             cut_short: false,
             took_a_log_cut_short: false,
+        }
+    }
+
+    /// Records `entry` at the end of the log, unless the recording has stopped or this
+    /// write stops it for want of room.
+    fn record(&mut self, entry: Entry) {
+        self.recording_stopped |= self.full;
+        if !self.recording_stopped {
+            self.received = entry.position_after;
+            self.log.push(entry);
         }
     }
 }
@@ -773,6 +791,7 @@ impl Io for MemberIo<'_> {
             disk.joined = false;
             disk.image = None;
             disk.image_lost = false;
+            disk.recording_stopped = false;
         }
         Ok(true)
     }
@@ -787,6 +806,9 @@ impl Io for MemberIo<'_> {
             if publication.leader == self.own {
                 publication.closed = true;
             }
+        }
+        if let Some(disk) = self.world.disks.get_mut(self.own) {
+            disk.recording_stopped = false;
         }
         Ok(true)
     }
@@ -876,6 +898,13 @@ impl Io for MemberIo<'_> {
         Ok(Some(
             disk.terms.iter().map(|&(term, _)| term).max().unwrap_or(-1),
         ))
+    }
+
+    fn log_recording_stopped(&mut self) -> bool {
+        self.world
+            .disks
+            .get(self.own)
+            .is_some_and(|disk| disk.recording_stopped)
     }
 
     fn append_position(&mut self) -> i64 {
@@ -1041,6 +1070,7 @@ impl Io for MemberIo<'_> {
             disk.catchup = false;
             disk.catchup_armed = false;
             disk.catchup_image = None;
+            disk.recording_stopped = false;
         }
         Ok(true)
     }
@@ -1072,8 +1102,7 @@ impl Io for MemberIo<'_> {
         publication.position = after.position_after;
         publication.entries.push(entry.clone());
         if let Some(disk) = self.world.disks.get_mut(self.own) {
-            disk.received = after.position_after;
-            disk.log.push(entry);
+            disk.record(entry);
         }
         Ok(true)
     }
@@ -1262,8 +1291,7 @@ impl Cluster {
                     .take_while(|entry| entry.position_after <= held)
                 {
                     if entry.position >= disk.received {
-                        disk.received = entry.position_after;
-                        disk.log.push(entry.clone());
+                        disk.record(entry.clone());
                     }
                     next = next.saturating_add(1);
                 }
@@ -1456,8 +1484,7 @@ impl Cluster {
                     for entry in entries.into_iter().take(rate) {
                         replay.position = entry.position_after;
                         if recorded && entry.position == disk.received {
-                            disk.received = entry.position_after;
-                            disk.log.push(entry);
+                            disk.record(entry);
                         }
                     }
                 }
@@ -2185,6 +2212,26 @@ impl Cluster {
     pub fn resume_sync(&mut self, member: i32) {
         if let Some(disk) = self.disk_mut(member) {
             disk.sync_paused = false;
+        }
+    }
+
+    /// Fills the file system of the member's log directory: the next entry written to a
+    /// recording of its log stops that recording, as a write that finds no room does,
+    /// and nothing more reaches its log until the member has left that log and records
+    /// anew, which stops at its first entry again while there is no room (ADR 0201).
+    /// What it had recorded stays, and it can still write its terms: a member that
+    /// cannot faults, and `cavalry run` ends it.
+    pub fn fill(&mut self, member: i32) {
+        if let Some(disk) = self.disk_mut(member) {
+            disk.full = true;
+        }
+    }
+
+    /// Gives the member's log directory room again. A recording that had stopped stays
+    /// stopped.
+    pub fn free(&mut self, member: i32) {
+        if let Some(disk) = self.disk_mut(member) {
+            disk.full = false;
         }
     }
 

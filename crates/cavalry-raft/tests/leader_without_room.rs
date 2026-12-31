@@ -1,0 +1,182 @@
+//! A leader whose log directory has no room, in memory (`spec/cluster.md`, "The commit
+//! position"; ADR 0201; CLAUDE.md, invariants 1 and 3): it gives up leadership in the
+//! cycle that finds its recording stopped, another member leads, and the cluster
+//! commits again with nobody's help, also when the log of the member with no room is
+//! the longest among those that run, which nobody else can lead past.
+
+mod elected_cluster;
+
+use cavalry_raft::memory::Cluster;
+use cavalry_raft::{ElectionState, Role};
+use elected_cluster::{Safety, elected};
+
+/// How long the cluster may take to commit again after its leader's recording stopped,
+/// in the ordinary case, where the others hold as much of the log as the leader: the
+/// others elect as soon as they have heard each other. The bound is the leader
+/// heartbeat timeout and an election, which is also what a leader that dies costs.
+const ORDINARY_MS: u64 = 12_000;
+
+fn others(leader: i32) -> [i32; 2] {
+    [(leader + 1) % 3, (leader + 2) % 3]
+}
+
+/// Offers entries until one of them is committed by a leader that is not `member`.
+fn commits_without(
+    safety: &mut Safety,
+    cluster: &mut Cluster,
+    member: i32,
+    limit_ms: u64,
+) -> Option<u64> {
+    let mut offered = None;
+    for ms in 0..limit_ms {
+        if let Some(leader) = cluster.leader()
+            && leader != member
+        {
+            match offered {
+                None => offered = cluster.offer(b"after").ok(),
+                Some(end) if cluster.commit_position(leader) >= Some(end) => return Some(ms),
+                Some(_) => {}
+            }
+        }
+        safety.run(cluster, 1);
+    }
+    None
+}
+
+#[test]
+fn the_cluster_commits_again_when_its_leaders_disk_is_full() {
+    for seed in 1..=20 {
+        let mut safety = Safety::new(&[0, 1, 2]);
+        let (mut cluster, leader) = elected(seed, &mut safety);
+        cluster.offer(b"before").expect("the leader appends");
+        safety.run(&mut cluster, 500);
+        let term = cluster
+            .member(leader)
+            .expect("a member")
+            .leadership_term_id();
+
+        cluster.fill(leader);
+        cluster.offer(b"no room").expect("the publication takes it");
+        let took = commits_without(&mut safety, &mut cluster, leader, ORDINARY_MS)
+            .unwrap_or_else(|| panic!("seed {seed}: no commit within {ORDINARY_MS} ms"));
+        println!("seed {seed}: committed again after {took} ms");
+        let member = cluster.member(leader).expect("a member");
+        assert_eq!(member.leader_recordings_stopped(), 1);
+        assert_eq!(member.role(), Role::Follower);
+        assert!(
+            member.leadership_term_id() > term,
+            "it follows the next term"
+        );
+    }
+}
+
+/// A leader stalled while its driver runs: its recording stops, the followers record
+/// and report entries that it does not hold, and the reports wait for it. When it runs
+/// again it reads them and then its own stop, in one cycle, and commits none of it: its
+/// commit position is what it was, at or below what its own recording synced.
+#[test]
+fn a_stalled_leader_that_finds_its_recording_stopped_commits_nothing_more() {
+    let mut safety = Safety::new(&[0, 1, 2]);
+    let (mut cluster, leader) = elected(3, &mut safety);
+    cluster.offer(b"before").expect("the leader appends");
+    safety.run(&mut cluster, 500);
+    let commit = cluster.commit_position(leader).expect("a member");
+    assert_eq!(cluster.append_position(leader), Some(commit));
+
+    cluster.fill(leader);
+    let end = cluster.offer(b"no room").expect("the publication takes it");
+    cluster.stall(leader);
+    safety.run(&mut cluster, 1_000);
+    for follower in others(leader) {
+        assert_eq!(cluster.append_position(follower), Some(end));
+    }
+    cluster.unstall(leader);
+    safety.run(&mut cluster, 1);
+    let member = cluster.member(leader).expect("a member");
+    assert_eq!(member.role(), Role::Follower);
+    assert_eq!(member.election_state(), ElectionState::Init);
+    assert_eq!(member.commit_position(), commit);
+    assert_eq!(cluster.append_position(leader), Some(commit));
+}
+
+/// The member with no room holds the longest log: what it recorded last reached no
+/// other member. No other member can lead, since it votes against each candidate whose
+/// log is behind its own and a ballot with a vote against makes no leader. It stands
+/// aside for 20 s, and then leads once more, with its disk still full: a quorum takes
+/// its log up to its end before it appends the entry that stops its new recording. The
+/// others are then no longer behind, and one of them leads.
+#[test]
+fn a_member_without_room_whose_log_is_longest_leads_once_to_pass_its_log_on() {
+    for seed in 1..=10 {
+        let mut safety = Safety::new(&[0, 1, 2]);
+        let (mut cluster, leader) = elected(seed, &mut safety);
+        cluster.offer(b"before").expect("the leader appends");
+        safety.run(&mut cluster, 500);
+        // Its sender stands still, so that these entries are in its own log alone.
+        let sent = cluster.append_position(leader);
+        cluster.hold_sender(leader, sent);
+        for _ in 0..5 {
+            cluster.offer(b"its own").expect("the leader appends");
+        }
+        safety.run(&mut cluster, 5);
+        let tail = cluster.append_position(leader);
+        assert!(tail > sent);
+        cluster.fill(leader);
+        cluster.offer(b"no room").expect("the publication takes it");
+
+        let took = commits_without(&mut safety, &mut cluster, leader, 45_000)
+            .unwrap_or_else(|| panic!("seed {seed}: the cluster is stuck"));
+        println!("seed {seed}: committed again after {took} ms");
+        assert!(took > 20_000, "it stood aside first");
+        let member = cluster.member(leader).expect("a member");
+        assert_eq!(member.leader_recordings_stopped(), 2, "it led once more");
+        for other in others(leader) {
+            assert!(
+                cluster.append_position(other) >= tail,
+                "the tail was passed on"
+            );
+        }
+    }
+}
+
+/// The same with one of the others stopped and the one that runs behind both: it lacks
+/// entries that are committed, so the member with no room votes against it. That
+/// member leads once more and passes them on, and the other then leads with its vote.
+/// No quorum can write until the stopped member comes back, and the cluster commits
+/// again as soon as it does.
+#[test]
+fn a_member_without_room_passes_committed_entries_on_to_the_only_other_that_runs() {
+    let mut safety = Safety::new(&[0, 1, 2]);
+    let (mut cluster, leader) = elected(5, &mut safety);
+    let [stopped, behind] = others(leader);
+    // Long enough for each follower to clear the vote floor of its first join: one that
+    // holds it votes for nobody (ADR 0161).
+    cluster.offer(b"before").expect("the leader appends");
+    safety.run(&mut cluster, 1_000);
+    cluster.halt(behind);
+    for _ in 0..5 {
+        cluster
+            .offer(b"committed by two")
+            .expect("the leader appends");
+    }
+    safety.run(&mut cluster, 500);
+    let committed = cluster.commit_position(leader).expect("a member");
+    assert_eq!(cluster.append_position(stopped), Some(committed));
+    assert!(cluster.append_position(behind) < Some(committed));
+    cluster.halt(stopped);
+    cluster.cut(behind);
+    cluster.resume(behind);
+    cluster.fill(leader);
+    cluster.offer(b"no room").expect("the publication takes it");
+    safety.run(&mut cluster, 5);
+    cluster.heal(behind);
+
+    safety.run_until(&mut cluster, 60_000, "the other leads", |cluster| {
+        cluster.leader() == Some(behind)
+    });
+    assert!(cluster.append_position(behind) >= Some(committed));
+    cluster.resume(stopped);
+    let took = commits_without(&mut safety, &mut cluster, leader, 30_000)
+        .expect("two members that can write commit");
+    println!("committed again {took} ms after the stopped member came back");
+}

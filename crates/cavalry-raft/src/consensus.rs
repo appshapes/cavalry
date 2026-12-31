@@ -57,6 +57,30 @@ pub enum Role {
     Leader = 2,
 }
 
+/// How long a member that gave up leadership with its recording stopped stands aside
+/// the first time: twice the leader heartbeat timeout, longer than the others need to
+/// elect without it, that timeout with the nomination delay and the election timeout
+/// (`spec/cluster.md`, "The commit position"; ADR 0201).
+const STAND_ASIDE_NS: u64 = 2 * LEADER_HEARTBEAT_TIMEOUT_NS;
+
+/// The most times [`STAND_ASIDE_NS`] doubles: 256 of it, 85 minutes and 20 seconds.
+const STAND_ASIDE_DOUBLINGS: u64 = 8;
+
+/// How long a member stands aside after the `times`-th time since its start that it
+/// gave up leadership with its recording stopped: twice as long each time, up to a
+/// bound. Each term it leads makes a recording, and a member keeps 1,024 of them, so
+/// a member alone on a full disk that led again at one pace would forget the
+/// beginning of its log within hours (ADR 0201).
+const fn aside_ns(times: u64) -> u64 {
+    let doublings = times.saturating_sub(1);
+    let doublings = if doublings > STAND_ASIDE_DOUBLINGS {
+        STAND_ASIDE_DOUBLINGS
+    } else {
+        doublings
+    };
+    STAND_ASIDE_NS << doublings
+}
+
 // state machine: cluster_election
 /// The states of the election a member of this version enters, each with the code
 /// `spec/cluster.md` gives it, the value of the `cluster.election_state` gauge. Every
@@ -162,6 +186,11 @@ impl ElectionCause {
         self as u8
     }
 }
+
+/// The value of the `cluster.election_cause` gauge for a member that led and gave up
+/// leadership because its recording of its log had stopped. It is no variant of
+/// [`ElectionCause`], whose variants 0.1.x keeps as they are (ADR 0195, ADR 0201).
+const CAUSE_RECORDING_STOPPED: u8 = 6;
 
 /// The two clocks of one duty cycle, read once by the caller: a monotonic clock for
 /// every timeout, and the cluster's time for what the leader writes into the log
@@ -323,6 +352,15 @@ pub trait Io {
     /// as leader again as it writes a floor answer, which must be at or past every
     /// position a replay of its recordings had read before (ADR 0163).
     fn append_position(&mut self) -> i64;
+
+    /// Whether the recording of the log this member leads has stopped, by a write that
+    /// failed or by anyone's command, so that its append position rises no more
+    /// (ADR 0201). `false` for a member that holds no such recording. The core reads it
+    /// on each cycle of a leader, after [`Io::append_position`]. An implementation that
+    /// says nothing says that its recording never stops, and its leader leads on.
+    fn log_recording_stopped(&mut self) -> bool {
+        false
+    }
 
     /// Appends `entry` to the leader's log. `Ok(false)` when the publication is
     /// back-pressured and nothing was written; an entry longer than one frame of the
@@ -897,6 +935,11 @@ struct Peer {
     /// When this member, as leader, last sent this peer a floor answer: at most one
     /// each leader heartbeat interval (ADR 0163).
     answered_ns: Option<u64>,
+    /// The append position this peer must report before this leader takes it that the
+    /// peer holds no vote floor, −1 when it has not asked this leader for a floor
+    /// answer: the position last answered, or a bound no log reaches before the first
+    /// answer is sent (ADR 0201).
+    floor_until: i64,
 }
 
 /// A floor answer's fields, as a member reads them (`spec/cluster.md`, "Floor answer,
@@ -1044,6 +1087,15 @@ pub struct Consensus {
     voted_for: Option<(i32, i64)>,
     /// When nominate's delay ends.
     nomination_deadline_ns: u64,
+    /// Until when this member stands aside, seeking no vote and leading no term, since
+    /// it gave up leadership with its recording stopped; 0 for a member that never did
+    /// (ADR 0201).
+    aside_until_ns: u64,
+    /// How many times since its start this member gave up leadership because its
+    /// recording of its log had stopped (ADR 0201).
+    recordings_stopped: u64,
+    /// Whether its last election began for that, its election before having closed.
+    began_recording_stopped: bool,
     role: Role,
     state: ElectionState,
     state_since_ns: u64,
@@ -1185,6 +1237,7 @@ impl Consensus {
             at_ns: 0,
             appended: false,
             answered_ns: None,
+            floor_until: -1,
         }; MAX_MEMBERS];
         let mut own = None;
         // The voters first, then the standbys: a place below `count` is a voter's.
@@ -1219,6 +1272,9 @@ impl Consensus {
             terms_named: [None; MAX_MEMBERS],
             voted_for: None,
             nomination_deadline_ns: 0,
+            aside_until_ns: 0,
+            recordings_stopped: 0,
+            began_recording_stopped: false,
             role: Role::Follower,
             state: ElectionState::Init,
             state_since_ns: 0,
@@ -1308,9 +1364,37 @@ impl Consensus {
     }
 
     /// Why this member's last election began, the one it is in or the one that
-    /// closed last: the value of the `cluster.election_cause` gauge.
+    /// closed last. A member that led and gave up leadership because its recording of
+    /// its log had stopped reads [`ElectionCause::QuorumLost`] here, the nearest of the
+    /// causes 0.1.x has: [`Consensus::election_cause_code`] tells the two apart.
     pub fn election_cause(&self) -> ElectionCause {
         self.cause
+    }
+
+    /// The value of the `cluster.election_cause` gauge (`spec/cluster.md`, "Counters"):
+    /// the code of [`Consensus::election_cause`], or 6 for a member that led and gave up
+    /// leadership because its recording of its log had stopped (ADR 0201).
+    pub fn election_cause_code(&self) -> u8 {
+        if self.began_recording_stopped {
+            CAUSE_RECORDING_STOPPED
+        } else {
+            self.cause.code()
+        }
+    }
+
+    /// Keeps why the election that begins now does.
+    fn begins_because(&mut self, cause: ElectionCause) {
+        self.cause = cause;
+        self.began_recording_stopped = false;
+    }
+
+    /// `cluster.leader_recordings_stopped`: how many times since its start this member
+    /// led, found that its recording of its log had stopped, and gave up leadership. It
+    /// holds an election each time, which in leader log replication and leader ready is
+    /// its election failed (ADR 0201). [`Counts`] does not hold it, because 0.1.x adds
+    /// no field there (ADR 0195).
+    pub fn leader_recordings_stopped(&self) -> u64 {
+        self.recordings_stopped
     }
 
     /// This member's role.
@@ -1600,10 +1684,24 @@ impl Consensus {
                     // came in, at most once each heartbeat interval: an answer that
                     // names its present run's session was written after this leader
                     // read that run (ADR 0163).
-                    if flags & APPEND_POSITION_FLAG_FLOOR != 0
-                        && let Some(session_id) = self.reading_session
+                    if flags & APPEND_POSITION_FLAG_FLOOR != 0 {
+                        if let Some(peer) = self.peers.get_mut(index)
+                            && peer.floor_until < 0
+                        {
+                            peer.floor_until = i64::MAX;
+                        }
+                        if let Some(session_id) = self.reading_session {
+                            self.answer_floor(index, follower_member_id, session_id, clock, io);
+                        }
+                    } else if flags & APPEND_POSITION_FLAG_CATCHUP == 0
+                        && !matches!(self.serving(index), Serving::Running)
+                        && let Some(peer) = self.peers.get_mut(index)
+                        && log_position >= peer.floor_until
                     {
-                        self.answer_floor(index, follower_member_id, session_id, clock, io);
+                        // It took the answer, its log has reached it, and no replay runs
+                        // to it: it is on the live log, and its duty cycle cleared the
+                        // floor before it sent this report (ADR 0201).
+                        peer.floor_until = -1;
                     }
                 }
                 Ok(())
@@ -2022,6 +2120,7 @@ impl Consensus {
             at_ns: 0,
             appended: false,
             answered_ns: None,
+            floor_until: -1,
         })
     }
 
@@ -2105,7 +2204,7 @@ impl Consensus {
     fn fail(&mut self, clock: Clock) {
         count(&mut self.counts.elections_failed);
         self.role = Role::Follower;
-        self.cause = ElectionCause::ElectionFailed;
+        self.begins_because(ElectionCause::ElectionFailed);
         self.enter(ElectionState::Init, clock);
     }
 
@@ -2186,7 +2285,7 @@ impl Consensus {
             &mut self.counts.higher_terms_seen
         });
         self.role = Role::Follower;
-        self.cause = ElectionCause::HigherTerm;
+        self.begins_because(ElectionCause::HigherTerm);
         self.enter(ElectionState::Init, clock);
     }
 
@@ -2602,6 +2701,7 @@ impl Consensus {
         self.candidate_term = self.candidate_term.max(self.log_term);
         for peer in self.peers.iter_mut().take(self.members) {
             peer.reported = false;
+            peer.floor_until = -1;
         }
         // The election begins with no member heard, no vote held and no leader taken.
         self.heard = [false; MAX_MEMBERS];
@@ -2610,6 +2710,12 @@ impl Consensus {
         self.terms_named = [None; MAX_MEMBERS];
         self.voted_for = None;
         self.leader_id = -1;
+        // The only voter stands aside here, where it would lead: with a disk that is
+        // still full it would begin a term, and record it, on every other cycle (ADR
+        // 0201).
+        if self.count == 1 && !self.is_standby() && self.stands_aside(clock) {
+            return Ok(0);
+        }
         // A cluster of one member leads from init, with nobody to canvass, and so
         // does the only voter of a string, whose standbys follow it. A standby beside
         // one voter canvasses, as every standby does. A fault at its writes leaves it
@@ -2792,6 +2898,7 @@ impl Consensus {
         if sent {
             if let Some(peer) = self.peers.get_mut(index) {
                 peer.answered_ns = Some(clock.now_ns);
+                peer.floor_until = log_position;
             }
             count(&mut self.counts.floor_answers_sent);
         }
@@ -2952,6 +3059,11 @@ impl Consensus {
         // quorum committed with its acknowledgement before it lost it (ADR 0145). It
         // canvasses until a leader answers it, or until it no longer withholds.
         if self.withholds(None) {
+            return 0;
+        }
+        // Nor one that gave up leadership with its recording stopped, for a while: a
+        // member that can write is to lead (ADR 0201).
+        if self.stands_aside(clock) {
             return 0;
         }
         // Nor one that owes a truncation: the end it reports is one its recordings
@@ -3164,6 +3276,51 @@ impl Consensus {
         self.watch_quorum(clock)
     }
 
+    /// Whether this leader's recording of its log has stopped, so that it gives up
+    /// leadership on this cycle, before it reads the members' positions
+    /// (`spec/cluster.md`, "The commit position"; ADR 0201). Counted here, and the
+    /// member stands aside from now. It leads on, and commits nothing above where its
+    /// recording stopped, while too few members could vote for another: a member that
+    /// holds a vote floor clears it only behind a leader, so a cluster whose leader
+    /// left it with such members would elect nobody again.
+    fn recording_stopped<I: Io>(&mut self, clock: Clock, io: &mut I) -> bool {
+        let stopped = io.log_recording_stopped() && self.quorum_can_vote(clock);
+        if stopped {
+            count(&mut self.recordings_stopped);
+            self.aside_until_ns = clock
+                .now_ns
+                .saturating_add(aside_ns(self.recordings_stopped));
+        }
+        stopped
+    }
+
+    /// Whether a quorum of the voters, this leader among them, could vote in an election
+    /// it left them to, as far as it knows: a voter that is active, has reported a log
+    /// that holds something, and holds no vote floor it has asked this leader to answer
+    /// and not been seen to clear (`spec/cluster.md`, "A member that lost its log").
+    fn quorum_can_vote(&self, clock: Clock) -> bool {
+        let others = self
+            .peers
+            .iter()
+            .take(self.count)
+            .enumerate()
+            .filter(|&(index, peer)| {
+                index != self.own
+                    && peer.reported
+                    && clock.now_ns.saturating_sub(peer.at_ns) < LEADER_HEARTBEAT_TIMEOUT_NS
+                    && (peer.term >= 0 || peer.position > 0)
+                    && peer.floor_until < 0
+            })
+            .count();
+        others.saturating_add(1) >= quorum(self.count)
+    }
+
+    /// Whether this member stands aside: it gave up leadership with its recording
+    /// stopped, and the time of [`aside_ns`] has not passed since. It canvasses and votes all the while.
+    fn stands_aside(&self, clock: Clock) -> bool {
+        clock.now_ns < self.aside_until_ns
+    }
+
     /// The members' positions as the commit position counts them: one for each member,
     /// a member that has not reported as one that counts for nothing.
     fn positions(&self, clock: Clock) -> [MemberPosition; MAX_MEMBERS] {
@@ -3273,7 +3430,7 @@ impl Consensus {
             self.log = io.add_log(self.term, self.term_base)?;
             return Ok(1);
         }
-        if self.report_own(clock) {
+        if self.recording_stopped(clock, io) || self.report_own(clock) {
             self.fail(clock);
             return Ok(1);
         }
@@ -3300,7 +3457,7 @@ impl Consensus {
     /// entry catches up with it, states 11 to 13. It fails its election when its
     /// active members fall below a quorum, as in state 5.
     fn leader_ready<I: Io>(&mut self, clock: Clock, io: &mut I) -> Result<usize, I::Fault> {
-        if self.report_own(clock) {
+        if self.recording_stopped(clock, io) || self.report_own(clock) {
             self.fail(clock);
             return Ok(1);
         }
@@ -3345,13 +3502,21 @@ impl Consensus {
 
     /// The leader, its election closed: the commit position from the members' append
     /// positions, sent when it rises and every leader heartbeat interval. A leader
-    /// whose active members fall below a quorum holds an election, beginning at init,
-    /// a follower from that cycle on.
+    /// whose active members fall below a quorum, or whose recording of its log has
+    /// stopped, holds an election, beginning at init, a follower from that cycle on.
     fn commit<I: Io>(&mut self, clock: Clock, io: &mut I) -> usize {
+        // Before the members' positions are read, so that a leader whose recording has
+        // stopped raises no commit position on the cycle that finds it.
+        if self.recording_stopped(clock, io) {
+            self.role = Role::Follower;
+            self.begins_because(ElectionCause::QuorumLost);
+            self.began_recording_stopped = true;
+            return self.enter(ElectionState::Init, clock);
+        }
         if self.report_own(clock) {
             // Counted in `cluster.leader_quorum_losses` by the quorum's watch.
             self.role = Role::Follower;
-            self.cause = ElectionCause::QuorumLost;
+            self.begins_because(ElectionCause::QuorumLost);
             return self.enter(ElectionState::Init, clock);
         }
         let commit = commit_position(
@@ -3532,6 +3697,7 @@ impl Consensus {
         // 0106).
         for peer in self.peers.iter_mut().take(self.members) {
             peer.reported = false;
+            peer.floor_until = -1;
         }
         Ok(self.step(ElectionState::Canvass, clock))
     }
@@ -3798,12 +3964,12 @@ impl Consensus {
     fn follow<I: Io>(&mut self, clock: Clock, io: &mut I) -> Result<usize, I::Fault> {
         if clock.now_ns.saturating_sub(self.last_leader_word_ns) >= LEADER_HEARTBEAT_TIMEOUT_NS {
             count(&mut self.counts.leader_heartbeat_timeouts);
-            self.cause = ElectionCause::LeaderHeartbeatTimeout;
+            self.begins_because(ElectionCause::LeaderHeartbeatTimeout);
             return Ok(self.enter(ElectionState::Init, clock));
         }
         if io.log_image(self.log_session_id)?.is_none() {
             count(&mut self.counts.log_images_lost);
-            self.cause = ElectionCause::LogImageLost;
+            self.begins_because(ElectionCause::LogImageLost);
             return Ok(self.enter(ElectionState::Init, clock));
         }
         if self.append_position != self.last_append_sent

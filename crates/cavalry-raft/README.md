@@ -31,7 +31,11 @@ commit path runs per message.
   which the member would keep bytes of its own. A leader gives up the lead:
   it holds an election when its active members fall below a quorum, and when a canvass
   position, a request vote or a commit position carries a term above its own, and it is
-  a follower from that call on, its log publication given up in init. A follower holds
+  a follower from that call on, its log publication given up in init. It gives up the
+  lead too when its own recording of the log has stopped, as on a full disk, since it
+  could commit nothing more: `Io::log_recording_stopped` says so, a quorum must be able
+  to vote for another, and the member stands aside for 20 s, longer at each time after,
+  so that a member that can write leads (ADR 0201). A follower holds
   an election on a request vote or a commit position of a higher term too (ADR 0082). A
   member told a next term whose base is below its append position truncates to that base
   first, the tail of an older term that no quorum recorded, and never below the commit

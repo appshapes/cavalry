@@ -55,11 +55,11 @@ use cavalry_shm::counters::generated::{
     CLUSTER_CONTROL_TOGGLE_TAKEN, CLUSTER_ELECTION_CAUSE, CLUSTER_ELECTION_STATE,
     CLUSTER_ELECTIONS_FAILED, CLUSTER_FLOOR_ANSWER, CLUSTER_FLOOR_ANSWERS_IGNORED,
     CLUSTER_JOIN_POSITION_MISMATCHES, CLUSTER_LEADER_HEARTBEAT_TIMEOUTS, CLUSTER_LEADER_MEMBER_ID,
-    CLUSTER_LEADER_QUORUM_LOSSES, CLUSTER_LEADERS_WITHHELD, CLUSTER_LEADERSHIP_TERM_ID,
-    CLUSTER_LOG_IMAGES_LOST, CLUSTER_LOG_RECORDINGS_FORGOTTEN, CLUSTER_LOG_RECORDINGS_UNSYNCED,
-    CLUSTER_LOG_RECORDINGS_UNWRITTEN, CLUSTER_LOG_REPLICATIONS_UNAVAILABLE,
-    CLUSTER_MESSAGES_REJECTED, CLUSTER_PROTOCOL_VERSION, CLUSTER_REPLIES_DROPPED,
-    CLUSTER_REPLIES_STALE, CLUSTER_ROLE, CLUSTER_SERVICE_ACKS_REJECTED,
+    CLUSTER_LEADER_QUORUM_LOSSES, CLUSTER_LEADER_RECORDINGS_STOPPED, CLUSTER_LEADERS_WITHHELD,
+    CLUSTER_LEADERSHIP_TERM_ID, CLUSTER_LOG_IMAGES_LOST, CLUSTER_LOG_RECORDINGS_FORGOTTEN,
+    CLUSTER_LOG_RECORDINGS_UNSYNCED, CLUSTER_LOG_RECORDINGS_UNWRITTEN,
+    CLUSTER_LOG_REPLICATIONS_UNAVAILABLE, CLUSTER_MESSAGES_REJECTED, CLUSTER_PROTOCOL_VERSION,
+    CLUSTER_REPLIES_DROPPED, CLUSTER_REPLIES_STALE, CLUSTER_ROLE, CLUSTER_SERVICE_ACKS_REJECTED,
     CLUSTER_SERVICE_SNAPSHOT_START_POSITION, CLUSTER_SERVICE_SNAPSHOTS_FAILED,
     CLUSTER_SERVICE_SNAPSHOTS_PASSED_OVER, CLUSTER_SERVICE_SNAPSHOTS_TAKEN,
     CLUSTER_SERVICE_TIMER_CANCELS_DROPPED, CLUSTER_SERVICE_TIMER_EVENTS_PASSED_OVER,
@@ -1387,6 +1387,9 @@ struct MemberCounters {
     elections_failed: i64,
     join_position_mismatches: i64,
     leader_quorum_losses: i64,
+    /// `cluster.leader_recordings_stopped`: how often it led and gave up leadership
+    /// because its recording of its log had stopped (ADR 0201).
+    leader_recordings_stopped: i64,
     /// `cluster.leader_member_id`: the member this one leads as or follows, −1 while it
     /// has none (ADR 0102); `None` while the counters file holds no such record for
     /// the member, whose consensus module adds its counters one after another when it
@@ -1525,6 +1528,7 @@ fn election_cause_text(code: i64) -> String {
         3 => "it led and its active members fell below a quorum".to_string(),
         4 => "a message carried a term above its own".to_string(),
         5 => "its election before failed".to_string(),
+        6 => "it led and its recording of its log had stopped".to_string(),
         _ => format!(
             "of cause {code}, one this doctor does not know: run the doctor of the \
              driver's own version"
@@ -1840,6 +1844,8 @@ fn cluster_checks(
             member.join_position_mismatches = value;
         } else if type_id == CLUSTER_LEADER_QUORUM_LOSSES.0 {
             member.leader_quorum_losses = value;
+        } else if type_id == CLUSTER_LEADER_RECORDINGS_STOPPED.0 {
+            member.leader_recordings_stopped = value;
         } else if type_id == CLUSTER_LEADER_MEMBER_ID.0 {
             member.leader = Some(value);
         } else if type_id == CLUSTER_ELECTION_CAUSE.0 {
@@ -2022,7 +2028,9 @@ const JOINING_STATES: [i64; 8] = [9, 10, 11, 12, 13, 14, 15, 16];
 /// progress for the leader heartbeat timeout, on a log the member cannot join its
 /// leader with, and, for a member that leads before its election has closed, on a
 /// term above its own or on the loss of its quorum, the last counted in
-/// `cluster.leader_quorum_losses` (`counters.toml`, `cluster.elections_failed`). So
+/// `cluster.leader_quorum_losses`, or once its recording of its log had stopped,
+/// counted in `cluster.leader_recordings_stopped` (`counters.toml`,
+/// `cluster.elections_failed`). So
 /// the failures the three do not hold are counted out and said too.
 fn failed_elections_text(member: &MemberCounters) -> String {
     if member.elections_failed == 0 {
@@ -2039,10 +2047,13 @@ fn failed_elections_text(member: &MemberCounters) -> String {
             " The other {others} failed on none of these three: a step that made no \
              progress for the leader heartbeat timeout, {timeout} s, a log this member \
              cannot join its leader with, or, while this member led and before its \
-             election closed, a term above its own or active members that fell below a \
-             quorum. cluster.leader_quorum_losses counts each time this member lost its \
-             quorum as a leader, before its election closed or after: {} on this member.",
-            member.leader_quorum_losses
+             election closed, a term above its own, active members that fell below a \
+             quorum or a recording of its log that had stopped. \
+             cluster.leader_quorum_losses counts each time this member lost its \
+             quorum as a leader, before its election closed or after: {} on this member. \
+             cluster.leader_recordings_stopped counts each time its recording had \
+             stopped, likewise: {} on this member.",
+            member.leader_quorum_losses, member.leader_recordings_stopped
         )
     } else {
         String::new()
@@ -2377,6 +2388,28 @@ fn member_findings(
                  endpoint; a member the string marks `standby` has no vote and is none \
                  of them",
                 member.leader_quorum_losses, MEMBERS_KEY.env
+            ),
+            doc: DOC_CLUSTER,
+        });
+    }
+    if member.leader_recordings_stopped > 0 {
+        // From the first time on, whatever the member is by now: its next leaderships
+        // each make a recording, and it keeps the last 1,024 of them (ADR 0201).
+        findings.push(Finding {
+            check: "cluster-recording-stopped",
+            level: Level::Warn,
+            message: format!(
+                "member {id} led and gave up leadership {} time(s) because its recording of \
+                 the log had stopped, so that it could write nothing more. Another member \
+                 leads if a quorum runs, and nothing committed is lost. This member goes on \
+                 running, and it may not mend by itself. If `recording-write-failed` \
+                 stands beside this, the log directory's filesystem is full, read-only or \
+                 failing: free space there or mend the device, then stop this member and \
+                 start it again on the same log directory. If it does not, someone stopped \
+                 the recording by command: start this member again, and leave a member's \
+                 recordings to the member. Until then it stands for leader only after a \
+                 wait, 20 s the first time and twice as long after each",
+                member.leader_recordings_stopped
             ),
             doc: DOC_CLUSTER,
         });
@@ -8216,10 +8249,13 @@ mod tests {
                 "(cluster.log_replications_unavailable). The other 4 failed on none of \
                  these three: a step that made no progress for the leader heartbeat \
                  timeout, 10 s, a log this member cannot join its leader with, or, while \
-                 this member led and before its election closed, a term above its own or \
-                 active members that fell below a quorum. cluster.leader_quorum_losses \
+                 this member led and before its election closed, a term above its own, \
+                 active members that fell below a quorum or a recording of its log that \
+                 had stopped. cluster.leader_quorum_losses \
                  counts each time this member lost its quorum as a leader, before its \
-                 election closed or after: 1 on this member. If the count keeps rising, \
+                 election closed or after: 1 on this member. \
+                 cluster.leader_recordings_stopped counts each time its recording had \
+                 stopped, likewise: 0 on this member. If the count keeps rising, \
                  run doctor again and read which of these counters rises with it."
             ),
             "{message}"
@@ -8247,6 +8283,60 @@ mod tests {
         assert!(message.contains(": 0 on this member."), "{message}");
     }
 
+    /// A member that led and gave up leadership because its recording of its log had
+    /// stopped is told so for as long as its process runs, whether it follows by now,
+    /// has no leader or leads again, with what to do: free space and start it again
+    /// (`spec/cluster.md`, "The commit position"; ADR 0201). One that never did is told
+    /// nothing.
+    #[test]
+    fn a_member_that_gave_up_leadership_with_its_recording_stopped_is_told_what_to_do() {
+        for (test, role, state, leader) in [
+            ("stopped-follows", 0, 17, 1),
+            ("stopped-canvasses", 0, 1, -1),
+            ("stopped-leads", 2, 17, 2),
+        ] {
+            let mut counters = vec![
+                (CLUSTER_ROLE, role),
+                (CLUSTER_ELECTION_STATE, state),
+                (CLUSTER_LEADERSHIP_TERM_ID, 6),
+                (CLUSTER_LEADER_MEMBER_ID, leader),
+                (CLUSTER_ELECTION_CAUSE, 6),
+            ];
+            let (_, findings) = cluster_findings_in(test, 2, None, &counters);
+            assert!(
+                findings
+                    .iter()
+                    .all(|finding| finding.check != "cluster-recording-stopped"),
+                "{test}: {findings:?}"
+            );
+            counters.push((CLUSTER_LEADER_RECORDINGS_STOPPED, 3));
+            let (_, findings) = cluster_findings_in(&format!("{test}-3"), 2, None, &counters);
+            let finding = findings
+                .iter()
+                .find(|finding| finding.check == "cluster-recording-stopped")
+                .unwrap_or_else(|| panic!("{test}: {findings:?}"));
+            assert_eq!(finding.level, Level::Warn);
+            for said in [
+                "member 2 led and gave up leadership 3 time(s)",
+                "free space there or mend the device, then stop this member and start it \
+                 again on the same log directory",
+                "it may not mend by itself",
+            ] {
+                assert!(
+                    finding.message.contains(said),
+                    "{said}: {}",
+                    finding.message
+                );
+            }
+            assert!(
+                findings.iter().any(|finding| finding
+                    .message
+                    .contains("began because it led and its recording of its log had stopped")),
+                "{test}: {findings:?}"
+            );
+        }
+    }
+
     /// Every cause `cluster.election_cause` holds has its words, and a code this
     /// doctor does not know says what to run (`spec/cluster.md`, "Counters"; ADR 0102).
     #[test]
@@ -8258,12 +8348,13 @@ mod tests {
                 "its leader said nothing for the leader heartbeat timeout",
             ),
             (2, "its image of the leader's log was no longer available"),
+            (6, "it led and its recording of its log had stopped"),
             (3, "it led and its active members fell below a quorum"),
             (4, "a message carried a term above its own"),
             (5, "its election before failed"),
             (
-                6,
-                "of cause 6, one this doctor does not know: run the doctor of the driver's \
+                7,
+                "of cause 7, one this doctor does not know: run the doctor of the driver's \
                  own version",
             ),
         ];

@@ -59,6 +59,9 @@ pub struct Stub {
     pub truncate_faults: u32,
     /// Whether `append` is back-pressured.
     pub back_pressured: bool,
+    /// Whether the leader's recording of its log has stopped by itself, as on a full
+    /// disk (ADR 0201): `remove_log` ends it.
+    pub recording_stopped: bool,
     /// Whether `send` reports a message not sent, as a publication that is
     /// back-pressured or not connected does.
     pub refuse_send: bool,
@@ -129,6 +132,7 @@ impl Stub {
             truncating: false,
             truncate_faults: 0,
             back_pressured: false,
+            recording_stopped: false,
             refuse_send: false,
             terms: [None; Stub::TERMS],
             last_term: None,
@@ -348,7 +352,11 @@ impl Io for Stub {
         if self.fail_remove {
             return Err("the recording cannot be stopped");
         }
-        Ok(self.stopped())
+        let stopped = self.stopped();
+        if stopped {
+            self.recording_stopped = false;
+        }
+        Ok(stopped)
     }
 
     fn truncate_log(&mut self, position: i64) -> Result<Option<i64>, Self::Fault> {
@@ -378,6 +386,10 @@ impl Io for Stub {
 
     fn append_position(&mut self) -> i64 {
         self.append_position
+    }
+
+    fn log_recording_stopped(&mut self) -> bool {
+        self.recording_stopped
     }
 
     fn append(&mut self, entry: &Message<'_>) -> Result<bool, Self::Fault> {
