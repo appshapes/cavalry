@@ -9,8 +9,8 @@ first release, the console and Kubernetes among it, is in
 ## Answer
 
 Cavalry is for a team that needs messages in order, kept, and fast, and that has nobody
-to spare for running the thing that carries them. It promises *industry-leading latency
-without specialist expertise*.
+to spare for running the thing that carries them. It promises *industry-leading low
+latency, without the specialist expertise it usually takes*.
 
 Two parts of that sentence pull against each other. Low latency comes from shared memory,
 dedicated threads and no broker, and to run those well takes knowledge of the kernel, the

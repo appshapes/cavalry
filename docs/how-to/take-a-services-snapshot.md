@@ -8,8 +8,7 @@ client; each of the five clients has these calls, in one
 shape ([ADR 0149](../decisions/0149-give-each-clients-service-a-snapshot-and-a-start-from-one-with-the-state-copied-to-the-caller.md)),
 and in Rust they are `ClusterService::restore`, `snapshot_due` and `snapshot`
 (`crates/cavalry-client/README.md`). What the service writes is
-[`spec/cluster.md`](../reference/cluster.md), "A service's snapshot". In Aeron, these
-are a service's `onTakeSnapshot` and the snapshot image of its `onStart`.
+[`spec/cluster.md`](../reference/cluster.md), "A service's snapshot".
 
 ## Prerequisites
 

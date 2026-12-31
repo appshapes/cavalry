@@ -10,7 +10,9 @@ How a file is read: its path and its text, in lower case, as runs of the letters
 and digits. A name of five letters or more is found anywhere inside a run, so that a name
 joined to another word (`somename_t`, `libsomename`, `SomeNameStat`) is found too. A
 shorter one is found only as a whole run, because four letters occur inside other words.
-A company's name that is words of the language is found as those words in a row.
+A company's name that is words of the language is found as those words in a row, over the
+end of a line too, and is reported at the line of its first word. A line with no word on it
+ends a row.
 A file that is not UTF-8 text is read by its path alone.
 
     python3 scripts/lint-names.py              every tracked file but those in LEAVES and WAITS
@@ -78,23 +80,11 @@ ORDINARY = {
 # wants it, whatever it names (ADR 0203).
 LEAVES = ("NOTICE", "THIRD-PARTY-NOTICES.txt", "LICENSE")
 
-# Not read yet. Each entry goes with the change that takes the names out of it, and the
-# last of the first step goes before the tag v0.1.0 (work item 810). `docs/decisions/`
-# and the records' titles in docs/SUMMARY.md are the second step (work item 811).
+# Not read yet. The entry goes with the change that takes the names out of it. The records
+# in `docs/decisions/` and their titles in docs/SUMMARY.md are the second step of ADR 0203
+# (work item 811); the first step, everything else, is done (work item 810).
 WAITS = (
     "docs/decisions/",
-    # 810, part 2
-    "README.md", "CHANGELOG.md", "changelog.d/", "docs/tutorials/", "docs/how-to/", "docs/README.md",
-    "scripts/", ".github/", "crates/cavalry/Cargo.toml", "clients/python/README.md", "clients/node/README.md",
-    "clients/go/README.md", "clients/jvm/README.md", "clients/dotnet/README.md",
-    # 810, parts 2 and 4: they begin with a licence's notice, and each goes from here to
-    # SOURCE_NOTICE_FILES in scripts/notices.py when part 2 brings that list
-    "crates/cavalry-driver/src/sender.rs", "crates/cavalry-log/src/layout.rs",
-    "crates/cavalry-proto/src/cluster.rs", "crates/cavalry-raft/src/consensus.rs",
-    "crates/cavalry-shm/src/broadcast/cells.rs", "crates/cavalry-shm/src/broadcast/layout.rs",
-    "crates/cavalry-shm/src/command_ring/cells.rs", "crates/cavalry-shm/src/command_ring/layout.rs",
-    "crates/cavalry-shm/src/log/file.rs", "crates/cavalry-shm/src/log/layout.rs",
-    "crates/cavalry-shm/src/spsc.rs",
 )
 
 RUN = re.compile(r"[a-z0-9]+")
@@ -138,14 +128,24 @@ def finder(names: tuple[tuple[int, str], ...]):
     return find
 
 
-def phrases(runs: list[str]) -> set[str]:
-    """The names of PHRASES that are in a line's runs."""
-    found = set()
-    for count, value in PHRASES:
-        for at in range(len(runs) - count + 1):
-            words = " ".join(runs[at:at + count])
-            if digest(words) == value:
-                found.add(words)
+def phrases(lines: list[tuple[int, list[str]]]) -> dict[int, set[str]]:
+    """The names of PHRASES in the runs of a file's lines, by the number of the line that a
+    name begins on. The lines follow each other, so a name broken over two is found; a line
+    with no run ends a row of words, and so does a number that is not the next."""
+    found: dict[int, set[str]] = {}
+    row: list[tuple[int, str]] = []
+    longest = max((count for count, _ in PHRASES), default=0)
+    last = None
+    for number, runs in lines:
+        if not runs or last is not None and number != last + 1:
+            row = []
+        last = number
+        for run in runs:
+            row = [*row, (number, run)][-longest:] if longest else []
+            for count, value in PHRASES:
+                words = " ".join(word for _, word in row[-count:])
+                if len(row) >= count and digest(words) == value:
+                    found.setdefault(row[-count][0], set()).add(words)
     return found
 
 
@@ -181,15 +181,18 @@ class Notice:
 def read(path: str, text: str | None, find, passed: set[int] = frozenset()) -> list[str]:
     """The findings on one file, each `path:line: ...`; line 0 is the path itself. The
     lines in `passed` are not read."""
-    lines = [(0, path)] + list(enumerate((text or "").splitlines(), 1))
-    out = []
-    for number, line in lines:
+    lines = []
+    for number, line in enumerate((text or "").splitlines(), 1):
         if number in passed:
             continue
         if path == "docs/SUMMARY.md" and "docs/decisions/" in WAITS and RECORD_TITLE.match(line):
             continue
-        runs = RUN.findall(line.lower())
-        names = {name for name in map(find, runs) if name} | phrases(runs)
+        lines.append((number, RUN.findall(line.lower())))
+    own = [(0, RUN.findall(path.lower()))]
+    rows = {**phrases(own), **phrases(lines)}
+    out = []
+    for number, runs in own + lines:
+        names = {name for name in map(find, runs) if name} | rows.get(number, set())
         for name in sorted(names):
             where = f"{path}:{number}" if number else f"{path}: its file name"
             out.append(f"{where} names `{name}`")

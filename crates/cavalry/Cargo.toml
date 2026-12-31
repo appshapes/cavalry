@@ -1,6 +1,6 @@
 [package]
 name = "cavalry"
-description = "Aeron-class latency without Aeron-class expertise: the client API, an embeddable driver and the cavalry binary"
+description = "Industry-leading low latency, without the specialist expertise it usually takes: the client API, an embeddable driver and the cavalry binary"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
