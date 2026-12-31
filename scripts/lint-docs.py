@@ -758,6 +758,13 @@ def reworded(path: str, before: str, after: str, records: set[str]) -> list[str]
     return broke
 
 
+def reworded_since(path: str, after: str, records: set[str]) -> list[str] | None:
+    """`reworded` of a record against its text at `UNWORDED`; None when that cannot be read.
+    `records` has the file names of the records there are beside `after`."""
+    before, then = record_at(UNWORDED, path), record_names(UNWORDED)
+    return None if before is None else reworded(path, by_number(before, then), by_number(after, records), then)
+
+
 def digest(block: str) -> str:
     return hashlib.sha256(block.encode()).hexdigest()[:12]
 
@@ -811,13 +818,12 @@ def check_change() -> tuple[str, int]:
         if followed(before, record_names(base)) == followed(after, record_names(head)):
             continue
         if Path(f).name[:4] in REWORDED:
-            original = record_at(UNWORDED, f)
-            if original is None:
+            broken = reworded_since(f, after, record_names(head))
+            if broken is None:
                 find(f"change: {f} as {UNWORDED} has it could not be read, so its edit has no answer: fetch the "
                      "whole history (git fetch --unshallow)")
                 continue
-            for broke in reworded(f, by_number(original, record_names(UNWORDED)), by_number(after, record_names(head)),
-                                  record_names(UNWORDED)):
+            for broke in broken:
                 find(f"change: {f} is an Accepted record, and against {UNWORDED} {broke}; a passage that named "
                      "another product may lose the name, and nothing else of it may change (docs/decisions/"
                      "0203-name-no-other-product-in-what-cavalry-publishes.md)")

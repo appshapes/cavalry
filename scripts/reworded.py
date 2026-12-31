@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
-"""List each sentence that the rewording of a decision record took out and that named no
-product (ADR 0203, "The two steps"; work item 811).
+"""Read the rewording of a decision record in the working tree: what it broke, and each
+sentence that it took out and that named no product (ADR 0203, "The two steps"; work item
+811).
 
     python3 scripts/reworded.py 0046 0051      the records, by number
     python3 scripts/reworded.py                every record of `REWORDED` that changed
 
-`scripts/lint-docs.py` holds a passage that named no product as it stood. In a passage
-that did name one, a sentence of Cavalry's own can go with the others, and no check can
-say whether it had to. This script shows those sentences to whoever writes the edit and to
-the second reader. It decides nothing, and it is no gate: it ends with 0 when it lists some.
+A line that begins `BROKEN` is a finding that the gate, `reworded` in scripts/lint-docs.py,
+has too: a passage that named no product changed or went, say. The gate reads an Accepted
+record alone, and this script reads one of any status. It ends with 1 when there is one.
+
+The other lines are for whoever writes the edit and for the second reader. In a passage
+that named a product, a sentence of Cavalry's own can go with the others, and no check can
+say whether it had to. They do not fail the script.
 
 A sentence is listed when less than 6 in 10 of its runs of four words are in the record
 now. Each record is read against its text at `UNWORDED`, as the gate reads it. The last
@@ -59,7 +63,7 @@ def main(argv: list[str]) -> int:
     find = names.finder(names.NAMES)
     named = lambda text: bool(names.read("", text, find))
     numbers = argv or sorted(lint.REWORDED)
-    count = 0
+    count = broken = 0
     for number in numbers:
         path = next((p for p in lint.DECISIONS.glob(f"{number}-*.md")), None)
         before = path and lint.record_at(lint.UNWORDED, lint.rel(path))
@@ -67,12 +71,18 @@ def main(argv: list[str]) -> int:
             print(f"reworded: there is no record {number}, here or at {lint.UNWORDED}: name a record by its "
                   "four digits, and fetch the whole history", file=sys.stderr)
             return 2
-        for sentence in gone(lint.blocks(before), path.read_text(encoding="utf-8"), named):
+        after = path.read_text(encoding="utf-8")
+        if after == before:
+            continue
+        for broke in lint.reworded_since(lint.rel(path), after, lint.record_names(None)):
+            print(f"{number}: BROKEN: {broke}")
+            broken += 1
+        for sentence in gone(lint.blocks(before), after, named):
             print(f"{number}: {sentence}")
             count += 1
-    print(f"reworded: {count} sentence(s) that named no product are gone from {len(numbers)} record(s): "
-          "each must have been about the other product")
-    return 0
+    print(f"reworded: {len(numbers)} record(s), {broken} broken rule(s), {count} sentence(s) gone that named no "
+          "product: each must have been about the other product")
+    return 1 if broken else 0
 
 
 if __name__ == "__main__":

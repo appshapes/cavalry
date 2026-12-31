@@ -237,8 +237,9 @@ class Titles(Repository):
     def listed(self, title):
         self.lint.SUMMARY = self.root / "docs/SUMMARY.md"
         self.lint.DECISIONS = self.root / "docs/decisions"
-        self.commit("docs/decisions/0001-one.md", "# 0001. Wait `n` times\n\n- **Status:** Accepted\n")
-        self.commit("docs/SUMMARY.md", f"- [{title}](decisions/0001-one.md)\n")
+        self.lint.DECISIONS.mkdir(parents=True, exist_ok=True)
+        (self.lint.DECISIONS / "0001-one.md").write_text("# 0001. Wait `n` times\n\n- **Status:** Accepted\n")
+        self.lint.SUMMARY.write_text(f"- [{title}](decisions/0001-one.md)\n")
         self.lint.findings.clear()
         self.lint.check_adrs()
         return self.lint.findings
