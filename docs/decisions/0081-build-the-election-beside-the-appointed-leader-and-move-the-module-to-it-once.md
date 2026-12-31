@@ -205,7 +205,7 @@ cannot join without it. A leader reads no new leadership term and holds no elect
   the core, the module and the appointed leader.
 - [ADR 0067](0067-register-the-elections-state-machine-with-its-core-and-count-each-step.md),
   the election's state machine in `counters.toml`.
-- [ADR 0058](0058-specify-the-cluster-protocol-from-aerons-codecs.md), the protocol
+- [ADR 0058](0058-specify-the-cluster-protocol.md), the protocol
   and its departures from Aeron.
 - Pull request 210, the module's refusal of a second term while it holds the first's
   log publication.

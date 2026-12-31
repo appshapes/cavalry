@@ -214,7 +214,9 @@ feature that followed this page, commit by commit.
   item, counter, configuration key or `spec/` page needs its documentation in the same
   commit (step 3.5).
 - `just lint-docs` says `was Accepted at ... and changed beyond its Status line`:
-  accepted ADRs are immutable. Write a new one that supersedes it.
+  accepted ADRs are immutable. Write a new one that supersedes it. A path in one may
+  follow a record's new file name, and nothing else may change
+  ([ADR 0203](../decisions/0203-name-no-other-product-in-what-cavalry-publishes.md)).
 - `just docs` fails on the README example: the example is the doctest. Fix the code or
   the example, never mark the block `ignore`.
 - `just docs` fails with a line that begins `decisions-index:` and names your ADR. It
@@ -253,7 +255,7 @@ chosen because it is the smallest spec-first change in the first slice (ADR 0007
 | Step | What Trello card 80 produced | Commit |
 | --- | --- | --- |
 | 1 | The card: the title as the commit subject, what changes, what done looks like, invariants 1, 2 and 6. | |
-| 2 | [`spec/frame.md`](../../spec/frame.md), [`spec/vectors/frame.py`](../../spec/vectors/frame.py) and the 18 vectors it writes, [`docs/reference/frame.md`](../reference/frame.md) and its line in the summary, four glossary rows, [ADR 0008](../decisions/0008-adopt-aeron-data-frame-header.md) for the layout, [ADR 0009](../decisions/0009-read-wire-structs-with-zerocopy.md) for the dependency, two changelog lines. The first spec page also wrote [`spec/README.md`](../../spec/README.md), once. | `d3651ec` |
+| 2 | [`spec/frame.md`](../../spec/frame.md), [`spec/vectors/frame.py`](../../spec/vectors/frame.py) and the 18 vectors it writes, [`docs/reference/frame.md`](../reference/frame.md) and its line in the summary, four glossary rows, [ADR 0008](../decisions/0008-adopt-a-32-byte-data-frame-header.md) for the layout, [ADR 0009](../decisions/0009-read-wire-structs-with-zerocopy.md) for the dependency, two changelog lines. The first spec page also wrote [`spec/README.md`](../../spec/README.md), once. | `d3651ec` |
 | 3 | The [README example](../../crates/cavalry-proto/README.md) written first; then `crates/cavalry-proto/src/frame.rs`, `zerocopy` on the allowlist, `tests/conformance.rs` over the vectors, `tests/no_panic.rs`, a cargo-fuzz target under `crates/cavalry-proto/fuzz/`, the `conformance` and `fuzz` recipes in the justfile, a glossary row, a changelog line. | `884bef4` |
 | 3, once | What the crate's first dependency triggered: the `cargo` ecosystem in `.github/dependabot.yml` and a line in the reviewer's brief. The next dependency triggers nothing. | `c68ad4d` |
 | 4 | Three commits on `master` through `/commit 80`, CI green on each, the card archived with the hashes. | |

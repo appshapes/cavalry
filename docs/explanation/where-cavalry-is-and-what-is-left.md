@@ -5,7 +5,7 @@ and what work is left before a team can use it in place of Aeron. It was read ag
 for work item 360 on 2026-11-21, against `master` at commit 20741de3. Every state on
 this page is the state at that commit, but for a state that a feature changed when it
 landed, which gives the date. The line itself is decided in
-[ADR 0138](../decisions/0138-draw-the-finish-line-at-a-beta-that-is-an-alternative-to-aeron-and-build-it-sixth.md);
+[ADR 0138](../decisions/0138-draw-the-finish-line-at-a-beta-and-build-it-sixth.md);
 this page is the reading of the repository behind that decision, and the order of the
 work that reaches the line. On 2026-12-13 [ADR 0187](../decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md) redrew that line by the owner's
 rulings of that day: the cluster's high availability beyond the failover on `master`,
@@ -197,7 +197,7 @@ commit of ADR 0187 it does not yet name them.
 | A log purged below a snapshot | By hand, with the member stopped | After the beta |
 | Dynamic membership, authentication, suspend and resume | Absent | Out |
 | Encryption, a metrics export, a console, discovery, Kubernetes, kernel bypass, Windows | Absent | Out |
-| Packages | None is released, and a client is used from a checkout. The nine crates are publishable, and `just package` dry-runs their publish to crates.io in dependency order (ADR 0192). The Python client's wheel, the .NET client's NuGet package, `AppShapes.Cavalry`, the JVM client's jar, `com.appshapes:cavalry`, and the Node client's npm package, `@appshapes/cavalry`, are built, installed and run in CI by `just package` (ADR 0166, ADR 0178). So is the Go module as a release's tag will hold it, with the static library of each platform in the tag's commit alone, which `just package` makes on `HEAD` and never pushes to origin (ADR 0193). So is the driver's release file for each platform, the `cavalry` binary a release attaches to its GitHub Release for a user without Rust, which `just package` packs and runs unpacked outside the checkout (ADR 0196). One development build of the Python wheel, version 0.0.0, is on PyPI to hold the name `cavalry-client`: it is not to be installed. On npm, version 0.0.0 of `@appshapes/cavalry`, a manifest and a README with no code, holds that name the same way and is not to be installed either | Feature 10 |
+| Packages | 0.1.0 is the first version to install, as [Install Cavalry](../how-to/install-cavalry.md) says. The nine crates are publishable, and `just package` dry-runs their publish to crates.io in dependency order (ADR 0192). The Python client's wheel, the .NET client's NuGet package, `AppShapes.Cavalry`, the JVM client's jar, `com.appshapes:cavalry`, and the Node client's npm package, `@appshapes/cavalry`, are built, installed and run in CI by `just package` (ADR 0166, ADR 0178). So is the Go module as a release's tag will hold it, with the static library of each platform in the tag's commit alone, which `just package` makes on `HEAD` and never pushes to origin (ADR 0193). So is the driver's release file for each platform, the `cavalry` binary a release attaches to its GitHub Release for a user without Rust, which `just package` packs and runs unpacked outside the checkout (ADR 0196). One development build of the Python wheel, version 0.0.0, is on PyPI to hold the name `cavalry-client`: it is not to be installed. On npm, version 0.0.0 of `@appshapes/cavalry`, a manifest and a README with no code, holds that name the same way and is not to be installed either | Feature 10 |
 
 ## What the cluster does when something fails
 
@@ -206,7 +206,7 @@ commit of ADR 0187 it does not yet name them.
 | The leader's process ends, or its host is lost | Replaced in about 11 s: a timeout of 10 s, then an election of under 1 s. Tests over three drivers on the loopback | The bound stated, and held with processes ended | The beta ships this; the rest after it |
 | The leader is stopped on purpose | The same 11 s | It hands the lead over at once | After the beta |
 | The leader's consensus module is silent while its driver runs | Replaced after 10.3 s to 52.2 s in 17 runs (work item 280) | Within the bound | After the beta |
-| The leader's service is gone, or its recorder cannot sync | Nothing detects a service that is gone (ADR 0118), and no test holds what a member does whose recorder cannot sync | It gives the lead up | After the beta |
+| The leader's service is gone, or its recorder cannot sync | Nothing detects a service that is gone (ADR 0118), and no test holds what a member does whose recorder cannot sync. Seen on 2026-12-31 (work item 808): a leader whose log directory has no room stays leader, and the cluster commits nothing until that member is stopped. Nothing committed was lost, and `cavalry doctor` on that member reports `recording-write-failed` | It gives the lead up | After the beta |
 | A follower is cut off or started again | It rejoins about 10 s after the cut is mended; tests over drivers | As today | Done |
 | A member takes the log slowly | It paces the whole cluster under `fc=min`; `doctor` has no finding | `doctor` names the member | After the beta |
 | A host loses power | Since 2026-11-22, held by work item 287, three pull requests on `master`: the driver cuts each recording a crash left live to what it had synced, and the member starts on its directory again (ADR 0143, ADR 0144). A test over three drivers has all three hosts lose power together. A member that lost power under a driver of an earlier version, a build of `master` before commit dfbbe930 of 2026-11-22 that no release carries, is not started on its directory, which nothing refuses: it is started on a new one, as the next row says | A check at the start | Done |
@@ -489,7 +489,7 @@ Revisit fires, and this page becomes the survey for the slice after it.
 
 ## Decisions behind this page
 
-- [ADR 0138](../decisions/0138-draw-the-finish-line-at-a-beta-that-is-an-alternative-to-aeron-and-build-it-sixth.md),
+- [ADR 0138](../decisions/0138-draw-the-finish-line-at-a-beta-and-build-it-sixth.md),
   the finish line and the sixth slice.
 - [ADR 0187](../decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md), the finish line redrawn by the owner's rulings of 2026-12-13, and what
   it leaves for after the beta.

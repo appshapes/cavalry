@@ -210,7 +210,7 @@ status interval, counted. The section "What the election does not do yet" of
   elections a leader holds and `Io::remove_log`.
 - [ADR 0081](0081-build-the-election-beside-the-appointed-leader-and-move-the-module-to-it-once.md),
   the electing path, its steps and the module's move to it.
-- [ADR 0058](0058-specify-the-cluster-protocol-from-aerons-codecs.md), the protocol
+- [ADR 0058](0058-specify-the-cluster-protocol.md), the protocol
   and the next fields of new leadership term.
 - Pull request 218, the next term from the leader's record; pull request 221 and
   its review, the quorum's watch and what keeps a member active.

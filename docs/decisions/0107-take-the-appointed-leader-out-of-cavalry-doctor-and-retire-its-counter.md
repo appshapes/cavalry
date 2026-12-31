@@ -225,7 +225,7 @@ key that `scripts/gen-counters.py` checks, and the comment and the assertion go.
   the catch-up;
   [ADR 0063](0063-run-the-consensus-module-as-a-client-and-lead-by-appointment.md),
   the appointed leader and its counter;
-  [ADR 0062](0062-add-a-clients-counter-with-aerons-counter-commands.md), a
+  [ADR 0062](0062-add-a-clients-counter-with-counter-commands.md), a
   client's counter and the driver's check of its type;
   [ADR 0012](0012-lay-out-the-counters-file.md), `counters.toml`;
   [ADR 0003](0003-lay-out-the-workspace.md), one version and no publishing yet.

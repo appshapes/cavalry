@@ -237,7 +237,7 @@ term that fewer than a quorum recorded stays in a member's record there.
 
 - `spec/cluster.md`, "New leadership term, template 53"; "Messages during an
   election"; "Counters". `spec/durable-log.md`, "The driver".
-- [ADR 0058](0058-specify-the-cluster-protocol-from-aerons-codecs.md), the election
+- [ADR 0058](0058-specify-the-cluster-protocol.md), the election
   and its departures from Aeron.
 - [ADR 0081](0081-build-the-election-beside-the-appointed-leader-and-move-the-module-to-it-once.md),
   what `cluster.ballots_lost` counted.

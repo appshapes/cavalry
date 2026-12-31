@@ -31,7 +31,7 @@ Everything else is rejected, with the reason recorded below so that nobody asks
 twice. Where ZigBolt is right, it is Aeron's design with fewer fields. Where it
 differs from Aeron, the difference loses to an invariant. Nothing in this verdict
 changes the data frame header that
-[ADR 0008](../decisions/0008-adopt-aeron-data-frame-header.md) adopted from Aeron,
+[ADR 0008](../decisions/0008-adopt-a-32-byte-data-frame-header.md) adopted from Aeron,
 so the revisit clause in [ADR 0007](../decisions/0007-build-ipc-pub-sub-first.md)
 does not fire. The comparison also produced requirements for
 Cavalry's own benchmark harness and on-disk log format. They adopt nothing from
