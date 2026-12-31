@@ -13,7 +13,7 @@ which release is out and which is next, and what each one carries. It is right o
 somebody enters the next release and puts the landed work into it.
 
 No rule asked for that. On 2026-12-27 the owner could not tell from the board which
-version of Brigade was getting ready, and ruled that every repository of the team that is
+version of another project was getting ready, and ruled that every repository of the team that is
 maintained keeps its releases ahead. On 2026-12-31 the board had Cavalry's release `0.1.0`
 as one to come, with no work item in it, while the work for it was on `master`.
 
@@ -75,9 +75,9 @@ names the release.
 ## Evidence
 
 - `brigade release show Cavalry 0.1.0` on 2026-12-31 printed `not out` and no work item.
-- Brigade's repository landed the same rule on 2026-12-28 (work item 694). Its review
-  found the fault in the proposed order, and it adds the next release at the tag.
-- Telder's repository landed it too (work item 696). Its QA ran the commands: a rename
+- Another repository of the team landed the same rule on 2026-12-28 (work item 694). Its
+  review found the fault in the proposed order, and it adds the next release at the tag.
+- A third repository landed it too (work item 696). Its QA ran the commands: a rename
   keeps the work in the release, `brigade work-item release` adds a release and does not
   replace one, and `brigade release publish` does not notice a work item whose commit is
   not in the tag. So the release page compares the two by hand.
@@ -104,7 +104,7 @@ names the release.
 
 - Work item 695 on the Brigade Board, and the owner's decision `d1e1e307` of 2026-12-27
   on the board's project Brigade.
-- Work items 694 (Brigade) and 696 (Telder), the same rule in two other repositories.
+- Work items 694 and 696, the same rule in two other repositories of the team.
 - [ADR 0113](0113-track-cavalrys-work-on-the-brigade-board-and-map-the-trello-cards-it-carried.md),
   the board.
 - [ADR 0195](0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md),
