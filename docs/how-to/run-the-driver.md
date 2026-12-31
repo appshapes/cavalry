@@ -8,7 +8,8 @@ In Aeron, this is the media driver ([glossary](../glossary.md)).
 ## Prerequisites
 
 - A checkout of this repository and the Rust toolchain; `cargo build -p cavalry`
-  passes. There is no release yet, so the binary is run from the checkout.
+  passes. This page runs the binary from the checkout. [Install
+  Cavalry](install-cavalry.md) puts a release's `cavalry` on a host without one.
 - On Linux, `/dev/shm` mounted, which it is on every common distribution. The driver's
   directory goes there; elsewhere it goes under the temporary directory, where
   write-back can stall a publisher, and `doctor` says so.

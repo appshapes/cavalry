@@ -171,7 +171,7 @@ the same bytes.
   `docs/how-to/upgrade-a-cluster.md`.
 - [ADR 0052](0052-build-raft-on-the-durable-log-fifth.md),
   feature 7 and why a frame's version byte stays 0;
-  [ADR 0058](0058-specify-the-cluster-protocol-from-aerons-codecs.md), the
+  [ADR 0058](0058-specify-the-cluster-protocol.md), the
   messages and their header;
   [ADR 0061](0061-draw-the-finish-line-for-early-testers-at-the-first-release.md), the gate over
   released versions;

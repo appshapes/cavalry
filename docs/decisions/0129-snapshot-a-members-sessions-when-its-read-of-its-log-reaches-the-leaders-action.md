@@ -237,7 +237,7 @@ log from position 0: the start from a snapshot is the next change.
   `counters.toml`; `crates/cavalry-control/src/doctor.rs`.
 - [ADR 0128](0128-list-a-members-snapshots-in-a-file-of-their-own-in-its-log-directory.md),
   the snapshots file; [ADR 0052](0052-build-raft-on-the-durable-log-fifth.md), the
-  slice; [ADR 0058](0058-specify-the-cluster-protocol-from-aerons-codecs.md), the
+  slice; [ADR 0058](0058-specify-the-cluster-protocol.md), the
   protocol from Aeron's codecs;
   [ADR 0115](0115-keep-a-clusters-sessions-on-every-member-opened-and-closed-by-the-log.md)
   and

@@ -12,10 +12,10 @@ macOS each week, so what this page says happens is what the repository checks.
 
 ## Before you start
 
-- A Rust toolchain and a checkout of this repository. There is no release yet, so the
-  binary and the program are built from the checkout; the commands below run the binaries
-  that `cargo build --release` puts under `target/release/`, where a release would put
-  `cavalry` on the PATH.
+- A Rust toolchain and a checkout of this repository. The binary and the program are
+  built from the checkout: the commands below run the binaries that `cargo build
+  --release` puts under `target/release/`. [Install Cavalry](../how-to/install-cavalry.md)
+  is the page for a release, with no checkout.
 - On Linux, `/dev/shm` mounted, which it is on every common distribution.
 
 ## 1. Build

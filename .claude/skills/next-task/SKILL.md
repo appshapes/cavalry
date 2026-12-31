@@ -100,7 +100,7 @@ to `master` while this one runs.
   builds. When its Revisit clause has fired (`just quickstart` passes on both runners),
   the slice is done, and until the next slice's ADR is Accepted, writing it is the task.
   The slice in hand is the sixth, the beta release:
-  `docs/decisions/0138-draw-the-finish-line-at-a-beta-that-is-an-alternative-to-aeron-and-build-it-sixth.md`,
+  `docs/decisions/0138-draw-the-finish-line-at-a-beta-and-build-it-sixth.md`,
   as `docs/decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md`
   redrew it on 2026-12-13. ADR 0138's Decision names twelve features, each with its
   work item's number. ADR 0187's table "The twelve features, for 0.1.0" says what is

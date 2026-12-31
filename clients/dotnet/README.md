@@ -557,8 +557,8 @@ lists that directory among the places native libraries are looked for. So a prog
 uses the package needs no checkout and no Rust toolchain. The package does not hold the
 driver: the driver comes from [its release file](../../README.md#without-rust), one for
 each platform, which a release attaches to its GitHub Release (ADR 0196), or from a
-checkout. No package is published yet: the release publishes one to nuget.org (work item
-491), and until then a package is built from a checkout.
+checkout. A release publishes the package to nuget.org, and the first version there is
+0.1.0.
 
 ### Where it runs
 
