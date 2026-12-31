@@ -4,10 +4,9 @@ request's nor a push's: at a branch it is the branch's own change, and at the de
 branch or a tag the last commit (work item 479). And of a pull request's: it begins
 at the merge base, so a change that lands on the base during the run is not read as
 the pull request's (work item 568). And of what an Accepted record may change: its
-file name and another record's in a path, and no word (ADR 0203); and, for a record of
-`REWORDED`, the words that name another product and nothing of what the record is (work
-item 811, whose last share takes `Reworded` away). In a made-up repository with a made-up
-origin.
+file name and another record's in a path, and no word (ADR 0203). And of the record
+that a change to spec/ needs, and of the titles in docs/SUMMARY.md. In a made-up
+repository with a made-up origin.
 
 Run by `just test` through `test-scripts`. Python 3.9 standard library and `git`
 (ADR 0003).
