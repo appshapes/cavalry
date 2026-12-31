@@ -391,6 +391,14 @@ committed once a quorum, two of three, has it on disk.
 
   `cavalry run` tries the member's cycle again every 100 ms and stops the member
   after 10 s of failures on end. The other two elect a leader meanwhile.
+- `WARN cluster-leader-cannot-write` in `doctor`: this member leads and can no longer
+  write its log, so the cluster commits nothing. It leads on because too few of the
+  other members could vote for another leader. In a new cluster that takes well under a
+  second: run `cavalry doctor` again. If the finding stays, start every stopped member
+  on the log directory it kept, and check that each reaches the others' consensus
+  endpoints. Do not stop this member first: a member that has just joined with an empty
+  log can vote only once a leader has answered it. When enough members can vote, this
+  one gives up leadership by itself, and the next finding stands in this one's place.
 - `WARN cluster-recording-stopped` in `doctor`: this member led and could no longer
   write its log, so it gave up leadership, as many times as the message says. The usual
   cause is a log directory whose file system is full, and `recording-write-failed`

@@ -73,7 +73,8 @@ fn the_cluster_commits_again_when_its_leaders_disk_is_full() {
 /// A leader stalled while its driver runs: its recording stops, the followers record
 /// and report entries that it does not hold, and the reports wait for it. When it runs
 /// again it reads them and then its own stop, in one cycle, and commits none of it: its
-/// commit position is what it was, at or below what its own recording synced.
+/// commit position is what it was, at or below what its own recording synced. It waits
+/// for no voter: its followers cleared their vote floors long before.
 #[test]
 fn a_stalled_leader_that_finds_its_recording_stopped_commits_nothing_more() {
     let mut safety = Safety::new(&[0, 1, 2]);
@@ -95,6 +96,8 @@ fn a_stalled_leader_that_finds_its_recording_stopped_commits_nothing_more() {
     let member = cluster.member(leader).expect("a member");
     assert_eq!(member.role(), Role::Follower);
     assert_eq!(member.election_state(), ElectionState::Init);
+    assert_eq!(member.leader_recordings_stopped(), 1);
+    assert!(!member.leader_waits_for_voters());
     assert_eq!(member.commit_position(), commit);
     assert_eq!(cluster.append_position(leader), Some(commit));
 }
@@ -179,4 +182,55 @@ fn a_member_without_room_passes_committed_entries_on_to_the_only_other_that_runs
     let took = commits_without(&mut safety, &mut cluster, leader, 30_000)
         .expect("two members that can write commit");
     println!("committed again {took} ms after the stopped member came back");
+}
+
+/// A new cluster's leader that runs out of room at its first entry, before its followers
+/// have cleared their vote floors, on paths that lose its floor answers: it leads on and
+/// commits nothing, because nobody could be elected without it, also after it stood
+/// still for a time. Once the answers arrive it gives up, and the cluster commits.
+#[test]
+fn a_new_clusters_leader_without_room_waits_until_a_quorum_can_vote() {
+    let ids = [0, 1, 2];
+    let mut longest = 0;
+    for seed in 1..=20 {
+        let mut safety = Safety::new(&ids);
+        let mut cluster = Cluster::with_election(&ids, seed).expect("three members");
+        safety.run_until(&mut cluster, 5_000, "a leader", |cluster| {
+            cluster.leader().is_some()
+        });
+        let leader = cluster.leader().expect("a leader");
+        cluster.fill(leader);
+        let followers = ids.into_iter().filter(|&id| id != leader);
+        for follower in followers.clone() {
+            cluster.lose_floor_answers_to(follower, true);
+        }
+        safety.run(&mut cluster, 500);
+        cluster.stall(leader);
+        safety.run(&mut cluster, 500);
+        cluster.unstall(leader);
+        safety.run(&mut cluster, 1);
+        let member = cluster.member(leader).expect("a member");
+        assert_eq!(member.role(), Role::Leader, "seed {seed}");
+        assert!(member.leader_waits_for_voters(), "seed {seed}");
+        assert_eq!(member.leader_recordings_stopped(), 0, "seed {seed}");
+        assert_eq!(cluster.commit_position(leader), Some(0), "seed {seed}");
+
+        for follower in followers {
+            cluster.lose_floor_answers_to(follower, false);
+        }
+        let mut waited = 0;
+        while cluster.member(leader).expect("a member").role() == Role::Leader {
+            safety.run(&mut cluster, 1);
+            assert_eq!(cluster.commit_position(leader), Some(0), "seed {seed}");
+            waited += 1;
+            assert!(waited < 1_000, "seed {seed}: it waited {waited} ms");
+        }
+        longest = longest.max(waited);
+        let member = cluster.member(leader).expect("a member");
+        assert_eq!(member.leader_recordings_stopped(), 1, "seed {seed}");
+        assert!(!member.leader_waits_for_voters(), "seed {seed}");
+        commits_without(&mut safety, &mut cluster, leader, 45_000)
+            .unwrap_or_else(|| panic!("seed {seed}: the cluster is stuck"));
+    }
+    println!("it gave up at most {longest} ms after its answers arrived");
 }

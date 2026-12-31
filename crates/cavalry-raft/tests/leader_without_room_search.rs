@@ -27,8 +27,10 @@ const IDS: [i32; 3] = [0, 1, 2];
 /// up whoever can vote, ends with a cluster that elects nobody, two of its members
 /// holding a vote floor; 137, 150, 160 and 223 of the first 300 seeds do so too. At 184
 /// it ends with a leader that cannot write and never gives up, when that leader takes a
-/// follower's report that came late for a floor the follower still holds.
-const SEEDS: [u64; 3] = [103, 140, 184];
+/// follower's report that came late for a floor the follower still holds. At 614 it ends
+/// with nobody elected again, when that leader counts a voter that has not said that it
+/// holds a floor: it took the leader, failed to join its log, and canvassed.
+const SEEDS: [u64; 4] = [103, 140, 184, 614];
 
 /// How long the cluster may take to commit once the other faults have ended: the
 /// startup canvass of a member started again last, 60 s, and the times a member with
@@ -78,6 +80,8 @@ struct Seen {
     gave_up: u64,
     /// Of them, one that had given up before in the same run of its process.
     again: u64,
+    /// The longest a leader waited for a quorum that could vote.
+    longest_wait_ms: u64,
     /// How long the cluster took to commit once the other faults had ended.
     settled_ms: u64,
 }
@@ -98,6 +102,7 @@ fn search(seed: u64, length_ms: u64) -> Seen {
     let mut stalled: Option<(i32, u64)> = None;
     let mut parted: Option<(i32, i32, u64)> = None;
     let mut gave_up = [0_u64; 3];
+    let mut waited = [0_u64; 3];
     let mut entry: u32 = 0;
     for ms in 0..length_ms {
         if draw.below(10) == 0 && cluster.offer(&entry.to_le_bytes()).is_ok() {
@@ -196,6 +201,12 @@ fn search(seed: u64, length_ms: u64) -> Seen {
                 seen.again += u64::from(gave_up[index] > 0);
             }
             gave_up[index] = count;
+            waited[index] = if member.leader_waits_for_voters() {
+                waited[index] + 1
+            } else {
+                0
+            };
+            seen.longest_wait_ms = seen.longest_wait_ms.max(waited[index]);
             assert!(
                 member.role() != Role::Leader
                     || cluster.commit_position(id) <= cluster.append_position(id),
@@ -260,7 +271,7 @@ fn a_cluster_whose_leaders_run_out_of_room_loses_nothing_and_commits_again() {
         }
         Err(_) => SEEDS.to_vec(),
     };
-    let (mut gave_up, mut again, mut slowest) = (0, 0, 0);
+    let (mut gave_up, mut again, mut slowest, mut waited) = (0, 0, 0, 0);
     let mut stuck = Vec::new();
     for &seed in &seeds {
         // A wide search goes on past a seed that fails, and names them all.
@@ -268,17 +279,27 @@ fn a_cluster_whose_leaders_run_out_of_room_loses_nothing_and_commits_again() {
             Ok(seen) => {
                 println!(
                     "seed {seed}: {} entries, {} disks filled, {} leaders gave up, {} of \
-                     them again, committed {} ms after the faults",
-                    seen.entries, seen.filled, seen.gave_up, seen.again, seen.settled_ms
+                     them again, the longest wait for voters {} ms, committed {} ms after \
+                     the faults",
+                    seen.entries,
+                    seen.filled,
+                    seen.gave_up,
+                    seen.again,
+                    seen.longest_wait_ms,
+                    seen.settled_ms
                 );
                 gave_up += seen.gave_up;
                 again += seen.again;
                 slowest = slowest.max(seen.settled_ms);
+                waited = waited.max(seen.longest_wait_ms);
             }
             Err(_) => stuck.push(seed),
         }
     }
-    println!("{gave_up} gave up, {again} again, the slowest settled in {slowest} ms");
+    println!(
+        "{gave_up} gave up, {again} again, the longest wait {waited} ms, the slowest settled \
+         in {slowest} ms"
+    );
     assert!(stuck.is_empty(), "seeds {stuck:?} failed");
     assert!(gave_up > 0, "seeds {seeds:?} had no leader give up");
     assert!(again > 0, "seeds {seeds:?} had none give up twice");

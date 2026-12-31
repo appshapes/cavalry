@@ -11,7 +11,9 @@
 
 mod common;
 
-use cavalry_proto::cluster::{APPEND_POSITION_FLAG_FLOOR, Message, Template};
+use cavalry_proto::cluster::{
+    APPEND_POSITION_FLAG_CATCHUP, APPEND_POSITION_FLAG_FLOOR, Message, Template,
+};
 use cavalry_raft::{Consensus, ElectionCause, ElectionState, Refused, Role};
 use common::{
     Call, Stub, append_position, at, canvass_position, hear_the_others, new_leadership_term,
@@ -771,6 +773,7 @@ fn a_leader_whose_recording_stopped_leads_on_until_a_quorum_can_vote() {
         assert_eq!(leader.role(), Role::Leader, "step {step}");
         assert_eq!(leader.commit_position(), commit, "nothing more commits");
         assert_eq!(leader.leader_recordings_stopped(), 0);
+        assert!(leader.leader_waits_for_voters());
     }
     // It has reached it. A report it sent before then comes late, and is within the
     // interval in which it is not answered again: its next report still says that its
@@ -781,6 +784,132 @@ fn a_leader_whose_recording_stopped_leads_on_until_a_quorum_can_vote() {
     assert_eq!(leader.role(), Role::Leader);
     read(&mut leader, &mut io, ms + 10, &report(1, 96, 0));
     work(&mut leader, &mut io, ms + 10);
+    assert_eq!(leader.role(), Role::Follower);
+    assert!(!leader.leader_waits_for_voters());
+    assert_eq!(leader.leader_recordings_stopped(), 1);
+}
+
+/// The wait has no time limit and ends by itself when its voters go: a leader whose
+/// recording has stopped, with followers that hold their floors, gives up by the rule
+/// of the lost quorum once they have said nothing for the leader heartbeat timeout.
+#[test]
+fn a_leader_that_waits_for_voters_gives_up_when_they_fall_silent() {
+    let mut io = Stub::new();
+    let mut leader = elector(1);
+    let ms = to_closed_leader(&mut leader, &mut io);
+    io.recording_stopped = true;
+    for follower_member_id in [1, 2] {
+        let asks = Message::AppendPosition {
+            leadership_term_id: 0,
+            log_position: 0,
+            follower_member_id,
+            flags: APPEND_POSITION_FLAG_FLOOR,
+        };
+        read(&mut leader, &mut io, ms, &asks);
+    }
+    work(&mut leader, &mut io, ms);
+    work(&mut leader, &mut io, ms + 9_999);
+    assert!(leader.leader_waits_for_voters());
+    work(&mut leader, &mut io, ms + 10_000);
+    assert_eq!(leader.role(), Role::Follower);
+    assert!(!leader.leader_waits_for_voters());
+    assert_eq!(leader.counts().leader_quorum_losses, 1);
+    assert_eq!(leader.leader_recordings_stopped(), 0);
+}
+
+/// A voter that has shown nothing of a floor is not counted: one that took the leader
+/// with its log empty and failed to join it canvasses, with the leader's term and a log
+/// of no byte, and holds a floor of which it has told nobody (seed 614 of
+/// `leader_without_room_search.rs`; ADR 0201).
+#[test]
+fn a_leader_whose_recording_stopped_does_not_count_a_voter_that_only_canvasses() {
+    let mut io = Stub::new();
+    let mut leader = elector(1);
+    let ms = to_leader_log_replication(&mut leader, &mut io);
+    let asks = Message::AppendPosition {
+        leadership_term_id: 0,
+        log_position: 0,
+        follower_member_id: 1,
+        flags: APPEND_POSITION_FLAG_FLOOR,
+    };
+    read(&mut leader, &mut io, ms, &asks);
+    read(&mut leader, &mut io, ms, &canvass_position(2, 0, 0));
+    io.recording_stopped = true;
+    work(&mut leader, &mut io, ms);
+    assert_eq!(leader.role(), Role::Leader);
+    assert!(leader.leader_waits_for_voters());
+    assert_eq!(leader.leader_recordings_stopped(), 0);
+    // An append position with no flag shows that there is no floor.
+    let follows = Message::AppendPosition {
+        leadership_term_id: 0,
+        log_position: 0,
+        follower_member_id: 2,
+        flags: 0,
+    };
+    for cycle in 1..8 {
+        read(&mut leader, &mut io, ms + cycle, &follows);
+        work(&mut leader, &mut io, ms + cycle);
+    }
+    assert_eq!(leader.role(), Role::Follower);
+    assert_eq!(leader.leader_recordings_stopped(), 1);
+}
+
+/// A voter that asked about its floor and then asked for a catch-up is not counted by
+/// the position it reports while the catch-up goes on: the replay alone can have brought
+/// it there, and a floor clears on the live log (ADR 0201). It is counted once it has
+/// said that it is on the live log and reports with no flag.
+#[test]
+fn a_leader_whose_recording_stopped_does_not_count_a_voter_whose_catch_up_goes_on() {
+    let report = |position, flags| Message::AppendPosition {
+        leadership_term_id: 0,
+        log_position: position,
+        follower_member_id: 1,
+        flags,
+    };
+    let mut io = Stub::new();
+    let mut leader = elector(1);
+    let ms = to_closed_leader(&mut leader, &mut io);
+    let end = io.append_position;
+    read(
+        &mut leader,
+        &mut io,
+        ms,
+        &report(0, APPEND_POSITION_FLAG_FLOOR),
+    );
+    read(
+        &mut leader,
+        &mut io,
+        ms,
+        &Message::AppendPosition {
+            leadership_term_id: 0,
+            log_position: 0,
+            follower_member_id: 2,
+            flags: APPEND_POSITION_FLAG_FLOOR,
+        },
+    );
+    let asks = Message::CatchupPosition {
+        leadership_term_id: 0,
+        log_position: 0,
+        follower_member_id: 1,
+        catchup_endpoint: b"127.0.0.1:20114",
+    };
+    read(&mut leader, &mut io, ms, &asks);
+    io.recording_stopped = true;
+    read(&mut leader, &mut io, ms, &report(end, 0));
+    work(&mut leader, &mut io, ms);
+    assert_eq!(leader.role(), Role::Leader);
+    assert!(leader.leader_waits_for_voters());
+    // On the live log, and then past the leader's stop catch-up.
+    read(
+        &mut leader,
+        &mut io,
+        ms + 1,
+        &report(end, APPEND_POSITION_FLAG_CATCHUP),
+    );
+    work(&mut leader, &mut io, ms + 1);
+    assert!(leader.leader_waits_for_voters());
+    read(&mut leader, &mut io, ms + 2, &report(end, 0));
+    work(&mut leader, &mut io, ms + 2);
     assert_eq!(leader.role(), Role::Follower);
     assert_eq!(leader.leader_recordings_stopped(), 1);
 }

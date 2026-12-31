@@ -55,11 +55,12 @@ use cavalry_shm::counters::generated::{
     CLUSTER_CONTROL_TOGGLE_TAKEN, CLUSTER_ELECTION_CAUSE, CLUSTER_ELECTION_STATE,
     CLUSTER_ELECTIONS_FAILED, CLUSTER_FLOOR_ANSWER, CLUSTER_FLOOR_ANSWERS_IGNORED,
     CLUSTER_JOIN_POSITION_MISMATCHES, CLUSTER_LEADER_HEARTBEAT_TIMEOUTS, CLUSTER_LEADER_MEMBER_ID,
-    CLUSTER_LEADER_QUORUM_LOSSES, CLUSTER_LEADER_RECORDINGS_STOPPED, CLUSTER_LEADERS_WITHHELD,
-    CLUSTER_LEADERSHIP_TERM_ID, CLUSTER_LOG_IMAGES_LOST, CLUSTER_LOG_RECORDINGS_FORGOTTEN,
-    CLUSTER_LOG_RECORDINGS_UNSYNCED, CLUSTER_LOG_RECORDINGS_UNWRITTEN,
-    CLUSTER_LOG_REPLICATIONS_UNAVAILABLE, CLUSTER_MESSAGES_REJECTED, CLUSTER_PROTOCOL_VERSION,
-    CLUSTER_REPLIES_DROPPED, CLUSTER_REPLIES_STALE, CLUSTER_ROLE, CLUSTER_SERVICE_ACKS_REJECTED,
+    CLUSTER_LEADER_QUORUM_LOSSES, CLUSTER_LEADER_RECORDINGS_STOPPED,
+    CLUSTER_LEADER_WAITS_FOR_VOTERS, CLUSTER_LEADERS_WITHHELD, CLUSTER_LEADERSHIP_TERM_ID,
+    CLUSTER_LOG_IMAGES_LOST, CLUSTER_LOG_RECORDINGS_FORGOTTEN, CLUSTER_LOG_RECORDINGS_UNSYNCED,
+    CLUSTER_LOG_RECORDINGS_UNWRITTEN, CLUSTER_LOG_REPLICATIONS_UNAVAILABLE,
+    CLUSTER_MESSAGES_REJECTED, CLUSTER_PROTOCOL_VERSION, CLUSTER_REPLIES_DROPPED,
+    CLUSTER_REPLIES_STALE, CLUSTER_ROLE, CLUSTER_SERVICE_ACKS_REJECTED,
     CLUSTER_SERVICE_SNAPSHOT_START_POSITION, CLUSTER_SERVICE_SNAPSHOTS_FAILED,
     CLUSTER_SERVICE_SNAPSHOTS_PASSED_OVER, CLUSTER_SERVICE_SNAPSHOTS_TAKEN,
     CLUSTER_SERVICE_TIMER_CANCELS_DROPPED, CLUSTER_SERVICE_TIMER_EVENTS_PASSED_OVER,
@@ -1390,6 +1391,9 @@ struct MemberCounters {
     /// `cluster.leader_recordings_stopped`: how often it led and gave up leadership
     /// because its recording of its log had stopped (ADR 0201).
     leader_recordings_stopped: i64,
+    /// `cluster.leader_waits_for_voters`: 1 while it leads with that recording stopped
+    /// and too few members could vote for another leader (ADR 0201).
+    leader_waits_for_voters: i64,
     /// `cluster.leader_member_id`: the member this one leads as or follows, −1 while it
     /// has none (ADR 0102); `None` while the counters file holds no such record for
     /// the member, whose consensus module adds its counters one after another when it
@@ -1846,6 +1850,8 @@ fn cluster_checks(
             member.leader_quorum_losses = value;
         } else if type_id == CLUSTER_LEADER_RECORDINGS_STOPPED.0 {
             member.leader_recordings_stopped = value;
+        } else if type_id == CLUSTER_LEADER_WAITS_FOR_VOTERS.0 {
+            member.leader_waits_for_voters = value;
         } else if type_id == CLUSTER_LEADER_MEMBER_ID.0 {
             member.leader = Some(value);
         } else if type_id == CLUSTER_ELECTION_CAUSE.0 {
@@ -2388,6 +2394,24 @@ fn member_findings(
                  endpoint; a member the string marks `standby` has no vote and is none \
                  of them",
                 member.leader_quorum_losses, MEMBERS_KEY.env
+            ),
+            doc: DOC_CLUSTER,
+        });
+    }
+    if leads && member.leader_waits_for_voters > 0 {
+        findings.push(Finding {
+            check: "cluster-leader-cannot-write",
+            level: Level::Warn,
+            message: format!(
+                "the leader, member {id}, cannot write its log, because its recording of it \
+                 has stopped, and the cluster commits nothing. It leads on because fewer \
+                 than a quorum of the voters could vote for another leader: one is stopped \
+                 or out of reach, or holds a vote floor that only a leader clears, which \
+                 takes well under a second in a new cluster. Run doctor again. If this \
+                 stays, start every stopped voter in {} on the log directory it kept, and \
+                 check that each reaches this member's consensus endpoint: this member gives \
+                 up leadership as soon as a quorum can vote. Do not stop this member first",
+                MEMBERS_KEY.env
             ),
             doc: DOC_CLUSTER,
         });
@@ -8334,6 +8358,45 @@ mod tests {
                     .contains("began because it led and its recording of its log had stopped")),
                 "{test}: {findings:?}"
             );
+        }
+    }
+
+    /// A leader that cannot write its log and waits for a quorum that can vote is told
+    /// what ends the wait, and not to stop this member first; one that does not wait,
+    /// and a member that leads no more, are told nothing (ADR 0201).
+    #[test]
+    fn a_leader_that_cannot_write_and_waits_for_voters_is_told_what_ends_the_wait() {
+        for (test, role, leader, waits, told) in [
+            ("waits", 2, 2, 1, true),
+            ("waits-not", 2, 2, 0, false),
+            ("waits-no-more", 0, 1, 1, false),
+        ] {
+            let counters = [
+                (CLUSTER_ROLE, role),
+                (CLUSTER_ELECTION_STATE, 17),
+                (CLUSTER_LEADERSHIP_TERM_ID, 6),
+                (CLUSTER_LEADER_MEMBER_ID, leader),
+                (CLUSTER_LEADER_WAITS_FOR_VOTERS, waits),
+            ];
+            let (_, findings) = cluster_findings_in(test, 2, None, &counters);
+            let finding = findings
+                .iter()
+                .find(|finding| finding.check == "cluster-leader-cannot-write");
+            assert_eq!(finding.is_some(), told, "{test}: {findings:?}");
+            if let Some(finding) = finding {
+                assert_eq!(finding.level, Level::Warn);
+                for said in [
+                    "start every stopped voter in CAVALRY_CLUSTER_MEMBERS on the log \
+                     directory it kept",
+                    "Do not stop this member first",
+                ] {
+                    assert!(
+                        finding.message.contains(said),
+                        "{said}: {}",
+                        finding.message
+                    );
+                }
+            }
         }
     }
 

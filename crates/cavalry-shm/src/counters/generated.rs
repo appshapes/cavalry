@@ -347,6 +347,9 @@ pub const CLUSTER_LEADER_QUORUM_LOSSES: CounterId = CounterId(112);
 /// `cluster.leader_recordings_stopped`, a client counter: Times one cluster leader found that its own recording of the log had stopped, because a write or a sync of it failed or someone stopped it, and gave up leadership on that duty cycle: it holds an election, beginning at init, a failed election when it was in leader log replication or leader ready, and stands for none itself for 20 s, twice as long each time since its start, up to 256 times 20 s (spec/cluster.md, The commit position; ADR 0201); key and label as cluster.elections.
 pub const CLUSTER_LEADER_RECORDINGS_STOPPED: CounterId = CounterId(212);
 
+/// `cluster.leader_waits_for_voters`, a client gauge: 1 while one cluster member leads with its own recording of the log stopped and has not given up leadership, because fewer than a quorum of the voters could vote for another leader, as far as it can tell; 0 otherwise. It commits nothing meanwhile. It goes to 0 when a quorum can vote and the member gives up leadership, counted in cluster.leader_recordings_stopped, or when its active members fall below a quorum, counted in cluster.leader_quorum_losses (spec/cluster.md, The commit position; ADR 0201); key: member id (i32), little-endian; label text: the member id in decimal.
+pub const CLUSTER_LEADER_WAITS_FOR_VOTERS: CounterId = CounterId(213);
+
 /// `cluster.log_images_lost`, a client counter: Times one cluster follower's image of its leader's log was no longer available, so that it began its election again at init (spec/cluster.md, Roles and the election); key and label as cluster.elections.
 pub const CLUSTER_LOG_IMAGES_LOST: CounterId = CounterId(114);
 
@@ -1554,6 +1557,14 @@ pub const COUNTERS: &[CounterDef] = &[
         scope: Scope::Client,
         doc: "Times one cluster leader found that its own recording of the log had stopped, because a write or a sync of it failed or someone stopped it, and gave up leadership on that duty cycle: it holds an election, beginning at init, a failed election when it was in leader log replication or leader ready, and stands for none itself for 20 s, twice as long each time since its start, up to 256 times 20 s (spec/cluster.md, The commit position; ADR 0201); key and label as cluster.elections.",
         doctor: "This member led and could no longer write its log, so another member is to lead: read recording.write_failed on its driver. If that is above 0, the log directory has no room or its device reports errors: free space there or replace the device, then stop the member and start it again on the same log directory, since a recording that stopped does not start again. If it is 0, someone stopped the recording with stop recording: leave a member's recordings to the member. A count that goes on rising is a member that led again and still could not write.",
+    },
+    CounterDef {
+        id: CLUSTER_LEADER_WAITS_FOR_VOTERS,
+        name: "cluster.leader_waits_for_voters",
+        kind: Kind::Gauge,
+        scope: Scope::Client,
+        doc: "1 while one cluster member leads with its own recording of the log stopped and has not given up leadership, because fewer than a quorum of the voters could vote for another leader, as far as it can tell; 0 otherwise. It commits nothing meanwhile. It goes to 0 when a quorum can vote and the member gives up leadership, counted in cluster.leader_recordings_stopped, or when its active members fall below a quorum, counted in cluster.leader_quorum_losses (spec/cluster.md, The commit position; ADR 0201); key: member id (i32), little-endian; label text: the member id in decimal.",
+        doctor: "At 1 this member leads, cannot write its log and commits nothing, and too few other members could elect another leader: a member is stopped or out of reach, or has just taken this leader with its log empty and holds a vote floor until this leader answers it, which takes well under a second. If it stays at 1, start every stopped voter on the log directory it kept, and check the paths between the members. Do not stop this member first: only a leader clears a member's vote floor.",
     },
     CounterDef {
         id: CLUSTER_LOG_IMAGES_LOST,

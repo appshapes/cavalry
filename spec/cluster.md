@@ -989,12 +989,21 @@ The other members see what they see of a leader that lost its quorum: its log
 publication closes, and it canvasses.
 
 It leads on, committing nothing, for as long as fewer than a quorum of the voters could
-vote for another, as far as it can tell. It counts itself, and each other voter that is
-active, whose last report was of a log that holds something, and that holds no vote
-floor ("A member that lost its log"). A voter holds one, for this rule, from the append
-position with the floor flag that it sends this leader until one without that flag and
-without the catch-up flag, at or past this leader's append position as it was when the
-last one with the flag arrived, while this leader runs no replay to it. A member clears its floor only behind a leader, so a leader
+vote for another, as far as it can tell, and the gauge
+`cluster.leader_waits_for_voters` is 1 meanwhile. The wait has no time limit, because no
+election it left could make a leader. It ends in the cycle in which a quorum can vote,
+or, at the latest a leader heartbeat timeout after too few members report, when its
+active members fall below a quorum. It counts itself, and each other voter that is
+active, whose last report was of a log that holds something, and that has shown this
+leader, in its term, that it holds no vote floor ("A member that lost its log"). What
+shows it is an append position of the leader's term without the floor flag and without
+the catch-up flag. From a member that has sent this leader one with the floor flag, it
+has to be at or past the leader's append position as it was when the last of those
+arrived, and with no catch-up unfinished: one the member asked for and for which it has
+sent no append position with the catch-up flag since. An append position with the floor flag after it, or a canvass position of a log
+that holds no byte, takes that back. A member that has shown nothing is not counted,
+since one that took this leader and failed to join its log canvasses with a floor of
+which no message has told. A member clears its floor only behind a leader, so a leader
 that left a new cluster's followers with their floors would leave a cluster that elects
 nobody again.
 
@@ -2791,6 +2800,7 @@ that a reader of a counters file knows which transition it saw.
 | `cluster.terms_led` | a term the member began to lead, on entering leader log replication: `cluster.role` going to leader |
 | `cluster.leader_quorum_losses` | a leader whose active members fell below a quorum, once each time they fall: the election's leader holds an election, which in leader log replication and leader ready is its election failed, counted in `cluster.elections_failed` too (ADR 0082) |
 | `cluster.leader_recordings_stopped` | a leader whose own recording of the log had stopped, so that it gave up leadership ("The commit position"): it holds an election, which in leader log replication and leader ready is its election failed, counted in `cluster.elections_failed` too (ADR 0201) |
+| `cluster.leader_waits_for_voters` | a gauge: 1 while a leader whose own recording of the log has stopped leads on because fewer than a quorum of the voters could vote for another ("The commit position"), 0 otherwise (ADR 0201) |
 | `cluster.log_images_lost` | a follower whose image of its leader's log was no longer available, so that it held an election |
 | `cluster.elections_failed` | an election that failed in a state and began again at init |
 | `cluster.elections_closed` | an election that closed: leader ready to closed, the term's first entry appended, or follower ready to closed, the append position sent |

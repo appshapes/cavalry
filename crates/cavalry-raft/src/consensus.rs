@@ -937,9 +937,17 @@ struct Peer {
     answered_ns: Option<u64>,
     /// The append position this peer must report before this leader takes it that the
     /// peer holds no vote floor, −1 when it has not asked this leader for a floor
-    /// answer or has since reached it: this leader's own append position when it last
-    /// asked, which is at or past every answer sent to it before (ADR 0201).
+    /// answer: this leader's own append position when it last asked, which is at or
+    /// past every answer sent to it before (ADR 0201).
     floor_until: i64,
+    /// Whether this leader has read, in its term, that the peer holds no vote floor:
+    /// an append position that says so, and nothing after it that says otherwise (ADR
+    /// 0201). Without one it is taken to hold a floor, since one that took this leader
+    /// and failed to join its log canvasses with a floor it has told nobody of.
+    floorless: bool,
+    /// Whether the peer asked for a catch-up that this leader has not yet read to be
+    /// over: until then its log can reach a floor answer by the replay alone.
+    catching: bool,
 }
 
 /// A floor answer's fields, as a member reads them (`spec/cluster.md`, "Floor answer,
@@ -1094,6 +1102,9 @@ pub struct Consensus {
     /// How many times since its start this member gave up leadership because its
     /// recording of its log had stopped (ADR 0201).
     recordings_stopped: u64,
+    /// Whether this member's recording of its log had stopped at its last duty cycle as
+    /// leader, with too few members able to vote for another (ADR 0201).
+    waits_for_voters: bool,
     /// Whether its last election began for that, its election before having closed.
     began_recording_stopped: bool,
     role: Role,
@@ -1238,6 +1249,8 @@ impl Consensus {
             appended: false,
             answered_ns: None,
             floor_until: -1,
+            floorless: false,
+            catching: false,
         }; MAX_MEMBERS];
         let mut own = None;
         // The voters first, then the standbys: a place below `count` is a voter's.
@@ -1274,6 +1287,7 @@ impl Consensus {
             nomination_deadline_ns: 0,
             aside_until_ns: 0,
             recordings_stopped: 0,
+            waits_for_voters: false,
             began_recording_stopped: false,
             role: Role::Follower,
             state: ElectionState::Init,
@@ -1386,6 +1400,15 @@ impl Consensus {
     fn begins_because(&mut self, cause: ElectionCause) {
         self.cause = cause;
         self.began_recording_stopped = false;
+    }
+
+    /// Whether this member leads with its recording of its log stopped, and commits
+    /// nothing, because too few members could vote for another leader: the value of the
+    /// `cluster.leader_waits_for_voters` gauge. It gives up leadership in the cycle in
+    /// which a quorum can vote, or once its active members fall below a quorum
+    /// (`spec/cluster.md`, "The commit position"; ADR 0201).
+    pub fn leader_waits_for_voters(&self) -> bool {
+        self.role == Role::Leader && self.waits_for_voters
     }
 
     /// `cluster.leader_recordings_stopped`: how many times since its start this member
@@ -1691,19 +1714,22 @@ impl Consensus {
                         let own = self.append_position;
                         if let Some(peer) = self.peers.get_mut(index) {
                             peer.floor_until = peer.floor_until.max(own);
+                            peer.floorless = false;
                         }
                         if let Some(session_id) = self.reading_session {
                             self.answer_floor(index, follower_member_id, session_id, clock, io);
                         }
                     } else if flags & APPEND_POSITION_FLAG_CATCHUP == 0
-                        && !matches!(self.serving(index), Serving::Running)
+                        && leadership_term_id == self.term
                         && let Some(peer) = self.peers.get_mut(index)
-                        && log_position >= peer.floor_until
+                        && (peer.floor_until < 0
+                            || !peer.catching && log_position >= peer.floor_until)
                     {
-                        // It took the answer, its log has reached it, and no replay runs
-                        // to it: it is on the live log, and its duty cycle cleared the
+                        // It never asked, so it held no floor, for one that holds a
+                        // floor asks until it is answered; or its log has
+                        // reached it on the live log, where its duty cycle cleared the
                         // floor before it sent this report (ADR 0201).
-                        peer.floor_until = -1;
+                        peer.floorless = true;
                     }
                 }
                 Ok(())
@@ -1939,6 +1965,9 @@ impl Consensus {
                     && leadership_term_id == self.term
                     && let Some(index) = self.other(follower_member_id)
                 {
+                    if let Some(peer) = self.peers.get_mut(index) {
+                        peer.catching = true;
+                    }
                     self.on_catchup_position(index, log_position, io)?;
                 }
                 Ok(())
@@ -2123,6 +2152,8 @@ impl Consensus {
             appended: false,
             answered_ns: None,
             floor_until: -1,
+            floorless: false,
+            catching: false,
         })
     }
 
@@ -2145,6 +2176,12 @@ impl Consensus {
             peer.term = term;
             peer.appended = appended;
             peer.at_ns = clock.now_ns;
+            if !appended {
+                // It canvasses: no catch-up of it goes on, and with no byte in its log
+                // it may take a leader, and a vote floor with it.
+                peer.catching = false;
+                peer.floorless &= position > 0;
+            }
         }
     }
 
@@ -2531,6 +2568,9 @@ impl Consensus {
     /// did not leave is sent again on its next report.
     fn stop_catchup<I: Io>(&mut self, index: usize, io: &mut I) -> Result<(), I::Fault> {
         self.end_serving(index, io)?;
+        if let Some(peer) = self.peers.get_mut(index) {
+            peer.catching = false;
+        }
         let member = self.peer(index).id;
         io.send(
             member,
@@ -2704,6 +2744,8 @@ impl Consensus {
         for peer in self.peers.iter_mut().take(self.members) {
             peer.reported = false;
             peer.floor_until = -1;
+            peer.floorless = false;
+            peer.catching = false;
         }
         // The election begins with no member heard, no vote held and no leader taken.
         self.heard = [false; MAX_MEMBERS];
@@ -2900,7 +2942,7 @@ impl Consensus {
         if sent {
             if let Some(peer) = self.peers.get_mut(index) {
                 peer.answered_ns = Some(clock.now_ns);
-                peer.floor_until = log_position;
+                peer.floor_until = peer.floor_until.max(log_position);
             }
             count(&mut self.counts.floor_answers_sent);
         }
@@ -3286,7 +3328,9 @@ impl Consensus {
     /// holds a vote floor clears it only behind a leader, so a cluster whose leader
     /// left it with such members would elect nobody again.
     fn recording_stopped<I: Io>(&mut self, clock: Clock, io: &mut I) -> bool {
-        let stopped = io.log_recording_stopped() && self.quorum_can_vote(clock);
+        let stopped = io.log_recording_stopped();
+        self.waits_for_voters = stopped && !self.quorum_can_vote(clock);
+        let stopped = stopped && !self.waits_for_voters;
         if stopped {
             count(&mut self.recordings_stopped);
             self.aside_until_ns = clock
@@ -3298,8 +3342,8 @@ impl Consensus {
 
     /// Whether a quorum of the voters, this leader among them, could vote in an election
     /// it left them to, as far as it knows: a voter that is active, has reported a log
-    /// that holds something, and holds no vote floor it has asked this leader to answer
-    /// and not been seen to clear (`spec/cluster.md`, "A member that lost its log").
+    /// that holds something, and has shown this leader, in its term, that it holds no
+    /// vote floor (`spec/cluster.md`, "A member that lost its log").
     fn quorum_can_vote(&self, clock: Clock) -> bool {
         let others = self
             .peers
@@ -3311,7 +3355,7 @@ impl Consensus {
                     && peer.reported
                     && clock.now_ns.saturating_sub(peer.at_ns) < LEADER_HEARTBEAT_TIMEOUT_NS
                     && (peer.term >= 0 || peer.position > 0)
-                    && peer.floor_until < 0
+                    && peer.floorless
             })
             .count();
         others.saturating_add(1) >= quorum(self.count)
@@ -3700,6 +3744,8 @@ impl Consensus {
         for peer in self.peers.iter_mut().take(self.members) {
             peer.reported = false;
             peer.floor_until = -1;
+            peer.floorless = false;
+            peer.catching = false;
         }
         Ok(self.step(ElectionState::Canvass, clock))
     }
