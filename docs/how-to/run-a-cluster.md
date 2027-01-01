@@ -1415,12 +1415,14 @@ when the host loses its power, can cost entries that the member acknowledged.
 
 First end the job or the program that cuts the log, on every member's host, or it goes
 on while you read. Do not stop a member for that. Keep every log directory of the
-cluster, and find out what was done. When only the
-front of a recording was purged, read the next two paragraphs. Otherwise the log was
-**cut at its end**, or has to be taken for one that was, and one of the two cases after
-them is yours. When you cannot tell which, or when both were done on one member, take
-the second. When they were done on different members, take "More than one member",
-below.
+cluster, and find out what was done. When you know that on no member a recording was
+deleted, truncated or purged, no file was removed and no older copy was put back, this
+section is not yours: go back to the message that sent you here, and take nothing from
+below. When only the front of a recording was purged, read the next two paragraphs.
+Otherwise the log was **cut at its end**, or has to be taken for one that was, and one of
+the two cases after them is yours. When you cannot tell which, or when both were done on
+one member, take the second. When they were done on different members, take "More than
+one member", below.
 
 **Only the front of a recording was purged,** by `cavalry record --purge` or
 `Cavalry::purge_segments`. `Cavalry::purge_recording` is another command: it deletes the
@@ -1574,18 +1576,35 @@ that no other voter prints `WARN cluster.vote_floor`, as below.
   of the member that led before can hold the only copy. Copy it before that member
   starts, since its log is then cut back to the new leader's. If it has started
   already, keep what there is. 0.1.0 has no step that puts the entries back.
-- **No member leads, and every voter runs.** First look at each of the other two
-  members with `cavalry doctor` and that member's `--log-dir`, and see whether it prints
-  `WARN cluster.vote_floor`. Then take the one step for what you saw:
+- **One member alone was cut and it runs, no member leads, and every other voter runs.**
+  When more than one was cut, stop nothing, and take "It was done on more than one
+  member", below. When none was, this section is not yours: take `WARN
+  cluster-no-leader`, above. Otherwise look at each of the other two members with
+  `cavalry doctor` and that member's `--log-dir`, and see whether it prints `WARN
+  cluster.vote_floor`. Then take the one step for what you saw:
   - **Neither of the other two prints it.** Stop the member whose log was cut, and keep
-    its directory. The other two elect a leader. Then go on as for a follower. That is
-    by the rules of the election, and no run has tried it.
+    its directory. The other two elect a leader. While a voter is stopped that can take
+    minutes, and nothing bounds it: in another run of three members it took 120 s. Then
+    go on as for a follower. When they have none after five minutes, 0.1.0 has no other
+    step: leave the cut one stopped and the other two running, start no new cluster, and
+    keep every log directory. That is by the rules of the election, and no run has tried
+    it.
   - **One of the other two prints it, or both do.** Stop nothing, and wait five
     minutes. With every voter running, a leader can still be elected, and then the case
     for that leader is yours. When no leader is elected within those five minutes, keep
     every log directory: 0.1.0 has no step for this. What is left is a new cluster,
     every member on a new log directory, which gives up everything that this one
     committed.
+- **One member alone was cut and it is stopped, no member leads, and every other voter
+  runs.** Leave it stopped, and keep its directory. Look at each of the other two as in
+  the case before this one:
+  - **Neither of them prints `WARN cluster.vote_floor`.** They elect a leader without the
+    cut one, as in that case, and what it says of them holds here.
+  - **One of them prints it, or both do.** They elect nobody while the cut one is
+    stopped, and 0.1.0 has no step for this. Start nothing, stop nothing more, and keep
+    every log directory. To start the cut one can lose an entry that only the member
+    with this line still holds. Do not start a new cluster as a way out: that gives up
+    everything that this one committed.
 - **Another voter is gone for good.** Stop nothing. 0.1.0 has no step for this: a member
   on an empty directory takes no leader before it has heard every other voter. Two ways
   are left. The cluster runs on as it is, and then no member may fail. Or you start a
