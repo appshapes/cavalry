@@ -8,7 +8,7 @@ mod elected_cluster;
 
 use cavalry_proto::cluster::MAX_MEMBERS;
 use cavalry_raft::memory::Cluster;
-use cavalry_raft::{ElectionState, Role};
+use cavalry_raft::{ElectionState, Refused, Role};
 use elected_cluster::{Safety, elected};
 
 /// How long the cluster may take to commit again after its leader's recording stopped,
@@ -175,6 +175,22 @@ fn a_member_without_room_passes_committed_entries_on_to_the_only_other_that_runs
     safety.run(&mut cluster, 5);
     cluster.heal(behind);
 
+    safety.run_until(&mut cluster, 1_000, "the leader gives up", |cluster| {
+        cluster.role(leader) != Some(Role::Leader)
+    });
+    let waited = safety.run_until(&mut cluster, 60_000, "it leads once more", |cluster| {
+        cluster.leader() == Some(leader)
+    });
+    // That term passes the log on and takes nothing: its election never closes.
+    let mut led = 0;
+    while cluster.role(leader) == Some(Role::Leader) {
+        assert_ne!(cluster.election_state(leader), Some(ElectionState::Closed));
+        assert_eq!(cluster.offer(b"not taken"), Err(Refused::Election));
+        safety.run(&mut cluster, 1);
+        led += 1;
+        assert!(led < 10_000, "it never gave its second term up");
+    }
+    println!("it led again after {waited} ms, for {led} ms");
     safety.run_until(&mut cluster, 60_000, "the other leads", |cluster| {
         cluster.leader() == Some(behind)
     });
