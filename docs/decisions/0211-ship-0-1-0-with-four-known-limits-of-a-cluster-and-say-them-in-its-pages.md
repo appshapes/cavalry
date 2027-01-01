@@ -71,6 +71,11 @@ code. The tests of the fourth were written for it, and ran on that code.
   where a leader came after 0.5 s and every service read all the entries. Without the relay
   a try on drivers did not make the state. Starting each member again on the directory it has
   then changes nothing (work item 824).
+- **The third, later in a cluster's life, in memory alone.** Three voters that had served: one
+  on a new log directory and still holding its vote floor, one that lagged by a committed
+  entry, and then the leader's log directory lost. In 20 of 20 cases no leader was elected.
+  The lost leader, started again on the directory it had lost, ended it in 20 of 20, with every
+  committed entry on every member.
 - **The fourth, in memory alone,** over 20 seeds, three voters and five, and messages up to
   1, 20 and 200 ms late:
   - A leader back 0.1 s to 9.5 s after it stopped: 0 of 840 cases had no leader within 5 s.
@@ -102,10 +107,9 @@ code. The tests of the fourth were written for it, and ran on that code.
   standby has while its last member is started again.
 - `cavalry doctor` keeps its wrong reason in 0.1.0. No code changes, so the code is the code
   that every check had passed.
-- By reading, and not by a run, the third can also come later in a cluster's life: when a
-  member that replaced a lost one still holds its vote floor, its log is longer than that of
-  the voter with no floor, and the leader's log directory is lost. No page has a step for
-  that, since a new cluster would give up all that the cluster committed.
+- The third can also come later in a cluster's life, and then 0.1.0 has one step alone: the
+  lost log directory. Without it there is none, since a new cluster would give up all that
+  the cluster committed. The how-to says so.
 - The fourth has not been made on running drivers. Its words say so.
 - The third is work item 824's to mend, and the fourth is work item 850's.
 - Revisit when a later version mends one of them: its page then says which version does.

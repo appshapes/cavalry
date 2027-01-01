@@ -564,6 +564,14 @@ committed once a quorum, two of three, has it on disk.
   This was found by a seeded search in memory, was shown there on 0.1.0's own
   consensus code, and was then made on running drivers by losing the first leader's
   answers on the network.
+
+  The same can come later in a cluster's life, when three things meet: a member that
+  was given a new log directory has not caught up yet, another voter lags, and the
+  leader's log directory is lost. Start the lost leader again on the log directory it
+  had, if you still have it: the cluster then elects, and no committed entry is lost.
+  Without that directory 0.1.0 has no step for this. Do not start a new cluster, and
+  keep every log directory. This was shown in memory, and has not been made on running
+  drivers.
 - **A cluster can go without a leader after its leader restarts.** It needs a leader
   that stops while it holds an entry no other member has, and that is back about 10 s
   later: within about a tenth of a second of the others' first vote, or up to about a
