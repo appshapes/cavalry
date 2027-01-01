@@ -144,7 +144,17 @@ A reply is no delivery. The terms of the replies a handler is given never fall: 
 reply of a term below one already handed over is stale, is passed over, and is counted
 in `session.StaleReplies()` (ADR 0121). A message whose leader was lost before it
 committed is answered by nobody. A program that needs an answer offers again when
-none comes. `session.Closed()` is `null` while the session is open, and then the
+none comes.
+
+A missing answer does not say that the message is not in the log. A message sent again
+can be there twice, and a service then applies it twice. Give each message an id that
+no other message of any client has, and send it again with the same id. The id is part
+of the message's own bytes, and of the answer's: no call takes one. When an id comes
+again, the service gives its answer again and does not apply the message again.
+[`crates/cavalry-client/README.md`](../../crates/cavalry-client/README.md) says which
+ids a service keeps.
+
+`session.Closed()` is `null` while the session is open, and then the
 reason: `"TIMEOUT"`, `"NO LEADER"` or the detail of the cluster's closed event.
 `session.LeaderMemberId()` and `session.LeadershipTermId()` say whom the session
 sends to, and `session.SessionId` is the id the leader gave it. `session.Close()`
@@ -194,7 +204,8 @@ poll from inside a handler of the same service among them.
 `service.Reply(sessionId, message)` answers a session from inside the handler and
 returns what became of the reply: `Abi.CLUSTER_REPLY_SENT`;
 `CLUSTER_REPLY_NOT_ANSWERING`, from a service whose member did not lead the entry's
-term, which has nothing to do; `CLUSTER_REPLY_RETRY`, when the session's response
+term, which sends nothing and
+changes its state all the same; `CLUSTER_REPLY_RETRY`, when the session's response
 channel did not take the reply now, for which the handler returns `Abi.ACTION_ABORT`;
 `CLUSTER_REPLY_DROPPED`; `CLUSTER_REPLY_NO_SESSION`; or `CLUSTER_REPLY_TOO_LONG`. Every
 member's service makes the same calls for the same entry, and one of them sends: the

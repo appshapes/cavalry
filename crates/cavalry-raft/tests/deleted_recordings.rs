@@ -393,3 +393,67 @@ fn a_voter_started_on_a_new_log_directory_in_a_lost_hosts_place_ends_the_wait() 
         assert_eq!(cluster.leader(), Some(whole), "seed {seed}");
     }
 }
+
+/// Three voters, and the leader's host is gone for good. The member that lost recordings
+/// still has a longer log than the one that was behind, so it votes for nobody, and a lost
+/// voter on a new log directory changes nothing. Once the member that withholds is started
+/// on a new log directory too, the third leads and commits, without the entries that it
+/// lacks: an operator gives those up (`docs/how-to/run-a-cluster.md`). So this steps with no
+/// check of [`Safety`] from there.
+#[test]
+fn a_voter_shorter_than_the_one_that_withholds_leads_only_once_that_one_starts_anew() {
+    for seed in 1..=5 {
+        for both_anew in [false, true] {
+            let ids = [0, 1, 2];
+            let mut safety = Safety::new(&ids);
+            let (mut cluster, [lost, withholds, behind], _) =
+                committed_by_two(seed, true, &mut safety);
+            cluster.end_recording(withholds);
+            let kept = cluster.append_position(withholds).expect("a log");
+            let end = cluster.offer(b"deleted later").expect("the leader appends");
+            safety.run_until(&mut cluster, 2_000, "two commit", |cluster| {
+                [lost, withholds]
+                    .iter()
+                    .all(|&id| cluster.commit_position(id) >= Some(end))
+            });
+            cluster.halt(lost);
+            safety.delete_recordings(&mut cluster, withholds, kept);
+            safety.restart(&mut cluster, behind);
+            assert_eq!(cluster.append_position(withholds), Some(kept));
+            assert!(cluster.append_position(behind) < Some(kept));
+            safety.run(&mut cluster, 70_000);
+            assert_eq!(cluster.leader(), None, "seed {seed}");
+            cluster.wipe(lost);
+            if both_anew {
+                cluster.wipe(withholds);
+            }
+            let leads = (0..120_000).any(|_| {
+                cluster.step();
+                cluster.leader().is_some()
+            });
+            assert_eq!(leads, both_anew, "seed {seed}");
+            if both_anew {
+                assert_eq!(cluster.leader(), Some(behind), "seed {seed}");
+                let caught_up = (0..90_000).any(|_| {
+                    cluster.step();
+                    settled(&cluster, &ids)
+                        && ids
+                            .iter()
+                            .all(|&id| cluster.member(id).expect("a member").vote_floor() == -1)
+                });
+                assert!(caught_up, "seed {seed}: a floor is held");
+                let after = cluster.offer(b"after").expect("the leader appends");
+                let commits = (0..5_000).any(|_| {
+                    cluster.step();
+                    ids.iter()
+                        .all(|&id| cluster.commit_position(id) >= Some(after))
+                });
+                assert!(commits, "seed {seed}: nothing is committed");
+                for id in ids {
+                    let log = cluster.log(id);
+                    assert!(holds(&log, BY_ALL) && !holds(&log, BY_TWO));
+                }
+            }
+        }
+    }
+}

@@ -155,6 +155,12 @@ counts, and the runs on real members, are in the pull request.
   on a new log directory.** In a cluster of three it takes one member that withholds and one
   lost host. The third voter holds the whole log and has nobody to vote for it. A voter on a
   new log directory reports, both then vote for the one that holds the log, and it leads.
+- **When that third voter's log is shorter than what the withholding member has left, that
+  is not enough.** The member gives no vote to a shorter log, and does not stand itself. In
+  memory nobody led in 300 s, 20 of 20. The way out is to start the withholding member on a
+  new log directory too: the third voter then leads, 20 of 20. That gives up every entry
+  the third voter lacks, and a committed one can be among them. Before this record, the
+  cluster could have gone on without such entries and said nothing.
 - **When every voter of two or more lost recordings, nobody is elected.** That is the
   price of this record. Before, such a cluster went on without the entries and said
   nothing. The way out is a new log directory on every member, which gives up what the

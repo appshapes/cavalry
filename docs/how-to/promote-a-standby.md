@@ -116,16 +116,33 @@ It promotes member 3. Then it shows the two changes that replace a lost voter.
    three with one of them lost, the leader has no quorum until that voter runs
    again: start it again at once ("Replace a lost voter with a standby").
 
-5. Start the leader again with the new string, last. It is the one member that
-   still prints `WARN cluster-voters` when `doctor` is run as in step 2, with the
-   new string: the leader of step 3, whether it still leads or the lead moved to
-   another member during step 4. Stop it, and start it again at once. When no
-   member prints that line, a service manager has started it already: go to
-   step 6. When it still led, the other members hear nothing from it for 10 s, the leader
-   heartbeat timeout, and the members elect a leader: about 11 s after you stopped
-   it, `doctor` on one member says `the leader`, with a term above the one you
-   wrote down in step 3. Where the others are not a quorum without it, no member
-   leads until it runs again.
+5. Start the leader again with the new string, last. It is the one member that still
+   prints `WARN cluster-voters` when `doctor` is run as in step 2, with the new
+   string: the leader of step 3, whether it still leads or the lead moved to another
+   member during step 4. When no member prints `WARN cluster-voters`, a service
+   manager has started it already: go to step 6.
+
+   First have the clients stop sending. They can stay connected. Run `doctor` on every
+   member until all name the same append position and the same commit position, twice
+   in a row and at least 10 s apart. An application that schedules timers goes on
+   appending as they fire: choose a moment when none is due. By the code, a leader
+   that stops while a follower lacks one of its entries can leave a cluster that
+   elects a leader and then commits nothing, and to start it again at once does not
+   help ([Known limits of a cluster](../explanation/where-cavalry-is-and-what-is-left.md#known-limits-of-a-cluster)).
+
+   Then stop it, and start it again at once, so that it runs again within about 5 s. A
+   leader that is back about 10 s after it stopped can leave the cluster without a
+   leader for a minute or longer ([Known limits of a cluster](../explanation/where-cavalry-is-and-what-is-left.md#known-limits-of-a-cluster)).
+   If you cannot start it at once, count the other voters of the new string that run,
+   and no standby. Where they are a quorum of the new string without it, wait until
+   `doctor` on one of them says `the leader` and `election closed`, and then start it.
+   Do not count a member for which `doctor` prints `WARN cluster.vote_floor`. Where
+   they are no quorum, do not wait: start it. When it still led, the other members
+   hear nothing from it for 10 s, the leader heartbeat timeout, and the members elect
+   a leader: about 11 s after you stopped it, `doctor` on one member says `the
+   leader`, with a term above the one you wrote down in step 3. Where the others are
+   not a quorum without it, no member leads until it runs again. Let the clients send
+   again once a member leads.
 
 6. Wait until the change is complete, and make no other change before it is. It is
    complete when `doctor` on every member that runs says `election closed`, exactly
@@ -194,19 +211,24 @@ time, and two runs of it, at once or one after the other, can lose a committed e
 Then the two changes:
 
 1. Make the lost voter a standby: add `,standby` to its entry. The cluster then has
-   two voters, and needs both, as it does now: the change is complete when both
-   run and follow one leader, 2 of 2. The lost member does not run, as you made
-   sure, so steps 4 and 5 start the three that do. While the one voter that
-   follows is stopped in step 4, the leader has no quorum: start that voter again
-   at once. If
-   more than 10 s pass, the leader stops leading, and the two voters elect a leader
-   when both run again. Nothing committed is lost. In step 5 the same holds for
-   the leader you stop: no member leads until it runs again.
+   two voters, and needs both, as it does now: the change is complete when both run
+   and follow one leader, 2 of 2. The lost member does not run, as you made sure, so
+   steps 4 and 5 start the three that do. While the one voter that follows is stopped
+   in step 4, the leader has no quorum: start that voter again at once. Before step 4
+   stops the voter that follows, have the clients stop sending and see that both
+   voters are level, as step 5 says. If more than 10 s pass, the leader stops leading,
+   and the two voters elect a leader when both run again. Nothing committed is lost.
+   By the code, if the leader took entries meanwhile that the other voter lacks, it is
+   elected again and then commits nothing, until the other voter is started again once
+   it is level ([Run a cluster of three
+   members](run-a-cluster.md#when-it-does-not-work)). In step 5 the same holds for the
+   leader you stop: no member leads until it runs again.
 2. Promote the standby: take `,standby` off its entry. The cluster then has three
-   voters and needs two, so the change is complete when at least 2 of the 3 run
-   and follow one leader. The string before this change has two voters, so here too
-   the leader has no quorum while the voter that follows is stopped in step 4:
-   start that voter again at once.
+   voters and needs two, so the change is complete when at least 2 of the 3 run and
+   follow one leader. The string before this change has two voters, so here too the
+   leader has no quorum while the voter that follows is stopped in step 4: start that
+   voter again at once, and have the clients stop sending before, as in the first
+   change.
 
 Do not make both changes in one string. Two strings that differ by two marks can
 each elect a leader with no voter in common, and the second leader then lacks what
@@ -225,10 +247,12 @@ example, and a test of `cavalry-raft` runs it.
 - Exactly one member says `the leader`. Its term is above the term the cluster had
   before the change.
 - Every member reports the same `commit position` once its recorder has synced.
-- The promoted member votes. To see it, stop the leader: about 11 s later one of the
-  members that still run says `the leader`, in a higher term. Of four voters, three
-  must run for that, so the promoted member's vote is one of them. Then start the
-  member you stopped again, with the new string.
+- The promoted member votes. To see it, have the clients stop sending, wait until
+  every member names the same append position and the same commit position, as in step
+  5, and stop the leader: about 11 s later one of the members that still run says `the
+  leader`, in a higher term. Of four voters, three must run for that, so the promoted
+  member's vote is one of them. Then start the member you stopped again, with the new
+  string. The clients can send again once a member leads.
 
 ## When it does not work
 
@@ -259,7 +283,11 @@ example, and a test of `cavalry-raft` runs it.
 - `WARN cluster-no-leader` on every member after step 5, for longer than a minute:
   fewer than a quorum of the new string's voters run or reach each other. The line
   names the quorum, such as `3 of 4`. A cluster of four voters needs three. Start the
-  members that are stopped, with the new string.
+  members that are stopped, with the new string. When every voter runs and reaches the
+  others, and the leader you started again in step 5 was back about 10 s after it
+  stopped, the reason is another one:
+  "A cluster can go without a leader after its leader restarts" in
+  [Run a cluster of three members](run-a-cluster.md#when-it-does-not-work) has the step.
 - A member that was away during the change starts with the string it had. Give it
   the new string before you start it. On the log directory it kept, it then
   follows the leader and replicates what it missed. Do not start a voter alone
