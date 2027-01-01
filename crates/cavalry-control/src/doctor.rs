@@ -1284,6 +1284,15 @@ fn counters_checks(
 }
 
 const DOC_CLUSTER: &str = cavalry_proto::doc_url!("how-to/run-a-cluster", "when-it-does-not-work");
+/// The wait, in seconds, of a member that has given up leadership `times` times with its
+/// recording stopped: `spec/cluster.md`, "Values", stand-aside time (ADR 0201).
+const fn stand_aside_s(times: i64) -> i64 {
+    match times {
+        ..=1 => 20,
+        2..=8 => 20 << (times - 1),
+        _ => 5_120,
+    }
+}
 /// Where `cavalry snapshot` and a request that waits are explained.
 const DOC_SNAPSHOT: &str =
     cavalry_proto::doc_url!("how-to/ask-for-a-snapshot", "when-it-does-not-work");
@@ -2533,8 +2542,12 @@ fn member_findings(
                  start it again on the same log directory. If it does not, someone stopped \
                  the recording by command: start this member again, and leave a member's \
                  recordings to the member. Until then it stands for leader only after a \
-                 wait, 20 s the first time and twice as long after each",
-                member.leader_recordings_stopped
+                 wait, which begins when it gives up: 20 s the first time and twice as \
+                 long after each, up to 5,120 s. After the latest time the wait is {} s, \
+                 and it runs on when the directory has room again. Starting the member \
+                 again ends it",
+                member.leader_recordings_stopped,
+                stand_aside_s(member.leader_recordings_stopped)
             ),
             doc: DOC_CLUSTER,
         });
@@ -8522,6 +8535,8 @@ mod tests {
                 "free space there or mend the device, then stop this member and start it \
                  again on the same log directory",
                 "it may not mend by itself",
+                "After the latest time the wait is 80 s, and it runs on when the directory \
+                 has room again. Starting the member again ends it",
             ] {
                 assert!(
                     finding.message.contains(said),
@@ -8536,6 +8551,14 @@ mod tests {
                 "{test}: {findings:?}"
             );
         }
+    }
+
+    /// The wait the finding names is the one the member keeps ("Values" of
+    /// `spec/cluster.md`, stand-aside time): 20 s, doubled each time, up to 5,120 s.
+    #[test]
+    fn the_wait_of_a_member_that_gave_up_doubles_up_to_its_bound() {
+        let waits = [1, 2, 3, 8, 9, 10, i64::MAX].map(stand_aside_s);
+        assert_eq!(waits, [20, 40, 80, 2_560, 5_120, 5_120, 5_120]);
     }
 
     /// A leader that cannot write its log and waits for the other voters is told

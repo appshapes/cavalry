@@ -428,17 +428,15 @@ committed once a quorum, two of three, has it on disk.
   directories. Do that soon: while its disk is full, the other two are the only members
   that can commit, and the loss of either stops the cluster. Until then the member
   stands for leader only after a wait, 20 s the first time and twice as long after each,
-  up to 5,120 s, and each time it leads it makes a recording. It keeps the last 1,024 of
-  them, and `cluster.log_recordings_forgotten` counts those it lost.
+  up to 5,120 s. The finding names the length of the latest one. The wait runs on when
+  the directory has room again, and starting the member again ends it. Each time the
+  member leads it makes a recording. It keeps the last 1,024 of them, and
+  `cluster.log_recordings_forgotten` counts those it lost.
 
   While the disk is still full, `doctor` may say that this member is the leader again.
   That term has one purpose. This member holds entries that the other members that run
-  lack, and it passes them on. The cluster commits nothing new in that term, and a
-  client that connects gets no answer yet. The member gives
-  leadership up again once a majority holds its log, and another member leads. Because
-  of the wait before that term, 20 s or more, the cluster is without a leader that serves
-  for longer than an open session waits, 20 s. Its client then reports the session
-  closed: connect again.
+  lack, and it passes them on. The cluster commits nothing new in that term. The member
+  gives leadership up again once a majority holds its log, and another member leads.
 - `cavalry run: member refused (log-forgotten)`: the member's log no longer reaches
   back to where its start reads it from. A member that starts takes its sessions
   from its newest snapshot and reads its log from that snapshot's position, or from
