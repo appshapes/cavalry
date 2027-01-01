@@ -72,7 +72,7 @@ All of it is at fc18ee8a, on one Mac, on 2027-01-01.
   - A leader back 100 ms to 2 s before the others' first vote: 1 of 840, with five voters and
     messages up to 200 ms late. It was back 9.9 s after its stop and 200 ms before the vote,
     and a leader came after 64.6 s.
-  - A leader back after the others' first vote: 80 of 240 with five voters and messages up to
+  - A leader back after the others' first vote: 84 of 240 with five voters and messages up to
     200 ms late, up to a second after it, and 0 of 1,200 in every other setting.
   - A leader back once another member leads: 0 of 720.
   - The way out that the page gives ended 466 of 466 cases without a leader, the slowest
@@ -91,11 +91,12 @@ All of it is at fc18ee8a, on one Mac, on 2027-01-01.
 - `cavalry doctor` keeps its wrong reason in 0.1.0. No code changes, so the code is the code
   that every check had passed.
 - The fourth has not been made on running drivers. Its words say so.
+- The third and the fourth are work item 824's to mend.
 - Revisit when a later version mends one of them: its page then says which version does.
 
 ## References
 
-- Work items 371, 808 and 847.
+- Work items 371, 808, 824 and 847.
 - [ADR 0195](0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md),
   "What 0.1.0 does not hold".
 - [ADR 0161](0161-hold-a-members-vote-floor-until-it-has-joined-the-live-log-and-then-clear-it.md),
