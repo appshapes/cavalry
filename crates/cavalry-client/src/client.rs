@@ -1898,7 +1898,7 @@ impl Cavalry {
     /// [`ClusterError::Version`].
     ///
     /// ```no_run
-    /// use cavalry_client::{Cavalry, ClusterError};
+    /// use cavalry_client::{Cavalry, ClusterError, Fault};
     ///
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// let mut client = Cavalry::connect()?;
@@ -1909,7 +1909,12 @@ impl Cavalry {
     /// session.offer(b"hello")?;
     /// // The session's duty cycle: the cluster's replies, and a keepalive when due.
     /// while session.closed().is_none() {
-    ///     session.poll(|reply, header| println!("term {}: {} bytes", header.leadership_term_id, reply.len()), 10)?;
+    ///     match session.poll(|reply, header| println!("term {}: {} bytes", header.leadership_term_id, reply.len()), 10) {
+    ///         Ok(_) => {}
+    ///         // Replies went unread, and the session stays open: send again what has no answer.
+    ///         Err(fault @ Fault::Image { reason: Fault::UNREAD, .. }) => eprintln!("{fault}"),
+    ///         Err(fault) => return Err(fault.into()),
+    ///     }
     /// #   break;
     /// }
     /// session.close()?;

@@ -26,7 +26,7 @@ use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use cavalry_client::{Cavalry, Offer, Publication, Subscription};
+use cavalry_client::{Cavalry, Fault, Offer, Publication, Subscription};
 use cavalry_driver::{Driver, DriverThread, IdleStrategy, ThreadStart, spec};
 use cavalry_ffi::harness;
 use cavalry_log::catalog::CatalogWriter;
@@ -3654,48 +3654,65 @@ fn echo(options: &Options, dir: &std::path::Path, link: &Link) -> Result<(), Str
     // Messages of another image, the multi-destination cast rows', read and not echoed.
     let mut unechoed: u64 = 0;
     let mut last = tick();
-    let mut ended = false;
+    let mut end_not_seen = false;
     loop {
-        let delivered = subscription
-            .poll(
-                |body, header| {
-                    if header.session_id() != session {
-                        unechoed += 1;
-                        return;
-                    }
-                    let now = realtime_nanos();
-                    let t0 = tick();
-                    loop {
-                        match publication.try_claim(body.len()) {
-                            Ok(mut claim) => {
-                                let out = claim.body();
-                                out.copy_from_slice(body);
-                                if out.len() >= LINK_BODY_LEAST {
-                                    out[16..24].copy_from_slice(&now.to_le_bytes());
-                                }
-                                claim.commit();
-                                echoed += 1;
-                                break;
+        let delivered = match subscription.poll(
+            |body, header| {
+                if header.session_id() != session {
+                    unechoed += 1;
+                    return;
+                }
+                let now = realtime_nanos();
+                let t0 = tick();
+                loop {
+                    match publication.try_claim(body.len()) {
+                        Ok(mut claim) => {
+                            let out = claim.body();
+                            out.copy_from_slice(body);
+                            if out.len() >= LINK_BODY_LEAST {
+                                out[16..24].copy_from_slice(&now.to_le_bytes());
                             }
-                            Err(
-                                Offer::BackPressured | Offer::AdminAction | Offer::NotConnected,
-                            ) => {
-                                if span_ns(t0, tick()) > CLAIM_LIMIT_NS {
-                                    refused += 1;
-                                    break;
-                                }
-                                std::hint::spin_loop();
-                            }
-                            Err(_) => {
+                            claim.commit();
+                            echoed += 1;
+                            break;
+                        }
+                        Err(Offer::BackPressured | Offer::AdminAction | Offer::NotConnected) => {
+                            if span_ns(t0, tick()) > CLAIM_LIMIT_NS {
                                 refused += 1;
                                 break;
                             }
+                            std::hint::spin_loop();
+                        }
+                        Err(_) => {
+                            refused += 1;
+                            break;
                         }
                     }
-                },
-                1,
-            )
-            .map_err(|e| e.to_string())?;
+                }
+            },
+            1,
+        ) {
+            Ok(delivered) => delivered,
+            // The link stream went without its end: the error below says so, with the
+            // counters. Its messages left unread are an error of their own, the last arm.
+            Err(Fault::Image {
+                session_id,
+                reason: Fault::END_NOT_SEEN,
+                ..
+            }) if session_id == session => {
+                end_not_seen = true;
+                0
+            }
+            // The multi-destination cast rows' image is not echoed, so how it goes does not
+            // matter here (ADR 0220). Poll again before looking at the images: the link
+            // stream's may have gone in the same poll, and its own fault waits then.
+            Err(Fault::Image {
+                session_id,
+                reason: Fault::UNREAD | Fault::END_NOT_SEEN,
+                ..
+            }) if session_id != session => continue,
+            Err(fault) => return Err(fault.to_string()),
+        };
         if delivered > 0 {
             last = tick();
             continue;
@@ -3709,13 +3726,11 @@ fn echo(options: &Options, dir: &std::path::Path, link: &Link) -> Result<(), Str
             // leave now, and not when the receiver retires the image, which it does in
             // the same cycle, so that the exit does not wait on the retire. The other
             // image's end, which comes first, is not the link stream's.
-            Some(image) if image.is_end_of_stream() => {
-                ended = true;
-                break;
-            }
+            Some(image) if image.is_end_of_stream() => break,
             Some(_) => {}
-            // The link stream's image went, with its end or without it: the counters
-            // below say which.
+            // The link stream's image went. With no fault it was read to its end, and the
+            // client may apply its going before this loop has looked at the flag above;
+            // without its end, the poll has said so (ADR 0220).
             None => break,
         }
         if span_ns(last, tick()) > LINK_TIMEOUT.as_nanos() as u64 {
@@ -3728,11 +3743,9 @@ fn echo(options: &Options, dir: &std::path::Path, link: &Link) -> Result<(), Str
         }
         std::hint::spin_loop();
     }
-    // The image's end from the counters, as `doctor` would read it: the receiver
-    // retires an image that reached its end of stream in the same cycle it stores the
-    // end, when every reader is already there, and the client may apply the image's
-    // going before the loop above has looked at the flag; `image.ended` and
-    // `image.timed_out` say which it was (`spec/udp.md`, "The receiver", step 5).
+    // What the error below names, as `doctor` would read it: the driver's counters, which
+    // are for every image and so decide nothing here (`spec/udp.md`, "The receiver",
+    // step 5).
     let (image_ended, image_timed_out) = {
         let reader = CountersReader::open(dir).map_err(|e| e.to_string())?;
         (
@@ -3744,9 +3757,8 @@ fn echo(options: &Options, dir: &std::path::Path, link: &Link) -> Result<(), Str
                 .map_err(|e| e.to_string())?,
         )
     };
-    let ended = ended || (image_ended > 0 && image_timed_out == 0);
     close_stream(dir, publication, subscription, client, driver, &pins, true)?;
-    if !ended {
+    if end_not_seen {
         return Err(format!(
             "the stream from {source} went after {echoed} messages without its end: the other \
              host's harness stopped, or its image timed out here after 10 s without a datagram \

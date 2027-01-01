@@ -110,7 +110,8 @@ handler holds, `positions.position(header.term_id(), header.term_offset() as u32
 since the handler cannot reach the image while the subscription polls. The image
 joins at a poll; `subscription.poll(|_, _| {}, 0)?` applies the images the driver
 announced and reads no frame, so a program takes the positions before its first
-message. Poll until `image.position()` reaches the end `ended()` reports: an image
+message. Any poll, this one too, returns `Fault::Image` with the reason `unread` when
+the image went before the program had read it to its end. Poll until `image.position()` reaches the end `ended()` reports: an image
 that goes first took the rest with it, and the program has read to where it has.
 Once every subscriber of the image has read to the end of stream position, or the
 publication linger, 5 s, has passed, the driver retires the image as it does a closed
