@@ -1019,6 +1019,26 @@ pub(crate) const fn floor_at_start(last_recordings_missing: bool, held: i64) -> 
     }
 }
 
+/// The candidate term a member's start stores before it deletes terms from its record, or
+/// `None` for none (`spec/cluster.md`, "A member's start"; ADR 0213): `last` the record's
+/// highest term and its term base log position, `end` the end of the member's log, `stored`
+/// the candidate term stored, −1 for none.
+///
+/// A start deletes each term based above the end of the log. A term the member followed and
+/// did not vote in stands in the record alone. Were it forgotten, the member could follow a
+/// leader that the term deposed, and clear its vote floor behind it. The record's bases
+/// never fall, so where any term goes the highest goes.
+pub(crate) const fn candidate_term_at_start(
+    last: Option<(i64, i64)>,
+    end: i64,
+    stored: i64,
+) -> Option<i64> {
+    match last {
+        Some((term, base)) if base > end && term > stored => Some(term),
+        _ => None,
+    }
+}
+
 /// One cluster member's consensus state: its role, its election, its terms and the
 /// positions it knows. See the module's page for how it is driven.
 #[derive(Debug)]
