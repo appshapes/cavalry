@@ -13,7 +13,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI32, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicI64, AtomicU64, Ordering};
 use std::time::Duration;
 
 use cavalry_proto::client_protocol::{Command, Event};
@@ -21,7 +21,9 @@ use cavalry_shm::broadcast::{BroadcastError, Receiver};
 use cavalry_shm::command_ring::layout::DRIVER_CLOSED;
 use cavalry_shm::command_ring::{CommandRing, CommandRingError, Producer};
 use cavalry_shm::counters::CountersWriter;
-use cavalry_shm::counters::generated::{CLIENT_CONDUCTOR_PARKS_OVERDUE, SUBSCRIPTION_POSITION};
+use cavalry_shm::counters::generated::{
+    CLIENT_CONDUCTOR_PARKS_OVERDUE, CLIENT_DROPPED_MESSAGE_REPORTS, SUBSCRIPTION_POSITION,
+};
 
 use crate::owned::Owned as Counter;
 use cavalry_shm::log::{LogBuffers, LogDirectory, LogError};
@@ -168,6 +170,57 @@ pub(crate) struct Shared {
     /// store into a counter holds this state, so the lock is let go when the last of
     /// them is dropped (`spec/client-protocol.md`, "The records a client writes").
     lock: Option<crate::owned::ClientLock>,
+    /// The messages this client's assemblers reported dropped, which the conductor
+    /// publishes (ADR 0200).
+    pub(crate) drops: DropReports,
+}
+
+/// How many reasons an assembler reports a dropped message for.
+pub(crate) const DROP_REASONS: usize = 4;
+
+/// The reports of dropped messages that a client's assemblers made, for each reason
+/// (ADR 0200): one word, the stream id of the first report in its high half and the
+/// count in its low half, so that a count above 0 always has its stream. The count
+/// stops at `u32::MAX`. The thread that polls adds, on the path that returns the
+/// fault; the conductor loads.
+pub(crate) struct DropReports([AtomicU64; DROP_REASONS]);
+
+impl DropReports {
+    fn new() -> Self {
+        Self([const { AtomicU64::new(0) }; DROP_REASONS])
+    }
+
+    /// Adds one report for the reason at `index`, of a message on `stream_id`.
+    pub(crate) fn add(&self, index: usize, stream_id: i32) {
+        let Some(word) = self.0.get(index) else {
+            return;
+        };
+        let first = u64::from(stream_id.cast_unsigned()) << 32;
+        // A compare-and-swap loop: subscriptions of one client can be polled on several
+        // threads, and the first report sets the stream with the count.
+        let mut held = word.load(Ordering::Relaxed);
+        loop {
+            let next = match held & u64::from(u32::MAX) {
+                0 => first | 1,
+                count if count == u64::from(u32::MAX) => return,
+                _ => held + 1,
+            };
+            match word.compare_exchange_weak(held, next, Ordering::Release, Ordering::Relaxed) {
+                Ok(_) => return,
+                Err(actual) => held = actual,
+            }
+        }
+    }
+
+    /// The count of the reason at `index` and the stream of its first report.
+    fn load(&self, index: usize) -> (u64, i32) {
+        let word = self
+            .0
+            .get(index)
+            .map_or(0, |word| word.load(Ordering::Acquire));
+        let stream_id = u32::try_from(word >> 32).unwrap_or(0).cast_signed();
+        (word & u64::from(u32::MAX), stream_id)
+    }
 }
 
 /// The client's state word in a 128-byte slot of its own: a publisher loads it on
@@ -184,6 +237,7 @@ impl Shared {
             last_sent: AtomicI64::new(now),
             pending: AtomicI64::new(NO_PENDING),
             lock,
+            drops: DropReports::new(),
         }
     }
 
@@ -343,11 +397,12 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-/// The count of overdue parks as the conductor has published it (ADR 0177): nothing
-/// until the first one, then a counter of the client's own that the conductor adds
-/// with `add counter`, as any client adds one (ADR 0062), and stores the count in.
-enum OverduePublished {
-    /// No park was overdue yet: the client has no counter for it.
+/// A count as the conductor has published it, of overdue parks (ADR 0177) or of reports
+/// of dropped messages (ADR 0200): nothing until the first one, then a counter of the
+/// client's own that the conductor adds with `add counter`, as any client adds one
+/// (ADR 0062), and stores the count in.
+enum Published {
+    /// Nothing was counted yet: the client has no counter for it.
     None,
     /// `add counter` was sent with this correlation id, and its answer has not come.
     Asked(i64),
@@ -381,21 +436,23 @@ pub(crate) struct Conductor {
     /// What this conductor shares with the client's watch, where the client has one.
     pair: Option<Arc<Pair>>,
     /// The count of overdue parks as published.
-    overdue: OverduePublished,
+    overdue: Published,
+    /// The reports of dropped messages as published, for each reason.
+    dropped: [Published; DROP_REASONS],
 }
 
-/// Takes the driver's answer to the conductor's own `add counter`, when the event is
+/// Takes the driver's answer to an `add counter` of the conductor's own, when the event is
 /// that answer: the counter, in which the count is stored at the next pass, or a
 /// refusal, after which the count stays in the process. Every other event is left as
 /// it is, and is decoded here only while that answer is awaited.
 fn own_answer(
-    overdue: &mut OverduePublished,
+    published: &mut Published,
     counters: &CountersWriter,
     shared: &Arc<Shared>,
     type_id: i32,
     message: &[u8],
 ) {
-    let OverduePublished::Asked(asked) = *overdue else {
+    let Published::Asked(asked) = *published else {
         return;
     };
     match Event::parse(type_id, message) {
@@ -403,21 +460,19 @@ fn own_answer(
             correlation_id,
             counter_id,
         }) if correlation_id == asked => {
-            *overdue = match u32::try_from(counter_id)
+            *published = match u32::try_from(counter_id)
                 .ok()
                 .and_then(|id| counters.counter(id).ok())
             {
-                Some(counter) => {
-                    OverduePublished::Counter(Counter::new(counter, Arc::clone(shared)), 0)
-                }
-                None => OverduePublished::Refused,
+                Some(counter) => Published::Counter(Counter::new(counter, Arc::clone(shared)), 0),
+                None => Published::Refused,
             };
         }
         Ok(Event::Error {
             offending_correlation_id,
             ..
         }) if offending_correlation_id == asked => {
-            *overdue = OverduePublished::Refused;
+            *published = Published::Refused;
         }
         _ => {}
     }
@@ -455,7 +510,8 @@ impl Conductor {
             client_id,
             scratch: vec![0u8; COMMAND_SCRATCH],
             pair: None,
-            overdue: OverduePublished::None,
+            overdue: Published::None,
+            dropped: [const { Published::None }; DROP_REASONS],
         }
     }
 
@@ -501,6 +557,7 @@ impl Conductor {
             if let Some(pair) = &pair {
                 self.publish_overdue(pair, epoch);
             }
+            self.publish_dropped(epoch);
             if work == 0 {
                 if let Some(pair) = &pair {
                     pair.conductor_looks(now, &mut counted);
@@ -512,31 +569,80 @@ impl Conductor {
         }
     }
 
-    /// Publishes the count of overdue parks when it has moved: one load and one
-    /// compare on a pass where it has not. The first time, the conductor adds the
-    /// client's counter for it, and stores the count once the driver has answered.
+    /// Publishes the count of overdue parks (ADR 0177).
     fn publish_overdue(&mut self, pair: &Pair, epoch: i64) {
         let total = pair.parks_overdue.load(Ordering::Acquire);
-        match &mut self.overdue {
+        let client_id = self.client_id;
+        let mut published = std::mem::replace(&mut self.overdue, Published::None);
+        self.publish(
+            &mut published,
+            total,
+            CLIENT_CONDUCTOR_PARKS_OVERDUE.0,
+            &client_id.to_le_bytes(),
+            format_args!("client.conductor_parks_overdue {client_id}"),
+            epoch,
+        );
+        self.overdue = published;
+    }
+
+    /// Publishes the reports of dropped messages, each reason in a counter of its own,
+    /// so four for this client at the most (ADR 0200). The key is the client id, the
+    /// reason's number and the stream of the reason's first report.
+    fn publish_dropped(&mut self, epoch: i64) {
+        for (index, reason) in crate::fragment_assembler::REASONS.iter().enumerate() {
+            let (total, stream_id) = self.shared.drops.load(index);
+            if total == 0 {
+                continue;
+            }
+            let number = i32::try_from(index).unwrap_or(0) + 1;
+            let client_id = self.client_id;
+            let mut key = [0u8; 16];
+            key[..8].copy_from_slice(&client_id.to_le_bytes());
+            key[8..12].copy_from_slice(&number.to_le_bytes());
+            key[12..].copy_from_slice(&stream_id.to_le_bytes());
+            let mut published = std::mem::replace(&mut self.dropped[index], Published::None);
+            self.publish(
+                &mut published,
+                total,
+                CLIENT_DROPPED_MESSAGE_REPORTS.0,
+                &key,
+                format_args!("client.dropped_message_reports {client_id} {reason} {stream_id}"),
+                epoch,
+            );
+            self.dropped[index] = published;
+        }
+    }
+
+    /// Publishes `total` in a counter of the client's own when it has moved. The first
+    /// time, the conductor adds the counter, and stores the count once the driver has
+    /// answered; no thread waits for that answer, and a refusal is not asked about again.
+    fn publish(
+        &mut self,
+        published: &mut Published,
+        total: u64,
+        type_id: i32,
+        key: &[u8],
+        label: std::fmt::Arguments<'_>,
+        epoch: i64,
+    ) {
+        match published {
             // Not once the client is closed: a command after its `client close` would
             // read to the driver as a new client's first.
-            OverduePublished::None if total > 0 && self.shared.closed().is_none() => {
+            Published::None if total > 0 && self.shared.closed().is_none() => {
                 let correlation_id = self.producer.next_correlation_id();
-                let key = self.client_id.to_le_bytes();
-                let mut label = [0u8; 64];
-                let label = {
+                let mut text = [0u8; 124];
+                let used = {
                     use std::io::Write;
-                    let mut rest = &mut label[..];
-                    let _ = write!(rest, "client.conductor_parks_overdue {}", self.client_id);
-                    let used = 64 - rest.len();
-                    &label[..used]
+                    let mut rest = &mut text[..];
+                    let _ = rest.write_fmt(label);
+                    124 - rest.len()
                 };
                 let command = Command::AddCounter {
                     client_id: self.client_id,
                     correlation_id,
-                    type_id: CLIENT_CONDUCTOR_PARKS_OVERDUE.0,
-                    key: &key,
-                    label,
+                    type_id,
+                    key,
+                    label: &text[..used],
                 };
                 let Ok(length) = command.write(&mut self.scratch) else {
                     return;
@@ -551,10 +657,10 @@ impl Conductor {
                     )
                     .is_ok()
                 {
-                    self.overdue = OverduePublished::Asked(correlation_id);
+                    *published = Published::Asked(correlation_id);
                 }
             }
-            OverduePublished::Counter(counter, stored) if *stored != total => {
+            Published::Counter(counter, stored) if *stored != total => {
                 counter.store_release(i64::try_from(total).unwrap_or(i64::MAX));
                 *stored = total;
             }
@@ -674,12 +780,16 @@ impl Conductor {
             let registrations = &mut self.registrations;
             let registry = &mut self.registry;
             let overdue = &mut self.overdue;
+            let dropped = &mut self.dropped;
             let counters = &self.counters;
             let mut outcome = Ok(Outcome::Nothing);
             let got = self.receiver.receive(|type_id, message| {
-                // The answer to the conductor's own `add counter`, which is nobody's
-                // pending command and which `event` passes over (ADR 0177).
+                // The answer to an `add counter` of the conductor's own, which is nobody's
+                // pending command and which `event` passes over (ADR 0177, ADR 0200).
                 own_answer(overdue, counters, shared, type_id, message);
+                for published in dropped.iter_mut() {
+                    own_answer(published, counters, shared, type_id, message);
+                }
                 // The driver's answer to a `remove subscription`, which is nobody's
                 // pending command either: its registration can be forgotten, since
                 // the driver announces nothing more for it (ADR 0179).
@@ -2052,6 +2162,62 @@ mod tests {
         filler.close().expect("the filling client closes");
         driver.close().expect("the driver closes");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A driver of a version that does not know a counter the conductor adds for itself
+    /// answers it with error code 11, as `spec/client-protocol.md` says of an id that is
+    /// no client counter's: the conductor takes it as it takes a full table, and does not
+    /// ask again (ADR 0200). An answer to another command changes nothing.
+    #[test]
+    fn a_driver_that_does_not_know_a_counter_of_the_conductors_own_refuses_it_for_good() {
+        let dir = std::env::temp_dir().join(format!(
+            "cavalry-client-conductor-unknown-counter-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("the directory");
+        let _file = cavalry_shm::counters::CountersFile::create(&dir, 1024).expect("counters");
+        let writer = cavalry_shm::counters::CountersWriter::open(&dir).expect("the writer");
+        let shared = Arc::new(super::Shared::new(0, None));
+        let mut published = super::Published::Asked(41);
+        for (offending_correlation_id, refused) in [(40, false), (41, true)] {
+            let answer = Event::Error {
+                offending_correlation_id,
+                error_code: 11,
+                error_message: b"counter type id 216 is not a client's",
+            };
+            let mut buffer = [0u8; 256];
+            let length = answer.write(&mut buffer).expect("the event encodes");
+            super::own_answer(
+                &mut published,
+                &writer,
+                &shared,
+                answer.event_type() as i32,
+                &buffer[..length],
+            );
+            assert_eq!(
+                matches!(published, super::Published::Refused),
+                refused,
+                "the answer to {offending_correlation_id}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The reports of one reason keep the stream of the first, whatever its sign, and a
+    /// count at its bound stays there (invariant 3).
+    #[test]
+    fn a_reasons_reports_keep_their_first_stream_and_stop_at_the_bound() {
+        let drops = super::DropReports::new();
+        assert_eq!(drops.load(1), (0, 0));
+        drops.add(1, -7);
+        drops.add(1, 9);
+        drops.add(super::DROP_REASONS, 9);
+        assert_eq!(drops.load(1), (2, -7));
+        assert_eq!(drops.load(0), (0, 0), "another reason's");
+        drops.0[1].fetch_or(u64::from(u32::MAX), std::sync::atomic::Ordering::Relaxed);
+        drops.add(1, 9);
+        assert_eq!(drops.load(1), (u64::from(u32::MAX), -7));
     }
 
     /// A close does not wait on the conductor's park to time out (ADR 0171). The

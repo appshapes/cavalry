@@ -41,14 +41,14 @@ use cavalry_shm::command_ring::{CommandRing, CommandRingError, layout::DRIVER_CL
 use cavalry_shm::counters::generated::{
     CHANNEL_DESTINATIONS, CHANNEL_IMAGES, CHANNEL_PUBLICATIONS, CHANNEL_SOCKET_RCVBUF,
     CHANNEL_SOCKET_SNDBUF, CHANNEL_STATUS, CLIENT_CONDUCTOR_PARKS_OVERDUE,
-    CONDUCTOR_IDLE_STRATEGY as IDLE_STRATEGY_COUNTER, COUNTERS, COUNTERS_ALLOCATED,
-    COUNTERS_ALLOCATION_FAILED, COUNTERS_HELD, IMAGE_CREATED, IMAGE_ENDED, IMAGE_HWM_POSITION,
-    IMAGE_REBUILD_POSITION, PUBLICATION_LIMIT, PUBLICATION_POSITION, RECORDING_ARMED,
-    RECORDING_ARMED_DROPPED, RECORDING_ARMED_FAILED, RECORDING_ARMED_STARTED, RECORDING_BYTES,
-    RECORDING_INVALIDATED, RECORDING_POSITION, RECORDING_SYNCED_POSITION, RECORDING_WRITE_FAILED,
-    SENDER_BYTES_UNSENT, SENDER_FLOW_CONTROL_RECEIVERS, SENDER_FLOW_CONTROL_RECEIVERS_FULL,
-    SENDER_FLOW_CONTROL_RECEIVERS_TIMED_OUT, SENDER_JOINS_REFUSED, SENDER_LIMIT, SENDER_POSITION,
-    SUBSCRIPTION_POSITION,
+    CLIENT_DROPPED_MESSAGE_REPORTS, CONDUCTOR_IDLE_STRATEGY as IDLE_STRATEGY_COUNTER, COUNTERS,
+    COUNTERS_ALLOCATED, COUNTERS_ALLOCATION_FAILED, COUNTERS_HELD, IMAGE_CREATED, IMAGE_ENDED,
+    IMAGE_HWM_POSITION, IMAGE_REBUILD_POSITION, PUBLICATION_LIMIT, PUBLICATION_POSITION,
+    RECORDING_ARMED, RECORDING_ARMED_DROPPED, RECORDING_ARMED_FAILED, RECORDING_ARMED_STARTED,
+    RECORDING_BYTES, RECORDING_INVALIDATED, RECORDING_POSITION, RECORDING_SYNCED_POSITION,
+    RECORDING_WRITE_FAILED, SENDER_BYTES_UNSENT, SENDER_FLOW_CONTROL_RECEIVERS,
+    SENDER_FLOW_CONTROL_RECEIVERS_FULL, SENDER_FLOW_CONTROL_RECEIVERS_TIMED_OUT,
+    SENDER_JOINS_REFUSED, SENDER_LIMIT, SENDER_POSITION, SUBSCRIPTION_POSITION,
 };
 use cavalry_shm::counters::generated::{
     CLUSTER_APPEND_POSITION, CLUSTER_COMMIT_POSITION, CLUSTER_CONTROL_TOGGLE,
@@ -324,6 +324,26 @@ fn now_nanos() -> i64 {
 
 fn seconds(nanos: i64) -> f64 {
     nanos as f64 / 1e9
+}
+
+/// The client, the reason and the stream that the key of a
+/// `client.dropped_message_reports` names, as `counters.toml` lays it out.
+fn dropped_message_key(key: &[u8]) -> Option<(i64, &'static str, i32)> {
+    let (client, rest) = key.split_first_chunk::<8>()?;
+    let (reason, rest) = rest.split_first_chunk::<4>()?;
+    let (stream, _) = rest.split_first_chunk::<4>()?;
+    let reason = match i32::from_le_bytes(*reason) {
+        1 => "no-begin",
+        2 => "cut-short",
+        3 => "too-long",
+        4 => "image-gone",
+        _ => "a reason this doctor does not know",
+    };
+    Some((
+        i64::from_le_bytes(*client),
+        reason,
+        i32::from_le_bytes(*stream),
+    ))
 }
 
 /// Runs every check on the driver directory `dir` and returns the report. A missing
@@ -1156,6 +1176,39 @@ fn counters_checks(
                     check: def.name,
                     level: Level::Warn,
                     message: format!("client {client}'s {} is {value}: {}", def.name, def.doctor),
+                    doc: DOC_COUNTERS,
+                });
+            }
+        }
+    }
+    // The messages a client's assemblers reported dropped (ADR 0200): a counter for each
+    // reason, which the client adds at the first report, so most clients have none. The
+    // key names the client, the reason and the stream of the first report.
+    checks += 1;
+    if let Some(def) = COUNTERS
+        .iter()
+        .find(|def| def.id == CLIENT_DROPPED_MESSAGE_REPORTS)
+    {
+        for id in 0..reader.capacity() {
+            let Some(fields) = reader.record(id).ok().flatten() else {
+                continue;
+            };
+            if fields.type_id() != def.id.0 {
+                continue;
+            }
+            let Some((client, reason, stream)) = dropped_message_key(fields.key()) else {
+                continue;
+            };
+            let value = reader.read(id).unwrap_or(0);
+            if value > 0 {
+                findings.push(Finding {
+                    check: def.name,
+                    level: Level::Warn,
+                    message: format!(
+                        "client {client}'s {} is {value} for {reason}, the first on stream \
+                         {stream}: {}",
+                        def.name, def.doctor
+                    ),
                     doc: DOC_COUNTERS,
                 });
             }
@@ -6429,6 +6482,54 @@ mod tests {
                 "{words}: {}",
                 found[0].message
             );
+        }
+        assert!(report.ok(), "a warning does not fail: {report}");
+    }
+
+    /// Messages a client's assemblers dropped (ADR 0200): doctor names the client, the
+    /// reason and the stream of the first report from the client's counters, says that
+    /// other streams may have dropped too, and names nobody whose counter reads 0.
+    #[test]
+    fn messages_an_assembler_dropped_are_explained_from_the_clients_counters() {
+        let dir = TestDir::new("client-dropped-message-reports");
+        let mut counters = CountersFile::create(&dir.0, 256).expect("counters");
+        let ring = CommandRing::create(&dir.0, 4096).expect("ring");
+        let _consumer = ring.consumer(Duration::from_secs(10)).expect("consumer");
+        for (client, reason, stream, value) in
+            [(41i64, 2i32, 1001i32, 3), (41, 4, -7, 1), (42, 1, 5, 0)]
+        {
+            let mut key = client.to_le_bytes().to_vec();
+            key.extend(reason.to_le_bytes());
+            key.extend(stream.to_le_bytes());
+            counters
+                .allocate(CLIENT_DROPPED_MESSAGE_REPORTS, &key, "a label nobody reads")
+                .expect("room")
+                .store_release(value);
+        }
+        let report = examine(&dir.0);
+        let mut found: Vec<&str> = report
+            .findings
+            .iter()
+            .filter(|finding| finding.check == "client.dropped_message_reports")
+            .map(|finding| finding.message.as_str())
+            .collect();
+        found.sort_unstable();
+        assert_eq!(found.len(), 2, "one for each reason above 0: {report}");
+        for (message, begins) in found.iter().zip([
+            "client 41's client.dropped_message_reports is 1 for image-gone, the first on \
+             stream -7: ",
+            "client 41's client.dropped_message_reports is 3 for cut-short, the first on \
+             stream 1001: ",
+        ]) {
+            assert!(message.starts_with(begins), "{message}");
+            for words in [
+                "other streams of this client may have dropped messages too",
+                "the fault each poll returned names the session and the position of every one",
+                "The count ends with the client",
+                cavalry_proto::doc_url!("how-to/read-messages-longer-than-one-frame"),
+            ] {
+                assert!(message.contains(words), "{words}: {message}");
+            }
         }
         assert!(report.ok(), "a warning does not fail: {report}");
     }

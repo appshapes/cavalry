@@ -66,6 +66,14 @@ Publish one message of 100,000 bytes. `handle` is called once, with a `message.l
 
 ## When it does not work
 
+`cavalry doctor` says which client dropped messages, for which reason, and on which
+stream it first did, from the counter `client.dropped_message_reports`
+([Run a driver and read doctor](run-the-driver.md)). Look while the program runs: the
+count goes when its client closes. It names the first stream alone; the fault your
+program prints names each message's session and position. And it can be silent though a
+message was dropped: when the driver already holds 256 counters of its clients, or is
+older than 0.1.1, the client has no counter to add to.
+
 - `MessageDropped` with `no-begin`, once, at the start: the subscription joined the
   stream inside a message. That is expected for a subscriber that joins a busy
   `cavalry:udp` stream, or a replay from a position inside a message. Messages from the
@@ -76,7 +84,6 @@ Publish one message of 100,000 bytes. `handle` is called once, with a `message.l
   where it stops and once where its fragments go on.
 - `MessageDropped` with `image-gone`: the publisher or the network went before the
   message's end, or the assembler was given another subscription. Make one assembler for
-  each subscription, and run `cavalry doctor`
-  ([Run a driver and read doctor](run-the-driver.md)).
+  each subscription, and run `cavalry doctor`.
 - `MessageDropped` with `too-long`: something that is not a Cavalry publication sends on
   this stream.

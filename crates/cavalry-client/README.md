@@ -355,6 +355,10 @@ The client API implementation, re-exported by the `cavalry` crate. Data plane.
   A park so ended is counted in a counter the client adds for itself at the first
   one, `client.conductor_parks_overdue`, keyed by the client's id, which `cavalry
   doctor` explains. On other systems a client has no watch (ADR 0177).
+- Counts the messages its assemblers reported dropped, in counters it adds for itself at
+  the first report for each reason, `client.dropped_message_reports`, keyed by the
+  client's id, the reason and the stream of that first report: four for a client at the
+  most, which `cavalry doctor` explains (ADR 0200).
 
 - Says when it has stopped writing a counter, so that the driver never gives a record
   to another owner while a thread here may still store into it. A subscriber stores

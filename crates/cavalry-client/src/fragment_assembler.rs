@@ -66,6 +66,15 @@ impl AssemblyFault {
     }
 }
 
+/// The reasons of [`AssemblyFault::MessageDropped`], each at its number less one in the key
+/// of the counter `client.dropped_message_reports` (`counters.toml`).
+pub(crate) const REASONS: [&str; crate::conductor::DROP_REASONS] = [
+    AssemblyFault::NO_BEGIN,
+    AssemblyFault::CUT_SHORT,
+    AssemblyFault::TOO_LONG,
+    AssemblyFault::IMAGE_GONE,
+];
+
 impl From<Fault> for AssemblyFault {
     fn from(fault: Fault) -> Self {
         AssemblyFault::Poll(fault)
@@ -286,7 +295,9 @@ impl Slot {
 ///
 /// **A message that cannot be whole** is dropped, and the poll that finds it out returns
 /// [`AssemblyFault::MessageDropped`]. A
-/// program that polls on after that fault is handed every whole message.
+/// program that polls on after that fault is handed every whole message. The client counts
+/// the faults, for each reason, in a counter it adds at the first one,
+/// `client.dropped_message_reports`, which `cavalry doctor` explains.
 ///
 /// **Memory** has a bound: one buffer for each image that is inside a long message, so
 /// [`MAX_IMAGES`] of them at the most, each as long as the longest message its image's
@@ -301,6 +312,8 @@ pub struct FragmentAssembler {
     pool: Pool,
     /// The [`Subscription::identity`] the slots are of; 0 before the first poll.
     subscription: u64,
+    /// That subscription's stream id, for the report of a message it left unfinished.
+    stream_id: i32,
     /// The subscription's count of images gone, when every slot's image was last found.
     images_gone: u64,
 }
@@ -322,6 +335,7 @@ impl FragmentAssembler {
                 held: 0,
             },
             subscription: 0,
+            stream_id: 0,
             images_gone: 0,
         }
     }
@@ -384,7 +398,28 @@ impl FragmentAssembler {
         }
     }
 
+    /// [`read_on`](Self::read_on), with a message reported dropped counted for the
+    /// client whose subscription is polled. A message that another subscription left
+    /// unfinished is counted there too, under the stream it was on.
     fn read<F>(
+        &mut self,
+        subscription: &mut Subscription,
+        handler: F,
+        fragment_limit: usize,
+    ) -> Result<usize, AssemblyFault>
+    where
+        F: FnMut(&[u8], &DataFrameHeader) -> Action,
+    {
+        let read = self.read_on(subscription, handler, fragment_limit);
+        if let Err(AssemblyFault::MessageDropped { reason, .. }) = &read
+            && let Some(index) = REASONS.iter().position(|known| known == reason)
+        {
+            subscription.shared.drops.add(index, self.stream_id);
+        }
+        read
+    }
+
+    fn read_on<F>(
         &mut self,
         subscription: &mut Subscription,
         mut handler: F,
@@ -574,6 +609,7 @@ impl FragmentAssembler {
             }
         }
         self.subscription = subscription.identity;
+        self.stream_id = subscription.stream_id();
         self.images_gone = subscription.images_gone;
         Ok(())
     }

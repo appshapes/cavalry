@@ -2034,6 +2034,14 @@ scope = "static"
 doc = "Commands the driver dropped because the client they named had gone: it had closed or been timed out and the driver had not finished with it, or the driver could take its lock when it read its first command. Nobody is registered for such a command and nothing is answered. A client that was stopped past the client liveness timeout sends one when it is continued, before it reads its client timeout, and a client that ends just after it wrote a command leaves one. Such a client's lock file is removed when the driver drops its first command; when 256 clients have gone and the driver has finished with none of them, the file stays until the driver starts again (spec/client-protocol.md, The driver directory)."
 doctor = ""
 
+[[counter]]
+id = 216
+name = "client.dropped_message_reports"
+kind = "counter"
+scope = "client"
+doc = "Messages that one client's fragment assemblers reported dropped for one reason, because they were not given all of a message's fragments (ADR 0200). It counts the faults that polls returned, each once, and one message with a gap in it can be reported twice, so the reports can be more than the messages and are never fewer. The client's conductor adds this counter at the first report for a reason and not before, so most clients have none, and stores the count with a release store; key: client id (i64), reason (i32: 1 no-begin, 2 cut-short, 3 too-long, 4 image-gone), stream id of the first report for that reason (i32), little-endian; label text: the client id, the reason's name and the stream id, space-separated. A client has four of these at the most, whatever it subscribes to. When the driver has no room for one, or is of a version that does not know it, the client does not ask again and its reports are in no counter; the poll returns each fault all the same. The driver frees the counter when the client closes or is timed out, and the count goes with it."
+doctor = "An assembler of this client was not given all the fragments of a message, and did not hand the message over. The stream named is that of the first such report alone: other streams of this client may have dropped messages too, and the fault each poll returned names the session and the position of every one. no-begin: the subscriber joined the stream, or began a replay, inside a message; once for each image at its start is that, and nothing to do unless it must have the message, which a replay of a recording from before it gives. cut-short: the publisher died or was stopped inside an offer, or the program also polls the subscription without the assembler. too-long: what sends on the stream is no publication of Cavalry's. image-gone: the publisher or the network went before the message's end. The count ends with the client; see docs/how-to/read-messages-longer-than-one-frame.md."
+
 [[state_machine]]
 name = "cluster_role"
 states = ["follower", "candidate", "leader"]

@@ -372,7 +372,7 @@ pub struct Subscription {
     stream_id: i32,
     channel: String,
     client_id: i64,
-    shared: Arc<Shared>,
+    pub(crate) shared: Arc<Shared>,
     producer: Producer,
     pub(crate) images: Vec<Image>,
     /// The places of [`MAX_IMAGES`] that no image holds ([`Image::slot`]).

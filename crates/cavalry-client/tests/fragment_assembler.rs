@@ -6,6 +6,7 @@
 //! from two. `tests/fragment_assembler_allocations.rs` is the allocation gate over the
 //! same path, alone in its process.
 
+use std::cell::RefCell;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -15,6 +16,10 @@ use cavalry_client::{
     MAX_IMAGES, NULL_LENGTH, Offer, Positions, Publication, Subscription,
 };
 use cavalry_driver::Driver;
+use cavalry_shm::counters::CountersReader;
+use cavalry_shm::counters::generated::{
+    CLIENT_DROPPED_MESSAGE_REPORTS, CLUSTER_COMMIT_POSITION, DRIVER_REGISTRY_FULL,
+};
 use cavalry_shm::log::{LogBuffers, TermWriter};
 
 // This test's ports, from the one file that says how they are taken and why, which is
@@ -48,13 +53,63 @@ impl Drop for TestDir {
     }
 }
 
-/// Runs `step` until it says it is done, within [`DEADLINE`].
+std::thread_local! {
+    /// The steps this test has waited for, in order: what each was, how many times it was
+    /// waited for in a row, and how long that took.
+    static WAITED: RefCell<Vec<(String, u32, Duration)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Runs `step` until it says it is done, within [`DEADLINE`]. A failure names the step
+/// that waited, and how long each step before it took.
 fn until(what: &str, mut step: impl FnMut() -> bool) {
-    let deadline = Instant::now() + DEADLINE;
+    let began = Instant::now();
     while !step() {
-        assert!(Instant::now() < deadline, "{what}");
+        assert!(
+            began.elapsed() < DEADLINE,
+            "not within {DEADLINE:?}: {what}; the steps before it: {}",
+            waited()
+        );
         std::thread::yield_now();
     }
+    WAITED.with_borrow_mut(|steps| match steps.last_mut() {
+        Some((last, times, took)) if last == what => {
+            *times += 1;
+            *took += began.elapsed();
+        }
+        _ => steps.push((what.to_string(), 1, began.elapsed())),
+    });
+}
+
+fn waited() -> String {
+    WAITED.with_borrow(|steps| {
+        let steps: Vec<String> = steps
+            .iter()
+            .map(|(what, times, took)| format!("{what}, {times} in {took:?}"))
+            .collect();
+        if steps.is_empty() {
+            "none".to_string()
+        } else {
+            steps.join("; ")
+        }
+    })
+}
+
+/// The reports of dropped messages that the counters file holds for `client_id`, as
+/// reason, first stream and count.
+fn reports(dir: &Path, client_id: i64) -> Vec<(i32, i32, i64)> {
+    let counters = CountersReader::open(dir).expect("the counters");
+    let mut found: Vec<_> = (0..counters.capacity())
+        .filter_map(|id| {
+            let fields = counters.record(id).ok().flatten()?;
+            let key = fields.key();
+            let number = |at: usize| i32::from_le_bytes(key[at..at + 4].try_into().expect("4"));
+            (fields.type_id() == CLIENT_DROPPED_MESSAGE_REPORTS.0
+                && key[..8] == client_id.to_le_bytes())
+            .then(|| (number(8), number(12), counters.read(id).expect("its value")))
+        })
+        .collect();
+    found.sort_unstable();
+    found
 }
 
 /// Joins `count` images and reads no frame.
@@ -864,5 +919,133 @@ fn two_publishers_long_messages_are_not_mixed() {
         "both were in assembly at once"
     );
     client.close().expect("closes");
+    driver.close().expect("the driver closes");
+}
+
+/// Breaks one message of `stream_id` in two places, with the public API alone: the
+/// assembler reads its first fragment, a poll of the subscription's own takes the second,
+/// and the assembler meets the third. That is two reports, `cut-short` and `no-begin`.
+fn break_a_message(client: &mut Cavalry, stream_id: i32) {
+    let mut subscription = client
+        .add_subscription("cavalry:ipc", stream_id)
+        .expect("added");
+    let mut publication = client
+        .add_exclusive_publication("cavalry:ipc", stream_id)
+        .expect("added");
+    join(&mut subscription, 1);
+    let body = message(0, 4 * publication.max_payload_length());
+    until("the offer goes through", || {
+        offered(&mut publication, &body)
+    });
+    let mut assembler = FragmentAssembler::new();
+    assert_eq!(
+        assembler.poll(&mut subscription, |_, _| panic!("not whole"), 1),
+        Ok(1)
+    );
+    assert_eq!(subscription.poll(|_, _| {}, 1), Ok(1));
+    for expected in [AssemblyFault::CUT_SHORT, AssemblyFault::NO_BEGIN] {
+        match next(&mut assembler, &mut subscription) {
+            Err(AssemblyFault::MessageDropped { reason, .. }) => assert_eq!(reason, expected),
+            other => panic!("{expected} was to be reported: {other:?}"),
+        }
+    }
+}
+
+/// The reports of a client are in the counters file, one counter for each reason however
+/// many streams they were on, with the stream of the reason's first report (invariant 4).
+/// A client that dropped nothing has none, and a client's go with it when it closes.
+#[test]
+fn a_clients_reports_are_counted_for_each_reason_with_the_first_stream() {
+    let dir = TestDir::new("counted");
+    let driver = Driver::start(dir.path(), dir.path().join("log")).expect("the driver starts");
+    let mut client = Cavalry::connect_to(dir.path()).expect("connects");
+    let quiet = Cavalry::connect_to(dir.path()).expect("connects");
+    let client_id = client.client_id();
+    assert_eq!(reports(dir.path(), client_id), [], "none before a report");
+
+    break_a_message(&mut client, 7);
+    until("the first reports are counted", || {
+        reports(dir.path(), client_id) == [(1, 7, 1), (2, 7, 1)]
+    });
+    for stream_id in [-9, 11] {
+        break_a_message(&mut client, stream_id);
+    }
+    until("the reports on other streams are added", || {
+        reports(dir.path(), client_id) == [(1, 7, 3), (2, 7, 3)]
+    });
+
+    // A message that the subscription before left unfinished is of that one's stream.
+    let mut old = client.add_subscription("cavalry:ipc", 21).expect("added");
+    let mut new = client.add_subscription("cavalry:ipc", 22).expect("added");
+    let mut publication = client
+        .add_exclusive_publication("cavalry:ipc", 21)
+        .expect("added");
+    join(&mut old, 1);
+    let body = message(0, 2 * publication.max_payload_length());
+    until("the offer goes through", || {
+        offered(&mut publication, &body)
+    });
+    let mut assembler = FragmentAssembler::new();
+    assert_eq!(
+        assembler.poll(&mut old, |_, _| panic!("not whole"), 1),
+        Ok(1)
+    );
+    assert!(assembler.poll(&mut new, |_, _| {}, 1).is_err());
+    until("the unfinished message is counted", || {
+        reports(dir.path(), client_id) == [(1, 7, 3), (2, 7, 3), (4, 21, 1)]
+    });
+    assert_eq!(reports(dir.path(), quiet.client_id()), []);
+
+    client.close().expect("closes");
+    until("the driver frees the closed client's counters", || {
+        reports(dir.path(), client_id).is_empty()
+    });
+    quiet.close().expect("closes");
+    driver.close().expect("the driver closes");
+}
+
+/// A driver with no room for another client counter: the polls return their faults all
+/// the same, the client asks once for each reason and never again, and it goes on.
+#[test]
+fn a_driver_with_no_room_for_the_counter_is_asked_once_and_the_faults_still_come() {
+    let dir = TestDir::new("no-room");
+    let driver = Driver::start(dir.path(), dir.path().join("log")).expect("the driver starts");
+    let mut filler = Cavalry::connect_to(dir.path()).expect("connects");
+    let mut held = Vec::new();
+    while let Ok(counter) = filler.add_counter(
+        CLUSTER_COMMIT_POSITION.0,
+        &(held.len() as i32).to_le_bytes(),
+        "cluster.commit_position filler",
+    ) {
+        held.push(counter);
+        assert!(
+            held.len() <= 256,
+            "the driver refuses a counter at its bound"
+        );
+    }
+    assert_eq!(held.len(), 256, "the table is full");
+    let refusals = || {
+        let counters = CountersReader::open(dir.path()).expect("the counters");
+        counters
+            .read(DRIVER_REGISTRY_FULL.record())
+            .expect("a static counter")
+    };
+    let before = refusals();
+
+    let mut client = Cavalry::connect_to(dir.path()).expect("connects");
+    // Each checks that both faults come.
+    break_a_message(&mut client, 1);
+    until("the client asks for a counter for each reason", || {
+        refusals() == before + 2
+    });
+    for stream_id in 2..5 {
+        break_a_message(&mut client, stream_id);
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(refusals(), before + 2, "asked once for each, and not again");
+    assert_eq!(reports(dir.path(), client.client_id()), []);
+    client.close().expect("closes");
+    drop(held);
+    filler.close().expect("closes");
     driver.close().expect("the driver closes");
 }

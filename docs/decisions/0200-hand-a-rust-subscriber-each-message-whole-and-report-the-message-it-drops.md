@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-31
-- **Invariants affected:** 1, 2, 3, 6, and 4, which this leaves short (Consequences)
+- **Invariants affected:** 1, 2, 3, 4, 6
 - **Supersedes:** none. Adds the section "Reassembling a message" to
   `spec/log-buffer.md`, whose version stays 1.
 
@@ -63,6 +63,28 @@ a message with a gap in it can be reported twice, once where it stops and once w
 fragments go on, and the reports can be more than the messages. No message that the
 assembler was given a fragment of goes unreported.
 
+**How a dropped message is counted.** The fault tells the program. An operator who has
+`cavalry doctor` and not the program's output needs a counter (invariant 4), so
+`counters.toml` gains `client.dropped_message_reports`, id 216, of the scope `client`.
+It counts reports, which can be more than the messages.
+
+- **Who adds it.** The client's conductor, at the first report for a reason, as it adds
+  `client.conductor_parks_overdue` (ADR 0177). The poll that reports adds one to a word
+  the two threads share and returns. No thread waits for the driver's answer, and a
+  client that drops nothing has no such counter.
+- **Its key** is the client id, the reason, and the stream of the first report for that
+  reason, so a client has four at the most. `doctor` names all three, and says that other
+  streams of the client may have dropped messages too, and that each fault names its own.
+- **When the driver refuses it,** because its 256 client counters are taken or because it
+  is of a version that does not know id 216 (error code 11), the conductor does not ask
+  again. The reports are then in no counter, and `doctor` cannot say that a message was
+  dropped. The program is told as before.
+- **When the client closes** or is timed out, the driver frees the counter and the count
+  goes with it. An operator who looks after the program has ended finds nothing.
+
+No page of `spec/` changes its version for it: a counter a client adds is an entry of
+`counters.toml`, and `add counter` is as it was.
+
 `AssemblyFault` is a type of its own, whose other variant carries the subscription's
 `Fault`: a new variant of `Fault` would be 0.2.0 (ADR 0195).
 
@@ -122,9 +144,15 @@ conforms, as the five other clients' do, so no conformance vector or test change
   the subscriber had the means to read, to save a small part of what its logs take.
 - **A buffer that grows from small.** Lost: it copies the message again at each growth,
   inside a poll, and unwritten pages cost nothing.
-- **A counter in the counters file.** Lost for now: the client would add it through a
-  command, which every assembler would then wait for, and the program that polls is told
-  already.
+- **No counter.** This record first chose that, and gave two reasons, both wrong. It
+  said that every assembler would wait for the command that adds the counter; ADR 0177
+  had already shown a conductor adding one that nobody waits for, and the record's author
+  had not looked. And it said that the program is told already; that is invariant 1, and
+  invariant 4 is for the operator, who may not have the program's output.
+- **A counter for each subscription and reason,** so that `doctor` names every stream.
+  Lost: a driver holds 256 client counters for all its clients, and a cluster member's
+  are among them. One program with many subscriptions could fill the table, and a member
+  that started later would be refused its own. A bound outranks what is observed.
 
 ## Evidence
 
@@ -137,6 +165,18 @@ conforms, as the five other clients' do, so no conformance vector or test change
   subscription; aborts and breaks; six lengths, 0 bytes to the longest allowed, over
   `cavalry:ipc` and `cavalry:udp`; two publishers' messages of 20 fragments, read 7
   fragments at a time.
+- The counter, in the same file: three streams' reports under one key for each reason,
+  with the first stream; a report of the subscription that was polled before, under that
+  one's stream; none for a client that dropped nothing, and none after the close. With
+  the driver's 256 client counters taken, both faults still come, the driver counts two
+  refusals, one for each reason, and no more after further reports.
+- `crates/cavalry/tests/dropped_messages.rs`: `doctor` names the client, the reason and
+  the stream of a dropped message from the directory of a running driver.
+- Error code 11 is tested where the conductor reads the answer, in
+  `crates/cavalry-client/src/conductor.rs`, and not against a driver of 0.1.0:
+  `conformance/upgrade/` runs each program with a driver of its own build, so it does not
+  hold that pair. Work item 845 runs it, this client against the published driver of
+  0.1.0, before 0.1.1 is cut.
 - `crates/cavalry-client/tests/fragment_assembler_allocations.rs`: 6,000 messages on
   each transport from two publishers, two in three of them of ten fragments, with no
   allocation and no reallocation in the process.
@@ -154,15 +194,14 @@ long message must not wait for the allocator sends one before it measures. With 
 of different term lengths a short buffer is given up for a longer one, so sizes only
 rise and that ends.
 
-A message dropped is in no counter, so `cavalry doctor` cannot say that a subscriber
-dropped one: only the program is told, by the fault. An operator who has the program's
-output alone finds it there. This falls short of invariant 4, for the reason under
-"Alternatives considered".
+A poll that returns costs one look at what it returns, and a client's conductor looks at
+four words on each pass. Neither is work for each message.
 
 R3 does not hold yet: the C ABI and the five clients are the next part, which is 0.2.0.
 
 Revisit: when that part is built, which may want the bounded polls or a copy into the
-caller's buffer; or when an operator needs dropped messages from the counters file.
+caller's buffer; or when an operator needs the count of a client that has closed, or
+each stream's own.
 
 ## References
 
