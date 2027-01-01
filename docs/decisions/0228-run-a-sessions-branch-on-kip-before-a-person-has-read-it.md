@@ -25,6 +25,9 @@ fault only once it is on `master`.
 
 The owner was asked on 2027-01-01 whether a branch that a session wrote may run its
 tests on `kip` before a person has read its diff, and decided yes, as a standing rule.
+The same day the owner said where Cavalry runs: every installation will be on Linux, and
+on macOS a developer alone uses it. So a run on Linux is what proves a change, and it
+was the run that a session could not have.
 
 ## Decision
 
@@ -62,8 +65,8 @@ git log --format=%an origin/master..origin/<branch> | sort -u
 Any other name in that list, `claude[bot]` or `dependabot[bot]`, makes it the other
 kind until a person has read those commits. So a session's own branch becomes the other
 kind when the agent pushes a fix to it after a review, and a branch of the agent's stays
-so when a session builds on it. The name is what the committing program wrote. It tells
-an honest mistake from a right start and is no proof against a forged one.
+so when a session builds on it. The name is what the committing program wrote: the
+rule guards against a mistake, and not against a forged name.
 
 The workflow holds none of these terms by itself, and the alternatives below say why.
 
@@ -93,6 +96,11 @@ The workflow holds none of these terms by itself, and the alternatives below say
 - Every test takes `kip` about 12 minutes: the night of 2027-01-01 took from 05:41:45 to
   05:53:25 UTC and passed. GitHub started the nights of 2026-12-25 to 2027-01-01
   between 05:41 and 05:45 UTC.
+- The first run of a session's branch under the owner's decision, run 53214691139 of
+  2027-01-01, took 13 min 20 s on `kip`, from 23:14:05 to 23:27:25 UTC. 1,317 tests
+  passed and none failed by the test harness's count. The run is red by two tests of
+  that branch, not on `master` then, that need a user namespace, which `kip` does not
+  give the runner's user.
 - `scripts/heavy-workflow-test.py` holds what the terms lean on: no pull request and no
   push starts the workflow, its input is a branch's name that a hosted job resolves in
   this repository, no token is left on the host, and one run at a time holds it.
@@ -102,7 +110,7 @@ The workflow holds none of these terms by itself, and the alternatives below say
 
 ## Consequences
 
-A change to the cluster can meet Linux before it merges, in about 12 minutes and with
+A change to the cluster can meet Linux before it merges, in about 13 minutes and with
 nothing of the developer's machine.
 
 **What is given up:** a person's reading between the code and the host. A session's
@@ -127,6 +135,6 @@ commits no longer carry its own name.
 ## References
 
 Work item 906 on the Brigade Board, and the owner's decision of 2027-01-01 on the
-project Cavalry there, `ab238735`. ADR 0183; ADR 0004. `.github/workflows/heavy.yml`;
+project Cavalry there, `ab238735` and `819879d2`. ADR 0183; ADR 0004. `.github/workflows/heavy.yml`;
 `scripts/heavy-workflow-test.py`;
 `docs/how-to/read-the-nightly-run-of-the-heavy-tests.md`.
