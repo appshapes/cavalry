@@ -471,10 +471,10 @@ committed once a quorum, two of three, has it on disk.
   committed entries can be lost.** The one exception is the purge that `member refused
   (listed-recording)`, above, allows.
 
-  This was shown in one run of three `cavalry run` members. One member was stopped and
-  behind. The recording of another member's log was stopped and deleted, and neither
-  command was refused. That member was stopped, the leader was killed, and the other
-  two were started. They elected a leader, and hundreds of entries that had been
+  This was shown in two runs of three `cavalry run` members. One member was stopped
+  and behind. The recording of another member's log was stopped and deleted, and
+  neither command was refused. That member was stopped, the leader was killed, and the
+  other two were started. They elected a leader, and hundreds of entries that had been
   answered to a client were in no member's log at the end. `doctor` on the member
   whose log was deleted named no loss. `--stop` alone is not refused either: on a
   follower the member records no more of the log, and on the leader the cluster

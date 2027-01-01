@@ -27,7 +27,7 @@ a release by itself (`CLAUDE.md`, invariant 1). One way out of the third, a new 
 give up committed entries. It is a way out in the cluster's first moments alone, and for a
 member whose log directory is gone for good.
 
-In the same night a run showed a fault that is no limit of this kind: `cavalry record
+In the same night two runs showed a fault that is no limit of this kind: `cavalry record
 --delete` on the recording of a member's own log can lose committed entries, and `cavalry
 doctor` names that command on a filling disk. That is a fault of invariant 1. This record
 gives its evidence below, and does not decide what 0.1.0 does about it.
@@ -110,17 +110,18 @@ back-pressure, so it could not have found the loss of entries below.
   `recording-over-half` with the commands that stop and delete a recording, for the member's
   own log. By the code, `log-directory-space` names `--purge` and `--delete` in the same
   way (work item 852). That it stays behind for longer than 12 s is by reading (work item 528).
-- **Deleting a member's own log.** Three `cavalry run` processes on one Mac, one run, on
-  product code that differs from fc18ee8a in comments and message wording alone. Member 2
-  was stopped, with the log to position 10592. Members 0, the leader, and 1 committed past
-  75488. `cavalry record --stop 0` and `--delete 0` on member 1 were both done. Member 1 was
-  stopped, the leader was killed, and members 1 and 2 were started. Member 1 held no vote
-  floor and voted, and member 2 was elected in term 1. Of the numbers answered to the
-  client, 734, from 108 to 841, were in no member's log at the end. The 734 come from the
-  counts of the logs. `cavalry doctor` on member 1 exited 0 and warned of connections alone.
-  By the code, a start takes a member's missing last recordings for a truncation that its
-  stop cut short (`spec/cluster.md`, "A member's start"), so the log does not count as lost
-  and the vote is not withheld (work item 853).
+- **Deleting a member's own log.** Three `cavalry run` processes on one Mac, two runs, on
+  product code that differs from fc18ee8a in comments and message wording alone. In the
+  first run member 2 was stopped, with the log to position 10592. Members 0, the leader, and
+  1 committed past 75488. `cavalry record --stop 0` and `--delete 0` on member 1 were both
+  done. Member 1 was stopped, the leader was killed, and members 1 and 2 were started.
+  Member 1 held no vote floor and voted, and member 2 was elected in term 1. Of the numbers
+  answered to the client, 734, from 108 to 841, were in no member's log at the end. The 734
+  come from the counts of the logs. In the second run the test's own check named the loss:
+  707 of 822 answered entries were in no member's log. `cavalry doctor` on member 1 exited 0
+  and warned of connections alone. By the code, a start takes a member's missing last
+  recordings for a truncation that its stop cut short (`spec/cluster.md`, "A member's
+  start"), so the log does not count as lost and the vote is not withheld (work item 853).
 - **The same with member 1's whole log directory removed,** one run: the member withheld its
   vote, and no entry was lost. Nobody was elected for 85 s without the old leader. When it
   came back it was elected, but the election did not close within 90 s, and the cluster
