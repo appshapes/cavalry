@@ -456,13 +456,14 @@ committed once a quorum, two of three, has it on disk.
   follower that is not level yet stands still again.
 
   The new leader holds entries that no running follower had when it was elected, and
-  each waits for the other. By the code it does not end by itself. It was shown on
-  three `cavalry run` members: after the leader was killed and a follower that had
-  been far behind was started again, and after all three were started again when the
-  followers had been killed 2 s before the leader. By the code it does not need a lost
-  leader: it can also follow when both followers are down, or are cut off from the
-  leader and from each other, for longer than 10 s while clients send. That has not
-  been run.
+  each waits for the other. By the code, one such entry is enough when the new leader
+  has not been told that it is committed, as is usual while clients send. By the code
+  it does not end by itself. It was shown on three `cavalry run` members: after the
+  leader was killed and a follower that had been far behind was started again, and
+  after all three were started again when the followers had been killed 2 s before the
+  leader. By the code it does not need a lost leader: it can also follow when both
+  followers are down, or are cut off from the leader and from each other, for longer
+  than 10 s while clients send. That has not been run.
 - The cluster commits, and one follower stays behind. `cavalry doctor` on that member
   prints `WARN recording-write-failed`, and does not say that the member is behind:
   run it twice, and in the `note cluster-member` line the append position stays the
