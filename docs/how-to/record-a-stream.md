@@ -85,7 +85,7 @@ delete it. What the files hold is
 
    Do not truncate, purge or delete a recording of a cluster member's log: committed
    entries can be lost. [Run a cluster of three
-   members](run-a-cluster.md#when-it-does-not-work) has the one exception.
+   members](run-a-cluster.md#free-room-on-a-members-disk) has the one exception.
 
    ```sh
    cargo run --release -p cavalry -- record --truncate 0 --to 2026-10-29T09:36:00Z
@@ -219,7 +219,7 @@ a program that polls `synced_position()` in a loop of its own
   as live until the driver's next start, which rebuilds its stop from the files, at
   or above that position. Free space, or move the log directory, start the driver
   again, and start the recording again. For a cluster member's log the steps are others:
-  [Run a cluster of three members](run-a-cluster.md#when-it-does-not-work)
+  [Run a cluster of three members](run-a-cluster.md#free-room-on-a-members-disk)
   ([ADR 0064](../decisions/0064-announce-a-failed-stop-at-the-position-last-synced.md),
   [ADR 0065](../decisions/0065-give-up-a-recording-whose-sync-failed-without-a-stop.md)).
 - `driver failed (log-dir): log directory locked`: another driver holds the directory;
@@ -240,7 +240,7 @@ a program that polls `synced_position()` in a loop of its own
   frees the most of, and the `cavalry record --purge` and `--delete` commands that
   remove them, with the files and MiB each frees. Do not run them for a recording of a
   cluster member's log: [Run a cluster of three
-  members](run-a-cluster.md#when-it-does-not-work) says why, and what to do.
+  members](run-a-cluster.md#free-room-on-a-members-disk) says why, and what to do.
 - `recording-over-half` in `doctor --log-dir`: one recording takes over half the
   filesystem, a live one by its `recording.bytes` gauge, a stopped one by its
   descriptor. Stop a live one with `--stop`, then purge its segments before the

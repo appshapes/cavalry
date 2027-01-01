@@ -234,14 +234,15 @@ them
 The first two were known on 2026-12-31, and the others were found on 2027-01-01.
 
 Two faults are worse than these limits. The first loses committed entries: **`cavalry
-record --delete` on the recording of a cluster member's own log.** Nothing refuses it
-for being a member's log, and `cavalry doctor` names it when the log directory's file
-system fills. The member then starts again with a shorter log, and votes as if it had
-lost nothing. In two runs of three members, where another member was behind and the
-leader was then lost, hundreds of entries that had been answered to a client were gone
-from every member. By the code, `--truncate` can do the same. Do not run `--stop`,
-`--purge`, `--delete` or `--truncate` for a member's log; the how-to below has the one
-exception, and what to do when it has been done.
+record --delete` on the recording of a cluster member's own log.** `cavalry doctor`
+names it when the log directory's file system fills. The member then starts again with
+a shorter log, and votes as if it had lost nothing. In two runs of three members,
+where another member was behind and the leader was then lost, hundreds of entries that
+had been answered to a client were gone from every member. By the code, `--truncate`
+can do the same. Do not run `--stop`, `--purge`, `--delete` or `--truncate` for a
+member's log: [Free room on a member's
+disk](../how-to/run-a-cluster.md#free-room-on-a-members-disk) has the one exception,
+and what to do when it has been done.
 
 The second stops the cluster: **a new leader can commit nothing when no running
 follower holds all of its log.** The leader and the follower that it has to bring
