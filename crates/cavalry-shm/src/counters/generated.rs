@@ -44,10 +44,10 @@ pub const COMMAND_RING_REJECTED_RECORD: CounterId = CounterId(11);
 /// `client.timed_out`, a static counter: Clients the driver timed out because no command of theirs arrived within the client liveness timeout; their publications and subscriptions were removed and a client timeout event sent (spec/client-protocol.md, Liveness and timeouts).
 pub const CLIENT_TIMED_OUT: CounterId = CounterId(12);
 
-/// `client_protocol.rejected_command`, a static counter: Commands the driver refused at decoding, for their channel or for a field outside its bound: a message too short to carry a correlation id, an unknown type, a message of the wrong length, a bad string, a channel that is not cavalry:ipc, or a replay length below -1 (spec/client-protocol.md, What the driver rejects); the client got an error event when its correlation id was readable.
+/// `client_protocol.rejected_command`, a static counter: Commands the driver refused at decoding, for their channel or for a field outside its bound: a message too short to carry a correlation id, an unknown type, a message of the wrong length, a bad string, a channel this version does not accept or the command does not take, a counter that is not one a client adds, or a replay length below -1 (spec/client-protocol.md, What the driver rejects); the client got an error event when its correlation id was readable.
 pub const CLIENT_PROTOCOL_REJECTED_COMMAND: CounterId = CounterId(13);
 
-/// `client_protocol.errors`, a static counter: Error events the driver sent, whatever the code: every command this version refused after the ring delivered it (spec/client-protocol.md, Error codes); the causes with a counter of their own are client_protocol.rejected_command, driver.registry_full and driver.log_create_failed.
+/// `client_protocol.errors`, a static counter: Error events the driver sent, whatever the code: every command this version refused after the ring delivered it (spec/client-protocol.md, Error codes); among the causes with a counter of their own are client_protocol.rejected_command, driver.registry_full and driver.log_create_failed.
 pub const CLIENT_PROTOCOL_ERRORS: CounterId = CounterId(14);
 
 /// `driver.registry_full`, a static counter: Commands refused with error code 10 because the driver's registry of clients, publications, subscriptions, images, recordings or replays, its bound on replay publications (live or lingering after their replay ended), the recorder's or the replayer's request queue, or the counters file, was at capacity; the error message names which (spec/client-protocol.md, Sizes; ADR 0036). It also counts every image the driver could not make for a subscription, at its images registry or its counters file, which answers no command: the error goes under the subscription's registration id, and the subscription's next poll reports it as image-refused (spec/client-protocol.md, An image the driver could not make; ADR 0190). An image over UDP whose setup frame finds the images registry full is counted too, with no error: the next setup frame asks again.
@@ -749,16 +749,16 @@ pub const COUNTERS: &[CounterDef] = &[
         name: "client_protocol.rejected_command",
         kind: Kind::Counter,
         scope: Scope::Static,
-        doc: "Commands the driver refused at decoding, for their channel or for a field outside its bound: a message too short to carry a correlation id, an unknown type, a message of the wrong length, a bad string, a channel that is not cavalry:ipc, or a replay length below -1 (spec/client-protocol.md, What the driver rejects); the client got an error event when its correlation id was readable.",
-        doctor: "A client sent a command the protocol does not allow: a binding that does not conform to spec/client-protocol.md or was upgraded apart from the driver. The error event names the command; stop that client and check its version against the driver's.",
+        doc: "Commands the driver refused at decoding, for their channel or for a field outside its bound: a message too short to carry a correlation id, an unknown type, a message of the wrong length, a bad string, a channel this version does not accept or the command does not take, a counter that is not one a client adds, or a replay length below -1 (spec/client-protocol.md, What the driver rejects); the client got an error event when its correlation id was readable.",
+        doctor: "The driver refused a client's command. Look for the error in that client's program: it says why, and only a command too short to carry a correlation id got none. What the error says of an argument, a channel or a replay length for example, is corrected in the program, and its client goes on. A command, a channel parameter or a counter that this driver does not know can also come from a client of a newer release: stop the driver and its clients and start them from one release, the driver first. What is left is a binding that does not conform to spec/client-protocol.md: stop that client and correct the binding.",
     },
     CounterDef {
         id: CLIENT_PROTOCOL_ERRORS,
         name: "client_protocol.errors",
         kind: Kind::Counter,
         scope: Scope::Static,
-        doc: "Error events the driver sent, whatever the code: every command this version refused after the ring delivered it (spec/client-protocol.md, Error codes); the causes with a counter of their own are client_protocol.rejected_command, driver.registry_full and driver.log_create_failed.",
-        doctor: "Compare with client_protocol.rejected_command, driver.registry_full and driver.log_create_failed; an error none of them explains is code 2, 3 or 5, a client naming a registration the driver does not know, or code 11, a bug the error event's message names.",
+        doc: "Error events the driver sent, whatever the code: every command this version refused after the ring delivered it (spec/client-protocol.md, Error codes); among the causes with a counter of their own are client_protocol.rejected_command, driver.registry_full and driver.log_create_failed.",
+        doctor: "The driver sent a client an error, which says why: look for it in that client's program. client_protocol.rejected_command, driver.registry_full, driver.log_create_failed and the counters of recordings and replays that failed each say more of their own causes. An error that no other counter counts is told by the client's error alone: a socket that did not open (code 4), a host that does not resolve (code 9) or a stream or a recording that is not there (codes 20 and 21), for example.",
     },
     CounterDef {
         id: DRIVER_REGISTRY_FULL,
