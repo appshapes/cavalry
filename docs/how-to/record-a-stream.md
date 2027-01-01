@@ -83,6 +83,10 @@ delete it. What the files hold is
 
 4. Cut it, when the end of the recording is not wanted:
 
+   Do not truncate, purge or delete a recording of a cluster member's log: committed
+   entries can be lost. [Run a cluster of three
+   members](run-a-cluster.md#when-it-does-not-work) has the one exception.
+
    ```sh
    cargo run --release -p cavalry -- record --truncate 0 --to 2026-10-29T09:36:00Z
    ```
@@ -95,10 +99,6 @@ delete it. What the files hold is
    from the recording's retained position to its stop. An instant needs `--log-dir`
    on a host with no default log directory. A replay of the recording now ends at the
    new stop.
-
-   Do not truncate, purge or delete a recording of a cluster member's log: committed
-   entries can be lost. [Run a cluster of three
-   members](run-a-cluster.md#when-it-does-not-work) has the one exception.
 
 5. Purge the segment files before a point, when the disk is wanted back:
 

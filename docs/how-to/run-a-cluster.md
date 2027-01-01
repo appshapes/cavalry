@@ -380,8 +380,8 @@ committed once a quorum, two of three, has it on disk.
   read`: the last recordings of the member's log are gone, and the log that is left
   ends below the position the member's start would read it from. A truncation
   never cuts that far, so a recording at or above the snapshot's position was
-  removed, as by a `purge recording` of one recording too many. Purge only the
-  recordings of a member's log that stopped at or below the position its log is
+  removed, as by a `purge recording` of one recording too many. Delete, with
+  `cavalry record --delete`, only the recordings of a member's log that stopped at or below the position its log is
   needed from, which the member's gauge `cluster.log_purge_position` holds while
   it runs: the lower of the positions of its newest snapshot and of its service's.
   That position assumes a service whose program calls `ClusterService::restore`
@@ -488,28 +488,34 @@ committed once a quorum, two of three, has it on disk.
 
   If a recording of a member's log was deleted or truncated, other than by that
   exception, keep every log directory of the cluster. What to do depends on the other
-  members. No run has tried any of these steps after a delete:
+  members. No run has tried any of these steps after a delete, and where the leader
+  changes, the cluster may not answer clients again: in one run with a member's whole
+  log directory removed and the leader lost, it answered nobody in the 90 s watched
+  after that leader was back.
 
-  - **One follower, and both others run and one leads.** Wait until the commit
-    position on the leader has moved past the position at which that recording
-    stopped: the other follower then holds all of the log. Stop the member, and start
-    it on a new, empty log directory, as `member refused` for a directory with no
+  - **One follower, and both others run and one leads.** Stop the member, and start it
+    on a new, empty log directory, as `member refused` for a directory with no
     `log-recordings` file says, above, with the case in which it cannot catch up. Keep
-    the others running until it has caught up.
+    the others running until it has caught up. If the other follower is stopped, start
+    that one first, on the log directory it kept.
   - **The leader, and both others run.** It commits nothing more. Stop it, wait until
     another member leads and commits, and then start it on a new, empty log directory.
-  - **The member was started again on the old directory already.** If `doctor` shows
-    its append position level with the leader's commit position, it has the log again:
-    leave it. If not, do as for a follower.
+  - **The member was started again on the old directory already, and the same leader
+    has led all the time.** If `doctor` shows its append position level with the
+    leader's commit position, it has the log again: leave it. If not, do as for a
+    follower.
+  - **The member was started again already, and another member was elected since.**
+    Committed entries may be lost, also when every member is level. The log directory
+    of the member that led before can hold the only copy. Copy it before that member
+    starts, since its log is then cut back to the new leader's. If it has started
+    already, keep what there is. 0.1.0 has no step that puts the entries back.
   - **It was done on more than one member.** Stop nothing. 0.1.0 has no step for this:
     a member on an empty directory would follow a log that can lack committed entries.
   - **The leader is lost too.** Do not start the member whose recording was deleted,
     neither on its directory nor on an empty one. The lost leader's directory can be
     the only one that holds the last committed entries. Copy it before anything starts
     on it. Then start that leader again on the directory it had, beside the third
-    member. By the rules of the election nothing committed is lost that way, but the
-    cluster may not answer clients again: in one run with the member's whole directory
-    removed, it answered nobody in the 90 s watched after the leader was back. Without
+    member. By the rules of the election nothing committed is lost that way. Without
     the lost leader's directory 0.1.0 has no step.
 - `cavalry run: member refused (log-forgotten)`: the member's log no longer reaches
   back to where its start reads it from. A member that starts takes its sessions
