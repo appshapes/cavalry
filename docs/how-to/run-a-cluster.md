@@ -880,28 +880,6 @@ committed once a quorum, two of three, has it on disk.
   - When you have only now started a new cluster, every voter runs, none leads, and the
     first leader lost its log directory: do the step of "A new cluster can elect no
     leader", above.
-  - When a voter's host is gone for good, and the one voter that does not print this
-    line has a `cluster.append_position` at least every other's: start the lost voter on
-    a new log directory, on a new host at its address in the members string. Once every
-    voter has reported, the one without the line is elected, and the others catch up.
-  - When a voter's host is gone for good, and a voter that prints this line has a
-    greater `cluster.append_position` than the one that does not: nobody is elected,
-    also not once the lost voter is started again on a new log directory. Start the lost
-    voter as above, then stop each voter that prints this line with the greater position
-    and start it on a new log directory too. The voter without the line is then elected.
-    **This gives up every entry that it does not hold, and committed ones can be among
-    them.** A new cluster would give up all of them.
-  - When recordings were deleted from the end of every voter's log, every voter prints
-    this line and nobody leads. Nothing ends that by itself. Start the cluster again as
-    a new cluster, every member on a new log directory, which gives up everything the
-    cluster committed.
-  - The only voter of a cluster leads with the log it has left, and prints this line from
-    then on. A cluster of one member commits nothing, with this line or without it.
-
-  Take a step for a host that is gone for good only when that host and its log directory
-  cannot come back: an entry that only it and the members with this line held is then
-  gone, and nothing says so. Keep every old log directory, and never start a member on
-  one of them again. These steps were run in memory, with three voters.
   - When the members were upgraded all at once from a build before ADR 0161, each
     holds the floor that build stored and never cleared. With every voter running,
     start again on that build before ADR 0161 the member whose
@@ -913,6 +891,31 @@ committed once a quorum, two of three, has it on disk.
     every member's line has gone, upgrade to version 3 one member at a time
     ([Upgrade a cluster](upgrade-a-cluster.md)). A member of version 3 started beside
     a leader before version 3 would wait for an answer that never comes.
+  - When a voter's host is gone for good, first tell the members apart. Run `cavalry
+    doctor` on each that runs, and write down which print this line and each one's
+    `cluster.append_position`. If the old host or its log directory can come back, take no
+    step: that member, started on the directory it had, ends the wait and gives up
+    nothing. If neither can, start the lost voter on a new log directory, on a new host at
+    its address in the members string. Then it depends on the positions:
+    - **A voter without this line has a position at least every other's.** Once every
+      voter has reported, it is elected, and the others catch up with it.
+    - **A voter with this line has a greater position than every voter without it.**
+      Nobody is elected. Stop each voter with this line whose position is greater, and
+      start it on a new log directory too. The voter without the line that has the
+      greatest position is then elected. **This gives up every entry that it does not
+      hold, and committed ones can be among them.** A new cluster would give up all.
+
+    An entry that only the lost host and the members with this line held is then gone,
+    and nothing says so. Both cases were run in memory, with three voters.
+  - When recordings were deleted from the end of every voter's log, every voter prints
+    this line and nobody leads. Nothing ends that by itself. Start the cluster again as
+    a new cluster, every member on a new log directory, which gives up everything the
+    cluster committed.
+  - The only voter of a cluster leads with the log it has left, and prints this line from
+    then on. A cluster of one member commits nothing, with this line or without it.
+
+  Where a step gives a member a new log directory, keep the old one, and never start a
+  member on it again.
 
   If no leader runs, every voter does, and one of them has a `cluster.append_position`
   above 0, do not start a new cluster, unless you have only now started this one or
