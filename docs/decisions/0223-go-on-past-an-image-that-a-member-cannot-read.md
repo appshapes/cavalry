@@ -55,7 +55,7 @@ later either, when fewer are there: its publisher closes it and adds it again.
 
 Runs of 2027-01-01 on a Mac: three members on real drivers, each driven by the rule of
 `cavalry run`, and 256 publications to the leader's ingress endpoint. Two runs without the
-decision, and RUNS with it. The first run without it looked at the cluster as the member was
+decision, and three with it. The first run without it looked at the cluster as the member was
 given up, and found no other leader yet. Every other run watched for 25 s.
 
 | | Before | With the decision |
@@ -64,9 +64,10 @@ given up, and found no other leader yet. Every other run watched for 25 s.
 | One more | one failed cycle, and the leader led on | no fault, the same leader, the count 1 |
 | 150 more at once | the member's client closed, the member was given up after about 10 s. In the run that watched for 25 s, another member led by then | no fault, the same leader, the count 150 |
 
-With the decision the 256 stayed connected, and READ. The publication that was added last said that it
-was connected too: between 961 and 1,024 of its messages of 32 bytes were taken, and then an
-offer was refused as back-pressured.
+With the decision the 256 stayed connected. In the last run the first of them had more than
+20,000 messages of 32 bytes taken in 25 s, where its window holds 1,024: it is read on. The
+publication that was added last said that it was connected too: between 961 and 1,024 of
+its messages of 32 bytes were taken, and then an offer was refused as back-pressured.
 
 `gone` has a unit test of the rule alone. No run has held a member up for the second that it
 needs.
@@ -79,7 +80,7 @@ needs.
   publications came in 126 to 740 ms. At the fastest, 64 come in about 54 ms. So a duty
   cycle that takes longer than that during such a burst, for a slow sync or a throttled CPU,
   fills the queue, and that holds below 256 images too. This is by reading, and no run shows
-  it.
+  it. Work item 890 is to mend it.
 - **A session can have a publication that a follower never reads,** when the follower was full
   as the session opened. If that follower leads later, the session's messages go there
   unread, and the session timeout closes it after 10 s. The program connects again. This is

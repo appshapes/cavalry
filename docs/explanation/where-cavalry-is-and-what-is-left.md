@@ -353,8 +353,11 @@ evidence. The first two were known on 2026-12-31, and the others were found on 2
   s, and can connect again once fewer are there. A session that was opened in the crowd
   can have a publication that a follower never reads: if that follower leads later, the
   session is closed after 10 s, and the program connects again. And a burst of more than
-  64 publications that comes while the member is held up, by a slow disk or a throttled
-  CPU, still closes the member's client, and `cavalry run` gives the member up.
+  64 publications during one duty cycle that is held up, by a slow disk or a throttled
+  CPU, closes the member's client, and `cavalry run` gives the member up after 10 s. At
+  the fastest rate run on one Mac, 64 came in about 54 ms. Start that member again.
+  Before the mend of work item 887, a run on one Mac gave a leader up in this way, and
+  another member led within 25 s. Work item 890 is to mend the rest.
 
 The steps, where there are any, are in
 [Run a cluster of three members](../how-to/run-a-cluster.md#when-it-does-not-work).
