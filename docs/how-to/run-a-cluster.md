@@ -393,9 +393,9 @@ committed once a quorum, two of three, has it on disk.
   after 10 s of failures on end. The other two elect a leader meanwhile.
 - `WARN cluster-leader-cannot-write` in `doctor`: this member leads and can no longer
   write its log, so the cluster commits nothing past where that log ends. It leads on
-  because it has not seen that the other members could elect a leader without it. In a
-  new cluster that takes well under a second, and it can take 10 s: run `cavalry doctor`
-  again after 20 s. If the finding stays, do what its message says:
+  because it has not seen that the other members could elect a leader without it. That
+  can take 10 s and more: run `cavalry doctor` again after 20 s. If the finding stays, do
+  what its message says:
   - It names a member whose log directory is to be replaced. Stop that member with
     `SIGTERM`, move its log directory to another place, and start it with the same
     command. It begins on an empty log directory. What the old one held past this
@@ -421,8 +421,7 @@ committed once a quorum, two of three, has it on disk.
   write its log, so it gave up leadership, as many times as the message says. The usual
   cause is a log directory whose file system is full, and `recording-write-failed`
   stands beside it then. The other two elect a leader and go on committing by
-  themselves when both run and can write, and nothing committed is lost. The member goes on running, and
-  `cavalry run` prints nothing. Room on the disk alone may not mend it, since a
+  themselves when both run and can write, and nothing committed is lost. The member goes on running. Room on the disk alone may not mend it, since a
   recording that stopped does not start again. Free space on the file system of its log
   directory, stop the member with `SIGTERM`, and start it again with the same
   directories. Do that soon: while its disk is full, the other two are the only members

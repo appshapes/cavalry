@@ -2511,9 +2511,8 @@ fn member_findings(
                      of it has stopped, and the cluster commits nothing past that. It \
                      leads on because it has not seen that the other voters could elect a \
                      leader: one is stopped or out of reach, or cannot write its own log, \
-                     or holds a vote floor that only a leader clears, which takes well \
-                     under a second in a new cluster. Run doctor again. If this stays for \
-                     longer than 20 s, start every stopped voter in {} on the log \
+                     or holds a vote floor that only a leader clears. Run doctor again. If \
+                     this stays for longer than 20 s, start every stopped voter in {} on the log \
                      directory it kept, check that each reaches this member's consensus \
                      endpoint, and run doctor on each of them and do what it says there: \
                      this member then gives up leadership by itself, or names a member \
