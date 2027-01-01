@@ -248,9 +248,10 @@ evidence. The first two were known on 2026-12-31, and the others were found on 2
   member: the member starts and leads, but it commits nothing, and a client that
   connects is refused after 20 s. Neither `cavalry run` nor `cavalry doctor` says so.
   Run three members.
-- **A new cluster can elect no leader when its first leader loses its log directory in
-  the cluster's first moments.** With that directory the cluster elects again. Without
-  it the one step is a new cluster, which gives up the entries of those first moments,
+- **A new cluster can elect no leader when its first leader loses its log in the
+  cluster's first moments.** That is its log directory, or the recordings in it. With
+  that directory whole the cluster elects again. Without it the one step is a new
+  cluster, which gives up the entries of those first moments, committed ones among them,
   and some or all of them can be committed. The same can come later in a cluster's life,
   while `cavalry doctor` still prints `WARN cluster.vote_floor` for a member that was
   given a new log directory. Without that directory there is a step that gives up the

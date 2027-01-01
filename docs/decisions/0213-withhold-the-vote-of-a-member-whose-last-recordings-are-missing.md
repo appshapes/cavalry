@@ -178,14 +178,22 @@ counts, and the runs on real members, are in the pull request.
   end that its log had, votes, and can be elected. In memory it was, on 160 of 160 runs with
   three voters, one of them behind and the leader lost. It told nothing above the last
   answered entry as committed. With the old leader back no answered entry was lost, in the
-  80 runs in which the member was not started again before that. In the other 80 it was,
-  which the model allows and a driver refuses, so they show nothing here. But the voter that
+  80 runs in which the member was not started again before that. In the other 80 the member
+  was started again first. The model allows that start and a driver refuses it, so those
+  runs show nothing here. The model has no process that gives up, either. On a driver the
+  member does not run on for long: it also reads its own log, that read fails, and `cavalry
+  run` gives the member up after 10 s and ends. In one run of three members that came before
+  any election. In another the leader was lost first: the member was elected 6.5 s after the
+  deletion, led for 10 s, committed nothing, and then its process ended. But the voter that
   is behind cannot copy from it what was deleted. So the page has an operator start that
   member again before any other step. **Once it was elected, or joined a leader's log again,
-  that start is refused,** by the code and by ADR 0108: its list then names the deleted
-  recording before one that is held. One start is not: when the later recording begins at or
-  below the member's snapshot, the missing ones are taken for purged. The model in memory
-  refuses nothing here, and takes the floor.
+  that start is refused** with `listed-recording` (ADR 0108), as it was in that second run:
+  its list then names the deleted recording before one that is held. That run shows it for a
+  member that was elected. For one that joined another leader's log it is by reading. By
+  reading too, one start is not refused: when the later recording begins at or below the
+  member's snapshot, the missing ones are taken for purged. The model in memory refuses
+  nothing here, and takes the floor. The seeded search does not draw this case: after each
+  deletion it starts that member again.
 - **When every voter of two or more lost recordings, nobody is elected.** That is the
   price of this record. Before, such a cluster went on without the entries and said
   nothing. The way out is a new log directory on every member, which gives up what the
