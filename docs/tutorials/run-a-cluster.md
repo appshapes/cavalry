@@ -310,6 +310,13 @@ had missed from the leader, and its service reached the same total by reading th
 from its start. Nothing of the state was copied between the services: the log is the
 state.
 
+A message that a client sends at about the time the leader stops can stay without an
+answer. It can be lost with that leader, and it can also be in the log, where every
+service has applied it. So a program that sends it again can have it applied twice,
+and this tutorial's service would add the number twice.
+[`crates/cavalry-client/README.md`](../../crates/cavalry-client/README.md) says what a
+program does about it.
+
 ## What to read next
 
 - [Run a cluster of three members](../how-to/run-a-cluster.md): the same cluster as an
