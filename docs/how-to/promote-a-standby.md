@@ -117,23 +117,32 @@ It promotes member 3. Then it shows the two changes that replace a lost voter.
    again: start it again at once ("Replace a lost voter with a standby").
 
 5. Start the leader again with the new string, last. It is the one member that still
-   prints `WARN cluster-voters` when `doctor` is run as in step 2, with the new string:
-   the leader of step 3, whether it still leads or the lead moved to another member
-   during step 4. When no member prints `WARN cluster-voters`, a service manager has
-   started it already: go to step 6. Stop it, and start it again at once, so that it
-   runs again within about 5 s. A leader that is back about 10 s after it stopped can
-   leave the cluster without a leader for a minute or longer ([Known limits of a cluster
-   in
+   prints `WARN cluster-voters` when `doctor` is run as in step 2, with the new
+   string: the leader of step 3, whether it still leads or the lead moved to another
+   member during step 4. When no member prints `WARN cluster-voters`, a service
+   manager has started it already: go to step 6.
+
+   First stop the clients that send to the cluster. Run `doctor` on every member until
+   all name the same append position and the same commit position, twice in a row. By
+   the code, a leader that stops while a follower lacks one of its entries can leave a
+   cluster that elects a leader and then commits nothing, and to start it again at
+   once does not help ([Known limits of a cluster in
+   0.1.0](../explanation/where-cavalry-is-and-what-is-left.md#known-limits-of-a-cluster-in-010)).
+
+   Then stop it, and start it again at once, so that it runs again within about 5 s. A
+   leader that is back about 10 s after it stopped can leave the cluster without a
+   leader for a minute or longer ([Known limits of a cluster in
    0.1.0](../explanation/where-cavalry-is-and-what-is-left.md#known-limits-of-a-cluster-in-010)).
    If you cannot start it at once, count the other voters of the new string that run,
    and no standby. Where they are a quorum of the new string without it, wait until
    `doctor` on one of them says `the leader` and `election closed`, and then start it.
-   Do not count a member for which `doctor` prints `WARN cluster.vote_floor`. Where they
-   are no quorum, do not wait: start it. When it still led, the other members hear
-   nothing from it for 10 s, the leader heartbeat timeout, and the members elect a
-   leader: about 11 s after you stopped it, `doctor` on one member says `the leader`,
-   with a term above the one you wrote down in step 3. Where the others are not a quorum
-   without it, no member leads until it runs again.
+   Do not count a member for which `doctor` prints `WARN cluster.vote_floor`. Where
+   they are no quorum, do not wait: start it. When it still led, the other members
+   hear nothing from it for 10 s, the leader heartbeat timeout, and the members elect
+   a leader: about 11 s after you stopped it, `doctor` on one member says `the
+   leader`, with a term above the one you wrote down in step 3. Where the others are
+   not a quorum without it, no member leads until it runs again. Let the clients send
+   again once a member leads.
 
 6. Wait until the change is complete, and make no other change before it is. It is
    complete when `doctor` on every member that runs says `election closed`, exactly
@@ -233,10 +242,11 @@ example, and a test of `cavalry-raft` runs it.
 - Exactly one member says `the leader`. Its term is above the term the cluster had
   before the change.
 - Every member reports the same `commit position` once its recorder has synced.
-- The promoted member votes. To see it, stop the leader: about 11 s later one of the
-  members that still run says `the leader`, in a higher term. Of four voters, three
-  must run for that, so the promoted member's vote is one of them. Then start the
-  member you stopped again, with the new string.
+- The promoted member votes. To see it, stop the clients, wait until every member
+  names the same append position and the same commit position, as in step 5, and stop
+  the leader: about 11 s later one of the members that still run says `the leader`, in
+  a higher term. Of four voters, three must run for that, so the promoted member's
+  vote is one of them. Then start the member you stopped again, with the new string.
 
 ## When it does not work
 

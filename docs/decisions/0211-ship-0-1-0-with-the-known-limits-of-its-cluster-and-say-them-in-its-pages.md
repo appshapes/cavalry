@@ -142,8 +142,8 @@ item 855). Work item 824 has the run.
     stayed down, and that follower was started again. Both logs reached 57920, and the
     commit position stayed at 57344.
   - In neither did the check for lost entries run, since it comes after the cluster has
-    settled. Both ended with logs past the last answered entry. A leader killed while both
-    followers kept up was replaced in every run of work item 807's tests.
+    settled. A leader killed while both followers kept up was replaced in every run of work
+    item 807's tests.
 - **A follower without room, moved to a copy of its log directory,** one run: stopped,
   copied whole to a disk with room, and started on the copy, it came level, and its service
   read all 3,396 entries.
