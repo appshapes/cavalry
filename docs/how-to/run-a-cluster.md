@@ -368,6 +368,9 @@ committed once a quorum, two of three, has it on disk.
   directory is not as the member left it: files were removed from it, or it was put
   together from two directories. Start the member with the log directory it had,
   whole. If that directory is lost, do as for a directory with no file, above.
+  If a recording of the member's log was deleted while the member ran, [When a recording
+  of a member's log was deleted](#when-a-recording-of-a-members-log-was-deleted) has the
+  steps.
   One of its messages can come from a directory that nobody changed: `the
   recordings before it ending at` a position, `below where it begins`. A
   truncation of this member's log stopped on a fault part way, and the member then
@@ -894,15 +897,18 @@ committed once a quorum, two of three, has it on disk.
     every member's line has gone, upgrade to version 3 one member at a time
     ([Upgrade a cluster](upgrade-a-cluster.md)). A member of version 3 started beside
     a leader before version 3 would wait for an answer that never comes.
-  - When a voter's host, or its log directory, is gone for good. First check that this is
-    your case. Every voter but the lost one runs. At least one of them does not print this
-    line and has a `cluster.append_position` above 0. Otherwise this is not your case. If
-    the log directory can come back, take no step: that member, started on the directory
-    it had, ends the wait and gives up nothing. If it cannot, take these steps in this
+  - When a voter's host, or its log directory, is gone for good. First check that this
+    is your case. Every voter but the lost one runs, or its start was refused with
+    `listed-recording` after a deletion. At least one that runs does not print this line
+    and has a `cluster.append_position` above 0. Otherwise this is not your case. If the
+    log directory can come back, take no step: that member, started on the directory it
+    had, ends the wait and gives up nothing. If it cannot, take these steps in this
     order:
-    1. Start the lost voter on a new log directory, at its address in the members string.
-       Wait until every voter runs and reaches the others, and then two minutes more. If a
-       leader is elected, the others catch up with it, and there is nothing more to do.
+    1. Start the lost voter on a new log directory, at its address in the members
+       string. Do the same with a voter whose start was refused, and keep its old
+       directory: what only that one held is given up here. Wait until every voter runs
+       and reaches the others, and then two minutes more. If a leader is elected, the
+       others catch up with it, and there is nothing more to do.
     2. If none is, stop each voter that prints this line and has a
        `cluster.append_position` above 0. Keep its log directory, and start it on a new one
        too. A voter without the line is then elected. **This gives up every entry that it
@@ -931,11 +937,11 @@ committed once a quorum, two of three, has it on disk.
   member on it again.
 
   If no leader runs, every voter does, and one of them has a `cluster.append_position`
-  above 0, do not start a new cluster, unless you have only now started this one or
-  recordings were deleted from the end of every voter's log. When
-  the leader's log directory was lost, the last paragraph of "A new cluster can elect
-  no leader", above, has the step. What follows here is for a cluster whose leader
-  runs.
+  above 0, do not start a new cluster, unless you have only now started this one, or
+  recordings were deleted from the end of every voter's log, or of every voter's that is
+  left. When the leader's log directory was lost, the last paragraph of "A new cluster
+  can elect no leader", above, has the step. What follows here is for a cluster whose
+  leader runs.
 
   If a leader runs, and the bytes short stay the same while the cluster appends, find
   out why before you change anything:
@@ -1166,9 +1172,16 @@ was. If you cannot tell which it was, take the second. Neither is about the one 
 in the section before.
 
 **The last recordings of the log were deleted.** Until the member is started again, it
-votes and can be elected as if it still had them. So start it again first, before you stop
-any other member. It finds them missing at that start. `cavalry doctor` then prints `WARN
-cluster.vote_floor` for it, and the member gives no vote until it has caught up.
+votes and can be elected as if it still had them. So start it again first, before you
+stop any other member. Before that start, write down every member's
+`cluster.append_position`: after it, nothing shows what was lost. The member finds its
+recordings missing at that start. `cavalry doctor` then prints `WARN cluster.vote_floor`
+for it, and the member gives no vote until it has caught up.
+
+If that start is refused with `listed-recording`, the member has recorded more of the log
+since the deletion: it was elected, or it followed a new leader. Keep its log directory.
+While another member leads, start it on a new, empty one. If none leads, leave it stopped,
+go on with the steps below, and start it on a new, empty one once a member leads.
 
 - **A follower, and a leader runs.** Stop the member, and start it again on the log
   directory it has. Wait until the line has gone. When it cannot catch up, the entry on
@@ -1181,12 +1194,15 @@ cluster.vote_floor` for it, and the member gives no vote until it has caught up.
   recordings are whole, wait after each start until the line has gone. Leave the leader
   running: nothing more is to do. If the leader's recordings were deleted too, no
   follower can catch up from it. Do not wait for the line then, go on once the member
-  runs, and start the leader again last. When every voter runs, one whose recordings
-  were not deleted is elected, and the others catch up with it. **An entry that only the
-  members with deleted recordings held is gone, and nothing says so.** If nobody is
-  elected within two minutes, the voters with whole logs can be behind what the others
-  have left. Under `WARN cluster.vote_floor`, above, the entry on recordings that were
-  deleted from the logs of some voters has the step, and what it gives up.
+  runs, and start the leader again last. If a start is refused with `listed-recording`,
+  start that member on a new, empty log directory at once, since nobody is elected
+  before every voter runs. Then one whose recordings were not deleted is elected, and
+  the others catch up with it. **If its position was below another's in what you wrote
+  down, committed entries can be gone with the recordings, and no step brings them
+  back.** If nobody is elected within two minutes, the voters with whole logs can be
+  behind what the others have left. Under `WARN cluster.vote_floor`, above, the entry on
+  recordings that were deleted from the logs of some voters has the step, and what it
+  gives up.
 - **The leader is lost too.** First start the member whose recordings were deleted again,
   on the log directory it has. If it goes on as it is, it can be elected, and the other
   members cannot copy from it what was deleted. Then start the lost leader again on the log
@@ -1206,9 +1222,9 @@ truncation.
   `log-recordings` file says, above, with the case in which it cannot catch up. Keep
   the others running until it has caught up. If the other follower is stopped, start
   that one first, on the log directory it kept.
-- **The leader, and both others run.** It commits nothing more, and its own append
-  position stands still. Stop it, wait until another member leads and commits, and then
-  start it on a new, empty log directory.
+- **The leader, and both others run.** If its newest recording was cut, it commits
+  nothing more, and its own append position stands still. Stop it, wait until another
+  member leads and commits, and then start it on a new, empty log directory.
 - **The member was started again on the old directory already, and the same leader
   has led all the time.** If `doctor` shows its append position level with the
   leader's commit position, it has the log again: leave it. If not, do as for a
