@@ -72,8 +72,8 @@ const IDS: [i32; 3] = [0, 1, 2];
 const SEEDS: [u64; 5] = [1, 804, 937, 1765, 1961];
 
 /// The seeds `just test` runs of the form that deletes recordings. With ADR 0213's rule
-/// taken out each of them elects a leader that lacks a committed entry, as 168 of seeds
-/// 1 to 719 do.
+/// taken out each of them elects a leader that lacks a committed entry, and 240 of seeds 1
+/// to 1,000 do or end with such a log.
 const DELETED_SEEDS: [u64; 5] = [4, 11, 38, 40, 50];
 
 /// A xorshift generator: the search is the seed's alone.

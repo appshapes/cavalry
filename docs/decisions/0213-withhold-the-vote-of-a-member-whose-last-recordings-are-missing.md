@@ -64,7 +64,10 @@ which recordings are its log. The list of them is the member's file.
 **The log directory has to prove that it is the member's.** The command is not told where
 its driver records. Where the driver hosts a member, the list in the directory has to be of
 that member's id and to name the recording in `cluster.log_recording_id`. Where it does
-not, every cut is refused, and the message asks for `--log-dir`.
+not, every cut is refused, and the message asks for `--log-dir`. While the member records no
+live log, its id alone has to match. Where the driver hosts no member, the command still
+reads the lists in the directory, and refuses what they name. A list that is there and
+cannot be read refuses every cut.
 
 **A `--delete` needs the member running,** since the position is a gauge that goes with the
 member. It is refused too while `cluster.snapshots_passed_over` or
@@ -93,10 +96,12 @@ Open beside the command:
 
 - A program that sends the driver's cutting commands itself is not refused. The rule at the
   start covers the recordings that it deletes, and not the ones that it truncates.
-- On a driver that was started on a member's log directory without the cluster's keys, or in
-  the seconds while a member starts, a `cavalry record` that is not given that `--log-dir`
-  sees neither the member nor its lists, and the cut goes through. To refuse it would refuse
-  users who have no cluster.
+- A driver that hosts no member at that moment, started on a member's log directory without
+  the cluster's keys or with its member still starting, and that records into another
+  directory than the one the command reads: the one named with `--log-dir`, or else the
+  default. The command then sees neither the member nor its lists, and the cut goes through.
+  To refuse it would refuse users who have no cluster. Work item 860 is to have the driver
+  say where it records.
 - A service that never starts from a snapshot needs the log from position 0, and neither
   the member nor the command can see that.
 - The list can change between the check and the command.
@@ -120,21 +125,26 @@ Open beside the command:
 
 ## Evidence
 
-All on commit fc18ee8a with this change, in memory, on 2027-01-01.
+In memory, on 2027-01-01, with this change and with ADR 0214's, on which the tests and the
+searches also stand. "Without" is the same source with that one rule taken out.
 
-- `tests/deleted_recordings.rs`: without the rule a member leads without an entry that two
-  of three had committed. With it nobody leads until the member that holds the entry is
-  back, with the recording deleted being the only one and the last of two, and with the
-  member started once and twice. The member then clears its floor and votes.
-- `tests/lost_log_search.rs`, its second form, seeds 1 to 719 of 60 s each: without the rule
-  168 elect a leader that lacks a committed entry or end with such a log. With it none does.
-  Its first form had drawn a deletion only while both other members held everything, and
-  found nothing without the rule.
+- **A deleted recording,** `tests/deleted_recordings.rs`. Without the floor a member leads
+  without an entry that two of three had committed. With it nobody leads until the member
+  that holds the entry is back. That holds with the deleted recording being the only one and
+  the last of two, and with the member started once and twice. The member then clears its
+  floor and votes.
+- **A term that the record loses,** in the same file, with five voters. Without the candidate
+  term the member clears its floor behind the deposed leader on 5 of 5 seeds, and past that
+  point a leader without the committed entry is elected on 5 of 5. With it neither happens.
+- **The start itself, on a driver,** two tests in `src/module/tests.rs`. Without the candidate
+  term both are red.
+- **A search with three voters,** `tests/lost_log_search.rs`, its second form, seeds 1 to
+  1,000 of 60 s each. Without the floor 240 elect a leader that lacks a committed entry, or
+  end with such a log. With it none does. Its first form had drawn a deletion only while both
+  other members held everything, and found nothing without the rule.
 
-- `tests/deleted_recordings.rs` has the case of five voters and a deposed leader, and the way
-  out below.
-
-The runs on drivers are in the pull request.
+A search with five voters, `tests/election_search.rs`, comes with ADR 0214's change. Its
+counts, and the runs on real members, are in the pull request.
 
 ## Consequences
 
@@ -157,7 +167,7 @@ The runs on drivers are in the pull request.
   | every voter, of 2, 3 or 5 | nobody leads |
 
   It takes a hand on the disk of every voter, or a program that sends each driver the
-  commands that `cavalry record` refuses. By reading, neither a power loss nor a
+  commands that `cavalry record` is to refuse. By reading, neither a power loss nor a
   truncation does it. A new recording's entry in the catalog is synced before the driver
   reports the recording's id, and the member's list names it only after that, so a list on
   the disk never names a recording that the catalog did not hold. And a member truncates
@@ -175,7 +185,7 @@ Revisit when the on-disk format next changes, with work item 856.
 
 ## References
 
-- Work items 852, 853, 856, 858 and 859.
+- Work items 852, 853, 856, 858, 859 and 860.
 - `spec/cluster.md`, "A member's start" and "A member that lost its log".
 - [Run a cluster](../how-to/run-a-cluster.md), `WARN cluster.vote_floor`.
 - ADRs 0083, 0095, 0108, 0130, 0145, 0161, 0163 and 0174.
