@@ -206,8 +206,8 @@ fn a_leader_with_publications_beyond_its_images(test: &str, beyond: usize) {
     let until = Instant::now() + Duration::from_secs(25);
     // A publisher beyond the bound offers until it is refused, since nobody reads it. The
     // first publisher of all is read on: far more of its messages are taken than the
-    // 1,024 that a publication nobody reads gets rid of at most. What they hold is no message of the cluster, and the member rejects
-    // each after it has read it.
+    // 1,024 that a publication nobody reads gets rid of at most. What they hold is no
+    // message of the cluster, and the member rejects each after it has read it.
     let (first, later) = publications.split_first_mut().expect("a publication");
     let last = later.last_mut().expect("a publication");
     let mut taken = 0;
@@ -330,8 +330,9 @@ fn a_member_in_a_process_of_its_own() {
 }
 
 /// A member's process stands still while a peer's publication comes and goes. The driver
-/// removes the image's log 1 s after the image, so when the member runs again and reads
-/// the announcement the image is gone. Its duty cycle meets no fault, and counts one.
+/// keeps the image's position counter for 1 s after it announced the image, and then
+/// frees it. The test waits for that, so when the member runs again and reads the
+/// announcement the image is gone. Its duty cycle meets no fault, and counts one image.
 #[test]
 fn a_member_that_was_held_up_while_a_peer_came_and_went_goes_on() {
     let dir = TestDir(std::env::temp_dir().join(format!(
@@ -405,8 +406,8 @@ fn a_member_that_was_held_up_while_a_peer_came_and_went_goes_on() {
     wait("the image goes", &|| {
         images(&counters, CONSENSUS_STREAM_ID) == 0
     });
-    // The counter reuse timeout, 1 s, after which the image's log is removed.
-    std::thread::sleep(Duration::from_millis(1_500));
+    // Its position counter is freed: from here on a client that has not read the
+    // announcement finds the image gone, whether or not its log is still there.
     assert!(member.signal("CONT"), "the member runs again");
     let held = stopped.elapsed();
     println!("held up for {held:?}");
