@@ -1174,11 +1174,13 @@ was. If you cannot tell which it was, take the second. Neither is about the one 
 in the section before.
 
 **The last recordings of the log were deleted.** Until the member is started again, it
-votes and can be elected as if it still had them. So start it again first, before you
-stop any other member. Before that start, write down every member's
-`cluster.append_position`: after it, nothing shows what was lost. The member finds its
-recordings missing at that start. `cavalry doctor` then prints `WARN cluster.vote_floor`
-for it, and the member gives no vote until it has caught up.
+votes and can be elected as if it still had them. First write down every member's
+`cluster.append_position`: after a start, nothing shows what was lost. Then start the
+member again, before you stop any other. But when it is the leader and every other voter
+runs, do not stop it yet: take the case below that fits, and do its steps in their
+order. The member finds its recordings missing at that start. `cavalry doctor` then
+prints `WARN cluster.vote_floor` for it, and the member gives no vote until it has
+caught up.
 
 If that start is refused with `listed-recording`, the member has recorded more of the
 log since the deletion: it was elected, or it joined a leader's log again. Keep its log
