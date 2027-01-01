@@ -726,7 +726,11 @@ pub const COUNTERS: &[CounterDef] = &[
         kind: Kind::Counter,
         scope: Scope::Static,
         doc: "Tail positions the driver found outside the command ring's bounds when it unblocked and refused to use (ADR 0010): the ring is corrupt and the driver reads nothing more from it (spec/command-ring.md, Unblocking).",
-        doctor: "A client wrote an impossible tail: a buggy binding or a hostile process, which the ring cannot name. Every client's commands now time out. Restart the driver, which recreates the ring; if the counter climbs again, stop clients one at a time until it stops, and look for a binding that was upgraded or does not conform to spec/command-ring.md.",
+        doctor: concat!(
+            "A client wrote an impossible tail: a buggy binding or a hostile process, which the ring cannot name. Every client's commands now time out. Restart the driver, which recreates the ring, and when it hosts a cluster member read first what to ask before its stop (",
+            cavalry_proto::doc_url!("how-to/run-a-cluster"),
+            ", Before you stop a member); if the counter climbs again, stop clients one at a time until it stops, and look for a binding that was upgraded or does not conform to spec/command-ring.md."
+        ),
     },
     CounterDef {
         id: COMMAND_RING_REJECTED_RECORD,
@@ -734,7 +738,11 @@ pub const COUNTERS: &[CounterDef] = &[
         kind: Kind::Counter,
         scope: Scope::Static,
         doc: "Records the driver found outside the command ring's bounds, a length or type no client writes by the protocol (ADR 0010): the driver reads nothing more from the ring (spec/command-ring.md, Reading).",
-        doctor: "A client wrote a corrupt command: a buggy binding or a hostile process, which the ring cannot name. Every client's commands now time out. Restart the driver, which recreates the ring; if the counter climbs again, stop clients one at a time until it stops, and look for a binding that was upgraded or does not conform to spec/command-ring.md.",
+        doctor: concat!(
+            "A client wrote a corrupt command: a buggy binding or a hostile process, which the ring cannot name. Every client's commands now time out. Restart the driver, which recreates the ring, and when it hosts a cluster member read first what to ask before its stop (",
+            cavalry_proto::doc_url!("how-to/run-a-cluster"),
+            ", Before you stop a member); if the counter climbs again, stop clients one at a time until it stops, and look for a binding that was upgraded or does not conform to spec/command-ring.md."
+        ),
     },
     CounterDef {
         id: CLIENT_TIMED_OUT,
@@ -750,7 +758,11 @@ pub const COUNTERS: &[CounterDef] = &[
         kind: Kind::Counter,
         scope: Scope::Static,
         doc: "Commands the driver refused at decoding, for their channel or for a field outside its bound: a message too short to carry a correlation id, an unknown type, a message of the wrong length, a bad string, a channel this version does not accept or the command does not take, a counter that is not one a client adds, or a replay length below -1 (spec/client-protocol.md, What the driver rejects); the client got an error event when its correlation id was readable.",
-        doctor: "The driver refused a client's command. Look for the error in that client's program: it says why. Two refusals show in no program: a command too short to carry a correlation id, which gets no answer, and a counter whose name begins with client. that the client library adds for itself and this driver does not know, without which that client goes on. What the error says of an argument, a channel or a replay length for example, is corrected in the program, and its client goes on: a channel parameter that the driver does not know is first a spelling to check there. A client of a newer release than the driver can ask for a command, a channel parameter or a counter that came after this driver. Only when the two releases differ, stop the driver and its clients and start them from one release, the driver first. What is left is a binding that does not conform to spec/client-protocol.md: stop that client and correct the binding.",
+        doctor: concat!(
+            "The driver refused a client's command. Look for the error in that client's program: it says why. Two refusals show in no program: a command too short to carry a correlation id, which gets no answer, and a counter whose name begins with client. that the client library adds for itself and this driver does not know, without which that client goes on. What the error says of an argument, a channel or a replay length for example, is corrected in the program, and its client goes on: a channel parameter that the driver does not know is first a spelling to check there. A client of a newer release than the driver can ask for a command, a channel parameter or a counter that came after this driver. Only when the two releases differ, stop the driver and its clients and start them from one release, the driver first, and when it hosts a cluster member do it by ",
+            cavalry_proto::doc_url!("how-to/upgrade-a-cluster"),
+            ". What is left is a binding that does not conform to spec/client-protocol.md: stop that client and correct the binding."
+        ),
     },
     CounterDef {
         id: CLIENT_PROTOCOL_ERRORS,
@@ -822,7 +834,11 @@ pub const COUNTERS: &[CounterDef] = &[
         kind: Kind::Counter,
         scope: Scope::Static,
         doc: "Recordings the recorder stopped because a write or a sync of theirs to the segment file or the time index failed, or because the writes or syncs of their stop did, each counted once. After a write that failed with no sync failing the recording stopped at the position written; after a sync that failed, or a stop that did, at the position last synced, its catalog slot left live for the next start's recovery (spec/client-protocol.md, Commands; ADR 0064; ADR 0065).",
-        doctor: "The log directory's filesystem is full, read-only or failing: `cavalry doctor` names it. Free space, or move the log directory with `--log-dir`, start the driver again, then start the recording again; the recording is whole and replayable up to the stop position `recording stopped` gave.",
+        doctor: concat!(
+            "The log directory's filesystem is full, read-only or failing: `cavalry doctor` names it. Free space, or move the log directory with `--log-dir`, start the driver again, then start the recording again; the recording is whole and replayable up to the stop position `recording stopped` gave. For a cluster member: the log directory's filesystem is full, read-only or failing. Give it room and start `cavalry run` again on the same log directory, or move the member with its whole log (",
+            cavalry_proto::doc_url!("how-to/run-a-cluster"),
+            ", Free room on a member's disk)."
+        ),
     },
     CounterDef {
         id: RECORDING_START_FAILED,
@@ -830,7 +846,11 @@ pub const COUNTERS: &[CounterDef] = &[
         kind: Kind::Counter,
         scope: Scope::Static,
         doc: "Start recording commands refused with error code 12 because the recording's time index or first segment file could not be created in the log directory (spec/client-protocol.md, Commands). The recording's catalog slot may already be taken: a start that fails at its files leaves its slot valid, stopped at the start position, so the catalog's slots used are at most recording.started plus these plus the driver.registry_full refusals of a start.",
-        doctor: "Free space on the log directory's filesystem, or move the directory with `--log-dir`; a recording needs a 128 MiB segment file when it starts.",
+        doctor: concat!(
+            "Free space on the log directory's filesystem, or move the directory with `--log-dir`; a recording needs a 128 MiB segment file when it starts. For a cluster member: free space on the log directory's filesystem, since a recording needs a 128 MiB segment file when it starts, or move the member with its whole log (",
+            cavalry_proto::doc_url!("how-to/run-a-cluster"),
+            ", Free room on a member's disk). Start it on no directory without that log."
+        ),
     },
     CounterDef {
         id: RECORDING_CATALOG_FULL,
@@ -838,7 +858,13 @@ pub const COUNTERS: &[CounterDef] = &[
         kind: Kind::Counter,
         scope: Scope::Static,
         doc: "Start recording commands refused with error code 10 because the catalog holds every one of its 1048576 slots (spec/durable-log.md, Catalog header).",
-        doctor: "The log directory has held 1048576 recordings in its life: move or archive it, and start the driver on a new directory, which gets a new catalog.",
+        doctor: concat!(
+            "The log directory has held 1048576 recordings in its life: move or archive it, and start the driver on a new directory, which gets a new catalog. For a cluster member: the log directory has held 1048576 recordings in its life and takes no more. Keep it, since it holds the member's log. Read what to ask before you stop a member (",
+            cavalry_proto::doc_url!("how-to/run-a-cluster"),
+            ", Before you stop a member). Then replace the member as one that lost its log directory, and no second member meanwhile (",
+            cavalry_proto::doc_url!("how-to/run-a-cluster"),
+            ", When it does not work, the entry on a directory with no `log-recordings` file)."
+        ),
     },
     CounterDef {
         id: RECORDING_RECOVERED,
@@ -854,7 +880,11 @@ pub const COUNTERS: &[CounterDef] = &[
         kind: Kind::Counter,
         scope: Scope::Static,
         doc: "Catalog slots recovery set to state 2 because their files cannot repair them: an empty slot before the last, a creation checksum that fails, or a segment file missing between the start and the last (spec/durable-log.md, The driver).",
-        doctor: "A recording in the log directory is damaged beyond repair and `cavalry doctor` names its slot: check the disk, and restore the directory from a backup if the recording matters; the slot is never reused.",
+        doctor: concat!(
+            "A recording in the log directory is damaged beyond repair and `cavalry doctor` names its slot: check the disk, and restore the directory from a backup if the recording matters; the slot is never reused. For a cluster member: check the disk, and put no older copy of the log directory back, since the member would vote without entries it has acknowledged since. When a recording of its log is gone, ",
+            cavalry_proto::doc_url!("how-to/run-a-cluster"),
+            " says what to do (When a recording of a member's log was deleted)."
+        ),
     },
     CounterDef {
         id: RECORDING_INDEX_REWRITTEN,
@@ -942,7 +972,11 @@ pub const COUNTERS: &[CounterDef] = &[
         kind: Kind::Counter,
         scope: Scope::Static,
         doc: "Replays that ended on a failure, reason 3 of replay stopped: a segment file of the recording could not be read, or a frame in it failed a check, which log_buffer.rejected_frame counts as well; the position in the event is the last frame delivered.",
-        doctor: "A recording's segment file is unreadable or damaged: `cavalry doctor` names the recording when its slot is invalid, and the log directory's disk is the first thing to check; what was delivered up to the position is whole, and a replay from that position fails at the same frame until the file is restored from a backup.",
+        doctor: concat!(
+            "A recording's segment file is unreadable or damaged: `cavalry doctor` names the recording when its slot is invalid, and the log directory's disk is the first thing to check; what was delivered up to the position is whole, and a replay from that position fails at the same frame until the file is restored from a backup. For a cluster member: `cavalry doctor` names the recording when its slot is invalid, and the log directory's disk is the first thing to check. Put no older copy of a file into the member's log, and read ",
+            cavalry_proto::doc_url!("how-to/run-a-cluster"),
+            " before you stop the member (When a recording of a member's log was deleted)."
+        ),
     },
     CounterDef {
         id: REPLAY_START_FAILED,
@@ -998,7 +1032,11 @@ pub const COUNTERS: &[CounterDef] = &[
         kind: Kind::Gauge,
         scope: Scope::Instance,
         doc: "The bytes one live recording's segment files take on disk, the segment file length times the files present, kept by the recorder at each roll and stored with a release store; key and label as recording.position; freed with it after the stop, after which `cavalry doctor` computes a stopped recording's bytes from its descriptor (ADR 0031).",
-        doctor: "A recording whose bytes are over half the log directory's filesystem is the one `cavalry doctor` names for a `purge segments`; the free-space check names the segment that would free the most.",
+        doctor: concat!(
+            "A recording whose bytes are over half the log directory's filesystem is the one `cavalry doctor` names for a `purge segments`; the free-space check names the segment that would free the most. For a cluster member: a recording of its log is not to be cut, and the member moves to a larger disk in time (",
+            cavalry_proto::doc_url!("how-to/run-a-cluster"),
+            ", Free room on a member's disk)."
+        ),
     },
     CounterDef {
         id: SENDER_BYTES_SENT,
@@ -1714,7 +1752,11 @@ pub const COUNTERS: &[CounterDef] = &[
         kind: Kind::Counter,
         scope: Scope::Client,
         doc: "Times one cluster member was told, by a new leadership term, to truncate its log to a position below the commit position it knows, and did not: it kept its log and failed its election, counted in cluster.elections_failed too. A committed entry is never truncated, and a leader that holds what was committed names no such position (spec/cluster.md, Messages during an election, and Counters; ADR 0083); key: member id (i32), little-endian; label text: the member id in decimal.",
-        doctor: "This should never rise. A leader told this member that its log, below a position this member knows to be committed, is not the leader's: one of the two holds a log that is not this cluster's, a log directory copied from another cluster or restored from an older copy. Stop both, compare cluster.leadership_term_id, cluster.append_position and cluster.commit_position on every member's host, and start again only the members that agree.",
+        doctor: concat!(
+            "This should never rise. A leader told this member that its log, below a position this member knows to be committed, is not the leader's: one of the two holds a log that is not this cluster's, a log directory copied from another cluster or restored from an older copy. Stop neither before you know which: one of the two can hold the only copy of a committed entry. Keep every log directory, compare cluster.leadership_term_id, cluster.append_position and cluster.commit_position on every member's host, and find out whose directory was copied or put back. Then ",
+            cavalry_proto::doc_url!("how-to/run-a-cluster"),
+            " says what to do (When a recording of a member's log was deleted, the case in which another member was elected since). If you cannot find it out, stop nothing."
+        ),
     },
     CounterDef {
         id: CLUSTER_LOG_REPLICATIONS,
@@ -1810,7 +1852,11 @@ pub const COUNTERS: &[CounterDef] = &[
         kind: Kind::Counter,
         scope: Scope::Client,
         doc: "Recordings of its log that one cluster member forgot: it had stopped a recording while its table already held 1,024 stopped ones, and the oldest left the table and the list in the log recordings file, whose floor position rose to where the oldest one left begins. The recording stays in the driver's catalog. The member replays nothing below that position to another member or to a service from then on, and it starts again on its log directory only from a snapshot of a position at or above where its log then begins, since a start reads the log from its snapshot's position, or from position 0 with none (spec/cluster.md, A member's start, and Counters; ADR 0091, ADR 0108, ADR 0130); key: member id (i32), little-endian; label text: the member id in decimal.",
-        doctor: "This member's log is in more recordings than a member keeps, 1,024: it has joined a log, replicated a replay or led a term that many times on this log directory. It runs on. A member that asks it for the log below the oldest recording it kept receives none and counts cluster.log_replications_unavailable when its wait ends, and a service that asks is refused by start replay with code 23. This member starts again on this log directory from its newest snapshot when that snapshot is of a position at or above where its log now begins, which is the usual case: a leader asks for a snapshot every 256 MiB of log. Before you stop this member, run cavalry snapshot on the leader's host. After 5 s run cavalry doctor on this member, and repeat it until it says election closed and the append position and the commit position are both at or past the position the command printed. The member may only then have begun its snapshot: wait 5 s more, and run cavalry doctor once more. Stop this member only when that last run shows the same, and cluster.snapshots_failed has not risen since before you asked. If it rose, ask for a snapshot again. The program beside this member needs a snapshot of its own to start again beside this log. Without a snapshot at or above where its log now begins, this member will not start again on this log directory: once it stops it stays out, as a member whose log directory was lost does, and the cluster goes on while a quorum of the others runs, and keeps everything it has committed. To have every member again then, start this member on a new log directory while every other member runs: it catches up from a leader whose log begins at position 0. Do this for one member at a time: before you stop another, wait until cavalry doctor on this one says election closed and prints no line for cluster.vote_floor. When no other member's log begins at position 0, leave this member stopped. Only a new cluster has every member again then: stop every member, and start the cluster again as a new cluster, every member on a new log directory: that gives up everything the cluster has committed. Keep the old log directories, which hold the only copies, and start no member of the new cluster on one of them.",
+        doctor: concat!(
+            "This member's log is in more recordings than a member keeps, 1,024: it has joined a log, replicated a replay or led a term that many times on this log directory. It runs on. A member that asks it for the log below the oldest recording it kept receives none and counts cluster.log_replications_unavailable when its wait ends, and a service that asks is refused by start replay with code 23. This member starts again on this log directory from its newest snapshot when that snapshot is of a position at or above where its log now begins, which is the usual case: a leader asks for a snapshot every 256 MiB of log. Before you stop this member, read what to ask first (",
+            cavalry_proto::doc_url!("how-to/run-a-cluster"),
+            ", Before you stop a member), and run cavalry snapshot on the leader's host. After 5 s run cavalry doctor on this member, and repeat it until it says election closed and the append position and the commit position are both at or past the position the command printed. The member may only then have begun its snapshot: wait 5 s more, and run cavalry doctor once more. Stop this member only when that last run shows the same, and cluster.snapshots_failed has not risen since before you asked. If it rose, ask for a snapshot again. The program beside this member needs a snapshot of its own to start again beside this log. Without a snapshot at or above where its log now begins, this member will not start again on this log directory: once it stops it stays out, as a member whose log directory was lost does, and the cluster goes on while a quorum of the others runs, and keeps everything it has committed. To have every member again then, start this member on a new log directory while every other member runs: it catches up from a leader whose log begins at position 0. Do this for one member at a time: before you stop another, wait until cavalry doctor on this one says election closed and prints no line for cluster.vote_floor. When no other member's log begins at position 0, leave this member stopped. Only a new cluster has every member again then: stop every member, and start the cluster again as a new cluster, every member on a new log directory: that gives up everything the cluster has committed. Keep the old log directories, which hold the only copies, and start no member of the new cluster on one of them."
+        ),
     },
     CounterDef {
         id: CLUSTER_TRUNCATIONS_FINISHED,
@@ -2071,7 +2117,9 @@ pub const COUNTERS: &[CounterDef] = &[
         scope: Scope::Client,
         doc: "The members to which one cluster member's own members string gives a vote: one bit for each member of the string in the rising order of their ids, the lowest id's bit the lowest, set for a voter and clear for a standby; 7 for a string of four members whose highest id is a standby. It does not change while the member runs: a member takes its string when it starts (spec/cluster.md, Standbys; ADR 0134). key and label as cluster.elections.",
         doctor: concat!(
-            "Every member of a cluster holds the same value while the members run with one members string. Two values on two members are a change of a standby's mark that is not complete, or a member that was started with an older string: start that member again with the cluster's string (",
+            "Every member of a cluster holds the same value while the members run with one members string. Two values on two members are a change of a standby's mark that is not complete, or a member that was started with an older string: read ",
+            cavalry_proto::doc_url!("how-to/run-a-cluster"),
+            ", Before you stop a member, and start that member again with the cluster's string (",
             cavalry_proto::doc_url!("how-to/promote-a-standby"),
             ")."
         ),
@@ -2095,7 +2143,9 @@ pub const COUNTERS: &[CounterDef] = &[
         scope: Scope::Client,
         doc: "Request votes one cluster member read while its own members string marks it a standby, each answered with nothing: the candidate's string gives this member a vote, and the member's own does not (spec/cluster.md, Standbys; ADR 0134). key and label as cluster.elections.",
         doctor: concat!(
-            "A candidate asked this member for a vote, and this member is a standby by its own members string, so it gave none: the two members ran with strings that differ. It rises while a voter that runs is being made a standby, when an election falls before every member has the new string; a candidate that had heard this member in that election waited the election timeout, 1 s, for the vote. It is a count and does not fall: it stays above 0 until this member starts again. If no such change was made since this member started, a member runs with another string: read the voters in the cluster-member note of cavalry doctor on every member, which are one set where the strings agree, and start the member that differs with the cluster's string (",
+            "A candidate asked this member for a vote, and this member is a standby by its own members string, so it gave none: the two members ran with strings that differ. It rises while a voter that runs is being made a standby, when an election falls before every member has the new string; a candidate that had heard this member in that election waited the election timeout, 1 s, for the vote. It is a count and does not fall: it stays above 0 until this member starts again. If no such change was made since this member started, a member runs with another string: read the voters in the cluster-member note of cavalry doctor on every member, which are one set where the strings agree, read ",
+            cavalry_proto::doc_url!("how-to/run-a-cluster"),
+            ", Before you stop a member, and start the member that differs with the cluster's string (",
             cavalry_proto::doc_url!("how-to/promote-a-standby"),
             ")."
         ),
@@ -2127,7 +2177,7 @@ pub const COUNTERS: &[CounterDef] = &[
         scope: Scope::Client,
         doc: "The vote floor of one cluster member, which it stored in its record of terms when it took a leader with its log empty: the end of that leader's log, 0 included; or at its start, when the last recordings of its log were missing from its driver's catalog: 0 (ADR 0213). For as long as it holds a floor, the member withholds its vote and seeks no leadership. It clears the floor, and this reads -1, once it has joined a leader's live log since it stored the floor and in this run of its module, with its cluster.append_position at or past the floor and, from version 3 of the cluster protocol, at or past cluster.floor_answer, its leader's answer to that run, counted in cluster.vote_floors_cleared: its log then holds every committed entry it could have acknowledged before it came back, however late a report of its earlier run reaches its leader. -1 too when it stored none, as a member that started on the log directory it kept, whole (spec/cluster.md, A member that lost its log; ADR 0145, ADR 0161, ADR 0163). key and label as cluster.elections.",
         doctor: concat!(
-            "This member took a leader with its log empty: it lost its log directory, or it joined a new cluster after the cluster's first term began, or it took a new cluster's first leader. Or its start found the last recordings of its log missing from its driver's catalog: they were deleted, or it stopped while it cut entries that were never committed. Until it has joined a leader's live log in this run of its module with its cluster.append_position at or past this position and, from version 3 of the cluster protocol, at or past its leader's answer to that run, which it does once it has caught up, it votes for no candidate unless every voter has reported a log the candidate's is at least and no voter but the candidate has named the term asked for or a later one, and it never seeks leadership, so the cluster tolerates one failed member fewer meanwhile. Its cluster.append_position can be at or past this position and it still withholds, after a start that came before it joined: it waits for the live log too, not for the position alone. It catches up and joins from its leader by itself. A member of version 3 waits for an answer from a leader of version 3 too: one that has taken none in this run withholds beside a leader of an earlier version, which answers none, until a leader of version 3 answers it, as the cluster upgrade how-to says. If its leader is lost for good before it joins, no member that holds a floor can stand in the election that follows. First start every stopped voter on the log directory it kept, but none whose log was truncated or purged (",
+            "This member took a leader with its log empty: it lost its log directory, or it joined a new cluster after the cluster's first term began, or it took a new cluster's first leader. Or its start found the last recordings of its log missing from its driver's catalog: they were deleted, or it stopped while it cut entries that were never committed. Until it has joined a leader's live log in this run of its module with its cluster.append_position at or past this position and, from version 3 of the cluster protocol, at or past its leader's answer to that run, which it does once it has caught up, it votes for no candidate unless every voter has reported a log the candidate's is at least and no voter but the candidate has named the term asked for or a later one, and it never seeks leadership, so the cluster tolerates one failed member fewer meanwhile. Its cluster.append_position can be at or past this position and it still withholds, after a start that came before it joined: it waits for the live log too, not for the position alone. It catches up and joins from its leader by itself. A member of version 3 waits for an answer from a leader of version 3 too: one that has taken none in this run withholds beside a leader of an earlier version, which answers none, until a leader of version 3 answers it, as the cluster upgrade how-to says. If its leader is lost for good before it joins, no member that holds a floor can stand in the election that follows. First start every stopped voter on the log directory it kept, but none whose log was cut at its end, or may have been (",
             cavalry_proto::doc_url!("how-to/run-a-cluster"),
             ", When a recording of a member's log was deleted): a quorum of voters that hold the log elects without this member. When every voter but the lost leader then runs and reports a cluster.append_position of 0, as a new cluster's followers do whose first leader was lost, no voter that runs holds an entry, and whatever the cluster committed is on the lost leader alone: start the cluster again as a new cluster, every member on a new log directory, which gives up what that leader held. When the members were upgraded all at once from a build before ADR 0161, each holds the floor that build stored and never cleared: with every voter running, start on that build the member whose cluster.append_position is at least every other's, which votes and stands once its log is at or past its floor, and the others on the last build of version 2 of the cluster protocol, of ADR 0161, which vote for it and clear their floors once they have joined its live log; then start it on that build too, and upgrade to version 3 one member at a time once no member holds a floor. If cluster.append_position stays below its leader's and it never joins, check first that the leader's host reaches this member's log and catchup endpoints. If it does, the leader's log may no longer reach back to this member's cluster.append_position, which is 0 when its log is empty, and this member cannot catch up while that member leads. Do not stop the leader to have another member lead: while it is stopped, this member withholds its vote, and a cluster of three elects no leader. When no other member's log reaches back that far, it cannot catch up in this version (work item 365). The cluster goes on with the other members while a quorum of them runs, and keeps everything it has committed; a cluster of three then tolerates no failed member. To have every member again, stop every member and start the cluster again as a new cluster, every member on a new log directory: that gives up everything the cluster has committed. Keep the old log directories, which hold the only copies, and start no member of the new cluster on one of them."
         ),
@@ -2139,7 +2189,7 @@ pub const COUNTERS: &[CounterDef] = &[
         scope: Scope::Client,
         doc: "Request votes one cluster member answered with nothing because it withholds its vote, its log empty beside a member that holds one, or holding nothing, its log empty and no candidate term stored (ADR 0174), or a cluster.vote_floor held, one it has not cleared as it has not both joined a leader's live log since it stored the floor and in this run and reached the floor and, from version 3, its leader's answer to that run, and not every voter had reported a log the candidate's is at least, or a voter other than the candidate had named the request's term or a later one, a term in which this member may have voted before it lost its log. A vote such a member cast could elect a leader that lacks an entry the cluster committed with its acknowledgement before it lost its log (spec/cluster.md, A member that lost its log; ADR 0145, ADR 0161, ADR 0163). A member that holds nothing and answers with nothing only because a voter has not reported in its election, no log heard and no floor held, counts nothing here: cluster.voters_unheard shows that wait (ADR 0174). key and label as cluster.elections.",
         doctor: concat!(
-            "This member lost its log directory, or joined a new cluster late, or took a new cluster's first leader, or its start found the last recordings of its log missing from its driver's catalog: they were deleted, or it stopped while it cut entries that were never committed, and it cannot tell which. What its log still holds can be the only copy of a committed entry. The cluster held an election before the member had caught up with the log and joined its leader's live log: it answered none of the candidates' requests, so as to elect no leader that lacks a committed entry, and none for a term another voter named, a term in which it may have voted earlier (ADR 0174). A member that holds a cluster.vote_floor withholds until it has joined the live log in this run with its cluster.append_position at or past the floor and, from version 3, at or past cluster.floor_answer, since a start before it joined leaves it the floor. An election succeeds without it when a quorum of the other voters votes. If no leader is elected while it rises, start every stopped voter on the log directory it kept, but none whose log was truncated or purged (",
+            "This member lost its log directory, or joined a new cluster late, or took a new cluster's first leader, or its start found the last recordings of its log missing from its driver's catalog: they were deleted, or it stopped while it cut entries that were never committed, and it cannot tell which. What its log still holds can be the only copy of a committed entry. The cluster held an election before the member had caught up with the log and joined its leader's live log: it answered none of the candidates' requests, so as to elect no leader that lacks a committed entry, and none for a term another voter named, a term in which it may have voted earlier (ADR 0174). A member that holds a cluster.vote_floor withholds until it has joined the live log in this run with its cluster.append_position at or past the floor and, from version 3, at or past cluster.floor_answer, since a start before it joined leaves it the floor. An election succeeds without it when a quorum of the other voters votes. If no leader is elected while it rises, start every stopped voter on the log directory it kept, but none whose log was cut at its end, or may have been (",
             cavalry_proto::doc_url!("how-to/run-a-cluster"),
             ", When a recording of a member's log was deleted)."
         ),
@@ -2151,7 +2201,7 @@ pub const COUNTERS: &[CounterDef] = &[
         scope: Scope::Client,
         doc: "New leadership terms that one cluster member, a voter with its log empty, ignored where it would otherwise have taken the sender as its leader: it had not voted that leader in, and had not heard each other voter in this election name a term at most the leader's. A leader that a later term deposed, and that has not heard of it, still answers a member whose log is empty, and a member that followed it would count toward commits that replace what the later term committed (spec/cluster.md, A member that lost its log, Taking a leader; ADR 0145). key and label as cluster.elections.",
         doctor: concat!(
-            "This member started on an empty log directory and a leader answered it, but a voter other than that leader has not been heard: it is stopped, it cannot reach this member, or it runs a build before ADR 0145 and has not canvassed since. This member takes no leader until it hears that voter, since only that voter can show that no later term was elected without the leader. Start the stopped voter on the log directory it kept, unless its log was truncated or purged (",
+            "This member started on an empty log directory and a leader answered it, but a voter other than that leader has not been heard: it is stopped, it cannot reach this member, or it runs a build before ADR 0145 and has not canvassed since. This member takes no leader until it hears that voter, since only that voter can show that no later term was elected without the leader. Start the stopped voter on the log directory it kept, unless its log was cut at its end, or may have been (",
             cavalry_proto::doc_url!("how-to/run-a-cluster"),
             ", When a recording of a member's log was deleted), or mend the path between the two; the member then takes its leader within 100 ms."
         ),
@@ -2322,7 +2372,7 @@ pub const COUNTERS: &[CounterDef] = &[
         kind: Kind::Gauge,
         scope: Scope::Client,
         doc: "While one cluster member holds nothing, its log empty and no candidate term stored, the voters of its members string, other than itself, that it has not heard report in its present election, by a canvass position or an append position read since its election began; 0 once each has, and 0 for any other member. Such a member, beside members whose logs are empty too, stands and votes only once this reads 0, so that a member that lost its log in a new cluster's first ballot votes no second time in that term (spec/cluster.md, A member that lost its log; ADR 0174). key and label as cluster.elections.",
-        doctor: "This member holds nothing, its log empty and no candidate term stored, as a new cluster's members do before their first vote and as a lost log directory leaves a member, and it has not heard this many of the other voters in its present election. It neither stands nor votes until it has heard every voter, so a new cluster elects no leader until each of its members has started. Start or restart the voters it has not heard, and check that each host reaches the consensus endpoint of every other.",
+        doctor: "This member holds nothing, its log empty and no candidate term stored, as a new cluster's members do before their first vote and as a lost log directory leaves a member, and it has not heard this many of the other voters in its present election. It neither stands nor votes until it has heard every voter, so a new cluster elects no leader until each of its members has started. Start the voters that do not run, restart none that does, and check that each host reaches the consensus endpoint of every other.",
     },
     CounterDef {
         id: DRIVER_PARKS_OVERDUE,

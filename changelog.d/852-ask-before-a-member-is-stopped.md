@@ -4,3 +4,5 @@
   can lose a committed entry. The section names what is a reason to suspect such a cut
   and what is none. The steps of an upgrade, of a promotion and of the other pages that
   stop a member link to it.
+- Where a member has not heard every voter, `cavalry doctor` says to start those that do not
+  run, and to restart none that does.

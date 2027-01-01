@@ -10,3 +10,10 @@
   names the other ways. On a driver that hosts a member the command needs the member's
   log directory, `--log-dir` when it is not the default one ([ADR
   0213](docs/decisions/0213-withhold-the-vote-of-a-member-whose-last-recordings-are-missing.md)).
+- `cavalry doctor` names a member's older snapshots, which can be deleted to free room:
+  `note log-directory-snapshots`. Nothing removes them by itself.
+- `cavalry doctor` names none of these commands for a recording of a cluster member's log
+  or for its newest snapshots. For a member's log directory that is full, cannot be written
+  or is in the wrong place, it names no other directory and no older copy, where the member
+  would be without its log. It names the page with the steps that move a member with its
+  whole log ([Run a cluster](docs/how-to/run-a-cluster.md#free-room-on-a-members-disk)).

@@ -728,6 +728,203 @@ fn record_truncates_purges_and_deletes_a_stopped_recording() {
     driver.close().expect("closes");
 }
 
+/// `cavalry record` cuts no recording of a cluster member's log, and cuts every other
+/// recording as it did: on a driver that hosts no member, whether or not a log directory
+/// is named, and beside a member with its log directory named. A client stands in for the
+/// member: it adds the counters a member adds, and the log directory holds a member's
+/// list (ADR 0213).
+#[test]
+fn record_cuts_no_recording_of_a_cluster_members_log() {
+    use cavalry_log::recordings::{ListedRecording, RecordingsFile};
+    use cavalry_log::snapshots::{CONSENSUS_MODULE, ListedSnapshot, SnapshotsFile};
+    use cavalry_shm::counters::generated::{
+        CLUSTER_LOG_PURGE_POSITION, CLUSTER_LOG_RECORDING_ID, CLUSTER_ROLE,
+        CLUSTER_SERVICE_SNAPSHOTS_PASSED_OVER, CLUSTER_SNAPSHOTS_PASSED_OVER,
+    };
+
+    let dir = TestDir::new("members-log");
+    let (driver, mut client, after) = recorded(&dir, 1002, 100, false);
+    // Recordings 1 to 4 beside the stopped recording 0, each of a stream of its own.
+    let publications: Vec<_> = (0..4)
+        .map(|n| {
+            let stream_id = 1003 + n;
+            let mut publication = client
+                .add_exclusive_publication("cavalry:ipc", stream_id)
+                .expect("a publication");
+            let recording = client
+                .start_recording("cavalry:ipc", stream_id)
+                .expect("a recording");
+            assert_eq!(recording.recording_id(), i64::from(n) + 1);
+            wait("the offer goes through", || {
+                publication.offer(b"one").is_ok()
+            });
+            (publication, recording)
+        })
+        .collect();
+    let log_dir = dir.0.join("log");
+    let record = |args: &[&str], with_log_dir: bool| {
+        let mut command = cavalry();
+        command
+            .arg("record")
+            .args(args)
+            .arg("--dir")
+            .arg(dir.0.join("driver"))
+            // The default log directory is another than the driver's, for root too.
+            .env_remove("USER")
+            .env_remove("CAVALRY_LOG_DIR")
+            .env("HOME", dir.0.join("home"))
+            .env("XDG_DATA_HOME", dir.0.join("home"));
+        if with_log_dir {
+            command.arg("--log-dir").arg(&log_dir);
+        }
+        command.output().expect("runs")
+    };
+    let goes = |args: &[&str], with_log_dir: bool| {
+        let out = record(args, with_log_dir);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{args:?}: {stderr}");
+    };
+    let refused = |args: &[&str], with_log_dir: bool, why: &str| {
+        let out = record(args, with_log_dir);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{args:?} went through");
+        assert!(
+            stderr.contains("was not sent") && stderr.contains(why),
+            "{args:?}: {stderr}"
+        );
+        assert!(
+            stderr.contains("how-to/run-a-cluster.html#free-room-on-a-members-disk"),
+            "{stderr}"
+        );
+    };
+
+    // No member: as before, and with no log directory named.
+    goes(&["--stop", "1"], false);
+    goes(&["--delete", "1"], false);
+    goes(&["--stop", "2"], true);
+
+    // No member hosted and no log directory named, and the default one holds a member's
+    // files: the command reads them there and refuses, and names the directory it read.
+    let default_log_dir = dir.0.join("home/cavalry/log");
+    std::fs::create_dir_all(&default_log_dir).expect("the default log directory");
+    RecordingsFile::open(&default_log_dir, 1)
+        .expect("the list")
+        .write(
+            0,
+            [ListedRecording {
+                recording_id: 3,
+                start_position: 0,
+            }],
+        )
+        .expect("written");
+    refused(&["--stop", "3"], false, "this driver hosts no member now");
+    refused(&["--stop", "3"], false, &default_log_dir.to_string_lossy());
+
+    // A member: recordings 0 and 4 hold its log, and 2 and 3 are another program's.
+    RecordingsFile::open(&log_dir, 1)
+        .expect("the list")
+        .write(
+            0,
+            [(0, 0), (4, 0)].map(|(recording_id, start_position)| ListedRecording {
+                recording_id,
+                start_position,
+            }),
+        )
+        .expect("written");
+    let gauges: Vec<_> = [
+        (CLUSTER_ROLE, 2),
+        (CLUSTER_LOG_RECORDING_ID, 4),
+        (CLUSTER_LOG_PURGE_POSITION, 0),
+        (CLUSTER_SNAPSHOTS_PASSED_OVER, 0),
+    ]
+    .into_iter()
+    .map(|(type_id, value)| {
+        let gauge = client
+            .add_counter(type_id.0, &1i32.to_le_bytes(), "cluster 1")
+            .expect("a counter");
+        gauge.store_release(value).expect("stored");
+        gauge
+    })
+    .collect();
+
+    let part = "is part of cluster member 1's log";
+    refused(&["--stop", "4"], true, part);
+    refused(&["--truncate", "0", "--to", "3200"], true, part);
+    refused(&["--purge", "0", "--before", "0"], true, part);
+    refused(&["--delete", "0"], true, part);
+    // Without the log directory nothing says whose a recording is.
+    refused(&["--stop", "4"], false, "with --log-dir");
+    refused(&["--stop", "3"], false, "with --log-dir");
+    assert!(log_dir.join("0-0.rec").exists(), "nothing was cut");
+
+    // In an election the member records no live log, and nothing proves the directory.
+    gauges[1].store_release(-1).expect("stored");
+    refused(&["--stop", "3"], true, "records no live log now");
+    gauges[1].store_release(4).expect("stored");
+
+    let of_the_service = client
+        .add_counter(
+            CLUSTER_SERVICE_SNAPSHOTS_PASSED_OVER.0,
+            &1i32.to_le_bytes(),
+            "cluster 1",
+        )
+        .expect("a counter");
+    of_the_service.store_release(0).expect("stored");
+
+    // Recordings 2 and 3 hold two snapshots of the member's. What `doctor` names goes by
+    // the command, and what it leaves out does not.
+    goes(&["--stop", "3"], true);
+    let mut listed = SnapshotsFile::open(&log_dir, 1).expect("the list");
+    for (recording_id, log_position) in [(2, 640), (3, 1280)] {
+        listed
+            .list(ListedSnapshot {
+                recording_id,
+                leadership_term_id: 0,
+                term_base_log_position: 0,
+                log_position,
+                timestamp: 1,
+                service_id: CONSENSUS_MODULE,
+            })
+            .expect("listed");
+    }
+    drop(listed);
+    let said = cavalry()
+        .arg("doctor")
+        .arg("--dir")
+        .arg(dir.0.join("driver"))
+        .arg("--log-dir")
+        .arg(&log_dir)
+        .output()
+        .expect("runs");
+    let said = String::from_utf8_lossy(&said.stdout);
+    let named: Vec<&str> = said
+        .lines()
+        .find(|line| line.contains("log-directory-snapshots"))
+        .and_then(|line| line.split("by itself: ").nth(1)?.split(". While").next())
+        .map(|numbers| numbers.split(", ").collect())
+        .unwrap_or_default();
+    assert_eq!(named, ["2"], "{said}");
+    refused(&["--delete", "3"], true, "the newest of its state");
+    for recording in named {
+        goes(&["--delete", recording], true);
+    }
+
+    // Another program's, beside the member: as before.
+    std::fs::remove_file(SnapshotsFile::path_in(&log_dir)).expect("removed");
+    goes(&["--delete", "3"], true);
+    // Not the member's first recording, though the member and its service need nothing of
+    // it: both have snapshots at its end, and started from them. Another member can need it.
+    gauges[2].store_release(after).expect("stored");
+    refused(&["--delete", "0"], true, part);
+    drop(of_the_service);
+    assert!(log_dir.join("0-0.rec").exists(), "nothing was cut");
+
+    drop(gauges);
+    drop(publications);
+    client.close().expect("closes");
+    driver.close().expect("closes");
+}
+
 /// Loopback ports for this file's tests, counted out from 10000 to 19999 and never
 /// tried: no socket is opened here to choose one.
 ///
