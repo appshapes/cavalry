@@ -172,7 +172,11 @@ counts, and the runs on real members, are in the pull request.
   three voters, one of them behind and the leader lost. It told nothing above the last
   answered entry as committed, and with the old leader back no answered entry was lost. But
   the voter that is behind cannot copy from it what was deleted. So the page has an operator
-  start that member again before any other step.
+  start that member again before any other step. **Once it was elected, or joined a later
+  term, that start is refused,** by the code and by ADR 0108: its list then names the
+  deleted recording before one that is held. One start is not: when the later recording
+  begins at or below the member's snapshot, the missing ones are taken for purged. The model
+  in memory refuses nothing here, and takes the floor.
 - **When every voter of two or more lost recordings, nobody is elected.** That is the
   price of this record. Before, such a cluster went on without the entries and said
   nothing. The way out is a new log directory on every member, which gives up what the
