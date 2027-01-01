@@ -456,8 +456,9 @@ committed once a quorum, two of three, has it on disk.
   follower that is not level yet stands still again.
 
   The new leader holds entries that no running follower had when it was elected, and
-  each waits for the other. By the code, one such entry is enough when the new leader
-  has not been told that it is committed, as is usual while clients send. By the code
+  each waits for the other. In memory, one such entry was enough when the new leader
+  had not been told that it was committed, as is usual while clients send. Where it
+  knew its whole log as committed, the cluster went on in 30 of 30 cases. By the code
   it does not end by itself. It was shown on three `cavalry run` members: after the
   leader was killed and a follower that had been far behind was started again, and
   after all three were started again when the followers had been killed 2 s before the

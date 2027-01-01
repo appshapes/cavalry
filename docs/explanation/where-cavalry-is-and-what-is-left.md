@@ -246,14 +246,14 @@ and what to do when it has been done.
 
 The second stops the cluster: **a new leader can commit nothing when no running
 follower holds all of its log.** The leader and the follower that it has to bring
-level wait for each other. By the code, this needs an entry that the new leader has
-not been told is committed, as is usual while clients send. Shown on three real
-members, one run each, for the 90 s watched: after the leader was lost and a follower
-that had been far behind was started again, and after all three were started again
-when the leader had been ahead. By the code it does not end by itself. To stop one
-follower and start it again ended it within 3 s, in one run of each case, and every
-answered entry was kept. A leader lost while both followers kept up was replaced in
-every run of the tests.
+level wait for each other. In memory, one entry was enough that the new leader had not
+been told is committed, as is usual while clients send. Shown on three real members,
+one run each, for the 90 s watched: after the leader was lost and a follower that had
+been far behind was started again, and after all three were started again when the
+leader had been ahead. By the code it does not end by itself. To stop one follower and
+start it again ended it within 3 s, in one run of each case, and every answered entry
+was kept. A leader lost while both followers kept up was replaced in every run of the
+tests.
 
 - **A leader whose log directory has no room stays leader, and the cluster commits
   nothing until you stop that member.**
