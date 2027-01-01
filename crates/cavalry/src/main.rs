@@ -1391,7 +1391,7 @@ fn replay_lines(
         // with a fragment limit of 0 applies the images the driver announced and reads
         // no frame, so that the first frame printed has its position from the image.
         if positions.is_none() {
-            join(&mut subscription, &replay)?;
+            but_an_image_that_went(join(&mut subscription, &replay))?;
             positions = replay_image(&subscription, session_id).map(Image::positions);
         }
         let delivered = match positions {
@@ -1419,7 +1419,7 @@ fn replay_lines(
                 if let Some(error) = io_error {
                     return Err(error.into());
                 }
-                polled?
+                but_an_image_that_went(polled)?
             }
         };
         let held = replay_image(&subscription, session_id);
@@ -1458,6 +1458,19 @@ fn replay_lines(
         return Err(failed_at(end).into());
     }
     Ok(())
+}
+
+/// What a poll of `replay_lines` delivered, with the fault of an image that the driver
+/// withdrew passed over (ADR 0220): the command compares where it read to with the
+/// replay's end itself, and its summary and `unread` name the positions not printed.
+fn but_an_image_that_went(polled: Result<usize, cavalry::Fault>) -> Result<usize, cavalry::Fault> {
+    match polled {
+        Err(cavalry::Fault::Image {
+            reason: cavalry::Fault::UNREAD | cavalry::Fault::END_NOT_SEEN,
+            ..
+        }) => Ok(0),
+        other => other,
+    }
 }
 
 /// The error of a `cavalry:ipc` replay that ended before the command had read its image
