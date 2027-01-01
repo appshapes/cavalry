@@ -18,6 +18,11 @@ has why.
   `WARN` or `FAIL` line whose check begins `cluster-`, and no `WARN
   cluster.vote_floor` line. Every member runs: do not begin an upgrade with a member
   out, or with a member that holds a vote floor.
+- No member's log was cut at its end, as far as you know, and you have no reason to
+  suspect it.
+  `doctor` does not show such a log, and the stop of another member can then lose a
+  committed entry. [Before you stop a member](run-a-cluster.md#before-you-stop-a-member)
+  names the reasons, and what to do first.
 - The newer build on every host: the `cavalry` binary, and the program of the
   service beside each member, built against the same tree. A member's driver, its
   consensus module and its service are of one build.
@@ -93,7 +98,8 @@ has why.
    can cost up to three: each stop of a member that leads at that moment holds
    one, and the member that wins an election may be one you still have to stop.
 
-To step back to the older build, do the same steps with the older build's binary.
+To step back to the older build, do the same steps with the older build's binary. The
+prerequisites are the same too.
 No file that a member keeps differs between version 0 and version 1.
 
 A cluster whose application schedules timers is not stepped back to a build of

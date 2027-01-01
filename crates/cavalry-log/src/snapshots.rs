@@ -581,6 +581,71 @@ const fn slot_offset(slot: usize) -> u64 {
     (HEADER_LENGTH + slot * SLOT_LENGTH) as u64
 }
 
+/// The list as a program beside the member reads it: the member's id and the snapshots
+/// its starts can begin from, in the order they were listed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listing {
+    /// The member whose snapshots these are.
+    pub member_id: i32,
+    /// The snapshots, the newest last.
+    pub entries: Vec<ListedSnapshot>,
+}
+
+impl Listing {
+    /// Reads the list in `dir` and changes nothing, as [`crate::recordings::Listing::read`]
+    /// reads the list of the log's recordings: `None` when the directory holds no file,
+    /// and an error for whatever a reader refuses.
+    pub fn read(dir: &Path) -> Result<Option<Self>, SnapshotsError> {
+        let path = SnapshotsFile::path_in(dir);
+        let io = |what: &'static str| {
+            let path = path.clone();
+            move |source| SnapshotsError::Io { what, path, source }
+        };
+        let file = match File::open(&path) {
+            Ok(file) => file,
+            Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(source) => return Err(io("open")(source)),
+        };
+        let file_length = file.metadata().map_err(io("stat"))?.len();
+        if file_length > FILE_LENGTH as u64 {
+            return Err(SnapshotsError::Length { found: file_length });
+        }
+        let mut bytes = vec![0u8; usize::try_from(file_length).unwrap_or(FILE_LENGTH)];
+        file.read_exact_at(&mut bytes, 0).map_err(io("read"))?;
+        let header = SnapshotsHeader::parse(&bytes, file_length)?;
+        let mut lists = [Vec::new(), Vec::new()];
+        let [list_0, list_1] = &mut lists;
+        let slot_0 = parse_slot(bytes.get(HEADER_LENGTH..).unwrap_or(&[]), list_0);
+        let slot_1 = parse_slot(
+            bytes.get(HEADER_LENGTH + SLOT_LENGTH..).unwrap_or(&[]),
+            list_1,
+        );
+        let slot = choose(slot_0, slot_1)?;
+        let [list_0, list_1] = lists;
+        Ok(Some(Self {
+            member_id: header.member_id,
+            entries: if slot == 0 { list_0 } else { list_1 },
+        }))
+    }
+
+    /// Whether `recording_id` holds the newest listed snapshot of the state it is of, the
+    /// member's own or a service's. `None` for a recording that the list does not name.
+    pub fn is_newest(&self, recording_id: i64) -> Option<bool> {
+        let named = self
+            .entries
+            .iter()
+            .position(|entry| entry.recording_id == recording_id)?;
+        let service_id = self.entries.get(named)?.service_id;
+        Some(
+            !self
+                .entries
+                .iter()
+                .skip(named + 1)
+                .any(|entry| entry.service_id == service_id),
+        )
+    }
+}
+
 /// The file, open, with the list it holds in memory. One writer, the consensus
 /// module; every write syncs before it returns.
 #[derive(Debug)]
@@ -976,6 +1041,34 @@ mod tests {
         assert_eq!(file.entries().first(), Some(&listed(1, 1, 320)));
         assert_eq!(file.entries().last(), Some(&one_more));
         std::fs::remove_dir_all(&dir).expect("the directory is removed");
+    }
+
+    #[test]
+    fn a_program_beside_the_member_reads_the_list_and_which_snapshot_is_newest() {
+        let dir = dir("listing");
+        assert_eq!(Listing::read(&dir).expect("no file is no error"), None);
+        assert!(!SnapshotsFile::path_in(&dir).exists());
+        let mut file = SnapshotsFile::open(&dir, 2).expect("created");
+        for snapshot in [
+            listed(3, CONSENSUS_MODULE, 640),
+            listed(4, 0, 640),
+            listed(6, CONSENSUS_MODULE, 1280),
+        ] {
+            file.list(snapshot).expect("listed");
+        }
+        let listing = Listing::read(&dir).expect("read").expect("a list");
+        assert_eq!(
+            (listing.member_id, &listing.entries[..]),
+            (2, file.entries())
+        );
+        // The service has taken no later one: its first is its newest.
+        assert_eq!(
+            [3, 4, 6, 7].map(|id| listing.is_newest(id)),
+            [Some(false), Some(true), Some(true), None]
+        );
+        std::fs::write(SnapshotsFile::path_in(&dir), b"damage").expect("written");
+        assert!(Listing::read(&dir).is_err(), "damage is not no list");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

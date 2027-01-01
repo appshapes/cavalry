@@ -282,7 +282,12 @@ impl fmt::Display for LogError {
                 "log buffer rejected ({reason}): a recorded frame's {field} is {found}, its position \
                  and recording say {expected}; the segment file is damaged or is another recording's, \
                  and the replay ends at the frame before it: restore the segment file from a backup, \
-                 and `cavalry doctor` names the recording; see {}",
+                 but restore nothing of a cluster member's log and read {}; `cavalry doctor` names \
+                 the recording; see {}",
+                cavalry_proto::doc_url!(
+                    "how-to/run-a-cluster",
+                    "when-a-recording-of-a-members-log-was-deleted"
+                ),
                 cavalry_proto::doc_url!("reference/durable-log", "segment-files")
             ),
             LogError::TooLong { found, limit } => write!(
