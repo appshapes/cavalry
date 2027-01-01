@@ -229,9 +229,9 @@ thing: the elections of 0.1.0 are not yet robust under faults. After some losses
 and cuts, a cluster can stay without a leader for a minute or longer, or until an operator
 acts, and in some cases no step is known. None of them delivers a message wrongly, and in no
 case tried of these limits did the cluster itself lose a committed entry. They were found in
-the code of 0.1.0 before its release, and work items 807, 808, 824, 847, 850, 851, 853 and
-857 have the evidence. The first two were known on 2026-12-31, and the others were found on
-2027-01-01.
+the code of 0.1.0 before its release, and work items 807, 808, 824, 847, 850, 851, 853, 857
+and 862 have the evidence. The first two were known on 2026-12-31, and the others were found
+on 2027-01-01.
 
 Two faults are worse than these limits. The first loses committed entries: **`cavalry
 record --delete` on the recording of a cluster member's own log.** `cavalry doctor`
@@ -294,6 +294,16 @@ kept up was replaced in every run of the tests.
   that grows with the cut.** It ends by itself: after up to 15.6 s in the cuts of
   about a minute that were tried, and after up to 125 s in those of 10 minutes. This
   was shown in memory, and has not been made on running drivers.
+- **A service can stay silent for about 10 s after its member was killed and started
+  again within seconds, while the service program ran on.** By the code, the program
+  notices only when the killed driver's last sign of life is older than the driver
+  timeout, 10 s. If the same member leads again in that time, the cluster commits and
+  no client is answered. An entry that was committed before the service opened its log
+  again is never answered: nothing is lost, but the client does not learn that its
+  entry was committed. In one run the cluster committed 1.4 s after the last start and
+  the client had no answer for 11.7 s; 2,037 of its messages were in the log, and 220
+  were answered. Where another member takes the lead this gap does not come, since
+  that member's service runs.
 
 The steps, where there are any, are in
 [Run a cluster of three members](../how-to/run-a-cluster.md#when-it-does-not-work).
