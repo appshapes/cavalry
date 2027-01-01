@@ -819,51 +819,36 @@ fn the_recordings_kept_are_the_last_1024() {
     assert_eq!(io.recording_at(32_800), None);
 }
 
-/// A member that runs past 1,024 recordings of its log, each of a term it led on a real
-/// driver, forgets the oldest and runs on. Its record then begins where the oldest one
-/// left begins, and without a snapshot it does not start again on that directory: the
-/// refusal names that floor (`docs/how-to/run-a-cluster.md`,
-/// `WARN cluster.log_recordings_forgotten`; work item 825). The start from a snapshot
-/// above such a floor is `tests/snapshot.rs`'s, on a log purged below it.
+/// A member that runs past 1,024 recordings of its log forgets the oldest and runs on.
+/// Its record then begins where the oldest one left begins, and without a snapshot it
+/// does not start again on that directory: the refusal names that floor
+/// (`docs/how-to/run-a-cluster.md`, `WARN cluster.log_recordings_forgotten`; work item
+/// 825). The first recording and the last two are of terms it led on a real driver, and
+/// the table is filled by hand between them: 1,026 real ones took 121 s on a laptop, with
+/// the same end. The start from a snapshot above such a floor is `tests/snapshot.rs`'s,
+/// on a log purged below it.
 #[test]
 fn a_member_that_forgot_a_recording_runs_on_and_needs_a_snapshot_to_start_again() {
     let mut leader = leader("forgets");
-    let terms = i64::try_from(KEPT_RECORDINGS).expect("a count") + 1;
-    let mut bases = Vec::new();
-    let mut end = 0;
-    for term in 0..terms {
-        bases.push(end);
-        leader
-            .module
-            .io
-            .record_term(term, end)
-            .expect("the term is recorded");
-        wait_for("the term's log has its recording", || {
-            leader
-                .module
-                .io
-                .add_log(term, end)
-                .expect("the driver takes the commands")
+    let first_end = lead_a_term(&mut leader, 0, 0);
+    let mut end = first_end;
+    for id in 1..i64::try_from(KEPT_RECORDINGS).expect("a count") {
+        leader.module.io.keep(Kept {
+            recording_id: 9_000 + id,
+            start: end,
+            stop: end + 32,
         });
-        end = leader.append(b"one", end);
-        until_stopped("the log is given up", || leader.module.io.remove_log());
+        end += 32;
     }
+    leader.module.io.stopped_at = end;
+    assert_eq!(leader.module.io.kept.len(), KEPT_RECORDINGS);
+    assert_eq!(leader.module.io.list_counts.forgotten, 0);
+    let end = lead_a_term(&mut leader, 1, end);
     assert_eq!(leader.module.io.kept.len(), KEPT_RECORDINGS);
     assert_eq!(leader.module.io.list_counts.forgotten, 1);
     // It runs on: it leads one more term, whose recording is the first that the record
     // is written for after the oldest was forgotten.
-    leader
-        .module
-        .io
-        .record_term(terms, end)
-        .expect("the term is recorded");
-    wait_for("the next term's log has its recording", || {
-        leader
-            .module
-            .io
-            .add_log(terms, end)
-            .expect("the driver takes the commands")
-    });
+    begin_a_term(&mut leader, 2, end);
     let Leader {
         module,
         log: _log,
@@ -876,7 +861,7 @@ fn a_member_that_forgot_a_recording_runs_on_and_needs_a_snapshot_to_start_again(
     module.close().expect("the member closes");
     let (driver_dir, log_dir) = (_dir.0.join("driver"), _dir.0.join("log"));
     let (floor, _, _) = record_in(&log_dir, 0);
-    assert_eq!(floor, bases[1], "the oldest recording left begins there");
+    assert_eq!(floor, first_end, "the oldest recording left begins there");
 
     let refused = ConsensusModule::start(&driver_dir, &log_dir, &members, 0)
         .expect_err("a log that no longer begins at 0, and no snapshot");
@@ -888,6 +873,31 @@ fn a_member_that_forgot_a_recording_runs_on_and_needs_a_snapshot_to_start_again(
         ),
         "{refused}"
     );
+}
+
+/// Leads `term` from `base` for one entry and gives its log up: where the log then ends.
+fn lead_a_term(leader: &mut Leader, term: i64, base: i64) -> i64 {
+    begin_a_term(leader, term, base);
+    let end = leader.append(b"one", base);
+    until_stopped("the log is given up", || leader.module.io.remove_log());
+    end
+}
+
+/// Begins to lead `term` from `base`: the record of terms and the record of the log's
+/// recordings both name it.
+fn begin_a_term(leader: &mut Leader, term: i64, base: i64) {
+    leader
+        .module
+        .io
+        .record_term(term, base)
+        .expect("the term is recorded");
+    wait_for("the term's log has its recording", || {
+        leader
+            .module
+            .io
+            .add_log(term, base)
+            .expect("the driver takes the commands")
+    });
 }
 
 /// Members 0 and 1 of two, each a module over a driver of its own, as in a cluster:
