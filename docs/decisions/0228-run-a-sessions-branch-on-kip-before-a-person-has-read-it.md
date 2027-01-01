@@ -69,11 +69,11 @@ kind until a person has read those commits. So a session's own branch becomes th
 kind when the agent pushes a fix to it after a review, and a branch of the agent's stays
 so when a session builds on it.
 
-The name is what the committing program wrote, so two things pass the command that
-should not. Work of the agent's that a session squashes, or copies as a patch, into a
+The name on a commit is the sign and not the rule: what the agent wrote stays the
+agent's when a session carries it over. Two things pass the command that should not. Work of the agent's that a session squashes, or copies as a patch, into a
 commit of its own carries the session's name: a person reads such work first, whatever
-name the commit has. And a name can be forged: the rule guards against a mistake, and
-not against that.
+name the commit has. And a name is what the committing program wrote and can be forged:
+the rule guards against a mistake, and not against that.
 
 The workflow holds none of these terms by itself, and the alternatives below say why.
 
@@ -106,8 +106,8 @@ The workflow holds none of these terms by itself, and the alternatives below say
 - The first run of a session's branch under the owner's decision, run 53214691139 of
   2027-01-01, took 13 min 20 s on `kip`, from 23:14:05 to 23:27:25 UTC. 1,317 tests
   passed and none failed by the test harness's count. The run is red by two tests of
-  that branch, not on `master` then, that need a user namespace, which `kip` does not
-  give the runner's user.
+  that branch, not on `master` then, that need a user namespace, which `kip` did not
+  give the runner's user until later that day.
 - `scripts/heavy-workflow-test.py` holds what the terms lean on: no pull request and no
   push starts the workflow, its input is a branch's name that a hosted job resolves in
   this repository, no token is left on the host, and one run at a time holds it.
@@ -123,9 +123,10 @@ nothing of the developer's machine.
 
 **What is given up:** a person's reading between the code and the host. A session's
 branch can hold a mistake, or something harmful that the session was led into by a page
-it read, a dependency it added or an issue that a stranger wrote. It then runs on `kip` as the runner's user, and can
-read and change what that user can: the runner's home and its build directories, which
-the next run uses. It can also take the processors and the drive that the soak shares.
+it read, a dependency it added or an issue that a stranger wrote. It then runs on `kip`
+as the runner's user, and can read and change what that user can: the runner's home and
+its build directories, which the next run uses. It can also take the processors and the
+drive that the soak shares.
 
 **What still keeps a stranger's code off the hosts** is as it was (ADR 0183, Decision
 7). A pull request from outside waits for a maintainer's approval before any workflow
