@@ -194,7 +194,7 @@ commit of ADR 0187 it does not yet name them.
 | A standby | Works: marked in the members string, promoted by restarts | Done |
 | An upgrade one member at a time | Works within one major version, gated on the loopback | Done |
 | Commands that show a cluster or ask for a snapshot | `cavalry snapshot` asks the leader for a snapshot and waits until it lists its own (ADR 0147); no command shows a cluster | After the beta |
-| A log purged below a snapshot | By hand, with the member stopped | After the beta |
+| A log deleted below a snapshot | By hand, with `cavalry record --delete`, while the member runs | After the beta |
 | Dynamic membership, authentication, suspend and resume | Absent | Out |
 | Encryption, a metrics export, a console, discovery, Kubernetes, kernel bypass, Windows | Absent | Out |
 | Packages | 0.1.0 is the first version to install, as [Install Cavalry](../how-to/install-cavalry.md) says. The nine crates are publishable, and `just package` dry-runs their publish to crates.io in dependency order (ADR 0192). The Python client's wheel, the .NET client's NuGet package, `AppShapes.Cavalry`, the JVM client's jar, `com.appshapes:cavalry`, and the Node client's npm package, `@appshapes/cavalry`, are built, installed and run in CI by `just package` (ADR 0166, ADR 0178). So is the Go module as a release's tag will hold it, with the static library of each platform in the tag's commit alone, which `just package` makes on `HEAD` and never pushes to origin (ADR 0193). So is the driver's release file for each platform, the `cavalry` binary a release attaches to its GitHub Release for a user without Rust, which `just package` packs and runs unpacked outside the checkout (ADR 0196). One development build of the Python wheel, version 0.0.0, is on PyPI to hold the name `cavalry-client`: it is not to be installed. On npm, version 0.0.0 of `@appshapes/cavalry`, a manifest and a README with no code, holds that name the same way and is not to be installed either | Feature 10 |
@@ -228,33 +228,22 @@ are the main ones found by 2027-01-01, and the list is not complete. Most of the
 thing: the elections of 0.1.0 are not yet robust under faults. After some losses, restarts
 and cuts, a cluster can stay without a leader for a minute or longer, or until an operator
 acts, and in some cases no step is known. None of them delivers a message wrongly, and in no
-case tried of these limits did the cluster itself lose a committed entry. They were found in
-the code of 0.1.0 before its release, and work items 807, 808, 824, 847, 850, 851, 853, 857
-and 862 have the evidence. The first two were known on 2026-12-31, and the others were found
-on 2027-01-01.
+case tried of these limits did the cluster itself lose a committed entry. One of them names
+the cuts of a member's log, made by hand, after which it can. They were found in the code of
+0.1.0 before its release, and work items 807, 808, 824, 847, 850, 851, 857 and 862 have the
+evidence. The first two were known on 2026-12-31, and the others were found on 2027-01-01.
 
-Two faults are worse than these limits. The first loses committed entries: **`cavalry
-record --delete` on the recording of a cluster member's own log.** `cavalry doctor`
-names it when the log directory's file system fills. The member then starts again with
-a shorter log, and votes as if it had lost nothing. In two runs of three members,
-where another member was behind and the leader was then lost, hundreds of entries that
-had been answered to a client were gone from every member. By the code, `--truncate`
-can do the same. Do not run `--stop`, `--purge`, `--delete` or `--truncate` for a
-member's log: [Free room on a member's
-disk](../how-to/run-a-cluster.md#free-room-on-a-members-disk) has the one exception,
-and what to do when it has been done.
-
-The second stops the cluster: **a new leader can commit nothing when no running
-follower holds all of its log.** The leader and the follower that it has to bring
-level wait for each other. In memory, one entry was enough that the new leader had not
-been told is committed, as is usual while clients send. Shown on three real members,
-one run each, for the 90 s watched: after the leader was lost and a follower that had
-been far behind was started again, and after all three were started again when the
-leader had been ahead. In one more run, watched for 30 s, both followers had been away
-for 15 s and the leader was never stopped. By the code it does not end by itself. To
-stop one follower and start it again ended it within 3 s, in one run of each of the
-first two cases, and every answered entry was kept. A leader lost while both followers
-kept up was replaced in every run of the tests.
+One fault is worse than these limits. It stops the cluster: **a new leader can commit
+nothing when no running follower holds all of its log.** The leader and the follower
+that it has to bring level wait for each other. In memory, one entry was enough that
+the new leader had not been told is committed, as is usual while clients send. Shown
+on three real members, one run each, for the 90 s watched: after the leader was lost
+and a follower that had been far behind was started again, and after all three were
+started again when the leader had been ahead. In one more run, watched for 30 s, both
+followers had been away for 15 s and the leader was never stopped. By the code it does
+not end by itself. To stop one follower and start it again ended it within 3 s, in one
+run of each of the first two cases, and every answered entry was kept. A leader lost
+while both followers kept up was replaced in every run of the tests.
 
 - **A leader whose log directory has no room stays leader, and the cluster commits
   nothing until you stop that member.**
@@ -271,13 +260,28 @@ kept up was replaced in every run of the tests.
   member: the member starts and leads, but it commits nothing, and a client that
   connects is refused after 20 s. Neither `cavalry run` nor `cavalry doctor` says so.
   Run three members.
-- **A new cluster can elect no leader when its first leader loses its log directory in
-  the cluster's first moments.** With that directory the cluster elects again. Without
-  it the one step is a new cluster, which gives up the entries of those first moments,
-  and some or all of them can be committed. The same can come later in a cluster's
+- **A new cluster can elect no leader when its first leader loses its log in the
+  cluster's first moments.** That is its log directory, or the recordings in it. With
+  that directory whole the cluster elects again. Without it the one step is a new
+  cluster, which gives up the entries of those first moments, and some or all of them
+  can be committed and answered to a client. The same can come later in a cluster's
   life, while `cavalry doctor` still prints `WARN cluster.vote_floor` for a member that
-  was given a new log directory. Then only the lost directory helps, and a new
-  cluster would give up everything committed.
+  was given a new log directory. Without that directory there is a step that gives up
+  the entries that only this member still holds, and a new cluster would give up
+  everything committed.
+- **When recordings were deleted from the end of every voter's log, nobody leads.** A
+  member that finds the end of its log missing at its start gives no vote until it has
+  caught up with a leader. When every voter is in that state, nothing ends it by itself.
+  The one step is a new cluster, which gives up everything committed. Work item 859 is to
+  bring a better one.
+- **A member does not see every cut of its log.** It starts and votes as if it had lost
+  nothing after a recording of its log was truncated or purged, after its newest segment
+  files were removed by hand, after a first recording was deleted that reached past the
+  ones after it, and on an older copy of its log directory. A committed entry can then
+  be lost. Never do any of these to a member's log directory. `cavalry record` does the
+  first two with `--truncate` and `--purge`, and nothing refuses them for a member's
+  log: [Free room on a member's
+  disk](../how-to/run-a-cluster.md#free-room-on-a-members-disk) has what to do instead.
 - **A cluster can go without a leader after its leader restarts.** It needs a leader
   that stops while it holds an entry no other member has, and that is back about 10 s
   later, as the others begin to vote. With three voters the cluster can then be

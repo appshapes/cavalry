@@ -238,6 +238,19 @@ impl Safety {
         }
     }
 
+    /// Deletes `member`'s recordings of the log that begin at or above `position`, and
+    /// starts it again on what is left ([`Cluster::delete_recordings_from`]). What it
+    /// had appended before is kept, as at a wipe: a position it reported can still
+    /// count toward a commit, and what was committed by it has to stay.
+    pub fn delete_recordings(&mut self, cluster: &mut Cluster, member: i32, position: i64) {
+        let appended = cluster.append_position(member).unwrap_or(0);
+        cluster.delete_recordings_from(member, position);
+        self.restart(cluster, member);
+        if let Some(index) = self.ids.iter().position(|&id| id == member) {
+            self.appended_before_wipe[index] = self.appended_before_wipe[index].max(appended);
+        }
+    }
+
     /// Steps until `done`, for at most `limit_ms`, and returns how many steps it took.
     pub fn run_until(
         &mut self,

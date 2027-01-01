@@ -1000,6 +1000,45 @@ const LIVE_ADD_WINDOW: i64 = {
     }
 };
 
+/// The vote floor a member's start stores before it writes the list of its log's
+/// recordings, or `None` for none (`spec/cluster.md`, "A member's start"; ADR 0213):
+/// `last_recordings_missing` whether the driver's catalog lacks the last recordings that
+/// the list names, `held` the floor the member's record of terms holds, −1 for none.
+///
+/// Such a log is shorter than the member may have reported, by a recording deleted or by
+/// a truncation that its stop cut short, and nothing on its disk tells the two apart. So
+/// the member withholds until it has joined a leader's live log and passed that leader's
+/// floor answer, which is what ends any floor (ADR 0161, ADR 0163). The floor is 0, since
+/// the answer and not the floor's value is what says that the member has caught up. A
+/// floor held already stays.
+pub(crate) const fn floor_at_start(last_recordings_missing: bool, held: i64) -> Option<i64> {
+    if last_recordings_missing && held < 0 {
+        Some(0)
+    } else {
+        None
+    }
+}
+
+/// The candidate term a member's start stores before it deletes terms from its record, or
+/// `None` for none (`spec/cluster.md`, "A member's start"; ADR 0213): `last` the record's
+/// highest term and its term base log position, `end` the end of the member's log, `stored`
+/// the candidate term stored, −1 for none.
+///
+/// A start deletes each term based above the end of the log. A term the member followed and
+/// did not vote in stands in the record alone. Were it forgotten, the member could follow a
+/// leader that the term deposed, and clear its vote floor behind it. The record's bases
+/// never fall, so where any term goes the highest goes.
+pub(crate) const fn candidate_term_at_start(
+    last: Option<(i64, i64)>,
+    end: i64,
+    stored: i64,
+) -> Option<i64> {
+    match last {
+        Some((term, base)) if base > end && term > stored => Some(term),
+        _ => None,
+    }
+}
+
 /// One cluster member's consensus state: its role, its election, its terms and the
 /// positions it knows. See the module's page for how it is driven.
 #[derive(Debug)]
@@ -3820,5 +3859,35 @@ impl Consensus {
             return Ok(usize::from(self.send_append_position(clock, io)));
         }
         Ok(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{candidate_term_at_start, floor_at_start};
+
+    /// What a start keeps of a term its record loses (ADR 0213).
+    #[test]
+    fn a_start_stores_the_highest_term_it_deletes_when_no_vote_of_it_is_stored() {
+        // Based above the end of the log, so the record loses it.
+        assert_eq!(candidate_term_at_start(Some((3, 64)), 32, -1), Some(3));
+        assert_eq!(candidate_term_at_start(Some((3, 64)), 32, 2), Some(3));
+        // Based at the end, so the record keeps it.
+        assert_eq!(candidate_term_at_start(Some((3, 64)), 64, -1), None);
+        // Stored already, or a higher one is.
+        assert_eq!(candidate_term_at_start(Some((3, 64)), 32, 3), None);
+        assert_eq!(candidate_term_at_start(Some((3, 64)), 32, 4), None);
+        // No term recorded.
+        assert_eq!(candidate_term_at_start(None, 0, -1), None);
+    }
+
+    /// A start takes a floor of 0 for recordings that are missing, and leaves a floor the
+    /// member holds as it is (ADR 0213).
+    #[test]
+    fn a_start_takes_a_floor_for_missing_recordings_and_leaves_one_it_holds() {
+        assert_eq!(floor_at_start(true, -1), Some(0));
+        assert_eq!(floor_at_start(false, -1), None);
+        assert_eq!(floor_at_start(true, 0), None);
+        assert_eq!(floor_at_start(true, 96), None);
     }
 }

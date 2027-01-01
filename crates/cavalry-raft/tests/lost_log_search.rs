@@ -35,6 +35,11 @@
 //! voted for a second candidate of the same term, so that two members led one term;
 //! `tests/vote_in_one_term.rs` holds the rule that ends it.
 //!
+//! In its second form a member loses its last recordings of the log in the place of its
+//! whole directory, and keeps its record of terms (ADR 0213). That is drawn while the
+//! third member is behind or stopped too, as long as one other member holds what was
+//! committed.
+//!
 //! The rules of ADRs 0161 and 0163 are not held here. With the clear at the join or
 //! the floor answer taken out, or the answer read where the last duty cycle left it,
 //! seeds 1 to 500 find nothing (work item 467): each case is several of these draws,
@@ -65,6 +70,11 @@ const IDS: [i32; 3] = [0, 1, 2];
 /// votes. Seeds 779, 1573 and 2983 did so until the stalls and held frames of work
 /// item 467 moved the search's paths.
 const SEEDS: [u64; 5] = [1, 804, 937, 1765, 1961];
+
+/// The seeds `just test` runs of the form that deletes recordings. With ADR 0213's rule
+/// taken out each of them elects a leader that lacks a committed entry, and 240 of seeds 1
+/// to 1,000 do or end with such a log.
+const DELETED_SEEDS: [u64; 5] = [4, 11, 38, 40, 50];
 
 /// A xorshift generator: the search is the seed's alone.
 struct Draw(u64);
@@ -103,6 +113,8 @@ fn setting(name: &str, default: u64) -> u64 {
 #[derive(Default)]
 struct Drawn {
     wipes: u64,
+    /// The wipes of the form that deletes recordings that left a log shorter than it was.
+    deletions: u64,
     caught_up: u64,
     stalls: u64,
     leaders_stalled: u64,
@@ -117,7 +129,10 @@ struct Drawn {
 
 /// Runs `seed` for `length_ms`, the check of every step failing the test where it
 /// fails, and returns what it drew.
-fn search(seed: u64, length_ms: u64) -> Drawn {
+///
+/// With `deletes` a member loses its last recordings of the log and keeps its record of
+/// terms, where it otherwise loses its whole log directory (ADR 0213).
+fn search(seed: u64, length_ms: u64, deletes: bool) -> Drawn {
     let mut safety = Safety::new(&IDS);
     let mut cluster = Cluster::with_election(&IDS, seed).expect("three members");
     let mut draw = Draw(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
@@ -186,7 +201,13 @@ fn search(seed: u64, length_ms: u64) -> Drawn {
         }
         if let Some(member) = wiped {
             let floor = cluster.member(member).expect("a member").vote_floor();
-            if floor >= 0 && cluster.append_position(member) >= Some(floor) {
+            // A floor a start stores is 0, so what ends it is its clear (ADR 0213).
+            let caught_up = if deletes {
+                floor < 0
+            } else {
+                floor >= 0 && cluster.append_position(member) >= Some(floor)
+            };
+            if caught_up {
                 wiped = None;
                 drawn.caught_up += 1;
             }
@@ -223,7 +244,15 @@ fn search(seed: u64, length_ms: u64) -> Drawn {
                     .iter()
                     .filter(|&&id| id != member)
                     .all(|&id| cluster.append_position(id) >= Some(commit) && !is_halted(id));
-                if others_hold && !is_halted(member) {
+                // A member that keeps its record of terms and loses recordings may be one
+                // of the two that hold what is committed, while the third is behind or
+                // stopped: that is the case its floor is for (ADR 0213).
+                let one_holds = IDS
+                    .iter()
+                    .filter(|&&id| id != member)
+                    .any(|&id| cluster.append_position(id) >= Some(commit));
+                let may = if deletes { one_holds } else { others_hold };
+                if may && !is_halted(member) {
                     // The member's receiver goes with its process. Half the time the
                     // transport does what `spec/udp.md` allows for a receiver that went
                     // away (ADR 0163, Context): the leader's live sender stands still,
@@ -254,7 +283,17 @@ fn search(seed: u64, length_ms: u64) -> Drawn {
                     if stream_held.is_some_and(|(_, to, _)| to == member) {
                         drawn.streams_across_a_wipe += 1;
                     }
-                    safety.wipe(&mut cluster, member);
+                    if deletes {
+                        // Every recording half the time, else the ones that begin above
+                        // a position drawn from its log.
+                        let held = cluster.append_position(member).unwrap_or(0);
+                        let from = draw.below(2) * draw.below(u64::try_from(held).unwrap_or(0) + 1);
+                        let from = i64::try_from(from).expect("a position");
+                        safety.delete_recordings(&mut cluster, member, from);
+                        drawn.deletions += u64::from(cluster.append_position(member) < Some(held));
+                    } else {
+                        safety.wipe(&mut cluster, member);
+                    }
                     wiped = Some(member);
                     drawn.wipes += 1;
                     // A start ends a stall: the process that stood still is gone.
@@ -266,6 +305,10 @@ fn search(seed: u64, length_ms: u64) -> Drawn {
             3 => {
                 let member = draw.pick(&IDS);
                 if !is_halted(member) && wiped != Some(member) {
+                    // A member that starts again records what follows in a new recording.
+                    if deletes {
+                        cluster.end_recording(member);
+                    }
                     safety.restart(&mut cluster, member);
                     if is_stalled(member) {
                         stalled = None;
@@ -317,18 +360,30 @@ fn search(seed: u64, length_ms: u64) -> Drawn {
 /// members on the way: a search that wiped none would show nothing.
 #[test]
 fn no_committed_entry_is_lost_across_lost_log_directories() {
+    run(&SEEDS, false);
+}
+
+/// The same with members that lose their last recordings and keep their record of terms
+/// (ADR 0213; work item 853).
+#[test]
+fn no_committed_entry_is_lost_across_deleted_recordings() {
+    run(&DELETED_SEEDS, true);
+}
+
+fn run(default_seeds: &[u64], deletes: bool) {
     let length_ms = setting("LOST_LOG_SEARCH_MS", 60_000);
     let seeds: Vec<u64> = match std::env::var("LOST_LOG_SEARCH_FROM") {
         Ok(_) => {
             let from = setting("LOST_LOG_SEARCH_FROM", 1);
             (from..from + setting("LOST_LOG_SEARCH_COUNT", 1)).collect()
         }
-        Err(_) => SEEDS.to_vec(),
+        Err(_) => default_seeds.to_vec(),
     };
     let mut all = Drawn::default();
     for &seed in &seeds {
-        let drawn = search(seed, length_ms);
+        let drawn = search(seed, length_ms, deletes);
         all.wipes += drawn.wipes;
+        all.deletions += drawn.deletions;
         all.caught_up += drawn.caught_up;
         all.stalls += drawn.stalls;
         all.leaders_stalled += drawn.leaders_stalled;
@@ -340,6 +395,7 @@ fn no_committed_entry_is_lost_across_lost_log_directories() {
     }
     let Drawn {
         wipes,
+        deletions,
         caught_up,
         stalls,
         leaders_stalled,
@@ -350,6 +406,10 @@ fn no_committed_entry_is_lost_across_lost_log_directories() {
         stream_losses,
     } = all;
     assert!(wipes > 0, "seeds {seeds:?} wiped no member");
+    assert!(
+        !deletes || deletions > 0,
+        "seeds {seeds:?} deleted no recording"
+    );
     assert!(
         stalls > 0 && leaders_stalled > 0,
         "seeds {seeds:?} stalled {stalls} modules, {leaders_stalled} of them a leader's"

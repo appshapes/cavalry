@@ -220,7 +220,9 @@ that record and written before the vote or the request vote that raises it is se
 so that a member votes once in a term across a restart; a
 raise on following a leader is kept in memory alone, since a member counts toward a
 term only once it has recorded that term, after which init takes the term from its
-record ("Messages during an election"). Which recordings hold a member's log is
+record ("Messages during an election"). A start that deletes a term from the record
+stores the record's highest term as the candidate term first ("A member's start"; ADR
+0213). Which recordings hold a member's log is
 kept there too, in the log recordings file of `spec/durable-log.md`, and a member
 reports no position a recording holds before a list that names the recording is
 synced, so that a member that starts again finds every recording it reported a
@@ -1412,8 +1414,10 @@ the member has not heard, from `cluster.voters_unheard`, and to start them). An 
 with a quorum alone, once the startup canvass timeout passes, rests on a member's state
 being kept, so this page keeps that timeout for a member whose log is not empty.
 
-The **vote floor** is the mark a member that took a leader with its log empty holds
-until it has caught up. A member whose log is empty that takes a leader on a new
+The **vote floor** is the mark a member that took a leader with its log empty, or whose
+start found the last recordings of its log missing, holds until it has caught up. The
+second stores a floor of 0 at its start, before it reads a message ("A member's start";
+ADR 0213), and a floor it held already stays as it is. A member whose log is empty that takes a leader on a new
 leadership term, going to follower replay or to follower log replication, stores that
 message's log position, the leader's append position, as its vote floor before it
 records a term, written and synced in its record of terms (`spec/durable-log.md`,
@@ -1585,7 +1589,12 @@ before (step 5; ADR 0068). Either way the first fact holds, and the second is no
 needed, since the member acknowledged nothing. A member that starts on the log
 directory it kept, with an empty log, needs neither: it recorded no term, so it
 counted toward no commit, and it keeps its candidate term, so it votes once in a
-term.
+term. A member that holds a floor from its start, its last recordings missing ("A member's
+start"; ADR 0213), may start beside a driver that ran on, and may have acknowledged entries.
+Its safety rests on two other things. It keeps its candidate term, so it takes no leader of a term below the highest its record
+held at this start; a term it had dropped before, under a leader whose record lacks it, had
+committed nothing. And it clears its floor only by a floor answer, which
+names this run's session.
 
 One kind of frame is outside the second fact. A frame that a peer wrote before the
 start and that its sender had not yet sent is sent to the new image. The sender holds
@@ -1659,18 +1668,25 @@ last recording's end when that recording ends inside one before it. The catalog 
 lack the last recordings the file names, and no others but the first ones, purged
 below a snapshot (below): a truncation purges a
 member's recordings from the last one back, before it cuts any, and writes the file
-after them ("Messages during an election"), so those are a truncation the member's
-stop cut short, and the log ends at the furthest end of the recordings that are
+after them ("Messages during an election"), so those are taken for a truncation the
+member's stop cut short, and the log ends at the furthest end of the recordings that are
 left, when that end is at or above the position the member's read of its log
-begins at (below). The member then writes the file with the recordings it took, when they are not
-the ones it read, one being gone or holding nothing, and deletes from its record of
-terms each term whose base is above the end of its log, as that truncation would
-have; a start that found the file's last recordings gone or deleted a term is
-counted, once, in `cluster.truncations_finished`, and recordings purged at the
-head of the file, below a snapshot, are not. What
-that truncation had not yet cut stays in the member's log, uncommitted, and the
-leader's next new leadership term has the member cut it. Nothing else shortens the
-log a member starts with.
+begins at (below). Recordings that an operator deleted look the same, and a log they
+held may be one a quorum counted. So a member that finds the file's last recordings
+missing from the catalog, and holds no vote floor, stores a vote floor of 0 in its
+record of terms before it writes the file ("A member that lost its log"; ADR 0213): a
+start after that write finds nothing missing, and the floor is what it still has. The
+member then writes the file with the recordings it took, when they are not
+the ones it read, one being gone or holding nothing, and deletes from its record of terms
+each term whose base is above the end of its log, as that truncation would have. Before
+it deletes one, it stores the record's highest term as its candidate term, when that is
+higher than the one stored: the member may have followed that term without a vote in it,
+and must follow no leader that the term deposed (ADR 0213). A start that found the file's
+last recordings gone or deleted a term is counted, once, in
+`cluster.truncations_finished`, and recordings purged at the head of the file, below a
+snapshot, are not. What that truncation had not yet cut stays in the member's log,
+uncommitted, and the leader's next new leadership term has the member cut it. Nothing
+else shortens the log a member starts with.
 
 A start that cannot finish leaves what a later start needs. A `stop recording` that
 is refused, or whose stop the catalog does not show within the stop timeout, 1 s,
@@ -1764,13 +1780,14 @@ nothing below it. The position assumes a service whose program asks it to start
 from its snapshot ("A service's start"). The member cannot tell whether it does,
 and lists the snapshots of a service that never asks all the same; such a service
 reads the log from position 0 at every start. Beside a service whose program asks,
-an operator purges the recordings of a member's log that stopped at or below the
-position, and none above it; beside one whose program takes snapshots and never
-asks, none. Beside a member whose service takes no snapshot the position stays 0,
-and nothing is purged. The position is of the newest snapshots the member lists. A
-start that passed a snapshot over, the member's or the service's, read its log from
-an older snapshot or from position 0, and the next start does so again: an
-operator purges by the position only while `cluster.snapshots_passed_over` and
+an operator deletes the recordings of a member's log that stopped at or below
+the position, the first one first, when the next one begins at or below it too,
+and none above it; beside one whose program takes snapshots and never asks,
+none. Beside a member whose service takes no snapshot the position stays 0, and
+nothing is deleted. The position is of the newest snapshots the member lists. A
+start that passed a snapshot over, the member's or the service's, read its log
+from an older snapshot or from position 0, and the next start does so again: an
+operator deletes by the position only while `cluster.snapshots_passed_over` and
 `cluster.service_snapshots_passed_over` of the member are 0.
 
 A member does not start, and says why and what to do, in each of these cases. Its
@@ -2322,11 +2339,17 @@ is never purged while it is live: the driver refuses that with code 24. One that
 has stopped while its member names it still can be, and for a position that such
 a purge took, at or above the live start position, the service's answer is no log
 yet for as long as the member names that recording; once the member has left its
-log its file lists the recording, and code 23 is the caller's. An operator purges
-a recording of a member's log while the member is stopped, when it names no
-recording (`counters.toml`, `cluster.log_purge_position`): a service whose
-position such a purge took is told so by code 23 once its member names a
-recording again, and one that is ahead of its member's live recording waits.
+log its file lists the recording, and code 23 is the caller's. An operator
+deletes a recording of a member's log while the member runs, since the position
+is a gauge that goes with the member (`counters.toml`,
+`cluster.log_purge_position`), and only below that position, where neither the
+member nor a service that starts from its newest snapshot reads. A service whose
+position a purge took all the same is told so by code 23 once its member names a
+recording again, and one whose recording was deleted by code 21 while the
+member's file still lists that recording, and by code 23 once the member has
+started again, since its file then lists it no more and the replay is asked of
+the live recording. The service reports both to its caller. One that is ahead of
+its member's live recording waits.
 
 It reads session messages, timer events,
 session open and close events, cluster actions and new leadership term events in log
@@ -2765,7 +2788,7 @@ that a reader of a counters file knows which transition it saw.
 | `cluster.leadership_terms_ignored` | a new leadership term ignored for its term: below the reader's candidate term in canvass, or not the candidate term in a ballot state; or read by a member that owes a truncation it could not then finish (ADR 0148) |
 | `cluster.voters` | a gauge: the members to which the member's own string gives a vote, one bit for each member of the string in the rising order of their ids, the lowest id's bit the lowest, set for a voter: 7 for a string of four members whose highest id is a standby. It does not change while the member runs ("Standbys"; ADR 0134) |
 | `cluster.standby` | a gauge: 1 when the member's own string marks it a standby, 0 when it gives it a vote. It does not change while the member runs ("Standbys") |
-| `cluster.vote_floor` | a gauge: the member's vote floor, the leader's append position when it took that leader with its log empty, 0 included, and for as long as it holds which it withholds its vote and seeks no leadership; −1 for none. It changes once more after it is stored, to −1, when the member clears it, having joined a leader's live log since it stored the floor and in this run of its module with its append position at or past the floor and, from version 3, at or past a floor answer it took, counted in `cluster.vote_floors_cleared` ("A member that lost its log"; ADR 0145, ADR 0161, ADR 0163) |
+| `cluster.vote_floor` | a gauge: the member's vote floor: the leader's append position when it took that leader with its log empty, 0 included, or 0 when its start found the last recordings of its log missing from the catalog and it held no floor. For as long as it holds one, it withholds its vote and seeks no leadership; −1 for none. It changes once more after it is stored, to −1, when the member clears it, having joined a leader's live log since it stored the floor and in this run of its module with its append position at or past the floor and, from version 3, at or past a floor answer it took, counted in `cluster.vote_floors_cleared` ("A member that lost its log"; ADR 0145, ADR 0161, ADR 0163, ADR 0213) |
 | `cluster.vote_floors_cleared` | a vote floor the member cleared, having joined a leader's live log since it stored the floor and in this run of its module with its append position at or past the floor and, from version 3, at or past a floor answer it took, after which it votes as any voter does ("A member that lost its log"; ADR 0161, ADR 0163) |
 | `cluster.floor_answers_sent` | from version 3, a floor answer the leader sent a member that holds a vote floor and asked, at most one each leader heartbeat interval for each member ("A member that lost its log", "The floor answer"; ADR 0163) |
 | `cluster.floor_answers_ignored` | from version 3, a floor answer the member read and did not take: one that named another member, came from a member that is not its leader or for a term not its leader's, or named a session other than its own consensus publication's to that leader, as an answer to its earlier run does ("The floor answer"; ADR 0163) |
@@ -2794,7 +2817,7 @@ that a reader of a counters file knows which transition it saw.
 | `cluster.log_recordings_listed` | a list of the recordings of the member's log written to its log recordings file and synced: the list a creation writes, and each list after it, at the four moments of `spec/durable-log.md`, "The driver" ("The log"; ADR 0108) |
 | `cluster.log_recordings_unsynced` | a duty cycle in which the member could not write or sync its log recordings file, so that the recording it had to list stayed out of its log and its append position did not count it; the next cycle writes again ("The log"; ADR 0108) |
 | `cluster.log_recordings_forgotten` | a recording of its log that the member forgot, its table holding 1,024 stopped ones already: the member replays nothing below its oldest kept recording to a member or a service from then on, and starts again on its log directory only from a snapshot of a position at or above where its log then begins ("A member's start"; ADR 0091, ADR 0108, ADR 0130) |
-| `cluster.truncations_finished` | a start that finished a truncation the member's stop had cut short: the last recordings its file names were gone from the catalog, or its record of terms held a term based above the end of its log ("A member's start"; ADR 0108) |
+| `cluster.truncations_finished` | a start that found the end of the member's log cut: the last recordings its file names were gone from the catalog, or its record of terms held a term based above the end of its log. It finishes a truncation the member's stop had cut short, and cannot tell it from a deletion or a truncation by another client ("A member's start"; ADR 0108, ADR 0213) |
 | `cluster.snapshot_position` | a gauge: the log position of the newest snapshot of its consensus module that the member's snapshots file lists, −1 while it lists none ("Snapshots"; ADR 0129) |
 | `cluster.snapshot_actions` | a cluster action asking for a snapshot that the member appended while it led, at the snapshot interval, for its own process or for a control toggle ("Snapshots") |
 | `cluster.snapshots_begun` | a snapshot the member began: it read the action and, in that duty cycle, started a recording of its one publication on the snapshot stream, which it added at its start ("Snapshots") |
@@ -2809,7 +2832,7 @@ that a reader of a counters file knows which transition it saw.
 | `cluster.service_snapshots_taken` | a snapshot the service beside the member wrote and sent its service ack for; the service adds the counter, with its member's id as the key ("Snapshots") |
 | `cluster.service_snapshots_failed` | a snapshot the service beside the member gave up, for one of the reasons of "A service's snapshot"; the service adds the counter, with its member's id as the key |
 | `cluster.service_snapshot_recording_id` | a gauge: the id, in the catalog of the member's driver, of the recording of the newest snapshot of a service that the member lists, −1 while it lists none; a service that starts from a snapshot reads it ("A service's start"; ADR 0132) |
-| `cluster.log_purge_position` | a gauge: the position the member's log is needed from, the lower of the log positions of the newest snapshot of its consensus module and of the newest snapshot of a service that it lists, 0 while it lists no snapshot of one of the two; a recording of the log that stopped at or below it may be purged when the service's program asks it to start from its snapshot, and none beside a service whose program never asks ("A member's start") |
+| `cluster.log_purge_position` | a gauge: the position the member's log is needed from, the lower of the log positions of the newest snapshot of its consensus module and of the newest snapshot of a service that it lists, 0 while it lists no snapshot of one of the two; a recording of the log that stopped at or below it, and whose next one begins at or below it, can be deleted when the service's program asks it to start from its snapshot, and none beside a service whose program never asks ("A member's start") |
 | `cluster.service_snapshot_start_position` | a gauge: the log position of the snapshot the service beside the member started from, −1 when the member named one and the service passed it over; the service adds the counter, with its member's id as the key, when its program asks it to start from a snapshot and the member names one ("A service's start") |
 | `cluster.service_snapshots_passed_over` | a snapshot that the service beside the member was told of at its start and could not take, so that it reads the log from position 0; a refusal of its replay is one only when it is for the recording, error code 21 or 23, and any other refusal is the start's error and is not counted; the service adds the counter as the one before it ("A service's start") |
 | `cluster.control_toggle` | a gauge that a command on the member's host adds, with the member's id and then the toggle's id as the key, and the command alone writes: 4, snapshot, asks the member for a snapshot, and every other value is no request of this version ("Snapshots", "The control toggle"; ADR 0147) |
