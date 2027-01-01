@@ -3,7 +3,7 @@
 Move a running cluster of three members to a newer build of Cavalry without
 stopping the cluster: one member at a time, each on the directories it has. The
 cluster commits throughout, but for about 11 s when its leader is stopped, which
-is how long the others take to elect the next. The
+is how long the others take to elect the next. Step 6 says when it can be longer. The
 rule this page follows is in
 [`spec/cluster.md`, "Roles and the election"](../reference/cluster.md#roles-and-the-election),
 under "Versions and the upgrade", and
@@ -77,6 +77,11 @@ has why.
 6. Do steps 2 to 4 for the leader, last. When it stops, the two others wait the
    leader heartbeat timeout, 10 s, and then elect one of them. About 11 s after
    the stop, `doctor` on one of them says `the leader in term` with the next term.
+   Start the member you stopped at once, so that it runs within about 5 s of stopping,
+   or only after one of the others says that it leads. A leader that is back about 10 s
+   after it stopped, as the others begin to vote, can leave the cluster without a leader
+   for a minute or longer
+   ([Known limits of a cluster in 0.1.0](../explanation/where-cavalry-is-and-what-is-left.md#known-limits-of-a-cluster-in-010)).
    Nothing is committed in those seconds. A client's session moves to the new
    leader by itself. The member you stopped starts as a follower of that leader.
    Upgrading the leader last costs the cluster one election. In any other order it

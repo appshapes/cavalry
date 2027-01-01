@@ -1,0 +1,93 @@
+# 0211. Ship 0.1.0 with four known limits of a cluster, and say them in its pages
+
+- **Status:** Accepted
+- **Date:** 2027-01-01
+- **Invariants affected:** 3, 4, 5, 6
+- **Supersedes:** none. It adds to ADR 0195, "What 0.1.0 does not hold".
+
+## Context
+
+Every check of 0.1.0 was green at commit fc18ee8a. In the night before the tag, four limits
+of a cluster were found in that commit's code:
+
+1. `cavalry doctor` can give a wrong reason when a cluster elects no leader.
+2. A cluster of one member starts and leads, and commits nothing.
+3. A new cluster can elect no leader when its first leader loses its log directory in the
+   cluster's first moments.
+4. A cluster can go without a leader for a minute or longer when its leader stops and is
+   back about 10 s later, as the others begin to vote.
+
+None of them delivers a message wrongly or loses a committed entry, so none of them blocks
+a release by itself (`CLAUDE.md`, invariant 1). One way out of the third, a new cluster, can
+give up a committed entry. It is for a member whose log directory is gone for good.
+
+The pages at fc18ee8a said things that these limits make untrue. The README said that a
+leader whose process ends "is replaced in about 11 s". A release's README, book and packages
+are frozen at its tag.
+
+## Decision
+
+0.1.0 ships with the four limits, and its own pages say them. The README names the two that
+a reader is most likely to meet. [Known limits of a cluster in
+0.1.0](../explanation/where-cavalry-is-and-what-is-left.md#known-limits-of-a-cluster-in-010)
+has all four, each with what to do. The how-to pages that stop a leader say when to start it
+again. No behaviour changes, and every check of a release runs again at the new commit.
+
+Whether 0.1.0 goes out so is the owner's choice. This record lands only once the owner has
+chosen it, and work item 371 holds the answer.
+
+## Alternatives considered
+
+- **Ship fc18ee8a, and name the limits in the GitHub Release's text alone.** That text can
+  be changed after the release, and the packages cannot. Lost: a reader of the README or the
+  book would be promised what the fourth limit breaks, for as long as 0.1.0 is used.
+- **Hold 0.1.0 until the limits are mended.** The mends of the third and the fourth change
+  the rules of the election, and each needs a seeded search of its own. Lost: that is about a
+  week by the leading session's reckoning, and no limit is a wrong delivery.
+- **Mend the first or the second before the tag.** Lost: either is a change of behaviour or
+  of a counter, which needs its own tests, and the third and the fourth would stay.
+
+## Evidence
+
+All of it is at fc18ee8a, on one Mac, on 2027-01-01.
+
+- **The first limit.** Three `cavalry run` processes: two of three ran, nobody led, and both
+  printed that fewer than a quorum run or reach each other. The stopped member was started
+  on the log directory it kept, and every election was closed 1.1 s later. In memory, five
+  seeds held that no committed entry is lost (work item 808).
+- **The second.** One `cavalry run` process led for 30 s with its append and commit position
+  at 0, and a client was refused after 20 s (work item 847).
+- **The third.** Three seeds of a seeded search in memory, each with the leader's log directory
+  replaced 17 or 18 ms after its election closed and messages up to 200 ms late. Then on
+  drivers, three drivers and three members in one test process, twice at the first try: a
+  relay lost the first leader's answers and nothing else, three entries were committed, the
+  leader's log directory was replaced, and nobody led in the 25 s watched. Started again on
+  the directory it had, the member ended it 20 of 20 times in memory and once on drivers,
+  where a leader came after 0.5 s and every service read all the entries. Without the relay
+  a try on drivers did not make the state.
+- **The fourth, in memory alone,** over 20 seeds, three voters and five, and messages up to
+  1, 20 and 200 ms late:
+  - A leader back 0.1 s to 9.5 s after it stopped: 0 of 840 cases had no leader within 5 s.
+  - A leader back once another member leads: 0 of 720.
+  - The way out that the page gives ended 466 of 466 cases without a leader, the slowest
+    after 4.4 s. Starting another voter again failed in 39 of 294, so the page does not give
+    it.
+  - No committed entry was missing in any case.
+
+## Consequences
+
+- A reader of 0.1.0's packages finds the limits without a network.
+- An operator has a rule to keep: start a stopped leader again at once, or wait until
+  another member leads. No check holds it. A service manager that waits about 10 s before
+  it starts a process again can break it.
+- The fourth has not been made on running drivers. Its words say so.
+- Revisit when a later version mends one of them: its page then says which version does.
+
+## References
+
+- Work items 371, 808 and 847.
+- [ADR 0195](0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md),
+  "What 0.1.0 does not hold".
+- [ADR 0161](0161-hold-a-members-vote-floor-until-it-has-joined-the-live-log-and-then-clear-it.md),
+  whose Consequences accept that a new cluster's followers can elect no leader.
+- [Cut a release](../how-to/cut-a-release.md).

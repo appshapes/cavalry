@@ -37,7 +37,8 @@ users: version 0.1.0, published.
   highly available and fails over by itself, and Brigade's server keeps working.
   Since 2026-12-13, ADR 0187 holds conditions 2, 7 and 8 after the line and others in
   a smaller form: the beta's cluster fails over as it does on `master`, in about 11 s
-  when a leader's process or host is lost.
+  when a leader's process or host is lost, but for the case of a leader that is back as
+  the others begin to vote ([Known limits of a cluster in 0.1.0](#known-limits-of-a-cluster-in-010)).
 - **What is left.** Since 2026-12-14, four of ADR 0138's twelve features, two of
   them in part. Feature 8 is the debts a beta user would meet. Features 10, 11 and 12
   are the release itself. Features 1, 2 and 3 are done: feature 3, the faults an
@@ -202,8 +203,8 @@ commit of ADR 0187 it does not yet name them.
 
 | Fault | Today | The line asks | Lands |
 | --- | --- | --- | --- |
-| The leader's process ends, or its host is lost | Replaced in about 11 s: a timeout of 10 s, then an election of under 1 s. Tests over three drivers on the loopback | The bound stated, and held with processes ended | The beta ships this; the rest after it |
-| The leader is stopped on purpose | The same 11 s | It hands the lead over at once | After the beta |
+| The leader's process ends, or its host is lost | Replaced in about 11 s: a timeout of 10 s, then an election of under 1 s. Tests over three drivers on the loopback. A leader that is back about 10 s after it stopped, as the others begin to vote, can leave the cluster without a leader for a minute or longer ([Known limits](#known-limits-of-a-cluster-in-010)) | The bound stated, and held with processes ended | The beta ships this; the rest after it |
+| The leader is stopped on purpose | The same 11 s, and the same exception | It hands the lead over at once | After the beta |
 | The leader's consensus module is silent while its driver runs | Replaced after 10.3 s to 52.2 s in 17 runs (work item 280) | Within the bound | After the beta |
 | The leader's service is gone, or its recorder cannot sync | Nothing detects a service that is gone (ADR 0118), and no test holds what a member does whose recorder cannot sync. Seen on 2026-12-31 (work item 808): a leader whose log directory has no room stays leader, and the cluster commits nothing until that member is stopped. Nothing committed was lost, and `cavalry doctor` on that member reports `recording-write-failed` | It gives the lead up | After the beta |
 | A follower is cut off or started again | It rejoins about 10 s after the cut is mended; tests over drivers | As today | Done |
@@ -219,6 +220,49 @@ No cluster test crosses hosts and none runs for days. Feature 9 and the release
 candidate's soak were to be those two; both follow the beta (ADR 0187), and work item
 525's one read of the soak that has run on `kip` since 2026-10-31 stands in for the
 soak.
+
+### Known limits of a cluster in 0.1.0
+
+These four were found on 2027-01-01, before the release. None of them delivers a message
+wrongly, and 0.1.0 ships with them.
+
+- **`cavalry doctor` can give a wrong reason when a cluster elects no leader.** When
+  one of three members starts on a new, empty log directory while another member is
+  stopped, the two that run may elect no leader. The `cluster-no-leader` finding then
+  says that fewer than a quorum of the members run or reach each other. That is not
+  the reason: the member on the empty log directory gives no vote until it has heard
+  every member, and `cavalry doctor` on that member says so. Start the stopped member
+  on the log directory it kept: the cluster then elects a leader. No committed entry
+  is lost.
+- **A cluster of one member commits nothing.** 0.1.0 accepts a members string with one
+  member: the member starts and leads, but it commits nothing, and a client that
+  connects is refused after 20 s. Neither `cavalry run` nor `cavalry doctor` says so.
+  Run three members, as the tutorial and the how-to do.
+- **A new cluster can elect no leader when its first leader loses its log directory in
+  the cluster's first moments.** Another member of a new cluster does not stand for
+  leader until it follows the first leader's log and has had that leader's answer. If
+  the first leader's log directory is lost before that, and the member starts again on
+  an empty one, every member can run and none is elected. Starting the members again
+  on the log directories they have now does not help. If you still have that log
+  directory, start the member again on it, and the cluster elects. If not, start the
+  cluster again as a new cluster, every member on a new log directory. That gives up
+  the entries the cluster held from those first moments, and one of them can be a
+  committed entry. This was found by a seeded search of 0.1.0's consensus code in
+  memory, and was then made on running drivers by losing the first leader's answers on
+  the network.
+- **A cluster can go without a leader after its leader restarts.** It needs a leader
+  that stops while it holds an entry no other member has, and that is back about 10 s
+  later, within about a tenth of a second of the others' first vote, or about a second
+  on a slow network. With three voters the cluster can then be without a leader for
+  about a minute, and longer on a slow network. With five voters it can stay without
+  one: none came in the time tried. To avoid it, start a stopped leader again at once,
+  so that it runs within about 5 s of stopping, or wait until `cavalry doctor` on
+  another member shows that another member leads. If it has happened, stop the member
+  that had stopped, wait until `cavalry doctor` shows that another member leads, and
+  start it again on its log directory. In every case tried, the cluster then elected
+  and no committed entry was lost; the entry that only that member held, which was
+  never committed, is dropped. This was found by a seeded search and tests of 0.1.0's
+  consensus code in memory, and has not been made on running drivers.
 
 ## What Brigade's server runs
 
