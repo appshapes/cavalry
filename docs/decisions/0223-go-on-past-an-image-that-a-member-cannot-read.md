@@ -22,7 +22,7 @@ publications. A member that ends at a bound breaks invariant 3.
 
 **A member passes both faults over and counts each.** `cluster.images_beyond_bound` counts
 the images beyond the 256, and `cluster.images_gone` those that were gone. The duty cycle
-does not fail, so there is no pause, and the next poll takes the next image from the queue.
+does not fail, so there is no pause, and the next poll goes on.
 
 The 256 images that were there first are read as before. `cavalry doctor` names each count
 above 0. `spec/cluster.md` states the bound and what the publisher beyond it meets.
