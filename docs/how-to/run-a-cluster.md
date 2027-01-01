@@ -1593,19 +1593,22 @@ that no other voter prints `WARN cluster.vote_floor`, as below.
   - **One of the other two prints it, or both do.** Stop nothing, and wait five
     minutes. With every voter running, a leader can still be elected, and then the case
     for that leader is yours. When no leader is elected within those five minutes, keep
-    every log directory: 0.1.0 has no step for this. What is left is a new cluster,
-    every member on a new log directory, which gives up everything that this one
-    committed.
+    every log directory. When the cut member prints the line too, and a member without it
+    has its whole log, take the entry on recordings that were deleted from the logs of
+    some voters, under `WARN cluster.vote_floor`, above. That is by the rules, and no
+    test begins there. Otherwise 0.1.0 has no step for this. Start nothing and stop
+    nothing. Do not start a new cluster as a way out: that gives up everything that this
+    one committed.
 - **One member alone was cut and it is stopped, no member leads, and every other voter
-  runs.** Leave it stopped, and keep its directory. Look at each of the other two as in
-  the case before this one:
+  runs.** Leave it stopped, and keep its directory. Where a service manager starts it,
+  take it out of its hands. Look at each of the other two as in the case before this one:
   - **Neither of them prints `WARN cluster.vote_floor`.** They elect a leader without the
     cut one, as in that case, and what it says of them holds here.
-  - **One of them prints it, or both do.** They elect nobody while the cut one is
-    stopped, and 0.1.0 has no step for this. Start nothing, stop nothing more, and keep
-    every log directory. To start the cut one can lose an entry that only the member
-    with this line still holds. Do not start a new cluster as a way out: that gives up
-    everything that this one committed.
+  - **One of them prints it, or both do.** A member that prints this line gives no vote
+    until every voter runs, so the two elect nobody, and 0.1.0 has no step for this.
+    Start nothing, stop nothing, and keep every log directory. Never start the cut member
+    on its directory again: a committed entry can be lost that way. Do not start a new
+    cluster as a way out: that gives up everything that this one committed.
 - **Another voter is gone for good.** Stop nothing. 0.1.0 has no step for this: a member
   on an empty directory takes no leader before it has heard every other voter. Two ways
   are left. The cluster runs on as it is, and then no member may fail. Or you start a
