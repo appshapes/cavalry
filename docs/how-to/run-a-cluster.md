@@ -380,15 +380,15 @@ committed once a quorum, two of three, has it on disk.
   read`: the last recordings of the member's log are gone, and the log that is left
   ends below the position the member's start would read it from. A truncation
   never cuts that far, so a recording at or above the snapshot's position was
-  removed, as by a `purge recording` of one recording too many. Delete, with
+  removed, as by a `cavalry record --delete` of one recording too many. Delete, with
   `cavalry record --delete`, only the recordings of a member's log that stopped
   at or below the position its log is needed from, which the member's gauge `cluster.log_purge_position` holds while
   it runs: the lower of the positions of its newest snapshot and of its service's.
   That position assumes a service whose program calls `ClusterService::restore`
   before its first poll. A service whose program takes snapshots and never calls
-  it reads the member's log from position 0 at every start: beside it, purge
+  it reads the member's log from position 0 at every start: beside it, delete
   nothing, whatever the gauge says. The member cannot tell the two apart. And the
-  position is of the newest snapshots the member lists: purge by it only while
+  position is of the newest snapshots the member lists: delete by it only while
   this member's `cluster.snapshots_passed_over` and
   `cluster.service_snapshots_passed_over` are 0, since a start that passed a
   snapshot over read its log from an older one, or from position 0, and the next
