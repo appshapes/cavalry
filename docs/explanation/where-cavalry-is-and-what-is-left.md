@@ -294,16 +294,17 @@ kept up was replaced in every run of the tests.
   that grows with the cut.** It ends by itself: after up to 15.6 s in the cuts of
   about a minute that were tried, and after up to 125 s in those of 10 minutes. This
   was shown in memory, and has not been made on running drivers.
-- **A service can stay silent for about 10 s after its member was killed and started
-  again within seconds, while the service program ran on.** By the code, the program
-  notices only when the killed driver's last sign of life is older than the driver
-  timeout, 10 s. If the same member leads again in that time, the cluster commits and
-  no client is answered. An entry that was committed before the service opened its log
-  again is never answered: nothing is lost, but the client does not learn that its
-  entry was committed. In one run the cluster committed 1.4 s after the last start and
-  the client had no answer for 11.7 s; 2,037 of its messages were in the log, and 220
-  were answered. Where another member takes the lead this gap does not come, since
-  that member's service runs.
+- **When every member is killed and started again at once, the cluster can commit for
+  about 10 s while no client is answered.** One of the members is elected within about
+  a second. By the code, a service program that ran on beside a killed member notices
+  only when that driver's last sign of life is older than the driver timeout, 10 s. An
+  entry that was committed before the service opened its log again is never answered:
+  nothing is lost, but the client does not learn that its entry was committed. The
+  counts of one run on three members fit this: the cluster committed 1.4 s after the
+  last start, the client had no answer for 11.7 s, 2,037 of its messages were in the
+  log, and 220 were answered. It does not come when the leader alone is stopped and
+  started again at once: in four of four runs the others elected another member, whose
+  service ran, and the client had no answer for 10.4 to 10.8 s.
 
 The steps, where there are any, are in
 [Run a cluster of three members](../how-to/run-a-cluster.md#when-it-does-not-work).
