@@ -597,8 +597,9 @@ committed once a quorum, two of three, has it on disk.
   If the cluster has no leader because of this, every voter runs. Stop the member that
   had stopped, wait until `cavalry doctor` on another member says `the leader` and
   `election closed`, and start it again on its log directory. When `cavalry doctor`
-  prints `WARN cluster.vote_floor` for another member, no leader comes while that one
-  is stopped: do not wait, and start it again at once. No run has tried that case.
+  prints `WARN cluster.vote_floor` for another member, no leader comes while the
+  member you stopped is down: do not wait, and start it again at once. No run has
+  tried that case.
 
   In every case tried, the cluster then elected and no committed entry was lost; the
   entry that only that member held, which was never committed, is dropped. This was
