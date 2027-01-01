@@ -124,6 +124,7 @@ test-scripts:
     python3 scripts/macos-workflow-test.py
     python3 scripts/lint-docs-range-test.py
     python3 scripts/lint-names-test.py
+    python3 scripts/lint-api-test.py
     python3 scripts/tidy-test.py
     python3 scripts/gen-counters-test.py
     python3 scripts/decisions-index-test.py
@@ -273,7 +274,7 @@ package:
 # configuration lint below, the header's, the licence notices' and the clients', and the
 # list of the heavy tests above. The notices come before the clients, whose Python
 # package holds a copy of them, so that a stale file is named where it is written.
-lint: fmt-check clippy lint-workspace lint-counters lint-config lint-header lint-notices lint-clients lint-tests lint-names
+lint: fmt-check clippy lint-workspace lint-counters lint-config lint-header lint-notices lint-clients lint-tests lint-names lint-api
 
 # THIRD-PARTY-NOTICES.txt holds the notice of every crate the native library and the
 # driver's binary are built from on each shipped target, and the Python, Node, .NET and
@@ -315,6 +316,13 @@ lint-clients:
     python3 clients/generate.py dotnet --check
     python3 clients/lint.py
     python3 scripts/go-module.py lint
+
+# A patch release moves no spec/ page's version, nor the C ABI's, and breaks no public API
+# of a client (ADR 0195, "What 0.1.x promises"; work item 845): the script compares the
+# tree with the newest release's tag of the same minor version, with git alone, so a
+# checkout needs its tags (`git fetch --tags origin`).
+lint-api:
+    python3 scripts/lint-api.py
 
 # Regenerate every client's package from the committed header (clients/README.md): what
 # to run after a change to the header or to clients/generate.py, then commit the result.

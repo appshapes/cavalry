@@ -355,17 +355,21 @@ def workspace_version() -> tuple[int, int, int]:
     return tuple(int(part) for part in found.groups())
 
 
-def release() -> str | None:
-    """The newest release of this tree's minor version, or None when the tree is the first."""
-    major, minor, patch = workspace_version()
-    tags = [int(found.group(1)) for found in
-            (re.fullmatch(rf"v{major}\.{minor}\.(\d+)", tag) for tag in git("tag", "--list").splitlines()) if found]
-    if tags:
-        return f"v{major}.{minor}.{max(tags)}"
-    if (major, minor, patch) > (0, 1, 0) and patch == 0:
+def release(version: tuple[int, int, int], tags: list[str], here: list[str]) -> str | None:
+    """The newest release of the version's minor among `tags`, or None when `version` is
+    the first. A tag at the commit that is read, one of `here`, is the release being cut
+    and not one to compare it with. A preflight's tag is no release."""
+    major, minor, patch = version
+    patches = [int(found.group(1)) for found in
+               (re.fullmatch(rf"v{major}\.{minor}\.(\d+)", tag) for tag in tags if tag not in here) if found]
+    if patches:
+        return f"v{major}.{minor}.{max(patches)}"
+    # A later minor version may break the last one's API, so its first release has no
+    # base. So does 0.1.0 at its own tag; anywhere else its tag is missing here.
+    if patch == 0 and ((major, minor) != (0, 1) or f"v{major}.{minor}.0" in here):
         return None
-    sys.exit(f"lint-api: no tag v{major}.{minor}.* is in this checkout, so there is no release to compare with; "
-             "run `git fetch --tags origin`, then this again")
+    sys.exit(f"lint-api: no tag v{major}.{minor}.* but this commit's own is in this checkout, so there is no release "
+             "to compare with; run `git fetch --tags origin`, then this again")
 
 
 def main(argv: list[str]) -> int:
@@ -375,7 +379,8 @@ def main(argv: list[str]) -> int:
     if argv and (len(argv) != 2 or argv[0] != "--base"):
         print(__doc__, file=sys.stderr)
         return 2
-    base_name = argv[1] if argv else release()
+    base_name = argv[1] if argv else release(
+        workspace_version(), git("tag", "--list").split(), git("tag", "--points-at", "HEAD").split())
     if base_name is None:
         print("lint-api: this tree is the first release of its minor version, which may break the last one's API")
         return 0

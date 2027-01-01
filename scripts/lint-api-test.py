@@ -170,5 +170,28 @@ class Pages(unittest.TestCase):
         self.assertEqual(len(held), 10, held)
 
 
+class Release(unittest.TestCase):
+    def test_the_release_compared_with(self):
+        tags = ["v0.1.0", "v0.1.0-preflight.3", "v0.1.2", "v0.1.10", "v0.2.0", "clients/go/v0.1.11"]
+        for version, here, base in (
+            ((0, 1, 10), [], "v0.1.10"),
+            ((0, 1, 0), [], "v0.1.10"),
+            # The commit a release is cut from is not held to itself.
+            ((0, 1, 10), ["v0.1.10"], "v0.1.2"),
+            ((0, 2, 0), [], "v0.2.0"),
+            ((0, 2, 0), ["v0.2.0"], None),
+            ((0, 3, 0), [], None),
+        ):
+            with self.subTest(version=version, here=here):
+                self.assertEqual(lint_api.release(version, tags, here), base)
+        self.assertIsNone(lint_api.release((0, 1, 0), ["v0.1.0"], ["v0.1.0"]))
+
+    def test_a_checkout_without_the_tags_fails_and_says_what_to_do(self):
+        for version, tags in (((0, 1, 0), []), ((0, 1, 1), ["v0.1.1-preflight.1"]), ((0, 2, 3), ["v0.1.0"])):
+            with self.subTest(version=version), self.assertRaises(SystemExit) as stopped:
+                lint_api.release(version, tags, [])
+            self.assertIn("git fetch --tags origin", str(stopped.exception))
+
+
 if __name__ == "__main__":
     unittest.main()
