@@ -6,6 +6,7 @@
 
 mod elected_cluster;
 
+use cavalry_proto::cluster::MAX_MEMBERS;
 use cavalry_raft::memory::Cluster;
 use cavalry_raft::{ElectionState, Role};
 use elected_cluster::{Safety, elected};
@@ -483,6 +484,17 @@ fn a_leader_without_room_that_counted_a_voter_just_stopped_names_no_member() {
                 );
             }
         }
+        // Nobody leads, and both say which voter to start: what `cluster-no-leader` in
+        // `cavalry doctor` names it from.
+        assert_eq!(cluster.leader(), None, "seed {seed}");
+        for id in [leader, ahead] {
+            let member = cluster.member(id).expect("a member");
+            assert_eq!(
+                member.voters_silent(),
+                1 << behind,
+                "seed {seed}, member {id}"
+            );
+        }
         let show = |cluster: &Cluster, when: &str| {
             for (id, was) in [(leader, "led"), (ahead, "ahead"), (behind, "stopped")] {
                 let member = cluster.member(id).expect("a member");
@@ -506,5 +518,94 @@ fn a_leader_without_room_that_counted_a_voter_just_stopped_names_no_member() {
         show(&cluster, "after it");
         let took = took.unwrap_or_else(|| panic!("seed {seed}: the cluster is stuck"));
         println!("seed {seed}: committed again {took} ms after the voter came back");
+    }
+}
+
+/// The same with that voter stopped a moment after the disk fills, so that it can hold
+/// entries that the leader's own log lacks: 0 to 9 ms after, by the seed. The member
+/// without room cannot win the first term then, and need not: the voter that comes back
+/// has room and no floor, its log is at least the old leader's, and it is elected with
+/// that member's vote. The member with the floor clears it behind that leader (ADR 0201).
+#[test]
+fn a_voter_that_stopped_with_more_than_the_leader_without_room_leads_once_it_is_back() {
+    let mut longer = 0;
+    for seed in 1..=10 {
+        let ids = [0, 1, 2];
+        let mut safety = Safety::new(&ids);
+        let mut cluster = Cluster::with_election(&ids, seed).expect("three members");
+        safety.run_until(&mut cluster, 5_000, "a leader", |cluster| {
+            cluster.leader().is_some()
+        });
+        let leader = cluster.leader().expect("a leader");
+        let [floor, back] = others(leader);
+        cluster.lose_floor_answers_to(floor, true);
+        safety.run_until(&mut cluster, 10_000, "both follow", |cluster| {
+            [floor, back]
+                .iter()
+                .all(|&id| cluster.election_state(id) == Some(ElectionState::Closed))
+        });
+        cluster
+            .offer(b"by three")
+            .expect("the publication takes it");
+        safety.run(&mut cluster, 100);
+        cluster.fill(leader);
+        cluster.offer(b"no room").expect("the publication takes it");
+        safety.run(&mut cluster, seed - 1);
+        cluster.halt(back);
+        safety.run_until(&mut cluster, 1_000, "the leader gives up", |cluster| {
+            cluster.role(leader) != Some(Role::Leader)
+        });
+        cluster.lose_floor_answers_to(floor, false);
+        safety.run(&mut cluster, 60_000);
+        assert_eq!(cluster.leader(), None, "seed {seed}: nobody leads");
+        let held = [leader, floor, back].map(|id| cluster.append_position(id));
+        let was_longer = held[2] > held[0];
+        cluster.resume(back);
+        let took = commits_without(&mut safety, &mut cluster, leader, 120_000)
+            .unwrap_or_else(|| panic!("seed {seed}: the cluster is stuck, logs {held:?}"));
+        let led = [leader, floor, back].map(|id| cluster.counts(id).expect("a member").terms_led);
+        println!(
+            "seed {seed}: committed again {took} ms after the voter came back; the logs of \
+             the one without room, the one with the floor and the voter ended at {held:?}, \
+             and they led {led:?} terms"
+        );
+        if was_longer {
+            longer += 1;
+            assert_eq!(
+                led[0], 1,
+                "seed {seed}: the one without room led no second term"
+            );
+        }
+    }
+    assert!(longer > 0, "no seed stopped the voter with the longer log");
+}
+
+/// The gauge at its bound: in a cluster of the most members there can be, one that runs
+/// alone names each other voter and not itself, 10 s after it began, and none before. A
+/// voter that comes back is named no more, and a standby never is, since it has no vote.
+#[test]
+fn a_member_without_a_leader_names_every_silent_voter_of_the_largest_cluster() {
+    let ids: Vec<i32> = (0..).take(MAX_MEMBERS).collect();
+    let all = (1i64 << ids.len()) - 1;
+    for standbys in [&[][..], &[3][..]] {
+        let mut cluster = Cluster::with_standbys(&ids, standbys, 1).expect("the most members");
+        let voters = standbys.iter().fold(all, |mask, &id| mask & !(1 << id));
+        for &id in &ids[1..] {
+            cluster.halt(id);
+        }
+        let silent = |cluster: &Cluster| cluster.member(0).expect("a member").voters_silent();
+        for _ in 0..9_900 {
+            cluster.step();
+            assert_eq!(silent(&cluster), 0);
+        }
+        for _ in 0..200 {
+            cluster.step();
+        }
+        assert_eq!(silent(&cluster), voters & !1);
+        cluster.resume(6);
+        for _ in 0..1_000 {
+            cluster.step();
+        }
+        assert_eq!(silent(&cluster), voters & !1 & !(1 << 6));
     }
 }

@@ -353,6 +353,9 @@ pub const CLUSTER_LEADER_WAITS_FOR_VOTERS: CounterId = CounterId(213);
 /// `cluster.leader_waits_on_member`, a client gauge: While cluster.leader_waits_for_voters is 1 and every voter is heard, the lowest id of a voter whose log directory an operator has to replace: it has not shown this leader that it holds no vote floor, it is off this leader's live log, and its log is ahead of the longest log among the rest, so that it does not stand and votes for nobody else; and a quorum without it holds all that this leader's recording holds. Where there are more such voters it names the next once the first is replaced and holds that much again; -1 for none (spec/cluster.md, The commit position; ADR 0201); key: member id (i32), little-endian; label text: the member id in decimal.
 pub const CLUSTER_LEADER_WAITS_ON_MEMBER: CounterId = CounterId(214);
 
+/// `cluster.voters_silent`, a client gauge: While one cluster member has had no leader for the leader heartbeat timeout, 10 s, the voters of its members string, other than itself, from which it has read no report for that long: one bit for each member in the rising order of their ids, the lowest id's bit the lowest, as cluster.voters has them; 0 otherwise, so 0 for a member that leads or follows a leader, and for the first 10 s without one (spec/cluster.md, Counters; ADR 0201); key: member id (i32), little-endian; label text: the member id in decimal.
+pub const CLUSTER_VOTERS_SILENT: CounterId = CounterId(215);
+
 /// `cluster.log_images_lost`, a client counter: Times one cluster follower's image of its leader's log was no longer available, so that it began its election again at init (spec/cluster.md, Roles and the election); key and label as cluster.elections.
 pub const CLUSTER_LOG_IMAGES_LOST: CounterId = CounterId(114);
 
@@ -1576,6 +1579,14 @@ pub const COUNTERS: &[CounterDef] = &[
         scope: Scope::Client,
         doc: "While cluster.leader_waits_for_voters is 1 and every voter is heard, the lowest id of a voter whose log directory an operator has to replace: it has not shown this leader that it holds no vote floor, it is off this leader's live log, and its log is ahead of the longest log among the rest, so that it does not stand and votes for nobody else; and a quorum without it holds all that this leader's recording holds. Where there are more such voters it names the next once the first is replaced and holds that much again; -1 for none (spec/cluster.md, The commit position; ADR 0201); key: member id (i32), little-endian; label text: the member id in decimal.",
         doctor: "At -1 there is nothing to act on. If it names a member for longer than 20 s, stop that member, move its log directory away, and start it on an empty one. What that log holds past the leader's was never committed, and a quorum holds the rest, so nothing committed is lost. Then read the gauge again: another id is a second member in the same state, and not a step that failed, and the same is done for it. Replace the directory of no member that this gauge does not name at that moment.",
+    },
+    CounterDef {
+        id: CLUSTER_VOTERS_SILENT,
+        name: "cluster.voters_silent",
+        kind: Kind::Gauge,
+        scope: Scope::Client,
+        doc: "While one cluster member has had no leader for the leader heartbeat timeout, 10 s, the voters of its members string, other than itself, from which it has read no report for that long: one bit for each member in the rising order of their ids, the lowest id's bit the lowest, as cluster.voters has them; 0 otherwise, so 0 for a member that leads or follows a leader, and for the first 10 s without one (spec/cluster.md, Counters; ADR 0201); key: member id (i32), little-endian; label text: the member id in decimal.",
+        doctor: "This member has no leader and has heard nothing for 10 s from the voters these bits name, in the rising order of the members' ids. Start each of them that is stopped, on the log directory it kept, and check that this host and theirs reach each other's consensus endpoints. A majority that runs can be too few: a voter that holds a vote floor votes only once every voter has reported, and a member that could not write its log stands for leader only after a wait. Replace no log directory for this: a voter that is silent can hold the only other copy of a committed entry. At 0 with no leader, every voter has reported within the last 10 s, or this member has been without a leader for less than that: read cluster.vote_floor and cluster.leader_recordings_stopped on each member.",
     },
     CounterDef {
         id: CLUSTER_LOG_IMAGES_LOST,
