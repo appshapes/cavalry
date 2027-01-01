@@ -30,7 +30,8 @@ are frozen at its tag.
 0.1.0 ships with the four limits, and its own pages say them. The README names the two that
 a reader is most likely to meet. [Known limits of a cluster in
 0.1.0](../explanation/where-cavalry-is-and-what-is-left.md#known-limits-of-a-cluster-in-010)
-has all four, each with what to do. The how-to pages that stop a leader say when to start it
+has all four, each with what to do, and beside them one that was known before: a leader whose
+log directory has no room. The how-to pages that stop a leader say when to start it
 again. No behaviour changes, and every check of a release runs again at the new commit.
 
 Whether 0.1.0 goes out so is the owner's choice. This record lands only once the owner has
@@ -68,8 +69,9 @@ All of it is at fc18ee8a, on one Mac, on 2027-01-01.
 - **The fourth, in memory alone,** over 20 seeds, three voters and five, and messages up to
   1, 20 and 200 ms late:
   - A leader back 0.1 s to 9.5 s after it stopped: 0 of 840 cases had no leader within 5 s.
-  - A leader back 100 ms to 2 s before the others' first vote: 1 of 840, at 200 ms, with five
-    voters and messages up to 200 ms late. It was a pause and not for ever.
+  - A leader back 100 ms to 2 s before the others' first vote: 1 of 840, with five voters and
+    messages up to 200 ms late. It was back 9.9 s after its stop and 200 ms before the vote,
+    and another leader came after 64.6 s.
   - A leader back after the others' first vote: 80 of 240 with five voters and messages up to
     200 ms late, up to a second after it, and 0 of 1,200 in every other setting.
   - A leader back once another member leads: 0 of 720.

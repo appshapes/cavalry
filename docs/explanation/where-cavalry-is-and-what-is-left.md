@@ -223,9 +223,14 @@ soak.
 
 ### Known limits of a cluster in 0.1.0
 
-These four were found on 2027-01-01, before the release. None of them delivers a message
-wrongly, and 0.1.0 ships with them.
+The table above has what the cluster does at each fault. These limits are beside it. None of
+them delivers a message wrongly, and 0.1.0 ships with them
+([ADR 0211](../decisions/0211-ship-0-1-0-with-four-known-limits-of-a-cluster-and-say-them-in-its-pages.md)).
+The first was known on 2026-12-31, and the other four were found on 2027-01-01.
 
+- **A leader whose log directory has no room stays leader, and the cluster commits
+  nothing until you stop that member.** [Run a cluster of three
+  members](../how-to/run-a-cluster.md#when-it-does-not-work) has the sign and the steps.
 - **`cavalry doctor` can give a wrong reason when a cluster elects no leader.** When
   one of three members starts on a new, empty log directory while another member is
   stopped, the two that run may elect no leader. The `cluster-no-leader` finding then

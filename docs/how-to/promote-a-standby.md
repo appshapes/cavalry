@@ -120,9 +120,9 @@ It promotes member 3. Then it shows the two changes that replace a lost voter.
    still prints `WARN cluster-voters` when `doctor` is run as in step 2, with the
    new string: the leader of step 3, whether it still leads or the lead moved to
    another member during step 4. Stop it, and start it again at once, so that it runs
-   within about 5 s of stopping. If that is not possible, and the others are a quorum
-   without it, wait until `doctor` on another member says `the leader`, and then start
-   it: a leader that is back about 10 s after it stopped can leave the cluster without
+   again within about 5 s. If that is not possible, and the others are a quorum
+   without it, wait until `doctor` on another member says `the leader` and `election
+   closed`, and then start it: a leader that is back about 10 s after it stopped can leave the cluster without
    a leader for a minute or longer
    ([Known limits of a cluster in 0.1.0](../explanation/where-cavalry-is-and-what-is-left.md#known-limits-of-a-cluster-in-010)). When no
    member prints that line, a service manager has started it already: go to
