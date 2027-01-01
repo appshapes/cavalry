@@ -220,7 +220,9 @@ that record and written before the vote or the request vote that raises it is se
 so that a member votes once in a term across a restart; a
 raise on following a leader is kept in memory alone, since a member counts toward a
 term only once it has recorded that term, after which init takes the term from its
-record ("Messages during an election"). Which recordings hold a member's log is
+record ("Messages during an election"). A start that deletes a term from the record
+stores the record's highest term as the candidate term first ("A member's start"; ADR
+0213). Which recordings hold a member's log is
 kept there too, in the log recordings file of `spec/durable-log.md`, and a member
 reports no position a recording holds before a list that names the recording is
 synced, so that a member that starts again finds every recording it reported a
@@ -1587,7 +1589,12 @@ before (step 5; ADR 0068). Either way the first fact holds, and the second is no
 needed, since the member acknowledged nothing. A member that starts on the log
 directory it kept, with an empty log, needs neither: it recorded no term, so it
 counted toward no commit, and it keeps its candidate term, so it votes once in a
-term.
+term. A member that holds a floor from its start, its last recordings missing ("A member's
+start"; ADR 0213), may start beside a driver that ran on, and may have acknowledged entries.
+Its safety rests on two other things. It keeps its candidate term, so it takes no leader of a term below the highest its record
+held at this start; a term it had dropped before, under a leader whose record lacks it, had
+committed nothing. And it clears its floor only by a floor answer, which
+names this run's session.
 
 One kind of frame is outside the second fact. A frame that a peer wrote before the
 start and that its sender had not yet sent is sent to the new image. The sender holds
@@ -1670,14 +1677,16 @@ missing from the catalog, and holds no vote floor, stores a vote floor of 0 in i
 record of terms before it writes the file ("A member that lost its log"; ADR 0213): a
 start after that write finds nothing missing, and the floor is what it still has. The
 member then writes the file with the recordings it took, when they are not
-the ones it read, one being gone or holding nothing, and deletes from its record of
-terms each term whose base is above the end of its log, as that truncation would
-have; a start that found the file's last recordings gone or deleted a term is
-counted, once, in `cluster.truncations_finished`, and recordings purged at the
-head of the file, below a snapshot, are not. What
-that truncation had not yet cut stays in the member's log, uncommitted, and the
-leader's next new leadership term has the member cut it. Nothing else shortens the
-log a member starts with.
+the ones it read, one being gone or holding nothing, and deletes from its record of terms
+each term whose base is above the end of its log, as that truncation would have. Before
+it deletes one, it stores the record's highest term as its candidate term, when that is
+higher than the one stored: the member may have followed that term without a vote in it,
+and must follow no leader that the term deposed (ADR 0213). A start that found the file's
+last recordings gone or deleted a term is counted, once, in
+`cluster.truncations_finished`, and recordings purged at the head of the file, below a
+snapshot, are not. What that truncation had not yet cut stays in the member's log,
+uncommitted, and the leader's next new leadership term has the member cut it. Nothing
+else shortens the log a member starts with.
 
 A start that cannot finish leaves what a later start needs. A `stop recording` that
 is refused, or whose stop the catalog does not show within the stop timeout, 1 s,

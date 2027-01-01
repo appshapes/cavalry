@@ -4308,6 +4308,14 @@ fn stopped_inside_a_truncation(test: &str, record_written: bool) {
             .collect::<Vec<_>>(),
         vec![(0, 0), (1, two)]
     );
+    // The member never voted in term 2. Its record has lost the term, and its candidate
+    // term keeps it, so that it follows no leader that term 2 deposed (ADR 0213).
+    assert_eq!(
+        TermsFile::open(&member_log_dir)
+            .expect("the record of terms opens")
+            .candidate_term(),
+        2
+    );
     // A recording missing from the catalog can be one an operator deleted, so the
     // member withholds its vote, and goes on doing so at a later start, which finds
     // nothing missing (ADR 0213). The truncation that had written the record of its

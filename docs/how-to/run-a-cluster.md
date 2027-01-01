@@ -706,11 +706,15 @@ committed once a quorum, two of three, has it on disk.
   stopped while it cut entries that were never committed. It cannot tell which, so it
   takes the log it has left for one that may lack a committed entry
   ([ADR 0213](../decisions/0213-withhold-the-vote-of-a-member-whose-last-recordings-are-missing.md)).
-  While one voter still has its whole log, start that one: it leads, and the others catch
-  up with it by themselves. When recordings are gone from the end of every voter's log,
-  every member prints this line and nobody leads. Nothing ends that by itself. Start all
-  members on new log directories, which gives up what the logs held, and keep the old
-  directories.
+  While one voter still has its whole log, start every voter: that one leads, and the
+  others catch up with it by themselves. A member that prints this line votes only once
+  every voter has reported to it. So where a voter's host is gone for good, start that
+  voter on a new log directory, on a new host at its address in the members string. Do
+  that only when the old host cannot come back: an entry that only it and the members
+  that lost recordings held is then gone, and nothing says so. When recordings are gone
+  from the end of every voter's log, every member prints this line and nobody leads.
+  Nothing ends that by itself. Start all members on new log directories, which gives up
+  what the logs held, and keep the old directories.
   The only voter of a cluster leads with the log it has left, and prints this line from
   then on. Until its floor
   clears, it withholds its vote and seeks no leadership, so the cluster elects a
