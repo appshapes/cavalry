@@ -152,7 +152,9 @@ compute another state from the same log (`spec/cluster.md`, "Versions and the up
   has each, with what to do. Until that member runs, upgrade no other.
 - A member's line stays `note cluster-joining` and never says `election closed`.
   It is catching up. The same page says how long that may take and what its
-  counters show.
+  counters show. When the append positions are the same on every member and nothing
+  changes, it is not catching up: "A new leader is elected and the cluster commits
+  nothing" on that page has the step.
 - After the leader's stop, no member says `the leader in term`, and `doctor`
   prints `WARN cluster-no-leader`. Fewer than two members run: check that the
   member of the step before came back, as step 4 asks, and start it. When all three
