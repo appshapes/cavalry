@@ -26,13 +26,25 @@ A member that starts with the last recordings of its list missing from the catal
 a vote floor of 0 before it writes the list, and so withholds its vote and its candidacy
 until it has joined a leader's live log and passed that leader's floor answer. A floor it
 holds already stays. The order matters: once the list is written, a later start finds
-nothing missing. No file format and no message changes, so the page is amended within its
-version, as ADR 0174 amended it.
+nothing missing. That order is held by reading; no test stops a start between the two.
 
-Beside it, `cavalry record` refuses to cut a recording of a member's log. The next section
-has that rule.
+**And it keeps the highest term it knew.** A member that follows a term without voting in it
+has that term in its record of terms alone. A start deletes each term based above the end of
+the log, and that one can be among them. So the start first stores the record's highest term
+as the candidate term, whenever it will delete a term. Without that, the member could take a
+leader that the lost term deposed and that has not noticed yet, clear its floor behind it,
+and give that leader's log a quorum without a committed entry. Five voters are enough for it.
+
+No file format and no message changes, so the page is amended within its version, as ADR
+0174 amended it.
+
+Beside it, `cavalry record` is to refuse to cut a recording of a member's log. The next
+section has that rule.
 
 ## The refusal in `cavalry record`
+
+This section is the rule that the command is to follow. Work items 852 and 858 bring its
+code and its tests, in a change of their own.
 
 The command refuses `--stop`, `--truncate` and `--purge` for every recording of a cluster
 member's log, before anything is sent. It lets `--delete` through for a whole stopped
@@ -119,12 +131,20 @@ All on commit fc18ee8a with this change, in memory, on 2027-01-01.
   Its first form had drawn a deletion only while both other members held everything, and
   found nothing without the rule.
 
+- `tests/deleted_recordings.rs` has the case of five voters and a deposed leader, and the way
+  out below.
+
 The runs on drivers are in the pull request.
 
 ## Consequences
 
 - **A member whose truncation was cut short withholds** until it has caught up, where it
-  voted at once before. While it waits, the cluster elects only with its other voters.
+  voted at once before. While it waits, the cluster elects with its other voters, or once
+  every voter has reported to it.
+- **Where another voter's host is gone for good, nobody may lead until that voter is started
+  on a new log directory.** In a cluster of three it takes one member that withholds and one
+  lost host. The third voter holds the whole log and has nobody to vote for it. A voter on a
+  new log directory reports, both then vote for the one that holds the log, and it leads.
 - **When every voter of two or more lost recordings, nobody is elected.** That is the
   price of this record. Before, such a cluster went on without the entries and said
   nothing. The way out is a new log directory on every member, which gives up what the
@@ -147,7 +167,7 @@ The runs on drivers are in the pull request.
   drivers and holds that the members start on what they synced. It does not stop a member
   between those two writes, and no test does.
 - **The only voter of a cluster leads with what it has left.** It asks nobody, and no leader
-  answers it, so it holds the floor from then on, and `cavalry doctor` says so.
+  answers it, so by reading it holds the floor from then on, and `cavalry doctor` says so.
 - A leader of a version before 3 of the cluster protocol sends no floor answer, so the
   member waits for one of version 3, as ADR 0163 has it.
 
@@ -155,7 +175,7 @@ Revisit when the on-disk format next changes, with work item 856.
 
 ## References
 
-- Work items 853, 856, 858 and 859.
+- Work items 852, 853, 856, 858 and 859.
 - `spec/cluster.md`, "A member's start" and "A member that lost its log".
 - [Run a cluster](../how-to/run-a-cluster.md), `WARN cluster.vote_floor`.
 - ADRs 0083, 0095, 0108, 0130, 0145, 0161, 0163 and 0174.

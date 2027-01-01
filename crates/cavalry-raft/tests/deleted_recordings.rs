@@ -219,3 +219,177 @@ fn voters_that_all_lost_recordings_elect_nobody_and_an_only_voter_leads() {
         assert!(leads, "seed {seed}: the only voter leads");
     }
 }
+
+/// An entry that a quorum of five committed in the second term.
+const IN_THE_SECOND_TERM: &[u8] = b"committed in the second term";
+
+/// Five voters. A member follows the second term without a vote in it, commits an entry
+/// of it, and then loses its recordings from below that term's base, so that its record
+/// loses the term too. The leader that the term deposed has not noticed yet, and is the
+/// only one that answers the member when it starts. Behind that leader the member must
+/// not clear its floor: with it and a voter that was away, the deposed leader's log would
+/// be a quorum's, without the entry.
+#[test]
+fn a_member_that_lost_a_term_it_followed_clears_no_floor_behind_a_leader_that_term_deposed() {
+    for seed in 1..=5 {
+        let ids = [0, 1, 2, 3, 4];
+        let mut safety = Safety::new(&ids);
+        let mut cluster = Cluster::with_election(&ids, seed).expect("five members");
+        safety.run_until(&mut cluster, 30_000, "the first election", |cluster| {
+            settled(cluster, &ids)
+        });
+        let deposed = cluster.leader().expect("a leader");
+        let first_term = cluster
+            .member(deposed)
+            .expect("a member")
+            .leadership_term_id();
+        let member = (deposed + 1) % 5;
+        let others = [2, 3, 4].map(|next| (deposed + next) % 5);
+
+        // Two entries, the member's in two recordings.
+        let mut ends = [0; 2];
+        for (end, entry) in ends.iter_mut().zip([BY_ALL, BY_TWO]) {
+            *end = cluster.offer(entry).expect("the leader appends");
+            safety.run_until(&mut cluster, 5_000, "all five commit", |cluster| {
+                ids.iter()
+                    .all(|&id| cluster.commit_position(id) >= Some(*end))
+            });
+            cluster.end_recording(member);
+        }
+        cluster.halt(member);
+
+        // The others stop hearing the leader, which hears them until one stands.
+        for other in others {
+            cluster.cut_one_way(deposed, other);
+        }
+        safety.run_until(&mut cluster, 30_000, "one stands", |cluster| {
+            others
+                .iter()
+                .any(|&id| cluster.election_state(id) == Some(ElectionState::Nominate))
+        });
+        for other in others {
+            cluster.cut_between(deposed, other);
+        }
+        cluster.cut_between(deposed, member);
+        safety.run_until(&mut cluster, 8_000, "one is elected", |cluster| {
+            others
+                .iter()
+                .any(|&id| cluster.role(id) == Some(Role::Leader))
+        });
+        let next = others
+            .into_iter()
+            .find(|&id| cluster.role(id) == Some(Role::Leader))
+            .expect("the next leader");
+        let [with, away] = {
+            let mut rest = others.into_iter().filter(|&id| id != next);
+            [(); 2].map(|()| rest.next().expect("a follower"))
+        };
+        cluster.halt(away);
+        let second_term = cluster.member(next).expect("a member").leadership_term_id();
+        assert!(second_term > first_term);
+
+        // The member follows the second term, in which it cast no vote.
+        safety.restart(&mut cluster, member);
+        safety.run_until(&mut cluster, 8_000, "three follow", |cluster| {
+            [next, with, member].iter().all(|&id| {
+                let it = cluster.member(id).expect("a member");
+                it.election_state() == ElectionState::Closed && it.leader_member_id() == next
+            })
+        });
+        let end = loop {
+            if let Ok(end) = cluster.offer(IN_THE_SECOND_TERM) {
+                break end;
+            }
+            safety.run(&mut cluster, 1);
+        };
+        assert!(holds(&cluster.log(next), IN_THE_SECOND_TERM));
+        safety.run_until(&mut cluster, 2_000, "three commit", |cluster| {
+            cluster.commit_position(next) >= Some(end)
+        });
+
+        let (_, candidate_term) = cluster.record_of_terms(member).expect("a member");
+        assert!(
+            candidate_term < second_term,
+            "seed {seed}: the member voted in the second term, so this run shows nothing"
+        );
+
+        // Its recordings go from below the second term's base, and it meets the deposed
+        // leader alone.
+        safety.delete_recordings(&mut cluster, member, ends[0]);
+        assert_eq!(cluster.append_position(member), Some(ends[0]));
+        cluster.halt(next);
+        cluster.halt(with);
+        cluster.heal_between(deposed, member);
+        assert_eq!(
+            cluster.role(deposed),
+            Some(Role::Leader),
+            "seed {seed}: the deposed leader has noticed, so this run shows nothing"
+        );
+        safety.run(&mut cluster, 8_000);
+        cluster.heal_between(deposed, away);
+        cluster.resume(away);
+        for _ in 0..90_000 {
+            safety.run(&mut cluster, 1);
+            assert!(
+                cluster.member(member).expect("a member").vote_floor() >= 0,
+                "seed {seed}: the member cleared its floor behind the deposed leader"
+            );
+        }
+
+        // With a member that holds the entry back, all have it.
+        for other in others {
+            cluster.heal_between(deposed, other);
+        }
+        cluster.resume(next);
+        cluster.resume(with);
+        safety.run_until(&mut cluster, 120_000, "all five follow", |cluster| {
+            settled(cluster, &ids)
+                && ids
+                    .iter()
+                    .all(|&id| holds(&cluster.log(id), IN_THE_SECOND_TERM))
+                && cluster.member(member).expect("a member").vote_floor() == -1
+        });
+    }
+}
+
+/// Three voters: one lost recordings and withholds, one holds the whole log, and the
+/// leader's host is gone for good. The member that withholds votes only once every other
+/// voter has reported, so nobody leads until the lost voter is started on a new log
+/// directory. Then the one that holds the log leads, and the other two catch up
+/// (`docs/how-to/run-a-cluster.md`).
+#[test]
+fn a_voter_started_on_a_new_log_directory_in_a_lost_hosts_place_ends_the_wait() {
+    for seed in 1..=5 {
+        let ids = [0, 1, 2];
+        let mut safety = Safety::new(&ids);
+        let (mut cluster, lost) = elected(seed, &mut safety);
+        let [withholds, whole] = [(lost + 1) % 3, (lost + 2) % 3];
+        let mut ends = [0; 2];
+        for (end, entry) in ends.iter_mut().zip([BY_ALL, BY_TWO]) {
+            *end = cluster.offer(entry).expect("the leader appends");
+            safety.run_until(&mut cluster, 5_000, "all three commit", |cluster| {
+                ids.iter()
+                    .all(|&id| cluster.commit_position(id) >= Some(*end))
+            });
+            cluster.end_recording(withholds);
+        }
+        cluster.halt(lost);
+        safety.delete_recordings(&mut cluster, withholds, ends[0]);
+        safety.run(&mut cluster, 15_000);
+        for _ in 0..60_000 {
+            safety.run(&mut cluster, 1);
+            for id in [withholds, whole] {
+                assert_ne!(cluster.role(id), Some(Role::Leader), "seed {seed}");
+            }
+        }
+        safety.wipe(&mut cluster, lost);
+        safety.run_until(&mut cluster, 120_000, "all three catch up", |cluster| {
+            settled(cluster, &ids)
+                && ids.iter().all(|&id| {
+                    holds(&cluster.log(id), BY_TWO)
+                        && cluster.member(id).expect("a member").vote_floor() == -1
+                })
+        });
+        assert_eq!(cluster.leader(), Some(whole), "seed {seed}");
+    }
+}

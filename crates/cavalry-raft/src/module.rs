@@ -3407,7 +3407,18 @@ impl ConsensusModule {
             write_list(&mut recordings, &kept, [None, None], stopped_at)?;
             list_counts.listed += 1;
         }
+        // A term the member followed and did not vote in stands in its record alone. Where
+        // the record loses it, the candidate term keeps it, stored first: the member could
+        // otherwise follow a leader that the term deposed, and clear its floor behind it
+        // (ADR 0213).
         let highest_term = terms.log_leadership_term_id();
+        if highest_term > terms.candidate_term()
+            && terms
+                .terms()
+                .any(|term| term.term_base_log_position > stopped_at)
+        {
+            terms.set_candidate_term(highest_term)?;
+        }
         terms.truncate_above(stopped_at)?;
         if cut_short || terms.log_leadership_term_id() != highest_term {
             list_counts.truncations_finished = 1;

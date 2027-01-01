@@ -1912,6 +1912,12 @@ impl Cluster {
             }
             disk.recordings_missing = false;
             disk.synced = synced.min(end);
+            // The highest term stays known where the record loses it (ADR 0213).
+            if let Some(&(term, base)) = disk.terms.last()
+                && base > end
+            {
+                disk.candidate_term = disk.candidate_term.max(term);
+            }
             disk.terms.retain(|&(_, base)| base <= end);
             disk.cut_short = false;
             disk.received = disk.synced;
