@@ -91,7 +91,10 @@ code. The tests of the fourth were written for it, and ran on that code.
   one Mac and 2 in a Linux container, on product code that differs from fc18ee8a in comments
   and message wording alone. The test is not in the tree yet. In all 22 the follower's append position was the same 12 s after the space was
   freed, and the other two went on committing. Stopped and started again on its log directory,
-  it followed the leader, and its service read every entry. That it stays behind for longer
+  it followed the leader, and its service read every entry. In one run more, `cavalry doctor`
+  on that member printed `WARN recording-write-failed`, did not say that it was behind, and
+  printed `recording-over-half` with the commands that stop and delete a recording, for the
+  member's own log. That it stays behind for longer
   than 12 s is by reading (work item 528).
 - **The fourth, in memory alone,** over 20 seeds, three voters and five, and messages up to
   1, 20 and 200 ms late:

@@ -436,13 +436,23 @@ committed once a quorum, two of three, has it on disk.
   while this one is stopped. The reason to wait: a leader that is back as the others
   begin to vote can leave the cluster without one ("A cluster can go without a leader
   after its leader restarts", below).
-- The cluster commits, and the append position of one follower stays the same. When
-  that member's counter `recording.write_failed` is above 0, it could not write its
-  log, normally because the file system of its log directory is full. It stays behind,
-  also once there is room again. The other two go on committing, and until this member
-  has caught up the cluster tolerates no failed member. Free space, stop that member
-  with `SIGTERM`, and start it again on the log directory it had. It then follows the
-  leader and catches up, and nothing committed is lost.
+- The cluster commits, and one follower stays behind. `cavalry doctor` on that member
+  prints `WARN recording-write-failed`, and does not say that the member is behind:
+  run it twice, and in the `note cluster-member` line the append position stays the
+  same while the commit position moves. The member could not write its log, normally
+  because the file system of its log directory is full. It stays behind, also once
+  there is room again. The other two go on committing, and until this member has
+  caught up the cluster tolerates no failed member.
+
+  Free space, stop that member with `SIGTERM`, and start it again on the log directory
+  it had. It then follows the leader and catches up, and nothing committed is lost. It
+  starts its recording by itself, so leave out the last step that the `WARN` line
+  names.
+
+  On a small file system `doctor` can also print `recording-over-half`, which names
+  `cavalry record --stop` or `--delete` for a recording. Do not run either for the
+  recording of a member's log: it is that member's own copy of what the cluster
+  committed.
 - `cavalry run: member refused (log-forgotten)`: the member's log no longer reaches
   back to where its start reads it from. A member that starts takes its sessions
   from its newest snapshot and reads its log from that snapshot's position, or from
