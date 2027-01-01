@@ -431,13 +431,13 @@ committed once a quorum, two of three, has it on disk.
   `SIGTERM`: the other two elect a leader and commit the entries they hold. Room on
   the disk alone does not mend it, since the stopped recording does not start again by
   itself. Free space by removing files that are not the member's, and by no command
-  that `doctor` names: the next entry says why, and what it says of the `WARN` line
-  holds here too. Wait until `doctor` on another member says `the leader` and
-  `election closed`, before you start the member again. When `doctor` prints `WARN
-  cluster.vote_floor` for another member, do not wait for a leader, since none comes
-  while this one is stopped. The reason to wait: a leader that is back as the others
-  begin to vote can leave the cluster without one ("A cluster can go without a leader
-  after its leader restarts", below).
+  that `doctor` names, since one of them can lose committed entries: the next entry
+  says why, and what it says of the `WARN` line holds here too. Wait until `doctor` on
+  another member says `the leader` and `election closed`, before you start the member
+  again. When `doctor` prints `WARN cluster.vote_floor` for another member, do not
+  wait for a leader, since none comes while this one is stopped. The reason to wait: a
+  leader that is back as the others begin to vote can leave the cluster without one
+  ("A cluster can go without a leader after its leader restarts", below).
 - The cluster commits, and one follower stays behind. `cavalry doctor` on that member
   prints `WARN recording-write-failed`, and does not say that the member is behind:
   run it twice, and in the `note cluster-member` line the append position stays the
@@ -467,9 +467,25 @@ committed once a quorum, two of three, has it on disk.
   is free, and `recording-over-half`, when one recording takes over half of it, as a
   member's log can on any disk as it grows. They name `cavalry record --stop`,
   `--purge` and `--delete`, ready to run, and the recording they name can be the
-  member's log: its own copy of what the cluster committed. Do not run them for it:
-  what a cluster then does has not been tried. The one exception is the purge that
-  `member refused (listed-recording)`, above, allows.
+  member's log: its own copy of what the cluster committed. **Do not run them for it:
+  committed entries can be lost.** The one exception is the purge that `member refused
+  (listed-recording)`, above, allows.
+
+  This was shown in one run of three `cavalry run` members. One member was stopped and
+  behind. The recording of another member's log was stopped and deleted, and neither
+  command was refused. That member was stopped, the leader was killed, and the other
+  two were started. They elected a leader, and 734 entries that had been answered to a
+  client were in no member's log at the end. `doctor` on the member whose log was
+  deleted named no loss. `--stop` alone is not refused either: on a follower the
+  member records no more of the log, and on the leader the cluster commits nothing.
+  Stop that member and start it again on its log directory, and it catches up.
+  `--purge` has not been tried.
+
+  If the recording of a member's log was deleted, do not start that member on that log
+  directory again. Stop it, and start it on a new, empty log directory, as for a
+  directory that is lost: it then gives no vote until it has heard every member. In
+  one run with the whole log directory removed in place of the recording, no entry was
+  lost.
 - `cavalry run: member refused (log-forgotten)`: the member's log no longer reaches
   back to where its start reads it from. A member that starts takes its sessions
   from its newest snapshot and reads its log from that snapshot's position, or from

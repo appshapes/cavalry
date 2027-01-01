@@ -233,6 +233,15 @@ them
 ([ADR 0211](../decisions/0211-ship-0-1-0-with-the-known-limits-of-its-cluster-and-say-them-in-its-pages.md)).
 The first two were known on 2026-12-31, and the others were found on 2027-01-01.
 
+One fault is worse than these limits, because it loses committed entries: **`cavalry
+record --delete` on the recording of a cluster member's own log.** The command is not
+refused, and `cavalry doctor` names it when the log directory's file system fills. The
+member then starts again with a shorter log, and votes as if it had lost nothing. In
+one run of three members, where another member was behind and the leader was then
+lost, 734 entries that had been answered to a client were gone from every member. Do
+not run `--stop`, `--purge` or `--delete` for a member's log; the how-to below has the
+one exception, and what to do when it has been done.
+
 - **A leader whose log directory has no room stays leader, and the cluster commits
   nothing until you stop that member.**
 - **A follower whose log directory has no room stays behind, also once there is room

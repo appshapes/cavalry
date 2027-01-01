@@ -27,6 +27,11 @@ a release by itself (`CLAUDE.md`, invariant 1). One way out of the third, a new 
 give up committed entries. It is a way out in the cluster's first moments alone, and for a
 member whose log directory is gone for good.
 
+In the same night a run showed a fault that is no limit of this kind: `cavalry record
+--delete` on the recording of a member's own log can lose committed entries, and `cavalry
+doctor` names that command on a filling disk. That is a fault of invariant 1. This record
+gives its evidence below, and does not decide what 0.1.0 does about it.
+
 The pages at fc18ee8a said things that these limits make untrue. The README said that a
 leader whose process ends "is replaced in about 11 s". A release's README, book and packages
 are frozen at its tag.
@@ -57,12 +62,18 @@ Work item 371 holds the owner's decision.
 
 ## Evidence
 
-All of it is at fc18ee8a, on one Mac, on 2027-01-01, but for the seeded search that found the
-third and led to the fourth. That search ran 2,000 seeds on the code of work item 808, which
-is for a later version, and five were red. The five ran again on fc18ee8a's consensus code.
-Three of them were red there by the third limit. The whole search has not run on fc18ee8a's
-code. The tests of the fourth were written for it, and ran on that code. The runs of a follower
-without room are the other exception, as they say below.
+All of it is at fc18ee8a, on one Mac, on 2027-01-01, with two exceptions. The runs of a
+follower without room, and those of a deleted log, ran on product code that differs in
+comments and message wording, as they say below. And the seeded search that found the third
+and led to the fourth ran 2,000 seeds on the code of work item 808, which is for a later
+version. Five were red, and three of the five were red on fc18ee8a's consensus code too, by
+the third limit.
+
+The search then ran on fc18ee8a's own consensus code, in memory, 1,000 seeds without full
+disks: 997 were green, and three were red, 466, 639 and 700, all by the third limit. No
+check of safety failed. That counts the faults the search draws, and not what 0.1.0 does
+under every fault. It deletes no recording, and its model of an append refuses only under
+back-pressure, so it could not have found the loss of entries below.
 
 - **The first limit.** Three `cavalry run` processes: two of three ran, nobody led, and both
   printed that fewer than a quorum run or reach each other. The stopped member was started
@@ -99,6 +110,19 @@ without room are the other exception, as they say below.
   `recording-over-half` with the commands that stop and delete a recording, for the member's
   own log. By the code, `log-directory-space` names `--purge` and `--delete` in the same
   way (work item 852). That it stays behind for longer than 12 s is by reading (work item 528).
+- **Deleting a member's own log.** Three `cavalry run` processes on one Mac, one run, on
+  product code that differs from fc18ee8a in comments and message wording alone. Member 2
+  was stopped, with the log to position 10592. Members 0, the leader, and 1 committed past
+  75488. `cavalry record --stop 0` and `--delete 0` on member 1 were both done. Member 1 was
+  stopped, the leader was killed, and members 1 and 2 were started. Member 1 held no vote
+  floor and voted, and member 2 was elected in term 1. Of the numbers answered to the
+  client, 734, from 108 to 841, were in no member's log at the end. The 734 come from the
+  counts of the logs. `cavalry doctor` on member 1 exited 0 and warned of connections alone.
+  By the code, a start takes a member's missing last recordings for a truncation that its
+  stop cut short (`spec/cluster.md`, "A member's start"), so the log does not count as lost
+  and the vote is not withheld (work item 852).
+- **The same with member 1's whole log directory removed:** one run, no entry lost, and the
+  vote was withheld.
 - **The fourth, in memory alone,** over 20 seeds, three voters and five, and messages up to
   1, 20 and 200 ms late:
   - A leader back 0.1 s to 9.5 s after it stopped: 0 of 840 cases had no leader within 5 s.
