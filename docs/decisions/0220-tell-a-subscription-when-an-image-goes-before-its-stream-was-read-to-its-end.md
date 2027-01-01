@@ -41,9 +41,11 @@ it was. It stores the end of stream position before it sends the event.
 
 ## Decision
 
-An image that goes before its stream is known to be read to its end is a fault of the
-subscription's next poll. When a poll applies `unavailable image`, and before it
-retires the image, it passes any padding at the reader's position and then decides:
+An image that goes before its stream is known to be read to its end is a fault that a
+poll of the subscription returns: the poll that applies its going, or a later one when
+older faults wait ("One poll applies every event, and returns one fault", below). When a
+poll applies `unavailable image`, and before it retires the image, it passes any padding
+at the reader's position and then decides:
 
 1. **Unread.** A message stands at the reader's position, or the position is below the
    stored end. The fault is `Fault::Image` with the reason `Fault::UNREAD`, `unread`.
@@ -51,8 +53,9 @@ retires the image, it passes any padding at the reader's position and then decid
    `Fault::Image` with the reason `Fault::END_NOT_SEEN`, `end-not-seen`.
 3. **Whole.** Otherwise the poll returns no fault, as today.
 
-So an image that goes with no fault had its stream read to its end. The image is
-retired in every case, one fault is returned for each image, and the subscription, its
+So an image that goes with no fault had its stream read to its end, and a program knows
+that it got no fault for an image once a poll returns none. The image is retired in
+every case, one fault is returned for each image, and the subscription, its
 other images and its client go on. The fault's position is where the reader stood: the
 position from which a replay gives the rest, where somebody recorded the stream.
 
@@ -289,8 +292,9 @@ latencies say nothing here, and no claim is made of them.
 
 ## Consequences
 
-A subscriber learns of every image that went before it is known to be whole, at its next
-poll. "No fault" becomes a statement that a page can make.
+A subscriber learns of every image that went before it is known to be whole, by a fault
+that one of its polls returns, the oldest first. A poll that returns no fault says that
+none waits, so "no fault" becomes a statement that a page can make.
 
 **A program that did nothing wrong meets `end-not-seen`.** It comes once for each image
 whenever a publisher's driver or host stops, the network between the two is cut for 10 s,
