@@ -83,6 +83,10 @@ delete it. What the files hold is
 
 4. Cut it, when the end of the recording is not wanted:
 
+   Do not truncate, purge or delete a recording of a cluster member's log or of its
+   snapshots: committed entries can be lost. [Run a cluster of three
+   members](run-a-cluster.md#free-room-on-a-members-disk) has the one exception.
+
    ```sh
    cargo run --release -p cavalry -- record --truncate 0 --to 2026-10-29T09:36:00Z
    ```
@@ -217,6 +221,8 @@ a program that polls `synced_position()` in a loop of its own
   again, and start the recording again
   ([ADR 0064](../decisions/0064-announce-a-failed-stop-at-the-position-last-synced.md),
   [ADR 0065](../decisions/0065-give-up-a-recording-whose-sync-failed-without-a-stop.md)).
+  For a cluster member's log the steps are others:
+  [Run a cluster of three members](run-a-cluster.md#free-room-on-a-members-disk).
 - `driver failed (log-dir): log directory locked`: another driver holds the directory;
   stop it, or give this one its own with `--log-dir`.
 - `error 24 (recording busy)`: the recording is live, read by a replay, or under
@@ -233,11 +239,14 @@ a program that polls `synced_position()` in a loop of its own
 - `log-directory-space` in `doctor --log-dir`: the log directory's filesystem has under
   a tenth free. The finding names the stopped recording whose segment files a purge
   frees the most of, and the `cavalry record --purge` and `--delete` commands that
-  remove them, with the files and MiB each frees.
+  remove them, with the files and MiB each frees. Do not run them for a recording of a
+  cluster member's log: [Run a cluster of three
+  members](run-a-cluster.md#free-room-on-a-members-disk) says why, and what to do.
 - `recording-over-half` in `doctor --log-dir`: one recording takes over half the
   filesystem, a live one by its `recording.bytes` gauge, a stopped one by its
   descriptor. Stop a live one with `--stop`, then purge its segments before the
-  filesystem fills, as step 5 does.
+  filesystem fills, as step 5 does. Not for a recording of a cluster member's log, as
+  above.
 - `log-directory-backing` in `doctor` says the log directory's path is over 337 bytes:
   the recorder opens each segment file by its full path, and the standard library
   allocates for a path of 384 bytes or more instead of using its stack buffer, so a

@@ -148,7 +148,17 @@ A reply is no delivery. The terms of the replies a handler is given never fall: 
 reply of a term below one already handed over is stale, is passed over, and is counted
 in `session.StaleReplies()` (ADR 0121). A message whose leader was lost before it
 committed is answered by nobody. A program that needs an answer offers again when
-none comes. `session.Closed()` is `""` and `false` while the session is open, and then
+none comes.
+
+A missing answer does not say that the message is not in the log. A message sent again
+can be there twice, and a service then applies it twice. Give each message an id that
+no other message of any client has, and send it again with the same id. The id is part
+of the message's own bytes, and of the answer's: no call takes one. When an id comes
+again, the service gives its answer again and does not apply the message again.
+[`crates/cavalry-client/README.md`](../../crates/cavalry-client/README.md) says which
+ids a service keeps.
+
+`session.Closed()` is `""` and `false` while the session is open, and then
 the reason and `true`: `"TIMEOUT"`, `"NO LEADER"` or the detail of the cluster's closed
 event. `session.LeaderMemberID()` and `session.LeadershipTermID()` say whom the
 session sends to, and `session.SessionID` is the id the leader gave it.
@@ -197,7 +207,8 @@ why, and leaves `service.Fault()` as it was: a poll after the program's own
 
 `service.Reply(sessionID, message)` answers a session from inside the handler and
 returns what became of the reply: `ClusterReplySent`; `ClusterReplyNotAnswering`, from
-a service whose member did not lead the entry's term, which has nothing to do;
+a service whose member did not lead the entry's term, which sends nothing and
+changes its state all the same;
 `ClusterReplyRetry`, when the session's response channel did not take the reply now,
 for which the handler returns `ActionAbort`; `ClusterReplyDropped`;
 `ClusterReplyNoSession`; or `ClusterReplyTooLong`. Every member's service makes the
