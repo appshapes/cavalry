@@ -201,6 +201,50 @@ fn the_commit_position_becomes_the_terms_base_in_the_election_and_not_before_a_q
     }
 }
 
+/// The follower holds the new leader's whole log already, and has not recorded its term.
+/// That a quorum holds the base is not enough to tell it as committed: a member of a term
+/// between, whose log is shorter, could still be elected by a member that has not recorded
+/// the new one. So the leader tells nothing until the follower has.
+#[test]
+fn a_base_that_a_quorum_holds_is_not_told_before_the_quorum_has_recorded_the_term() {
+    for entries in LACKED {
+        for seed in 1..=10 {
+            let mut safety = Safety::with_services(&[0, 1, 2]);
+            let (mut cluster, last, _, end) = uneven(3, 0, entries, seed, &mut safety);
+            cluster.halt(last);
+            let running = [(last + 1) % 3, (last + 2) % 3];
+            let mut before = 0;
+            for _ in 0..90_000 {
+                safety.run(&mut cluster, 1);
+                let Some(next) = cluster.leader().filter(|id| running.contains(id)) else {
+                    continue;
+                };
+                if cluster.election_state(next) == Some(ElectionState::Closed) {
+                    break;
+                }
+                let follower = 3 - last - next;
+                assert_eq!(cluster.append_position(follower), Some(end), "seed {seed}");
+                let term = cluster.member(next).expect("a member").leadership_term_id();
+                let recorded = cluster
+                    .record_of_terms(follower)
+                    .is_some_and(|(terms, _)| terms.iter().any(|&(held, _)| held == term));
+                if !recorded {
+                    before += 1;
+                    assert!(
+                        cluster.commit_position(next) < Some(end),
+                        "seed {seed}: told before the follower has recorded term {term}"
+                    );
+                }
+            }
+            assert!(
+                before > 0,
+                "seed {seed}: the follower had recorded it at once"
+            );
+            commits(&mut cluster, &running, &mut safety);
+        }
+    }
+}
+
 /// A leader tells its term's base as committed, and stops before its election has closed.
 /// The last leader comes back with that whole log and an entry more, which no other member
 /// ever held. It is the follower that recorded the new term that leads, and every entry
