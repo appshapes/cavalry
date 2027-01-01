@@ -50,7 +50,7 @@ and 0.1.0 does not keep all of it:
   minute or longer. A leader stopped any other way, on
   purpose among them, has no stated bound. A cluster of one member commits nothing: run
   three. [Known limits of a cluster in 0.1.0](docs/explanation/where-cavalry-is-and-what-is-left.md#known-limits-of-a-cluster-in-010)
-  has each known case, and a link to what to do. A leader whose log directory has no room
+  has these cases, and a link to what to do. A leader whose log directory has no room
   stays leader, and the cluster commits nothing until you stop that member; nothing
   committed is lost, and `cavalry doctor` on that member reports
   `recording-write-failed`. A lost voter is replaced only by a standby

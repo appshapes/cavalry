@@ -224,9 +224,9 @@ soak.
 ### Known limits of a cluster in 0.1.0
 
 The table above has what the cluster does at each fault. These limits are beside it. They are
-the ones known on 2027-01-01, and the list is not known to be complete. None of them delivers
-a message wrongly, and in no case tried did the cluster itself lose a committed entry. 0.1.0
-ships with them
+the main ones found by 2027-01-01, and the list is not complete. None of them delivers a
+message wrongly, and in no case tried of these limits did the cluster itself lose a committed
+entry. 0.1.0 ships with them
 ([ADR 0211](../decisions/0211-ship-0-1-0-with-four-known-limits-of-a-cluster-and-say-them-in-its-pages.md)).
 The first was known on 2026-12-31, and the other four were found on 2027-01-01.
 

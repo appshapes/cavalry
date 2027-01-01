@@ -104,7 +104,9 @@ code. The tests of the fourth were written for it, and ran on that code.
 
 ## Consequences
 
-- The list is what was known on 2027-01-01, and is not known to be complete. The book says so.
+- The list has the main limits found by 2027-01-01, and is not complete. The book says so. Work
+  items 528, 824 and 850 hold more that were known on that day, most of them by reading the
+  code and not by a run.
 - A reader of 0.1.0's packages finds the limits without a network.
 - An operator has a rule to keep: start a stopped leader again at once, or wait until
   another member leads. No check holds it. A service manager that waits about 10 s before
@@ -125,7 +127,7 @@ code. The tests of the fourth were written for it, and ran on that code.
 
 ## References
 
-- Work items 371, 808, 824, 847 and 850.
+- Work items 371, 528, 808, 824, 847 and 850.
 - [ADR 0195](0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md),
   "What 0.1.0 does not hold".
 - [ADR 0161](0161-hold-a-members-vote-floor-until-it-has-joined-the-live-log-and-then-clear-it.md),
