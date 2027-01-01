@@ -356,8 +356,9 @@ evidence. The first two were known on 2026-12-31, and the others were found on 2
   64 publications during one duty cycle that is held up, by a slow disk or a throttled
   CPU, closes the member's client, and `cavalry run` gives the member up after 10 s. At
   the fastest rate run on one Mac, 64 came in about 54 ms. Start that member again.
-  Before the mend of work item 887, a run on one Mac gave a leader up in this way, and
-  another member led within 25 s. Work item 890 is to mend the rest.
+  Before the mend of work item 887, a leader was given up in this way in a run on one
+  Mac, and another member led when the test looked, 26 s after the burst. Work item 890
+  is to mend the rest.
 
 The steps, where there are any, are in
 [Run a cluster of three members](../how-to/run-a-cluster.md#when-it-does-not-work).

@@ -65,9 +65,9 @@ given up, and found no other leader yet. Every other run watched for 25 s.
 | 150 more at once | the member's client closed, the member was given up after about 10 s. In the run that watched for 25 s, another member led by then | no fault, the same leader, the count 150 |
 
 With the decision the 256 stayed connected. In the last run the first of them had more than
-20,000 messages of 32 bytes taken in 25 s, where its window holds 1,024: it is read on. The
-publication that was added last said that it was connected too: between 961 and 1,024 of
-its messages of 32 bytes were taken, and then an offer was refused as back-pressured.
+20,000 messages of 32 bytes taken in 25 s: it is read on. The publication that was added
+last said that it was connected too. Nobody reads it: it had between 961 and 1,024 taken,
+and then an offer was refused as back-pressured.
 
 `gone` has a unit test of the rule alone. No run has held a member up for the second that it
 needs.

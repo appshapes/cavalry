@@ -185,8 +185,8 @@ fn a_leader_with_publications_beyond_its_images(test: &str, beyond: usize) {
     // Longer than the 10 s after which the member would be given up.
     let until = Instant::now() + Duration::from_secs(25);
     // A publisher beyond the bound offers until it is refused, since nobody reads it. The
-    // first publisher of all is read on: more of its messages are taken than its window
-    // of 1,024 holds. What they hold is no message of the cluster, and the member rejects
+    // first publisher of all is read on: far more of its messages are taken than the
+    // 1,024 that a publication nobody reads gets rid of at most. What they hold is no message of the cluster, and the member rejects
     // each after it has read it.
     let (first, later) = publications.split_first_mut().expect("a publication");
     let last = later.last_mut().expect("a publication");
