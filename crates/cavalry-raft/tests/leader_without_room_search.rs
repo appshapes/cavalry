@@ -16,6 +16,8 @@
 
 mod elected_cluster;
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use cavalry_raft::memory::Cluster;
 use cavalry_raft::{ElectionState, Role};
 use elected_cluster::Safety;
@@ -94,6 +96,33 @@ struct Seen {
     replaced: u64,
     /// How long the cluster took to commit once the other faults had ended.
     settled_ms: u64,
+    /// Where each member ended: what two builds of one seed are compared by.
+    end: String,
+}
+
+/// Each member's state, term, positions, vote floor, counts and a hash of its log, and
+/// the time of the cluster's clock.
+fn end(cluster: &Cluster, ids: &[i32]) -> String {
+    let mut text = format!("at {} ms", cluster.time_ms());
+    for &id in ids {
+        let member = cluster.member(id).expect("a member");
+        let mut hash = DefaultHasher::new();
+        cluster.log(id).hash(&mut hash);
+        text.push_str(&format!(
+            "; member {id}: {:?} {:?}, term {}, append {}, commit {}, vote floor {}, gave \
+             up {}, {:?}, log {:016x}",
+            member.role(),
+            member.election_state(),
+            member.leadership_term_id(),
+            member.append_position(),
+            member.commit_position(),
+            member.vote_floor(),
+            member.leader_recordings_stopped(),
+            member.counts(),
+            hash.finish()
+        ));
+    }
+    text
 }
 
 /// Runs `seed` for `length_ms` and then until the cluster commits, and returns what it
@@ -290,6 +319,7 @@ fn search(seed: u64, length_ms: u64, wide: bool) -> Seen {
             {
                 seen.settled_ms = ms;
                 seen.entries = entry;
+                seen.end = end(&cluster, ids);
                 return seen;
             }
         }
@@ -346,14 +376,15 @@ fn run(default_seeds: &[u64], wide: bool) {
                 println!(
                     "seed {seed}: {} entries, {} disks filled, {} leaders gave up, {} of \
                      them again, the longest wait for voters {} ms, {} directories \
-                     replaced as told, committed {} ms after the faults",
+                     replaced as told, committed {} ms after the faults; ended {}",
                     seen.entries,
                     seen.filled,
                     seen.gave_up,
                     seen.again,
                     seen.longest_wait_ms,
                     seen.replaced,
-                    seen.settled_ms
+                    seen.settled_ms,
+                    seen.end
                 );
                 gave_up += seen.gave_up;
                 again += seen.again;
