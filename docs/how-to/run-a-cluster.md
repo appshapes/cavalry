@@ -1227,6 +1227,14 @@ go on with the steps below, and start it on a new, empty one once a member leads
   as each other, twice in a row. Then stop the leader, wait until `cavalry doctor` on
   another member says `the leader` and `election closed`, and start the one you stopped
   again on the log directory it has.
+- **The member leads, and the cluster commits.** It was elected after the deletion. A
+  follower that was behind cannot catch up from it, and that one's
+  `cluster.append_position` stands still. Have the clients stop sending, and wait until
+  the other follower names the same append position as the leader, twice in a row. **If
+  no follower does, do not stop the leader:** it can be the only one that holds the last
+  entries. Otherwise stop the leader, and wait until that follower leads and the one
+  that was behind has caught up. The start of the member you stopped is refused with
+  `listed-recording`. Keep its log directory, and start it on a new, empty one.
 - **More than one member, and every voter can run.** Have the clients stop sending.
   Start the followers among them again first, one at a time, each on the log directory
   it has. If the leader's own recordings are whole, wait after each start until the line
