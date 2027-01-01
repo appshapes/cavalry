@@ -39,7 +39,9 @@ its diff. These terms hold for every such run:
    on a host over `ssh`, where the login has `sudo`.
 2. One run at a time. Whoever starts one first looks that none is in progress or
    waiting: `gh run list --workflow heavy.yml --limit 5`.
-3. None is started from 05:00 UTC until the night's run, due at 05:37 UTC, has ended.
+3. None is started from 05:00 UTC until the night's run, due at 05:37 UTC, has ended, and
+   none before that hour that could still be going at 05:37. Every test takes about 13
+   minutes. A command run many times in a row may take up to the job's bound of 90.
 4. The soak on `kip` is read and never touched.
 5. A red run is read, and not run again to make it green. It shows on `master`'s head
    commit, so the work item says which branch and commit it was.
@@ -65,8 +67,13 @@ git log --format=%an origin/master..origin/<branch> | sort -u
 Any other name in that list, `claude[bot]` or `dependabot[bot]`, makes it the other
 kind until a person has read those commits. So a session's own branch becomes the other
 kind when the agent pushes a fix to it after a review, and a branch of the agent's stays
-so when a session builds on it. The name is what the committing program wrote: the
-rule guards against a mistake, and not against a forged name.
+so when a session builds on it.
+
+The name is what the committing program wrote, so two things pass the command that
+should not. Work of the agent's that a session squashes, or copies as a patch, into a
+commit of its own carries the session's name: a person reads such work first, whatever
+name the commit has. And a name can be forged: the rule guards against a mistake, and
+not against that.
 
 The workflow holds none of these terms by itself, and the alternatives below say why.
 
@@ -87,7 +94,7 @@ The workflow holds none of these terms by itself, and the alternatives below say
   hand can cancel a waiting night before a check in the file is reached. What a check
   could prevent is a night that starts late, by at most the job's bound of 90 minutes.
   It would also leave one more red run on `master`'s head commit each time it refused.
-  Looking first, term 2, prevents both.
+  Term 2 prevents the cancelled night, and term 3 the late one.
 - **Run a session's branch on `kip` over `ssh`.** Lost: that login has `sudo`, and the
   runner's user has none.
 
@@ -105,8 +112,9 @@ The workflow holds none of these terms by itself, and the alternatives below say
   push starts the workflow, its input is a branch's name that a hosted job resolves in
   this repository, no token is left on the host, and one run at a time holds it.
 
-- The commits of the 40 pull requests merged last before this ADR: 478 have a person's
-  name as their author, 39 `claude[bot]`, and 2 `dependabot[bot]`.
+- The commits of the 40 pull requests merged last before this ADR, #440 to #481: 743
+  have a person's name as their author, 45 `claude[bot]`, 2 `dependabot[bot]`, and none
+  another.
 
 ## Consequences
 
@@ -115,7 +123,7 @@ nothing of the developer's machine.
 
 **What is given up:** a person's reading between the code and the host. A session's
 branch can hold a mistake, or something harmful that the session was led into by a page
-it read or a dependency it added. It then runs on `kip` as the runner's user, and can
+it read, a dependency it added or an issue that a stranger wrote. It then runs on `kip` as the runner's user, and can
 read and change what that user can: the runner's home and its build directories, which
 the next run uses. It can also take the processors and the drive that the soak shares.
 

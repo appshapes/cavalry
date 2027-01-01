@@ -181,9 +181,12 @@ told apart
   name as its author. It may run before a person has read its diff. Start it with the
   second command and never over `ssh`. Look first that no run is in progress or waiting,
   `gh run list --workflow heavy.yml --limit 5`: a second run that waits cancels the one
-  that waited before it. Start none from 05:00 UTC until the night's run has ended.
-- **Every other branch,** one with a commit of the agent on GitHub (`claude[bot]`) or of
-  `dependabot[bot]` in it: a person reads those commits first.
+  that waited before it. Start none from 05:00 UTC until the night's run has ended, and
+  none before that which could still be going at 05:37 UTC.
+- **Every other branch,** one with a commit in it under any name that is not a team
+  member's, the agent on GitHub's (`claude[bot]`) and `dependabot[bot]` among them: a
+  person reads those commits first. The same holds for the agent's work that a session
+  copied into a commit of its own.
 
 This prints the authors:
 
