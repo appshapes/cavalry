@@ -128,13 +128,11 @@ It promotes member 3. Then it shows the two changes that replace a lost voter.
    appending as they fire: choose a moment when none is due. By the code, a leader
    that stops while a follower lacks one of its entries can leave a cluster that
    elects a leader and then commits nothing, and to start it again at once does not
-   help ([Known limits of a cluster in
-   0.1.0](../explanation/where-cavalry-is-and-what-is-left.md#known-limits-of-a-cluster-in-010)).
+   help ([Known limits of a cluster](../explanation/where-cavalry-is-and-what-is-left.md#known-limits-of-a-cluster)).
 
    Then stop it, and start it again at once, so that it runs again within about 5 s. A
    leader that is back about 10 s after it stopped can leave the cluster without a
-   leader for a minute or longer ([Known limits of a cluster in
-   0.1.0](../explanation/where-cavalry-is-and-what-is-left.md#known-limits-of-a-cluster-in-010)).
+   leader for a minute or longer ([Known limits of a cluster](../explanation/where-cavalry-is-and-what-is-left.md#known-limits-of-a-cluster)).
    If you cannot start it at once, count the other voters of the new string that run,
    and no standby. Where they are a quorum of the new string without it, wait until
    `doctor` on one of them says `the leader` and `election closed`, and then start it.

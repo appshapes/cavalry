@@ -80,14 +80,12 @@ has why.
    schedules timers goes on appending as they fire: choose a moment when none is due.
    By the code, a leader that stops while a follower lacks one of its entries can
    leave a cluster that elects a leader and then commits nothing, and to start it
-   again at once does not help ([Known limits of a cluster in
-   0.1.0](../explanation/where-cavalry-is-and-what-is-left.md#known-limits-of-a-cluster-in-010)).
+   again at once does not help ([Known limits of a cluster](../explanation/where-cavalry-is-and-what-is-left.md#known-limits-of-a-cluster)).
 
    Then do steps 2 to 4 for it, and start it again at once, so that it runs again
    within about 5 s. A leader that is back about 10 s after it stopped, as the others
    begin to vote, can leave the cluster without a leader for a minute or longer
-   ([Known limits of a cluster in
-   0.1.0](../explanation/where-cavalry-is-and-what-is-left.md#known-limits-of-a-cluster-in-010)).
+   ([Known limits of a cluster](../explanation/where-cavalry-is-and-what-is-left.md#known-limits-of-a-cluster)).
    If you cannot start it at once, wait until `doctor` on one of the others says `the
    leader` and `election closed`, and then start it. Do not wait when `doctor` prints
    `WARN cluster.vote_floor` for one of the others: no leader is elected until the
