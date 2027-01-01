@@ -894,12 +894,14 @@ committed once a quorum, two of three, has it on disk.
     every member's line has gone, upgrade to version 3 one member at a time
     ([Upgrade a cluster](upgrade-a-cluster.md)). A member of version 3 started beside
     a leader before version 3 would wait for an answer that never comes.
-  - When a voter's host, or its log directory, is gone for good. First check that this is
-    your case. Every voter but the lost one runs. At least one of them does not print this
-    line and has a `cluster.append_position` above 0. Otherwise this is not your case. If
-    the log directory can come back, take no step: that member, started on the directory
-    it had, ends the wait and gives up nothing. If it cannot, take these steps in this
-    order:
+  - When a voter's host, or its log directory, is gone for good, or nobody was elected
+    within two minutes after recordings were deleted from the logs of some voters and
+    every voter was started again. In the second case begin with step 2. In the first,
+    check that it is yours. Every voter but the lost one runs. At least one of them does
+    not print this line and has a `cluster.append_position` above 0. Otherwise this is
+    not your case. If the log directory can come back, take no step: that member,
+    started on the directory it had, ends the wait and gives up nothing. If it cannot,
+    take these steps in this order:
     1. Start the lost voter on a new log directory, at its address in the members string.
        Wait until every voter runs and reaches the others, and then two minutes more. If a
        leader is elected, the others catch up with it, and there is nothing more to do.
@@ -1170,13 +1172,16 @@ cluster.vote_floor` for it, and the member gives no vote until it has caught up.
 - **The leader.** It commits nothing more, and its own append position stands still.
   Stop it, wait until `cavalry doctor` on another member says `the leader` and `election
   closed`, and start the one you stopped again on the log directory it has.
-- **More than one member, and every voter can run.** Start the followers again first,
-  one at a time, each on the log directory it has, and the leader last. While the
-  leader's own recordings are whole, wait after each start until the line has gone. If
-  they were deleted too, no follower can catch up from it: do not wait for the line, and
-  go on once the member runs. When every voter runs, the one with its whole log is
-  elected, and the others catch up with it. If nobody is elected within two minutes, go
-  to the entry on `WARN cluster.vote_floor`, above.
+- **More than one member, and every voter can run.** Start the followers among them
+  again first, one at a time, each on the log directory it has. If the leader's own
+  recordings are whole, wait after each start until the line has gone. Leave the leader
+  running: nothing more is to do. If the leader's recordings were deleted too, no
+  follower can catch up from it. Do not wait for the line then, go on once the member
+  runs, and start the leader again last. When every voter runs, one with its whole log
+  is elected, and the others catch up with it. If nobody is elected within two minutes,
+  every log that is whole can be behind what the others have left. The entry on `WARN
+  cluster.vote_floor`, above, has the step for it, under "or nobody was elected", and
+  what it gives up.
 - **The leader is lost too.** First start the member whose recordings were deleted again,
   on the log directory it has. If it goes on as it is, it can be elected, and the other
   members cannot copy from it what was deleted. Then start the lost leader again on the log
