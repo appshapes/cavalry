@@ -185,6 +185,64 @@ fn a_member_without_room_passes_committed_entries_on_to_the_only_other_that_runs
     println!("committed again {took} ms after the stopped member came back");
 }
 
+/// The other case of a committed entry that only two hold: the leader without room and a
+/// voter that runs, while the third runs and lacks it. The third canvasses with them and
+/// cannot lead, since each of the two votes against a log behind its own. The voter that
+/// holds the entry leads next, and the entry is the same on all three afterwards
+/// (invariant 1). In the test above the voter that holds it is stopped.
+#[test]
+fn a_committed_entry_that_one_other_voter_holds_survives_the_give_up() {
+    for seed in 1..=10 {
+        let mut safety = Safety::new(&[0, 1, 2]);
+        let (mut cluster, leader) = elected(seed, &mut safety);
+        let [holds, lacks] = others(leader);
+        cluster.offer(b"before").expect("the leader appends");
+        safety.run(&mut cluster, 1_000);
+        cluster.cut(lacks);
+        let committed = cluster
+            .offer(b"committed by two")
+            .expect("the leader appends");
+        // The third has left the leader's log by then, and canvasses.
+        safety.run(&mut cluster, 12_000);
+        assert!(cluster.commit_position(leader) >= Some(committed));
+        assert!(cluster.append_position(holds) >= Some(committed));
+        assert!(cluster.append_position(lacks) < Some(committed));
+        let entry = cluster.log_to(leader, committed);
+        cluster.fill(leader);
+        cluster.offer(b"no room").expect("the publication takes it");
+        safety.run_until(&mut cluster, 1_000, "the leader gives up", |cluster| {
+            cluster.role(leader) != Some(Role::Leader)
+        });
+        assert!(cluster.append_position(lacks) < Some(committed));
+        cluster.heal(lacks);
+
+        safety.run_until(&mut cluster, 15_000, "one of them leads", |cluster| {
+            cluster.leader().is_some()
+        });
+        assert_eq!(cluster.leader(), Some(holds), "seed {seed}");
+        let took = safety.run_until(&mut cluster, 15_000, "all three hold it", |cluster| {
+            [leader, holds, lacks]
+                .iter()
+                .all(|&id| cluster.append_position(id) >= Some(committed))
+        });
+        for id in [leader, holds, lacks] {
+            assert_eq!(
+                cluster.log_to(id, committed),
+                entry,
+                "seed {seed}, member {id}"
+            );
+        }
+        let commits = commits_without(&mut safety, &mut cluster, leader, 15_000)
+            .unwrap_or_else(|| panic!("seed {seed}: the cluster is stuck"));
+        let led = cluster.counts(lacks).expect("a member").terms_led;
+        assert_eq!(led, 0, "seed {seed}: the voter that lacked it led a term");
+        println!(
+            "seed {seed}: member {holds} leads, all three hold the entry {took} ms after, and \
+             the cluster commits {commits} ms after that"
+        );
+    }
+}
+
 /// A new cluster's leader that runs out of room at its first entry, before its followers
 /// have cleared their vote floors, on paths that lose its floor answers: it leads on and
 /// commits nothing, because nobody could be elected without it, also after it stood
@@ -563,6 +621,15 @@ fn a_voter_that_stopped_with_more_than_the_leader_without_room_leads_once_it_is_
         let took = commits_without(&mut safety, &mut cluster, leader, 120_000)
             .unwrap_or_else(|| panic!("seed {seed}: the cluster is stuck, logs {held:?}"));
         let led = [leader, floor, back].map(|id| cluster.counts(id).expect("a member").terms_led);
+        for id in [leader, floor, back] {
+            let member = cluster.member(id).expect("a member");
+            println!(
+                "seed {seed}: member {id}, term {}, began its election for cause {}, {:?}",
+                member.leadership_term_id(),
+                member.election_cause_code(),
+                member.counts()
+            );
+        }
         println!(
             "seed {seed}: committed again {took} ms after the voter came back; the logs of \
              the one without room, the one with the floor and the voter ended at {held:?}, \
