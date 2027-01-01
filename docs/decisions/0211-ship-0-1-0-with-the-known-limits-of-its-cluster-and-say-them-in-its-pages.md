@@ -32,6 +32,9 @@ In the same night two runs showed a fault that is no limit of this kind: `cavalr
 doctor` names that command on a filling disk. That is a fault of invariant 1. This record
 gives its evidence below, and does not decide what 0.1.0 does about it.
 
+Two runs more showed a cluster that elects a new leader and then commits nothing, because no
+running follower holds all of that leader's log. This record does not decide that either.
+
 The pages at fc18ee8a said things that these limits make untrue. The README said that a
 leader whose process ends "is replaced in about 11 s". A release's README, book and packages
 are frozen at its tag.
@@ -129,7 +132,18 @@ item 855). Work item 824 has the run.
 - **The same with member 1's whole log directory removed,** one run: the member withheld its
   vote, and no entry was lost. Nobody was elected for 85 s without the old leader. When it
   came back it was elected, but the election did not close within 90 s, and the cluster
-  answered nobody. That stall is not explained yet.
+  answered nobody: the members stood as in the next entry.
+- **A new leader that commits nothing.** Three `cavalry run` processes on one Mac, one run
+  of each case, on the same product code, 90 s watched in each (work item 854):
+  - The followers were killed 2 s before the leader, with their logs at 10208 and 11168 and
+    the leader's at 47936. All three were started on their own directories. All logs reached
+    48416, and the commit position stayed at 0.
+  - One follower had been killed earlier, with its log at 10016. The leader was killed and
+    stayed down, and that follower was started again. Both logs reached 57920, and the
+    commit position stayed at 57344.
+  - In neither did the check for lost entries run, since it comes after the cluster has
+    settled. Both ended with logs past the last answered entry. A leader killed while both
+    followers kept up was replaced in every run of work item 807's tests.
 - **A follower without room, moved to a copy of its log directory,** one run: stopped,
   copied whole to a disk with room, and started on the copy, it came level, and its service
   read all 3,396 entries.
@@ -207,7 +221,7 @@ item 855). Work item 824 has the run.
 
 ## References
 
-- Work items 371, 528, 807, 808, 824, 847, 850, 851, 852, 853 and 855.
+- Work items 371, 528, 807, 808, 824, 847, 850, 851, 852, 853, 854 and 855.
 - [ADR 0195](0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md),
   "What 0.1.0 does not hold".
 - [ADR 0161](0161-hold-a-members-vote-floor-until-it-has-joined-the-live-log-and-then-clear-it.md),

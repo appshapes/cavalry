@@ -438,6 +438,17 @@ committed once a quorum, two of three, has it on disk.
   wait for a leader, since none comes while this one is stopped. The reason to wait: a
   leader that is back as the others begin to vote can leave the cluster without one
   ("A cluster can go without a leader after its leader restarts", below).
+- A new leader is elected and the cluster commits nothing: `cavalry doctor` prints the
+  same commit position on every member each time you run it. By the code, it says
+  `leader ready` on one member and `follower log replication` on the others. The new
+  leader holds entries that no running follower has, and each waits for the other.
+
+  This was shown on three `cavalry run` members, one run each, for the 90 s watched:
+  after the leader was killed and a follower that had been far behind was started
+  again, and after all three were started again when the followers had been killed 2 s
+  before the leader. By the code it does not end by itself. No run has shown a step
+  that ends it, and 0.1.0 has none to give. Keep every log directory, and do not start
+  a new cluster: that gives up everything the cluster has committed.
 - The cluster commits, and one follower stays behind. `cavalry doctor` on that member
   prints `WARN recording-write-failed`, and does not say that the member is behind:
   run it twice, and in the `note cluster-member` line the append position stays the

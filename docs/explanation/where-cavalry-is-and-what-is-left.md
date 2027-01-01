@@ -37,8 +37,8 @@ users: version 0.1.0, published.
   highly available and fails over by itself, and Brigade's server keeps working.
   Since 2026-12-13, ADR 0187 holds conditions 2, 7 and 8 after the line and others in
   a smaller form: the beta's cluster fails over as it does on `master`, in about 11 s
-  when a leader's process or host is lost, but for the case of a leader that is back as
-  the others begin to vote ([Known limits of a cluster in 0.1.0](#known-limits-of-a-cluster-in-010)).
+  when a leader's process or host is lost, but for the cases in [Known limits of a
+  cluster in 0.1.0](#known-limits-of-a-cluster-in-010).
 - **What is left.** Since 2026-12-14, four of ADR 0138's twelve features, two of
   them in part. Feature 8 is the debts a beta user would meet. Features 10, 11 and 12
   are the release itself. Features 1, 2 and 3 are done: feature 3, the faults an
@@ -203,7 +203,7 @@ commit of ADR 0187 it does not yet name them.
 
 | Fault | Today | The line asks | Lands |
 | --- | --- | --- | --- |
-| The leader's process ends, or its host is lost | Replaced in about 11 s: a timeout of 10 s, then an election of under 1 s. Tests over three drivers on the loopback. A leader that is back about 10 s after it stopped, as the others begin to vote, can leave the cluster without a leader for a minute or longer ([Known limits](#known-limits-of-a-cluster-in-010)) | The bound stated, and held with processes ended | The beta ships this; the rest after it |
+| The leader's process ends, or its host is lost | Replaced in about 11 s: a timeout of 10 s, then an election of under 1 s. Tests over three drivers on the loopback. Where a follower is behind, the new leader can commit nothing, and a leader that is back about 10 s after it stopped, as the others begin to vote, can leave the cluster without a leader for a minute or longer ([Known limits](#known-limits-of-a-cluster-in-010)) | The bound stated, and held with processes ended | The beta ships this; the rest after it |
 | The leader is stopped on purpose | The same 11 s, and the same exception | It hands the lead over at once | After the beta |
 | The leader's consensus module is silent while its driver runs | Replaced after 10.3 s to 52.2 s in 17 runs (work item 280) | Within the bound | After the beta |
 | The leader's service is gone, or its recorder cannot sync | Nothing detects a service that is gone (ADR 0118), and no test holds what a member does whose recorder cannot sync. Seen on 2026-12-31 (work item 808): a leader whose log directory has no room stays leader, and the cluster commits nothing until that member is stopped. Nothing committed was lost, and `cavalry doctor` on that member reports `recording-write-failed` | It gives the lead up | After the beta |
@@ -233,7 +233,7 @@ them
 ([ADR 0211](../decisions/0211-ship-0-1-0-with-the-known-limits-of-its-cluster-and-say-them-in-its-pages.md)).
 The first two were known on 2026-12-31, and the others were found on 2027-01-01.
 
-One fault is worse than these limits, because it loses committed entries: **`cavalry
+Two faults are worse than these limits. The first loses committed entries: **`cavalry
 record --delete` on the recording of a cluster member's own log.** Nothing refuses it
 for being a member's log, and `cavalry doctor` names it when the log directory's file
 system fills. The member then starts again with a shorter log, and votes as if it had
@@ -242,6 +242,14 @@ leader was then lost, hundreds of entries that had been answered to a client wer
 from every member. By the code, `--truncate` can do the same. Do not run `--stop`,
 `--purge`, `--delete` or `--truncate` for a member's log; the how-to below has the one
 exception, and what to do when it has been done.
+
+The second stops the cluster: **a new leader can commit nothing when no running
+follower holds all of its log.** The leader and the follower that it has to bring
+level wait for each other. Shown on three real members, one run each, for the 90 s
+watched: after the leader was lost and a follower that had been far behind was started
+again, and after all three were started again when the leader had been ahead. By the
+code it does not end by itself. A leader lost while both followers kept up was
+replaced in every run of the tests.
 
 - **A leader whose log directory has no room stays leader, and the cluster commits
   nothing until you stop that member.**
@@ -351,7 +359,7 @@ form, or not:
 | 4. The frozen surfaces are named and an upgrade across them has run | Smaller: the release ADR names every page's version and what 0.1.x promises ([ADR 0195](../decisions/0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md)), and a client refuses a driver whose files are of a version it does not read ([ADR 0194](../decisions/0194-state-which-driver-a-client-works-with-and-show-its-refusal-in-every-client.md)); the upgrade gates at the release's commit, with no candidate |
 | 5. Honest and explainable to a stranger | Smaller: no generated latency page |
 | 6. No fault is left to an operator's rule where a check can hold it | Smaller: two faults stay an operator's rule. The members string's rules are in `spec/cluster.md`, "Changing a standby's mark", and [Promote a standby to a voter](../how-to/promote-a-standby.md). The rule of one member id on one host and one log directory at a time is in `spec/cluster.md`, "A member's start", since work item 470, feature 3's last part ([ADR 0173](../decisions/0173-state-that-a-member-id-runs-on-one-host-and-one-log-directory-at-a-time.md)), with the steps in the prerequisites of [Run a cluster of three members](../how-to/run-a-cluster.md) and in [Promote a standby to a voter](../how-to/promote-a-standby.md#replace-a-lost-voter-with-a-standby), "Replace a lost voter with a standby" |
-| 7. A leader that stops, in any way, is replaced within a stated bound | Not held: a lost leader is replaced in about 11 s, but for [one case](#known-limits-of-a-cluster-in-010), and the other ways follow the beta |
+| 7. A leader that stops, in any way, is replaced within a stated bound | Not held: a lost leader is replaced in about 11 s, but for [the cases found](#known-limits-of-a-cluster-in-010), and the other ways follow the beta |
 | 8. Redundancy is restored while the cluster runs, and the cluster runs for days | Not held: one read of the old soak (work item 525) |
 | 9. What Brigade's server runs is a gate here, and the release carries its data | Smaller: one trial build of the server from the published crates after the publish; no soak week for the server of AppShapes' own team; the notice at the release says which conditions hold, and the notice of work item 312, that the cluster is ready for the server's second node, waits on conditions 7 and 8 |
 
