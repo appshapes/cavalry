@@ -1180,10 +1180,11 @@ stop any other member. Before that start, write down every member's
 recordings missing at that start. `cavalry doctor` then prints `WARN cluster.vote_floor`
 for it, and the member gives no vote until it has caught up.
 
-If that start is refused with `listed-recording`, the member has recorded more of the log
-since the deletion: it was elected, or it followed a new leader. Keep its log directory.
-While another member leads, start it on a new, empty one. If none leads, leave it stopped,
-go on with the steps below, and start it on a new, empty one once a member leads.
+If that start is refused with `listed-recording`, the member has recorded more of the
+log since the deletion: it was elected, or it joined a leader's log again. Keep its log
+directory. While another member leads, start it on a new, empty one. If none leads,
+leave it stopped, go on with the steps below, and start it on a new, empty one once a
+member leads.
 
 - **A follower, and a leader runs.** Stop the member, and start it again on the log
   directory it has. Wait until the line has gone. When it cannot catch up, the entry on
