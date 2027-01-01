@@ -448,12 +448,12 @@ committed once a quorum, two of three, has it on disk.
   the network is not at fault.
 
   Stop **one follower** with `SIGTERM`, and start it again at once on its own log
-  directory. Leave the elected member running. In one run of each of the two cases
-  below, the cluster committed again 1.7 s and 2.8 s after the stop, and every entry
-  that had been answered to a client was in every member's log. To restart the elected
-  member in its place worked too, in one run of the first case, and took 65.9 s. Wait
-  until the append positions are the same before you take the step: by the code, a
-  follower that is not level yet stands still again.
+  directory. Leave the elected member running. In one run of each of the first two
+  cases below, the cluster committed again 1.7 s and 2.8 s after the stop, and every
+  entry that had been answered to a client was in every member's log. To restart the
+  elected member in its place worked too, in one run of the first case, and took 65.9
+  s. Wait until the append positions are the same before you take the step: by the
+  code, a follower that is not level yet stands still again.
 
   The new leader holds entries that no running follower had when it was elected, and
   each waits for the other. In memory, one such entry was enough when the new leader
@@ -462,9 +462,11 @@ committed once a quorum, two of three, has it on disk.
   it does not end by itself. It was shown on three `cavalry run` members: after the
   leader was killed and a follower that had been far behind was started again, and
   after all three were started again when the followers had been killed 2 s before the
-  leader. By the code it does not need a lost leader: it can also follow when both
-  followers are down, or are cut off from the leader and from each other, for longer
-  than 10 s while clients send. That has not been run.
+  leader. It does not need a lost leader: in one more run on three members, both
+  followers were away for 15 s while the client went on sending, the leader was never
+  stopped, and the cluster stood still when they were back. By the code the same can
+  follow when the followers are cut off from the leader and from each other for longer
+  than 10 s.
 - The cluster commits, and one follower stays behind. `cavalry doctor` on that member
   prints `WARN recording-write-failed`, and does not say that the member is behind:
   run it twice, and in the `note cluster-member` line the append position stays the

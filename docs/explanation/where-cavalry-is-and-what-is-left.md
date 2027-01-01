@@ -250,10 +250,11 @@ level wait for each other. In memory, one entry was enough that the new leader h
 been told is committed, as is usual while clients send. Shown on three real members,
 one run each, for the 90 s watched: after the leader was lost and a follower that had
 been far behind was started again, and after all three were started again when the
-leader had been ahead. By the code it does not end by itself. To stop one follower and
-start it again ended it within 3 s, in one run of each case, and every answered entry
-was kept. A leader lost while both followers kept up was replaced in every run of the
-tests.
+leader had been ahead. In one more run, watched for 30 s, both followers had been away
+for 15 s and the leader was never stopped. By the code it does not end by itself. To
+stop one follower and start it again ended it within 3 s, in one run of each of the
+first two cases, and every answered entry was kept. A leader lost while both followers
+kept up was replaced in every run of the tests.
 
 - **A leader whose log directory has no room stays leader, and the cluster commits
   nothing until you stop that member.**
