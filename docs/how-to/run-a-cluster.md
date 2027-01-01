@@ -553,7 +553,8 @@ committed once a quorum, two of three, has it on disk.
   message, which the process printed before that line. Correct what the line names, then
   start `cavalry run` again with the same directories. The other two members elect a
   leader meanwhile. When the line says `its slot is deleted`, a recording of the
-  member's log was deleted: [When a recording of a member's log was
+  member's log was deleted. Then, and when you know that one was truncated or purged, do
+  not start it yet: [When a recording of a member's log was
   deleted](#when-a-recording-of-a-members-log-was-deleted) has the order of the steps.
   The line `cavalry run: the cluster member's thread panicked as the member stopped` is
   the same fault, met while `cavalry run` was already stopping the member: for a signal,
@@ -937,11 +938,11 @@ committed once a quorum, two of three, has it on disk.
     a leader before version 3 would wait for an answer that never comes.
   - When a voter's host, or its log directory, is gone for good. First check that this
     is your case. Every voter but the lost one runs, or its start was refused with
-    `listed-recording` after a deletion. At least one that runs does not print this line
-    and has a `cluster.append_position` above 0. Otherwise this is not your case. If the
-    log directory can come back, take no step: that member, started on the directory it
-    had, ends the wait and gives up nothing. If it cannot, take these steps in this
-    order:
+    `listed-recording` after a deletion. At least one that runs does not print this
+    line, has a `cluster.append_position` above 0, and no recording of its log was
+    truncated or purged. Otherwise this is not your case. If the log directory can come
+    back, take no step: that member, started on the directory it had, ends the wait and
+    gives up nothing. If it cannot, take these steps in this order:
     1. Start the lost voter on a new log directory, at its address in the members
        string. Do the same with a voter whose start was refused, and keep its old
        directory: what only that one held is given up here. Wait until every voter runs
@@ -1039,18 +1040,18 @@ committed once a quorum, two of three, has it on disk.
   starts again. When this member's `note cluster-member` line says `election closed` and
   `cavalry doctor` prints no `WARN cluster.vote_floor` for it, the count is history: the
   member has caught up and votes again.
-- `WARN cluster.leaders_withheld`: this member started on an empty log directory,
-  a leader answered it, and it has not taken that leader yet; the count says how
-  many times it passed one over. It takes a leader only once it has heard every
-  other voter, since only a voter it has not heard could show that a later term was
-  elected without that leader. Run `cavalry doctor` on each other member's host:
-  the member whose driver is stopped, or whose host cannot reach this one, is the
-  one it waits for. Start that member on the log directory it kept, or mend the path
-  between the two, and this member takes its leader within 100 ms. A member of a
-  build before ADR 0145 does not answer it until that member canvasses in an
-  election or is upgraded. `cavalry doctor` prints the line only while this
-  member's log is empty and it has no leader. The count stays until this member
-  starts again, so in a later election it says nothing of why there is no leader.
+- `WARN cluster.leaders_withheld`: this member started on an empty log directory, a
+  leader answered it, and it has not taken that leader yet; the count says how many
+  times it passed one over. It takes a leader only once it has heard every other voter,
+  since only a voter it has not heard could show that a later term was elected without
+  that leader. Run `cavalry doctor` on each other member's host: the member whose driver
+  is stopped, or whose host cannot reach this one, is the one it waits for. Start that
+  member on the log directory it kept, unless a recording of its log was truncated or
+  purged, or mend the path between the two, and this member takes its leader within 100
+  ms. A member of a build before ADR 0145 does not answer it until that member canvasses
+  in an election or is upgraded. `cavalry doctor` prints the line only while this
+  member's log is empty and it has no leader. The count stays until this member starts
+  again, so in a later election it says nothing of why there is no leader.
 - `WARN cluster.truncation_owed`: a truncation of this member's log, which a new
   leader asked for, faulted part way, and the member owes it; the line names the
   position it owes and the end it reports. The driver refused a command, did not
@@ -1211,8 +1212,9 @@ without its log and without a vote.
 ## When a recording of a member's log was deleted
 
 Keep every log directory of the cluster, and first find out which of the two below it
-was. If you cannot tell which it was, take the second. Neither is about the one exception
-in the section before.
+was. If you cannot tell which it was, take the second. If both were done on one member,
+take the second too. If they were done on different members, take "More than one
+member", below. Neither is about the one exception in the section before.
 
 **The last recordings of the log were deleted.** Until the member is started again, it
 votes and can be elected as if it still had them. `cavalry run` mostly ends by itself
@@ -1255,12 +1257,12 @@ with the steps below.
   nothing", above. Until every other member has caught up, do not stop the new leader:
   it can hold the only whole copy.
 - **More than one member, and every voter can run.** Have the clients stop sending. If a
-  follower's recording was truncated or purged, look at the leader first. When the
+  member's recording was truncated or purged, look at the leader first. When the
   leader's own recordings are whole, see to that follower before the others, by the
   second part, below. When they are not, stop nothing and start nothing, and keep every
-  log directory: the follower's cut log can be the best copy left, and this page has no
-  step for that. Start the followers among them again first, one at a time, each on the
-  log directory it has. If the leader's own recordings are whole, wait after each start
+  log directory: a cut log can be the best copy left, and this page has no step for
+  that. Start the followers among them again first, one at a time, each on the log
+  directory it has. If the leader's own recordings are whole, wait after each start
   until the line has gone, and leave the leader running: nothing more is to do. Wait
   like that only while the leader leads. If it does not, because the followers among
   them have stopped by themselves, do not wait for the line: start each of them, one
