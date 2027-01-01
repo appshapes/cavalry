@@ -161,23 +161,39 @@ The client API implementation, re-exported by the `cavalry` crate. Data plane.
   coming, and it sends the message again (ADR 0121).
 
   A missing answer does not say that the message is not in the log. A message sent
-  again can be there twice, and a service then applies it twice. Give each message
-  an id, and send it again with the same id. The id is part of the message's own
-  bytes, and of the answer's: no call takes one. Make it of a name that no other
-  client has and a number that rises with each message. The name is the program's
-  own and not the session's id, since a program that connects again has another
-  session. The number goes on rising when the program starts again.
+  again can be there twice, and a service then applies it twice. So a program and
+  its service see to this themselves:
 
-  Have the service keep the ids it has applied, each with its answer, in its
-  state, its snapshot included. When an id comes again, the service gives the
-  answer again and does not apply the message again. Keep a fixed number of ids
-  for each client, and for each client the highest number it has let go. A message
-  whose id is not kept is new when its number is above that one, also when a
-  higher number was applied before it: an earlier message can be lost and a later
-  one committed. When its number is not above it, the service answers that it
-  cannot tell, and does not apply the message. Keep a fixed number of clients as
-  well, and have the service refuse a name beyond them. To forget a client is to
-  apply its repeated message twice.
+  - The message has an id that no other message of any client has, and goes with
+    the same id each time it is sent. The id is part of the message's own bytes,
+    and of the answer's: no call takes one.
+  - When an id comes again, the service gives its answer again and does not apply
+    the message again. A service that is silent instead leaves the client without
+    an answer for ever.
+  - What the service keeps for this is part of its state, its snapshot included,
+    and has a bound. No bound may let it forget in a way that applies a message
+    twice. When it cannot tell, it says so, and does not apply the message.
+
+  One way that holds this: the id is a name that no other client has and a number
+  that rises with each message. The name is the program's own and not the
+  session's id, since a program that connects again has another session. The
+  number goes on rising when the program starts again. Otherwise a new message is
+  taken for an old one: it gets the old answer and is not applied.
+
+  The service keeps, for each client, a fixed number of ids, each with its answer,
+  and the highest number it has let go. It lets go of the lowest number first. A
+  message whose id is not kept is new when its number is above the highest let go,
+  also when a higher number was applied before it: an earlier message can be lost
+  and a later one committed. When its number is not above it, the service cannot
+  tell. The number of clients is fixed as well, and the service refuses a name
+  beyond it: to forget a client is to apply its repeated message twice.
+
+  The client sees to it that the numbers from its lowest unanswered one to its
+  newest are no more than the ids the service keeps for it. With 8 kept and number
+  5 unanswered, it sends up to 12 and waits. Otherwise the service can let go of a
+  number that the client still sends again.
+
+  No example does this yet: work item 863 brings one.
 
   `poll` is the session's duty cycle too: it sends a
   keepalive when 500 ms have passed since the session last sent anything, turns the
