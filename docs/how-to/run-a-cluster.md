@@ -1415,10 +1415,11 @@ when the host loses its power, can cost entries that the member acknowledged.
 
 First end the job or the program that cuts the log, on every member's host, or it goes
 on while you read. Do not stop a member for that. Keep every log directory of the
-cluster, and find out what was done. When you know that on no member a recording was
-deleted, truncated or purged, no file was removed and no older copy was put back, this
-section is not yours: go back to the message that sent you here, and take nothing from
-below. When only the front of a recording was purged, read the next two paragraphs.
+cluster, and find out what was done. When you know that none of the reasons under
+[Before you stop a member](#before-you-stop-a-member), question 1, holds for any member,
+and no log was purged, this section is not yours: go back to where you came from, and
+take nothing from below. When only the front of a recording was purged, read the next two
+paragraphs.
 Otherwise the log was **cut at its end**, or has to be taken for one that was, and one of
 the two cases after them is yours. When you cannot tell which, or when both were done on
 one member, take the second. When they were done on different members, take "More than
@@ -1584,11 +1585,11 @@ that no other voter prints `WARN cluster.vote_floor`, as below.
   cluster.vote_floor`. Then take the one step for what you saw:
   - **Neither of the other two prints it.** Stop the member whose log was cut, and keep
     its directory. The other two elect a leader. While a voter is stopped that can take
-    minutes, and nothing bounds it: in another run of three members it took 120 s. Then
-    go on as for a follower. When they have none after five minutes, 0.1.0 has no other
-    step: leave the cut one stopped and the other two running, start no new cluster, and
-    keep every log directory. That is by the rules of the election, and no run has tried
-    it.
+    minutes, and nothing bounds it: in another run of three members it took 120 s. When
+    they have elected no leader after five minutes, 0.1.0 has no other step: leave the
+    cut one stopped and the other two running, start no new cluster, and keep every log
+    directory. Once one leads, go on as for a follower. That is by the rules of the
+    election, and no run has tried it.
   - **One of the other two prints it, or both do.** Stop nothing, and wait five
     minutes. With every voter running, a leader can still be elected, and then the case
     for that leader is yours. When no leader is elected within those five minutes, keep
