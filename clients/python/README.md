@@ -358,7 +358,7 @@ not look at what the poll returned polls a stopped driver for ever.
 The state must be a function of the entries the handler was handed, and of nothing
 else: every member's service gives its own, and a start from any of them must reach
 what the others hold. A program that never calls `restore` reads the log from
-position 0 at every start, and its member's log can then not be purged.
+position 0 at every start, which takes longer as the log grows.
 
 `snapshot` and `restore` wait for the driver with the GIL released and the client's
 lock held ("Threads"): a snapshot a second at the most for each step of its own, and

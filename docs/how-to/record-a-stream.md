@@ -83,9 +83,19 @@ delete it. What the files hold is
 
 4. Cut it, when the end of the recording is not wanted:
 
-   Do not truncate, purge or delete a recording of a cluster member's log or of its
-   snapshots: committed entries can be lost. [Run a cluster of three
-   members](run-a-cluster.md#free-room-on-a-members-disk) has the one exception.
+   Do not cut, stop, purge or delete a recording of a cluster member's log or of its
+   newest snapshots: committed entries can be lost.
+   `cavalry record` refuses it where it can see that the recording is a member's,
+   and not everywhere. [Run a cluster of three
+   members](run-a-cluster.md#what-cavalry-record-refuses) has the four ways that nothing
+   refuses.
+
+   **A program of yours that stops, cuts or deletes recordings** does it only to those that
+   it started itself, by the ids it was given when it started them. It never goes through
+   the ids of a log directory, and it never chooses by age or by size among all of them. On
+   a driver that hosts a cluster member some of them are the member's log, the driver does
+   not refuse the cut, and nothing prints which stream a stopped recording was of. Give a
+   program that records much a driver and a log directory of its own.
 
    ```sh
    cargo run --release -p cavalry -- record --truncate 0 --to 2026-10-29T09:36:00Z
@@ -232,6 +242,13 @@ a program that polls `synced_position()` in a loop of its own
   not at a frame of the recording between its retained position and its stop, or not
   a segment base above the retained position; the message names both. An instant that
   resolves before the retained position means an earlier purge already took it.
+- `cavalry record: --stop 0 was not sent`, or another of the four: the recording is part
+  of a cluster member's log or holds its newest snapshot, or the command cannot tell
+  whether it does, and the message says which. A member whose log was cut by command can vote without entries it has
+  acknowledged, and then entries that the cluster answered are lost. When the message
+  asks for `--log-dir`, name the log directory that `cavalry run` records into on this
+  host: a driver tells no client where it is. To free room on a member's disk, do as
+  [Free room on a member's disk](run-a-cluster.md#free-room-on-a-members-disk) says.
 - `error 12 (storage space)` from `--truncate`, `--purge` or `--delete`: a file could
   not be read, cut or removed; the message names it, and the driver has repaired the
   recording's catalog slot from what its files hold. Fix the directory's permissions

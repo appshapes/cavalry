@@ -1331,9 +1331,8 @@ impl ClusterService {
     /// the first poll, by a program that gives its state to
     /// [`snapshot`](Self::snapshot): a program that never calls it reads its
     /// member's log from position 0, and needs the whole of it. The member's
-    /// `cluster.log_purge_position`, from which an operator purges, assumes a
-    /// program that calls it: beside a service that takes snapshots and never calls
-    /// it, nothing may be purged.
+    /// `cluster.log_purge_position` assumes a program that calls it, and rises all the
+    /// same beside a service that takes snapshots and never does.
     ///
     /// [`Restored::State`] is the program's state as the program gave it. The
     /// service then holds the sessions that were open at the snapshot's position,

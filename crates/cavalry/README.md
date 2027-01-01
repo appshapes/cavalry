@@ -46,7 +46,9 @@ binary's `main`.
   what it waits for; `record <stream id>` records a stream's live publication to the durable
   log, `record --stop <id>` stops it (ADR 0025), and `record --truncate <id> --to <point>`,
   `--purge <id> --before <point>` and `--delete <id>` cut, purge and delete a stopped
-  one (ADR 0031); `replay --recording <id> --from
+  one (ADR 0031), and refuse it where the command can see that the recording is of a
+  cluster member's log, or of a snapshot that the member's next start can need (ADR 0213,
+  ADR 0215); `replay --recording <id> --from
   <position or instant>` plays a recording back into a subscription of its own and prints
   one line per message, the position from the frame's header and the body, from a
   position or an instant the time index resolves, to `--to` or the recording's extent,

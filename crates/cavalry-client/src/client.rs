@@ -1259,6 +1259,11 @@ impl Cavalry {
     /// and stop positions; a file the driver could not read, cut or remove code 12,
     /// after which the driver has repaired the recording's slot from its files; and the
     /// driver's registry of commands in progress at capacity code 10.
+    ///
+    /// Name only a recording that your program started itself, by the id it was given then.
+    /// On a driver that hosts a cluster member some recordings are the member's log, and the
+    /// driver does not refuse the command for them: committed entries can be lost
+    /// (`docs/how-to/record-a-stream.md`; ADR 0215).
     pub fn truncate_recording(
         &mut self,
         recording_id: i64,
@@ -1290,6 +1295,11 @@ impl Cavalry {
     /// below the retained position is nothing to purge and is code 23, as an earlier
     /// purge already took it. The error codes are
     /// [`truncate_recording`](Self::truncate_recording)'s.
+    ///
+    /// Name only a recording that your program started itself, by the id it was given then.
+    /// On a driver that hosts a cluster member some recordings are the member's log, and the
+    /// driver does not refuse the command for them: committed entries can be lost
+    /// (`docs/how-to/record-a-stream.md`; ADR 0215).
     pub fn purge_segments(
         &mut self,
         recording_id: i64,
@@ -1317,6 +1327,11 @@ impl Cavalry {
     /// one per duty cycle and the time index last, so a crash in between leaves a
     /// deleted slot whose files recovery removes. The error codes are
     /// [`truncate_recording`](Self::truncate_recording)'s, less 23.
+    ///
+    /// Name only a recording that your program started itself, by the id it was given then.
+    /// On a driver that hosts a cluster member some recordings are the member's log, and the
+    /// driver does not refuse the command for them: committed entries can be lost
+    /// (`docs/how-to/record-a-stream.md`; ADR 0215).
     pub fn purge_recording(&mut self, recording_id: i64) -> Result<(), ClientError> {
         let correlation_id = self.producer.next_correlation_id();
         let command = Command::PurgeRecording {

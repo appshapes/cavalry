@@ -54,7 +54,9 @@ and 0.1.0 does not keep all of it:
   has these cases and more, and a link to what to do. A leader whose log directory has
   no room stays leader, and the cluster commits nothing until you stop that member;
   nothing committed is lost, and `cavalry doctor` on that member reports
-  `recording-write-failed`. A lost voter is replaced only by a standby that already
+  `recording-write-failed`. Nothing makes a member's log shorter, and it grows
+  until the disk is full: plan the disk for it, and [move a member to a larger one in
+  time](docs/how-to/run-a-cluster.md#free-room-on-a-members-disk). A lost voter is replaced only by a standby that already
   runs, when the members are started again with a new members string, and not by a new
   member on a new host ([ADR
   0187](docs/decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md),

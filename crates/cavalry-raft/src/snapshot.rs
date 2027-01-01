@@ -264,7 +264,7 @@ impl ModuleSnapshot {
                     "cluster.service_acks_rejected",
                     0,
                 )?,
-                // What a service's start reads, and what an operator may purge.
+                // What a service's start reads, and from where the member's log is needed.
                 add(
                     CLUSTER_SERVICE_SNAPSHOT_RECORDING_ID,
                     "cluster.service_snapshot_recording_id",
