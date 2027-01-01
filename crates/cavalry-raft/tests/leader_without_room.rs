@@ -629,8 +629,15 @@ fn a_leader_without_room_that_counted_a_voter_just_stopped_names_no_member() {
             }
         }
         // Nobody leads, and both say which voter to start: what `cluster-no-leader` in
-        // `cavalry doctor` names it from.
+        // `cavalry doctor` names it from. The one has the count of
+        // `cluster-recording-stopped`, and the other the gauge of `cluster.vote_floor`.
         assert_eq!(cluster.leader(), None, "seed {seed}");
+        let count = |id| {
+            let member = cluster.member(id).expect("a member");
+            (member.leader_recordings_stopped(), member.vote_floor() >= 0)
+        };
+        assert_eq!(count(leader), (1, false), "seed {seed}");
+        assert_eq!(count(ahead), (0, true), "seed {seed}");
         for id in [leader, ahead] {
             let member = cluster.member(id).expect("a member");
             assert_eq!(
