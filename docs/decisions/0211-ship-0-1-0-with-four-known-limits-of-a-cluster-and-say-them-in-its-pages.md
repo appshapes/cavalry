@@ -58,8 +58,9 @@ All of it is at fc18ee8a, on one Mac, on 2027-01-01.
   seeds held that no committed entry is lost (work item 808).
 - **The second.** One `cavalry run` process led for 30 s with its append and commit position
   at 0, and a client was refused after 20 s (work item 847).
-- **The third.** Three seeds of a seeded search in memory, each with the leader's log directory
-  replaced 17 or 18 ms after its election closed and messages up to 200 ms late. Then on
+- **The third.** Three seeds of a seeded search in memory, with messages up to 200 ms late. In two,
+  the leader's log directory was lost 17 or 18 ms after its election closed. In the third it
+  was lost before a follower had taken that leader. Nothing was committed in any. Then on
   drivers, three drivers and three members in one test process, twice at the first try: a
   relay lost the first leader's answers and nothing else, three entries were committed, the
   leader's log directory was replaced, and nobody led in the 25 s watched. Started again on
@@ -90,6 +91,10 @@ All of it is at fc18ee8a, on one Mac, on 2027-01-01.
   standby has while its last member is started again.
 - `cavalry doctor` keeps its wrong reason in 0.1.0. No code changes, so the code is the code
   that every check had passed.
+- By reading, and not by a run, the third can also come later in a cluster's life: when a
+  member that replaced a lost one still holds its vote floor, its log is longer than that of
+  the voter with no floor, and the leader's log directory is lost. No page has a step for
+  that, since a new cluster would give up all that the cluster committed.
 - The fourth has not been made on running drivers. Its words say so.
 - The third and the fourth are work item 824's to mend.
 - Revisit when a later version mends one of them: its page then says which version does.
