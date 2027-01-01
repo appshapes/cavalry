@@ -307,8 +307,9 @@ kept up was replaced in every run of the tests.
   s.
 - **A cluster does not pass over a message that a client sent twice.** A missing
   answer does not say that the message is not in the log: in the run above, 1,534
-  messages were in it and had no answer. A program that sends again gives each message
-  an id of its own, and its service passes over one it has applied.
+  messages were in it and had no answer. A program that sends a message again sends it
+  with the same id, and its service gives its answer again and does not apply it
+  again.
 
 The steps, where there are any, are in
 [Run a cluster of three members](../how-to/run-a-cluster.md#when-it-does-not-work).

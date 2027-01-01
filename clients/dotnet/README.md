@@ -146,10 +146,12 @@ in `session.StaleReplies()` (ADR 0121). A message whose leader was lost before i
 committed is answered by nobody. A program that needs an answer offers again when
 none comes.
 
-A missing answer does not say that the message is not in the log. A message offered
-again can be there twice, and a service then applies it twice. Give each message an id
-of its own, and have the service keep the ids it has applied in its state and pass
-over a message it has seen.
+A missing answer does not say that the message is not in the log. A message sent again
+can be there twice, and a service then applies it twice. Give each message an id that
+no other message of any client has, and send it again with the same id. When an id
+comes again, the service gives its answer again and does not apply the message again.
+[`crates/cavalry-client/README.md`](../../crates/cavalry-client/README.md) says which
+ids a service keeps.
 
 `session.Closed()` is `null` while the session is open, and then the
 reason: `"TIMEOUT"`, `"NO LEADER"` or the detail of the cluster's closed event.

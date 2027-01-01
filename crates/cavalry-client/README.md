@@ -159,10 +159,18 @@ The client API implementation, re-exported by the `cavalry` crate. Data plane.
   of an earlier term: where its service answers each message at the message's own
   entry, a message it offered in an earlier term that has no answer yet has none
   coming, and it sends the message again (ADR 0121).
-  A missing answer does not say that the message is not in the log. A message
-  offered again can be there twice, and a service then applies it twice. Give each
-  message an id of its own, and have the service keep the ids it has applied in
-  its state and pass over a message it has seen.
+  A missing answer does not say that the message is not in the log. A message sent
+  again can be there twice, and a service then applies it twice. Give each message
+  an id that no other message of any client has, and send it again with the same
+  id. Have the service keep the ids it has applied, each with its answer, in its
+  state, its snapshot included. When an id comes again, the service gives the
+  answer again and does not apply the message again. Keep a fixed number of ids.
+  Make the id so that the service can see which of two messages of one client is
+  the older, a client's name and a rising number for example, and have the service
+  answer that it cannot tell when a message is older than the ids it keeps. The
+  name is the program's own and not the session's id: a program that connects
+  again has another session. To keep only the highest number of each client is not
+  enough: an earlier message can be lost and a later one committed.
   `poll` is the session's duty cycle too: it sends a
   keepalive when 500 ms have passed since the session last sent anything, turns the
   session to a new leader when the cluster elects one, and closes it when the cluster

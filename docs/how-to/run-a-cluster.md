@@ -467,20 +467,30 @@ committed once a quorum, two of three, has it on disk.
   stopped, and the cluster stood still when they were back. By the code the same can
   follow when the followers are cut off from the leader and from each other for longer
   than 10 s.
-- The cluster commits, and no client is answered for about 10 s after every member was
-  killed and started again at once. The service program beside a killed member ran on,
-  or was started before its member: it holds on to the killed driver until the driver
-  timeout, 10 s. Start the service program again **after** its `cavalry run` has
-  started. In one run of each on three members, the client then had no answer for 1.2
-  s, against 10.1 s with the service left running and 9.4 s with the service started
-  first. After a stop of every member with `SIGTERM` it was 0.8 s, with the service
-  left running. In these runs the service connected again by itself when its client
-  closed. By the code, a program that does not stays away until you start it again,
-  after a kill and after `SIGTERM` alike.
+- No client is answered for about 10 s after every member was killed and started again
+  at once. First see which of two faults it is: run `cavalry doctor` on each member.
+  It is this one when every member that runs says `election closed`. Where one says
+  `election leader ready`, the others `election follower log replication`, and it
+  stays so, it is "A new leader is elected and the cluster commits nothing", above,
+  and to start the service again does not help.
+
+  Here the cluster commits. The service program beside a killed member ran on, or was
+  started before its member, and it holds on to the killed driver until the driver
+  timeout, 10 s. Where the program connects again by itself when its client closes,
+  the wait then ends. To shorten it, start the service program again **after** its
+  `cavalry run` has started. By the code, a program that does not connect again stays
+  away until you start it again, after a kill and after a stop with `SIGTERM` alike.
+
+  In one run of each on three members, the client had no answer for 1.2 s with the
+  service started after its member, 10.1 s with the service left running, and 9.4 s
+  with the service started first. After a stop of every member with `SIGTERM` it was
+  0.8 s, with the service left running. These runs had the mends of work items 853 and
+  857. Without them, the same restart can end in the fault above.
 
   What the cluster committed before the service was back is in the log and is never
-  answered. A client that sends such a message again has it in the log twice
-  ([`crates/cavalry-client/README.md`](../../crates/cavalry-client/README.md)).
+  answered. A client that sends such a message again has it in the log twice:
+  [`crates/cavalry-client/README.md`](../../crates/cavalry-client/README.md) says what
+  to do about it.
 - The cluster commits, and one follower stays behind. `cavalry doctor` on that member
   prints `WARN recording-write-failed`, and does not say that the member is behind:
   run it twice, and in the `note cluster-member` line the append position stays the
@@ -1007,7 +1017,9 @@ committed once a quorum, two of three, has it on disk.
   members, its timers wait while this member leads. Nothing answers what is
   appended in the term meanwhile either: a reply is sent by the service beside
   the leader. Start the program beside this member. A client whose message got no
-  reply sends it again.
+  reply sends it again, with the same id, since the message can be in the log all the
+  same: [`crates/cavalry-client/README.md`](../../crates/cavalry-client/README.md) says
+  what the service does with it.
   `cavalry doctor` reads this from the driver's counters: a service adds counters
   of its own there, keyed by its member's id, `cluster.replies_dropped` when it
   first opens its member's log, and holds them until it closes. A program that

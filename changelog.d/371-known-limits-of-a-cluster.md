@@ -13,5 +13,5 @@
   that command.
 - The clients' pages and [the tutorial on a cluster](docs/tutorials/run-a-cluster.md) say
   what a missing answer means: the message can be in the log all the same, so one that is
-  sent again can be applied twice. A program gives each message an id of its own, and its
-  service passes over one it has applied.
+  sent again can be applied twice. A program sends it again with the same id, and its
+  service gives its answer again and does not apply it again.
