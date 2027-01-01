@@ -437,9 +437,9 @@ committed once a quorum, two of three, has it on disk.
   commits nothing and takes nothing new: an offer by the leader's own process is refused
   with `election`, and a client that connects gets no answer yet. The member gives
   leadership up again once a majority holds its log, and another member leads. Because
-  of the wait before that term, 20 s or more, the cluster can be without a leader for
-  longer than an open session waits, 20 s. Its client then reports the session closed:
-  connect again.
+  of the wait before that term, 20 s or more, the cluster is without a leader that serves
+  for longer than an open session waits, 20 s. Its client then reports the session
+  closed: connect again.
 - `cavalry run: member refused (log-forgotten)`: the member's log no longer reaches
   back to where its start reads it from. A member that starts takes its sessions
   from its newest snapshot and reads its log from that snapshot's position, or from
