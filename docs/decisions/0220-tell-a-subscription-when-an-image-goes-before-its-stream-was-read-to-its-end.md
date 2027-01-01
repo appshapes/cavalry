@@ -6,7 +6,9 @@
 - **Supersedes:** one row of ADR 0195's table, which froze the C ABI for 0.1.0 at
   version 8: it is 9. The rest of ADR 0195 stands. Amends `spec/log-buffer.md`,
   `spec/client-protocol.md`, `spec/udp.md` and `spec/cluster.md` within their versions,
-  1, 11, 4 and 3, and moves `spec/c-abi.md` to version 9.
+  1, 11, 4 and 3, and moves `spec/c-abi.md` to version 9. It is the ADR that ADR 0195
+  asks for when a page's text changes within its version: "Why four pages keep their
+  versions", below, says why they stay.
 
 ## Context
 
@@ -148,6 +150,32 @@ Node clients have no call for it. So a code is what a program in any language ca
 
 Before the tag of 0.1.0 nobody has a version 8 library, so the move breaks nobody.
 Afterwards it would be 0.2.0.
+
+### Why four pages keep their versions
+
+ADR 0195, "What frozen means in a beta", lets a page's text change within its version by
+an ADR that says why the version stays, and ADR 0204 did so before the tag as well.
+`spec/log-buffer.md`, `spec/client-protocol.md`, `spec/udp.md` and `spec/cluster.md`
+keep 1, 11, 4 and 3, because what changes is what a client does with an `unavailable
+image` that it already reads.
+
+The client reads only what the pages already have the driver write. The driver stores
+the end of stream position at a close, before it sends the event (`spec/log-buffer.md`,
+"The driver", "Closing"), and the receiver stores it when the stream ends
+(`spec/log-buffer.md`, "The receiver"). The client keeps its mapping of the log until it
+retires the image, as it does today. No command, event, field, layout, encoding or check
+changes between a driver and a client, and no message between a cluster's members and its
+clients does. So a driver and a client at these versions work with each other as before,
+whichever of them has this change. Each reader inside a member acts at either reason as
+it did when it was told nothing ("The readers inside Cavalry", below).
+
+The bound of 256 faults is the client's own. The queue of 64 image events, which closes a
+client whose subscription is not polled, is as the client protocol already had it
+(`spec/client-protocol.md`, "The records a client writes").
+
+What a program sees change is what a poll returns: in Rust, `Fault::Image` with two new
+reasons, and across the C ABI, two new codes. A declaration of the C ABI is a new version
+of its page, so `spec/c-abi.md` moves to 9, and the four pages do not.
 
 **Where the version or the codes are written by hand:** `crates/cavalry-ffi/src/codes.rs`
 and `src/error.rs`; `spec/c-abi.md` (its title, the release's version, the codes, the
