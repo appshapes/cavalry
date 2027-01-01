@@ -95,6 +95,8 @@ pub struct Cluster {
     /// The member that the fault may lead to end by itself, which is then started again,
     /// as an operator does it. Any other member that ends by itself fails the test.
     starts_again: Option<usize>,
+    /// Whether the fault closes no client, so that no service may start again.
+    closes_none: bool,
     said: Vec<String>,
     /// The most of the disk the test's directory has held, in KiB, and when it was last
     /// weighed.
@@ -140,6 +142,7 @@ impl Cluster {
             stopping: None,
             touched: None,
             starts_again: None,
+            closes_none: false,
             said: Vec::new(),
             held: (0, Instant::now()),
             kept: false,
@@ -534,6 +537,14 @@ impl Cluster {
         self.starts_again = Some(id);
     }
 
+    /// Lets no client close by the fault: the service beside the member it is made in may
+    /// not start again either. A member that ends fails the test as it is, where
+    /// [`Self::starts_again`] does not let it. The client's own session is not looked at:
+    /// it is on a driver of its own, on the host's clock.
+    pub fn closes_no_client(&mut self) {
+        self.closes_none = true;
+    }
+
     /// Sets the clock of the member's host `seconds` from this one's, and fails unless a
     /// process given that clock read the step, and the member's process and its
     /// service's both read that clock: a library that did not load into them leaves
@@ -609,7 +620,12 @@ impl Cluster {
             if lives.len() > 1 {
                 // A service ends where its member's driver did, or gave it up. Beside a
                 // member that the fault did not touch neither has a reason.
-                if self.touched != Some(member) {
+                if self.closes_none {
+                    wrong.push(format!(
+                        "the service beside member {member} ended and started again, and \
+                         this fault closes no client"
+                    ));
+                } else if self.touched != Some(member) {
                     wrong.push(format!(
                         "the service beside member {member}, which the fault did not touch, \
                          ended and started again"

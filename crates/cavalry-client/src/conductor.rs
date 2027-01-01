@@ -2,12 +2,12 @@
 //! client alive and reads what the driver says (ADR 0021; `spec/client-protocol.md`,
 //! "Liveness and timeouts"). Every 500 ms with nothing else sent it writes `client
 //! keepalive`; on every cycle it loads the consumer heartbeat, which closes the client
-//! on `driver-closed` or `driver-timeout`, and receives every event, which closes the
+//! on `driver-closed`, or on `driver-timeout` once the heartbeat has not changed for the
+//! driver timeout (ADR 0226), and receives every event, which closes the
 //! client on its own `client timeout`, on an event that fails a decoding check, or on
 //! a lap of the broadcast buffer. A ring or a buffer that fails a check of its page
-//! closes the client too. It shares
-//! two atomics with the user's thread and nothing else: the state and the time of the
-//! last command sent. It idles with a backoff, so a quiet client costs a parked thread.
+//! closes the client too. What it shares with the user's thread is in [`Shared`].
+//! It idles with a backoff, so a quiet client costs a parked thread.
 //! On macOS the client has a second thread, its watch, and each of the two ends a park
 //! of the other that outlived its timeout (ADR 0177; `watch.rs`).
 
@@ -38,8 +38,13 @@ use crate::watch::{Pair, WakeDue};
 /// (`spec/client-protocol.md`, "Liveness and timeouts").
 pub(crate) const KEEPALIVE_INTERVAL: Duration = Duration::from_millis(500);
 
-/// A consumer heartbeat older than this is `driver-timeout`.
+/// A consumer heartbeat that has not changed for this long is `driver-timeout`; to
+/// `connect`, which looks once, one that is older than this.
 pub(crate) const DRIVER_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How often the driver stores its heartbeat, and the most that one look of the
+/// conductor adds to the time a heartbeat has stood ([`Shared::looked`]).
+pub(crate) const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(1);
 
 /// An add or remove command unanswered for this long is lost.
 pub(crate) const RESPONSE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -164,6 +169,12 @@ pub(crate) struct Shared {
     /// Stored before the command is written and loaded after its answer is read, so the
     /// ring and the broadcast buffer order the two: see [`Conductor::events`].
     pending: AtomicI64,
+    /// The consumer heartbeat the conductor saw at its last look, and for how long it
+    /// has seen that value, in nanoseconds of its nano clock. The conductor alone
+    /// stores the two ([`Shared::looked`]); a command of either thread loads them
+    /// ([`Shared::write`]).
+    heartbeat: AtomicI64,
+    heartbeat_stood: AtomicI64,
     /// The client's lock, where it could take one. Everything of the client that can
     /// store into a counter holds this state, so the lock is let go when the last of
     /// them is dropped (`spec/client-protocol.md`, "The records a client writes").
@@ -178,12 +189,85 @@ pub(crate) struct Shared {
 struct StateSlot(AtomicI32);
 
 impl Shared {
-    pub(crate) fn new(now: i64, lock: Option<crate::owned::ClientLock>) -> Self {
+    /// `now` is the client's nano clock. `heartbeat` is the consumer heartbeat as the
+    /// client found it when it opened the ring, and `age` how old it was then, so that
+    /// a driver that stopped just before the client came is not given the driver
+    /// timeout anew.
+    pub(crate) fn new(
+        now: i64,
+        heartbeat: i64,
+        age: i64,
+        lock: Option<crate::owned::ClientLock>,
+    ) -> Self {
         Self {
             state: StateSlot(AtomicI32::new(0)),
             last_sent: AtomicI64::new(now),
             pending: AtomicI64::new(NO_PENDING),
+            heartbeat: AtomicI64::new(heartbeat),
+            heartbeat_stood: AtomicI64::new(age.max(0)),
             lock,
+        }
+    }
+
+    /// The conductor's look at the consumer heartbeat, `elapsed` nanoseconds of its nano
+    /// clock after the look before: for how long it has now seen this value, 0 for a
+    /// value it did not see last time. A running driver stores a new value every
+    /// [`HEARTBEAT_INTERVAL`], so one that stands is a driver that stopped, whatever
+    /// either process's wall clock says (ADR 0226).
+    ///
+    /// One look adds [`HEARTBEAT_INTERVAL`] at most. A process that was frozen together
+    /// with its driver finds the old value at its first look, and a long time on its
+    /// clock in which nobody could have stored another.
+    fn looked(&self, heartbeat: i64, elapsed: i64) -> i64 {
+        if heartbeat != self.heartbeat.load(Ordering::Relaxed) {
+            // In this order, and the value with release: a thread that loads the new
+            // value with acquire does not pair it with the time the old one stood.
+            self.heartbeat_stood.store(0, Ordering::Relaxed);
+            self.heartbeat.store(heartbeat, Ordering::Release);
+            return 0;
+        }
+        let stood = self
+            .heartbeat_stood
+            .load(Ordering::Relaxed)
+            .saturating_add(elapsed.clamp(0, nanos(HEARTBEAT_INTERVAL)));
+        self.heartbeat_stood.store(stood, Ordering::Relaxed);
+        stood
+    }
+
+    /// The clock reading at which `heartbeat` is as old as the conductor has seen it
+    /// stand: what a claim on the ring takes the heartbeat's age from. A value the
+    /// conductor has not seen yet was stored since its last look, and has no age.
+    fn clock_at(&self, heartbeat: i64) -> i64 {
+        if heartbeat == self.heartbeat.load(Ordering::Acquire) {
+            heartbeat.saturating_add(self.heartbeat_stood.load(Ordering::Relaxed))
+        } else {
+            heartbeat
+        }
+    }
+
+    /// Writes one command on the ring. Every command of an open client goes through
+    /// here, so that the ring's check of the driver says what the conductor's says: a
+    /// command that is refused while the client stays open would be lost where its
+    /// caller cannot report it, as a handle that is dropped cannot, and a publication
+    /// would then never end for its subscribers (ADR 0226).
+    pub(crate) fn write(
+        &self,
+        producer: &mut Producer,
+        type_id: i32,
+        message: &[u8],
+    ) -> Result<(), CommandRingError> {
+        let heartbeat = producer.consumer_heartbeat();
+        match producer.write(type_id, message, self.clock_at(heartbeat)) {
+            // The claim loads the heartbeat again. Where the driver stored another
+            // between the two loads, after its host's clock was set back, the age is of
+            // two values and means nothing. Nothing was written: once more.
+            Err(CommandRingError::DriverTimeout { .. })
+                if producer.consumer_heartbeat() != heartbeat =>
+            {
+                let heartbeat = producer.consumer_heartbeat();
+                producer.write(type_id, message, self.clock_at(heartbeat))
+            }
+            written => written,
         }
     }
 
@@ -236,10 +320,10 @@ impl Shared {
     }
 }
 
-// The client's two clocks (`spec/client-protocol.md`, "Liveness and timeouts"; ADR
-// 0109). The epoch clock is for the consumer heartbeat's age, here and in every claim
-// on the command ring: the driver stored its own epoch clock there. The nano clock is
-// for the keepalive interval, which a step of the host's clock must not move.
+// The client's two clocks (`spec/client-protocol.md`, "Liveness and timeouts"; ADRs
+// 0109 and 0226). The epoch clock is for `connect` alone, which looks at the consumer
+// heartbeat once and can only ask how old it is. The nano clock is for everything an
+// open client measures, which a step of the host's clock must not move.
 pub(crate) use cavalry_shm::clock::{epoch_time, nano_time};
 
 pub(crate) const fn nanos(duration: Duration) -> i64 {
@@ -382,6 +466,8 @@ pub(crate) struct Conductor {
     pair: Option<Arc<Pair>>,
     /// The count of overdue parks as published.
     overdue: OverduePublished,
+    /// The client's nano clock at the last look at the consumer heartbeat.
+    last_look: i64,
 }
 
 /// Takes the driver's answer to the conductor's own `add counter`, when the event is
@@ -456,6 +542,7 @@ impl Conductor {
             scratch: vec![0u8; COMMAND_SCRATCH],
             pair: None,
             overdue: OverduePublished::None,
+            last_look: nano_time(),
         }
     }
 
@@ -485,13 +572,12 @@ impl Conductor {
                     std::thread::park_timeout(Duration::from_millis(1));
                 }
             }
-            let epoch = epoch_time();
-            if let Some(reason) = self.liveness(epoch) {
+            let now = nano_time();
+            if let Some(reason) = self.liveness(now) {
                 self.shared.close(reason);
                 break;
             }
-            let now = nano_time();
-            let work = match self.duty_cycle(epoch, now) {
+            let work = match self.duty_cycle(now) {
                 Ok(work) => work,
                 Err(reason) => {
                     self.shared.close(reason);
@@ -499,7 +585,7 @@ impl Conductor {
                 }
             };
             if let Some(pair) = &pair {
-                self.publish_overdue(pair, epoch);
+                self.publish_overdue(pair);
             }
             if work == 0 {
                 if let Some(pair) = &pair {
@@ -515,7 +601,7 @@ impl Conductor {
     /// Publishes the count of overdue parks when it has moved: one load and one
     /// compare on a pass where it has not. The first time, the conductor adds the
     /// client's counter for it, and stores the count once the driver has answered.
-    fn publish_overdue(&mut self, pair: &Pair, epoch: i64) {
+    fn publish_overdue(&mut self, pair: &Pair) {
         let total = pair.parks_overdue.load(Ordering::Acquire);
         match &mut self.overdue {
             // Not once the client is closed: a command after its `client close` would
@@ -543,11 +629,11 @@ impl Conductor {
                 };
                 // A full ring, or a claim that was unblocked, leaves it to a later pass.
                 if self
-                    .producer
+                    .shared
                     .write(
+                        &mut self.producer,
                         command.command_type() as i32,
                         &self.scratch[..length],
-                        epoch,
                     )
                     .is_ok()
                 {
@@ -564,8 +650,8 @@ impl Conductor {
 
     /// One cycle's work after the heartbeat: the keepalive, the subscriptions added or
     /// gone since the last cycle, then a batch of events.
-    fn duty_cycle(&mut self, epoch: i64, now: i64) -> Result<usize, Closed> {
-        Ok(self.keepalive(epoch, now)? + self.registrations() + self.events()?)
+    fn duty_cycle(&mut self, now: i64) -> Result<usize, Closed> {
+        Ok(self.keepalive(now)? + self.registrations() + self.events()?)
     }
 
     /// Drops the mappings the subscriptions retired and forgets a registration whose
@@ -597,13 +683,15 @@ impl Conductor {
         work
     }
 
-    /// The consumer heartbeat: −1 is `driver-closed`; older than the driver timeout on
-    /// the client's epoch clock, `epoch`, is `driver-timeout`.
-    fn liveness(&self, epoch: i64) -> Option<Closed> {
+    /// The consumer heartbeat: −1 is `driver-closed`; one that has not changed for the
+    /// driver timeout on the client's nano clock, `now`, is `driver-timeout`.
+    fn liveness(&mut self, now: i64) -> Option<Closed> {
         let heartbeat = self.ring.consumer_heartbeat();
+        let elapsed = now.saturating_sub(self.last_look);
+        self.last_look = now;
         if heartbeat == DRIVER_CLOSED {
             Some(Closed::DriverClosed)
-        } else if epoch.saturating_sub(heartbeat) > nanos(DRIVER_TIMEOUT) {
+        } else if self.shared.looked(heartbeat, elapsed) > nanos(DRIVER_TIMEOUT) {
             Some(Closed::DriverTimeout)
         } else {
             None
@@ -616,9 +704,8 @@ impl Conductor {
     /// A driver the write finds closed or stale closes the client as the heartbeat
     /// would; any other refusal is a ring that failed a check of its page, and closes it.
     /// The interval is measured on the nano clock, `now`, so that a clock set back does
-    /// not silence the client for the length of the step; the claim checks the
-    /// heartbeat's age against the epoch clock, `epoch`.
-    fn keepalive(&mut self, epoch: i64, now: i64) -> Result<usize, Closed> {
+    /// not silence the client for the length of the step.
+    fn keepalive(&mut self, now: i64) -> Result<usize, Closed> {
         if now.saturating_sub(self.shared.last_sent()) < nanos(KEEPALIVE_INTERVAL) {
             return Ok(0);
         }
@@ -629,10 +716,10 @@ impl Conductor {
         let Ok(length) = command.write(&mut self.scratch) else {
             return Ok(0);
         };
-        match self.producer.write(
+        match self.shared.write(
+            &mut self.producer,
             command.command_type() as i32,
             &self.scratch[..length],
-            epoch,
         ) {
             Ok(()) => {
                 self.shared.sent(now);
@@ -1674,6 +1761,45 @@ mod tests {
 
     const HOUR: std::time::Duration = std::time::Duration::from_secs(3600);
 
+    /// A heartbeat is as old as the conductor has seen it stand (ADR 0226). A value that
+    /// changed has no age, whichever way it went, and neither has one the conductor has
+    /// not seen yet. A look after a long gap adds a second, so a process that was frozen
+    /// with its driver does not find it stopped at its first look, and eleven looks find
+    /// a driver that did stop, however far apart they are.
+    #[test]
+    fn a_heartbeat_is_as_old_as_the_conductor_has_seen_it_stand() {
+        let second = super::nanos(super::HEARTBEAT_INTERVAL);
+        let timeout = super::nanos(super::DRIVER_TIMEOUT);
+        let hour = super::nanos(HOUR);
+        let first = 100 * hour;
+        let shared = super::Shared::new(0, first, second, None);
+        assert_eq!(
+            shared.clock_at(first),
+            first + second,
+            "its age at the connect"
+        );
+        assert_eq!(shared.looked(first, 1_000), second + 1_000);
+        assert_eq!(shared.clock_at(first), first + second + 1_000);
+        for step in [hour, -hour] {
+            let stepped = first + step;
+            assert_eq!(shared.clock_at(stepped), stepped, "not seen yet: {step}");
+            assert_eq!(shared.looked(stepped, 1_000), 0, "{step}");
+            assert_eq!(shared.clock_at(stepped), stepped, "{step}");
+        }
+        let last = first - hour;
+        for look in 1..=10 {
+            let stood = shared.looked(last, hour);
+            assert_eq!(stood, look * second);
+            assert!(stood <= timeout, "found stopped at look {look}");
+        }
+        assert!(shared.looked(last, hour) > timeout, "the eleventh look");
+        assert_eq!(shared.looked(last, -5), 11 * second, "never younger");
+        assert_eq!(
+            super::Shared::new(0, first, -hour, None).clock_at(first),
+            first
+        );
+    }
+
     /// A driver on a directory of its own for a test of the client's watch.
     fn watch_test_driver(test: &str) -> (std::path::PathBuf, cavalry_driver::Driver) {
         let dir = std::env::temp_dir().join(format!(
@@ -2194,7 +2320,7 @@ mod tests {
         let of = |correlation_id, session_id, record, log| {
             announced(
                 &dir,
-                (&counters, &Arc::new(super::Shared::new(0, None))),
+                (&counters, &Arc::new(super::Shared::new(0, 0, 0, None))),
                 correlation_id,
                 session_id,
                 record,
@@ -2240,7 +2366,7 @@ mod tests {
         std::fs::create_dir_all(locks.join("clients")).expect("a directory of locks");
         let handle = cavalry_shm::client_lock::ClientsDir::open(&locks).expect("the handle");
         let lock = crate::owned::ClientLock::take(&handle, 1).expect("the lock");
-        let shared = Arc::new(super::Shared::new(0, Some(lock)));
+        let shared = Arc::new(super::Shared::new(0, 0, 0, Some(lock)));
         let looked = |shared: &Arc<super::Shared>| {
             announced(
                 &dir,

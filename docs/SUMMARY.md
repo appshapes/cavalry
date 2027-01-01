@@ -283,3 +283,4 @@ page, before the four, is the book's root, `index.html`, which says what each ki
 - [0223. Go on past an image that a member cannot read](decisions/0223-go-on-past-an-image-that-a-member-cannot-read.md)
 - [0224. Take the C ABI to version 9 apart from the poll](decisions/0224-take-the-c-abi-to-version-9-apart-from-the-poll.md)
 - [0225. Hold no commit position past the end of a member's own log](decisions/0225-hold-no-commit-position-past-the-end-of-a-members-own-log.md)
+- [0226. Judge an open client's driver by a heartbeat that stopped changing](decisions/0226-judge-an-open-clients-driver-by-a-heartbeat-that-stopped-changing.md)

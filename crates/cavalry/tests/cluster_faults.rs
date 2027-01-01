@@ -28,11 +28,14 @@
 //! A member that meets a fault may end by itself, and `docs/how-to/run-a-cluster.md`
 //! then has the operator start it again on its log directory. The test does that for
 //! the member the fault is made in, where the fault can lead there, and prints it with
-//! the member's own reason: a member with no room, one held past the timeouts of the
-//! client it is to its own driver, and one whose clock went forward past them
-//! (`spec/client-protocol.md`, "Liveness and timeouts"). Any other member that ends by
-//! itself is a failure, in those tests as in every other: a member the fault did not
-//! touch does not fall over (invariant 3).
+//! the member's own reason: a member with no room, and one held past the timeouts of the
+//! client it is to its own driver (`spec/client-protocol.md`, "Liveness and timeouts").
+//! Any other member that ends by itself is a failure, in those tests as in every other: a
+//! member the fault did not touch does not fall over (invariant 3).
+//!
+//! A step of a host's clock closes no open client, so in the two clock tests, which step
+//! the clock that one member and its service read, no member and no service may end (ADR
+//! 0226).
 //!
 //! A member with no room seldom ends. Its recording of the log has stopped, and it stays
 //! what it was, also once there is room again, until an operator stops it: a follower
@@ -241,7 +244,7 @@ fn no_room(cluster: &mut Cluster, who: Who) {
 fn clock_steps(cluster: &mut Cluster, who: Who) {
     let member = cluster.pick(who);
     let fault = Instant::now();
-    cluster.starts_again(member);
+    cluster.closes_no_client();
     for seconds in [HOUR, -HOUR, 0] {
         cluster.set_clock(member, seconds);
         // Past every timeout that a clock could have moved.
