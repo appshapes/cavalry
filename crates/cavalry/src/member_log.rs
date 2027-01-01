@@ -278,6 +278,7 @@ mod tests {
     use cavalry_log::catalog::CatalogWriter;
     use cavalry_log::layout::Recording;
     use cavalry_log::recordings::{ListedRecording, RecordingsFile};
+    use cavalry_shm::counters::{Counter, CountersFile};
 
     use super::*;
 
@@ -357,6 +358,169 @@ mod tests {
             service_started_from_one: true,
             passed_over: 0,
         })
+    }
+
+    /// Adds a counter to `file` with `key` and `label`, as a member or the driver does,
+    /// and stores `value` in it.
+    fn add(
+        file: &mut CountersFile,
+        type_id: CounterId,
+        key: &[u8],
+        label: &str,
+        value: i64,
+    ) -> Counter {
+        let counter = file.allocate(type_id, key, label).expect("allocated");
+        counter.store_release(value);
+        counter
+    }
+
+    /// What the command reads of the member, from a counters file of its own, with the
+    /// keys and the labels that the consensus module, its service and the driver's recorder
+    /// give their counters: the member id from `cluster.role`'s key, each gauge by the
+    /// member id at the start of its key, and the session as the third word of
+    /// `recording.position`'s label. A counter that the member has not added yet reads as
+    /// the value that allows nothing. Every other test of this file builds `Hosted` by
+    /// hand, so a wrong read here would let a cut of a member's live recording through,
+    /// or refuse every cut beside a member.
+    #[test]
+    fn the_member_is_read_from_its_drivers_counters() {
+        let dir = Dir(std::env::temp_dir().join(format!(
+            "cavalry-member-log-{}-counters",
+            std::process::id()
+        )));
+        let _ = std::fs::remove_dir_all(&dir.0);
+        std::fs::create_dir_all(&dir.0).expect("the directory");
+        let mut file = CountersFile::create(&dir.0, 1024).expect("the counters file");
+        let counters = CountersReader::open(&dir.0).expect("opened");
+        let read = || Hosted::read(&counters);
+
+        // The driver's own counters alone: no member.
+        assert_eq!(read(), None);
+
+        // Another member's gauges come first in the file, and are passed by for their key.
+        let three = 3i32.to_le_bytes();
+        add(
+            &mut file,
+            CLUSTER_LOG_RECORDING_ID,
+            &three,
+            "cluster.log_recording_id 3",
+            4,
+        );
+        add(
+            &mut file,
+            CLUSTER_SNAPSHOTS_PASSED_OVER,
+            &three,
+            "cluster.snapshots_passed_over 3",
+            0,
+        );
+        add(
+            &mut file,
+            CLUSTER_SERVICE_SNAPSHOTS_PASSED_OVER,
+            &three,
+            "cluster.service_snapshots_passed_over 3",
+            0,
+        );
+        assert_eq!(read(), None, "no cluster.role");
+
+        // Member 2 has added its role and nothing else yet.
+        let two = 2i32.to_le_bytes();
+        let role = add(&mut file, CLUSTER_ROLE, &two, "cluster.role 2", 0);
+        let nothing_yet = Hosted {
+            member_id: 2,
+            live: -1,
+            live_session: None,
+            service_started_from_one: false,
+            passed_over: 1,
+        };
+        assert_eq!(read(), Some(nothing_yet));
+
+        // It records its log into recording 5, whose counters the driver has not added
+        // yet. Then the recorder adds another recording's, and then those of recording 5,
+        // of session -7 on stream 100, with the label of `conductor.rs`.
+        let log = add(
+            &mut file,
+            CLUSTER_LOG_RECORDING_ID,
+            &two,
+            "cluster.log_recording_id 2",
+            5,
+        );
+        let unproved = Hosted {
+            live: 5,
+            ..nothing_yet
+        };
+        assert_eq!(read(), Some(unproved));
+        add(
+            &mut file,
+            RECORDING_POSITION,
+            &4i64.to_le_bytes(),
+            "recording.position 4 9 100",
+            64,
+        );
+        assert_eq!(read(), Some(unproved), "another recording's session");
+        add(
+            &mut file,
+            RECORDING_POSITION,
+            &5i64.to_le_bytes(),
+            "recording.position 5 -7 100",
+            128,
+        );
+        let recording = Hosted {
+            live_session: Some(-7),
+            ..unproved
+        };
+        assert_eq!(read(), Some(recording));
+
+        // The member's start took its newest snapshot, and its service has not started.
+        let own = add(
+            &mut file,
+            CLUSTER_SNAPSHOTS_PASSED_OVER,
+            &two,
+            "cluster.snapshots_passed_over 2",
+            0,
+        );
+        let started = Hosted {
+            passed_over: 0,
+            ..recording
+        };
+        assert_eq!(read(), Some(started));
+
+        // The service started from a snapshot too.
+        let service = add(
+            &mut file,
+            CLUSTER_SERVICE_SNAPSHOTS_PASSED_OVER,
+            &two,
+            "cluster.service_snapshots_passed_over 2",
+            0,
+        );
+        let both = Hosted {
+            service_started_from_one: true,
+            ..started
+        };
+        assert_eq!(read(), Some(both));
+
+        // The snapshots that either start passed over are counted together.
+        own.store_release(1);
+        service.store_release(2);
+        let passed = Hosted {
+            passed_over: 3,
+            ..both
+        };
+        assert_eq!(read(), Some(passed));
+
+        // In an election the member records no live log.
+        log.store_release(-1);
+        assert_eq!(
+            read(),
+            Some(Hosted {
+                live: -1,
+                live_session: None,
+                ..passed
+            })
+        );
+
+        // The member stopped, and its counters were freed.
+        file.free(role.id(), 0).expect("freed");
+        assert_eq!(read(), None);
     }
 
     #[track_caller]
