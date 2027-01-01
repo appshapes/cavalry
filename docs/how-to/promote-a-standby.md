@@ -57,6 +57,11 @@ It promotes member 3. Then it shows the two changes that replace a lost voter.
 - One place that holds the members string for every host, such as the file your
   deployment sets `CAVALRY_CLUSTER_MEMBERS` from. After this page, no member may
   start with the older string again.
+- No voter's log was cut at its end, as far as you know, and you have no reason to
+  suspect it.
+  `doctor` does not show such a log, and the stop of another voter can then lose a
+  committed entry. [Before you stop a member](run-a-cluster.md#before-you-stop-a-member)
+  names the reasons, and what to do first.
 
 ## Steps
 
@@ -163,8 +168,10 @@ It promotes member 3. Then it shows the two changes that replace a lost voter.
 
 A voter whose host is gone for good still has its vote. A cluster of three voters
 that has lost one needs both of the others for every commit and every election. To
-give the standby that vote, make two changes, each by steps 1 to 6, the first
-complete before the second begins.
+give the standby that vote, make two changes, each by steps 1 to 6, the first complete
+before the second begins. The log of each voter that is left has to be whole: when one
+of them was cut, or you have a reason to suspect it, begin neither change, and read
+[Before you stop a member](run-a-cluster.md#before-you-stop-a-member) first.
 
 Before the first change, make sure that the lost member does not run and cannot
 run again with the string it has. A host that does not answer is not proof. A
@@ -233,7 +240,8 @@ example, and a test of `cavalry-raft` runs it.
 - Exactly one member says `the leader`. Its term is above the term the cluster had
   before the change.
 - Every member reports the same `commit position` once its recorder has synced.
-- The promoted member votes. To see it, stop the leader: about 11 s later one of the
+- The promoted member votes. You need not try it. To see it all the same, and where the
+  last prerequisite holds, stop the leader: about 11 s later one of the
   members that still run says `the leader`, in a higher term. Of four voters, three must
   run for that, so the promoted member's vote is one of them. Then start the member you
   stopped again, with the new string.

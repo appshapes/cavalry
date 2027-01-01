@@ -214,7 +214,9 @@ its send endpoint stays open for the publication linger after it
   far as it read, and the command again with `--from` at that position plays the rest.
 - The replay stops early with `failed`: a frame in a segment file failed a check, or the
   file could not be read; what was printed is whole, and `replay.failed` in `doctor`
-  names the recording. The segment file needs restoring from a backup.
+  names the recording. The segment file needs restoring from a backup. Restore nothing of a
+  cluster member's log: [When a recording of a member's log was
+  deleted](run-a-cluster.md#when-a-recording-of-a-members-log-was-deleted) says what to do.
 - The last line ends in `read to position <position>`, stderr says which positions
   `were not printed`, and the exit code is 1. What was printed is whole and ends at
   that position. Stderr begins with one of two things:

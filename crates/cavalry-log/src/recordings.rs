@@ -572,6 +572,58 @@ const fn slot_offset(slot: usize) -> u64 {
     (HEADER_LENGTH + slot * SLOT_LENGTH) as u64
 }
 
+/// The list as a program beside the member reads it: the member's id and the recordings
+/// that hold its log, in order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listing {
+    /// The member whose log the recordings hold.
+    pub member_id: i32,
+    /// The recordings, the newest last.
+    pub entries: Vec<ListedRecording>,
+}
+
+impl Listing {
+    /// Reads the list in `dir` and changes nothing: for `cavalry record` and `cavalry
+    /// doctor`, which run beside the member that writes it. `None` when the directory
+    /// holds no file, so that no member's log is there. A member may be writing the
+    /// list now: it writes the slot that the list is not read from, whose checksum then
+    /// fails, and this reads the other, the list as it was. Any refusal of a reader is
+    /// an error, a creation that has not finished among them
+    /// ([`RecordingsError::NotReady`]).
+    pub fn read(dir: &Path) -> Result<Option<Self>, RecordingsError> {
+        let path = RecordingsFile::path_in(dir);
+        let io = |what: &'static str| {
+            let path = path.clone();
+            move |source| RecordingsError::Io { what, path, source }
+        };
+        let file = match File::open(&path) {
+            Ok(file) => file,
+            Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(source) => return Err(io("open")(source)),
+        };
+        let file_length = file.metadata().map_err(io("stat"))?.len();
+        if file_length > FILE_LENGTH as u64 {
+            return Err(RecordingsError::Length { found: file_length });
+        }
+        let mut bytes = vec![0u8; usize::try_from(file_length).unwrap_or(FILE_LENGTH)];
+        file.read_exact_at(&mut bytes, 0).map_err(io("read"))?;
+        let header = RecordingsHeader::parse(&bytes, file_length)?;
+        let mut lists = [Vec::new(), Vec::new()];
+        let [list_0, list_1] = &mut lists;
+        let slot_0 = parse_slot(bytes.get(HEADER_LENGTH..).unwrap_or(&[]), list_0);
+        let slot_1 = parse_slot(
+            bytes.get(HEADER_LENGTH + SLOT_LENGTH..).unwrap_or(&[]),
+            list_1,
+        );
+        let slot = choose(slot_0, slot_1)?;
+        let [list_0, list_1] = lists;
+        Ok(Some(Self {
+            member_id: header.member_id,
+            entries: if slot == 0 { list_0 } else { list_1 },
+        }))
+    }
+}
+
 /// The file, open, with the list it holds in memory. One writer, the consensus
 /// module; every write syncs before it returns.
 #[derive(Debug)]
@@ -888,6 +940,45 @@ mod tests {
         assert_eq!(refused.reason(), "member");
         assert!(refused.to_string().contains("member 2's"), "{refused}");
         std::fs::remove_dir_all(&dir).expect("the directory is removed");
+    }
+
+    #[test]
+    fn a_program_beside_the_member_reads_the_list_and_changes_nothing() {
+        let dir = dir("listing");
+        // No file, no member's log; and the read makes none.
+        assert_eq!(Listing::read(&dir).expect("no file is no error"), None);
+        assert!(!RecordingsFile::path_in(&dir).exists());
+
+        let mut file = RecordingsFile::open(&dir, 2).expect("created");
+        let entries = [listed(0, 0), listed(3, 640)];
+        file.write(0, entries).expect("written");
+        let before = std::fs::read(RecordingsFile::path_in(&dir)).expect("the file");
+        let listing = Listing::read(&dir).expect("read").expect("a list");
+        assert_eq!((listing.member_id, &listing.entries[..]), (2, &entries[..]));
+        assert_eq!(
+            std::fs::read(RecordingsFile::path_in(&dir)).expect("the file"),
+            before
+        );
+
+        // A write that is under way has torn the slot the list is not read from.
+        file.write(0, [listed(0, 0)]).expect("written");
+        let on_disk = OpenOptions::new()
+            .write(true)
+            .open(RecordingsFile::path_in(&dir))
+            .expect("opens");
+        on_disk
+            .write_all_at(&[0xff; 4], slot_offset(file.slot))
+            .expect("torn");
+        let listing = Listing::read(&dir).expect("read").expect("a list");
+        assert_eq!(listing.entries, entries);
+
+        // Damage is an error, never "no member's log".
+        on_disk.write_all_at(&[0; 8], 0).expect("the magic goes");
+        assert!(matches!(
+            Listing::read(&dir),
+            Err(RecordingsError::NotReady)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
