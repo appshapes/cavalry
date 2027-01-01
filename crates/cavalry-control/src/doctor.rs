@@ -55,9 +55,10 @@ use cavalry_shm::counters::generated::{
     CLUSTER_APPEND_POSITION, CLUSTER_COMMIT_POSITION, CLUSTER_CONTROL_TOGGLE,
     CLUSTER_CONTROL_TOGGLE_TAKEN, CLUSTER_ELECTION_CAUSE, CLUSTER_ELECTION_STATE,
     CLUSTER_ELECTIONS_FAILED, CLUSTER_FLOOR_ANSWER, CLUSTER_FLOOR_ANSWERS_IGNORED,
-    CLUSTER_JOIN_POSITION_MISMATCHES, CLUSTER_LEADER_HEARTBEAT_TIMEOUTS, CLUSTER_LEADER_MEMBER_ID,
-    CLUSTER_LEADER_QUORUM_LOSSES, CLUSTER_LEADERS_WITHHELD, CLUSTER_LEADERSHIP_TERM_ID,
-    CLUSTER_LOG_IMAGES_LOST, CLUSTER_LOG_RECORDINGS_FORGOTTEN, CLUSTER_LOG_RECORDINGS_UNSYNCED,
+    CLUSTER_IMAGES_BEYOND_BOUND, CLUSTER_IMAGES_GONE, CLUSTER_JOIN_POSITION_MISMATCHES,
+    CLUSTER_LEADER_HEARTBEAT_TIMEOUTS, CLUSTER_LEADER_MEMBER_ID, CLUSTER_LEADER_QUORUM_LOSSES,
+    CLUSTER_LEADERS_WITHHELD, CLUSTER_LEADERSHIP_TERM_ID, CLUSTER_LOG_IMAGES_LOST,
+    CLUSTER_LOG_RECORDINGS_FORGOTTEN, CLUSTER_LOG_RECORDINGS_UNSYNCED,
     CLUSTER_LOG_RECORDINGS_UNWRITTEN, CLUSTER_LOG_REPLICATIONS_UNAVAILABLE,
     CLUSTER_MESSAGES_REJECTED, CLUSTER_PROTOCOL_VERSION, CLUSTER_REPLIES_DROPPED,
     CLUSTER_REPLIES_STALE, CLUSTER_ROLE, CLUSTER_SERVICE_ACKS_REJECTED,
@@ -1609,8 +1610,10 @@ const DOC_SNAPSHOT: &str =
 /// every timer it held, its table full with none marked, so that some of them were
 /// pending nowhere, and a cancel that the service beside it dropped, which it
 /// counts under its member's id. The last is a floor answer the member read and did
-/// not take, one for another run, term or leader (ADR 0163).
-const MEMBER_COUNTS: [CounterId; 18] = [
+/// not take, one for another run, term or leader (ADR 0163). After it, the images that
+/// its polls could not read: beyond the 256 one subscription holds, and gone before
+/// they were opened (ADR 0223).
+const MEMBER_COUNTS: [CounterId; 20] = [
     CLUSTER_MESSAGES_REJECTED,
     CLUSTER_LEADER_HEARTBEAT_TIMEOUTS,
     CLUSTER_LOG_IMAGES_LOST,
@@ -1629,6 +1632,8 @@ const MEMBER_COUNTS: [CounterId; 18] = [
     CLUSTER_TIMERS_CLEARED,
     CLUSTER_SERVICE_TIMER_CANCELS_DROPPED,
     CLUSTER_FLOOR_ANSWERS_IGNORED,
+    CLUSTER_IMAGES_BEYOND_BOUND,
+    CLUSTER_IMAGES_GONE,
 ];
 
 /// The counters that a service adds, as a client of its member's driver, each keyed
@@ -9603,6 +9608,47 @@ mod tests {
         );
     }
 
+    /// A member that passed over images its polls could not read is named for each of the
+    /// two reasons, with what to look for, and for neither at 0 (ADR 0223).
+    #[test]
+    fn a_member_that_passed_over_images_is_named_with_what_to_look_for() {
+        let led = [
+            (CLUSTER_ROLE, 2),
+            (CLUSTER_ELECTION_STATE, 17),
+            (CLUSTER_LEADERSHIP_TERM_ID, 0),
+        ];
+        let named = |test: &str, beyond: i64, gone: i64| {
+            let mut counters = led.to_vec();
+            counters.push((CLUSTER_IMAGES_BEYOND_BOUND, beyond));
+            counters.push((CLUSTER_IMAGES_GONE, gone));
+            let (_, findings) = cluster_findings(test, 0, &counters);
+            findings
+                .into_iter()
+                .filter(|finding| finding.check.starts_with("cluster.images_"))
+                .map(|finding| (finding.check, finding.level, finding.message, finding.doc))
+                .collect::<Vec<_>>()
+        };
+        assert!(named("cluster-images-none", 0, 0).is_empty());
+        let found = named("cluster-images", 150, 1);
+        assert_eq!(found.len(), 2, "{found:?}");
+        for ((check, level, message, doc), (name, begins, says)) in found.iter().zip([
+            (
+                "cluster.images_beyond_bound",
+                "member 0's cluster.images_beyond_bound is 150: More than 256 publications",
+                "look for a program that adds publications without closing them",
+            ),
+            (
+                "cluster.images_gone",
+                "member 0's cluster.images_gone is 1: This member's process was held up",
+                "Look for what holds the process up",
+            ),
+        ]) {
+            assert_eq!((*check, *level, *doc), (name, Level::Warn, DOC_CLUSTER));
+            assert!(message.starts_with(begins), "{message}");
+            assert!(message.contains(says), "{message}");
+        }
+    }
+
     /// The member's counts with a doctor sentence of their own are reported by their
     /// name and that sentence when above 0: a peer of another major, whose consensus
     /// messages the member rejects, beside the `cluster-no-leader` it causes; a follower
@@ -10990,7 +11036,7 @@ mod tests {
 
         // A follower that follows: the note alone, with who it is and what it knows.
         let (checks, findings) = cluster_findings("cluster-follower", 1, &follower);
-        assert_eq!(checks, 29);
+        assert_eq!(checks, 31);
         assert_eq!(findings.len(), 1, "{findings:?}");
         assert_eq!(findings[0].check, "cluster-member");
         assert_eq!(findings[0].level, Level::Note);
@@ -11170,7 +11216,7 @@ mod tests {
         let dir = TestDir::new("cluster-session-member");
         let reader = session_file(&dir, 7, 2, Some((1, &follower)));
         let mut findings = Vec::new();
-        assert_eq!(cluster_checks(&reader, true, None, &mut findings), 30);
+        assert_eq!(cluster_checks(&reader, true, None, &mut findings), 32);
         let found: Vec<&str> = findings.iter().map(|finding| finding.check).collect();
         assert_eq!(
             found,

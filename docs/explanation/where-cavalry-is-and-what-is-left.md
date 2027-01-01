@@ -341,6 +341,15 @@ evidence. The first two were known on 2026-12-31, and the others were found on 2
   messages were in it and had no answer. A program that sends a message again sends it
   with the same id, and its service gives its answer again and does not apply it
   again.
+- **A member reads at most 256 publications on its ingress endpoint at one time.** One
+  beyond them says that it is connected, and nobody reads it. The member goes on, and
+  `cavalry doctor` prints `WARN cluster.images_beyond_bound` for it. A cluster has at
+  most 10 sessions, but each program that is trying to connect holds one publication to
+  every member. So a few hundred programs that connect at one moment pass the bound too.
+  By the code, one that is not read fails its connect after 20 s, and it can connect
+  again once fewer are there. Do not have hundreds of programs connect at one moment,
+  and let only the cluster's own programs reach the ingress ports. While 256 publications
+  that nobody closes hold the endpoint, no new client reaches that member.
 
 The steps, where there are any, are in
 [Run a cluster of three members](../how-to/run-a-cluster.md#when-it-does-not-work).

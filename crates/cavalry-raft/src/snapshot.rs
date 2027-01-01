@@ -892,6 +892,8 @@ fn read_recording(client: &mut Cavalry, recording_id: i64) -> Option<Vec<Vec<u8>
     // client: the image is then gone by the time the end is known
     // (`spec/client-protocol.md`, "Commands", start replay).
     let mut reached = 0i64;
+    // Nothing stores these: the member has no counters yet when it loads a snapshot.
+    let mut reads = crate::module::ReadCounts::default();
     loop {
         let polled = subscription.poll(
             |bytes, header| {
@@ -915,13 +917,10 @@ fn read_recording(client: &mut Cavalry, recording_id: i64) -> Option<Vec<Vec<u8>
         // read of it is no snapshot (ADR 0220).
         let went = matches!(
             polled,
-            Err(Fault::Image {
-                session_id,
-                reason: Fault::UNREAD | Fault::END_NOT_SEEN,
-                ..
-            }) if session_id == session
+            Err(Fault::Image { session_id, .. } | Fault::ImagesFull { session_id })
+                if session_id == session
         );
-        let read = match crate::module::passed_over(polled) {
+        let read = match crate::module::passed_over(polled, &mut reads) {
             Ok(read) if !went => read,
             _ => {
                 let _ = replay.stop(client);
