@@ -171,8 +171,27 @@ maintainer's approval before any workflow runs for it, and the runner group that
 `kip` gives it to this workflow and `bench.yml` as they stand on `master`, and to no
 branch's copy of them
 ([ADR 0183](../decisions/0183-run-the-heavy-tests-on-kip-each-night-and-the-light-tests-on-the-hosted-runners.md),
-Decision 7). `kip` is not a new machine for each run, and a test is code: run a branch
-that an agent wrote only after a person has read its diff.
+Decision 7).
+
+`kip` is not a new machine for each run, and a test is code. Two kinds of branch are
+told apart
+([ADR 0228](../decisions/0228-run-a-sessions-branch-on-kip-before-a-person-has-read-it.md)):
+
+- **A session's branch:** every commit of it that is not on `master` has a team member's
+  name as its author. It may run before a person has read its diff. Start it with the
+  second command and never over `ssh`. Look first that no run is in progress or waiting,
+  `gh run list --workflow heavy.yml --limit 5`: a second run that waits cancels the one
+  that waited before it. Start none from 05:00 UTC until the night's run has ended.
+- **Every other branch,** one with a commit of the agent on GitHub (`claude[bot]`) or of
+  `dependabot[bot]` in it: a person reads those commits first.
+
+This prints the authors:
+
+```sh
+# ignore: needs the branch on origin
+git fetch origin
+git log --format=%an origin/master..origin/<branch> | sort -u
+```
 
 ## How to verify it worked
 
