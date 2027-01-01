@@ -39,8 +39,10 @@ version does.
 duty cycle after the election has closed. It appends nothing in between, so the position is
 the same one, told earlier. A quorum that recorded the term at its base holds every entry
 below it. A later leader needs the vote of one of them, and a member votes for no log whose
-highest term is lower ("Logs compared"). So every later leader holds those entries, also
-when the election in which the position was told fails.
+highest term is lower ("Logs compared"). That holds for a member that still has its record of
+the term, or withholds its vote. ADR 0145 and ADR 0213 are what make a member that lost its
+log, or the end of it, withhold. So every later leader holds those entries, also when the
+election in which the position was told fails.
 
 **Who reads further, sooner.** Whoever reads a member's committed log reads up to the
 member's commit position, in every state. By reading the code, these can now reach the end
@@ -52,7 +54,7 @@ of the terms before while the election still runs:
 - **Not the service of a follower in follower log replication (state 9).** Its member names
   no live recording until it has joined the log, and a service starts no replay without one.
 
-**What a client sees does not come before the election has closed.** A service answers an
+**What a client sees does not come before the election has closed,** by reading. A service answers an
 entry only while its member leads that entry's term, and the new leader leads a later one. It
 accepts connects, sends the new leader event, and appends timer events and the entries that
 ask for a snapshot only with its election closed. The new leader event can follow the close
@@ -95,8 +97,9 @@ bench links no `cavalry-raft` (ADR 0052). The allocation tests cover the closed 
 ## Consequences
 
 - A failover no longer depends on two followers holding the same last entry.
-- A new leader of this version frees a follower of an earlier build that waits. A new leader
-  of an earlier build still holds its follower: there, start the follower again.
+- By reading, a new leader of this version frees a follower of an earlier build that waits,
+  and a new leader of an earlier build still holds its follower: there, start the follower
+  again. No test mixes the two.
 - The searches in memory run on other paths than before, since the model refuses an append
   that it took.
 
@@ -106,4 +109,4 @@ Revisit when a leader may append before a member has joined its log.
 
 - Work items 857, 854 and 855.
 - `spec/cluster.md`, "The commit position" and the rows of states 5, 8 and 9.
-- ADRs 0058, 0083, 0086, 0098 and 0213.
+- ADRs 0058, 0083, 0086, 0098, 0145 and 0213.

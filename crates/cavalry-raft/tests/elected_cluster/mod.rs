@@ -40,6 +40,20 @@ pub struct Safety {
     votes: HashMap<(i32, i64), (i32, i64)>,
     /// How many of [`Cluster::votes_cast`] this check has read.
     votes_read: usize,
+    /// What the members' services have applied, when the test asks for that check.
+    applied: Option<Applied>,
+}
+
+/// What the services beside the members can have applied. A service reads its member's log
+/// up to the commit position the member knows, in every state of an election, and what it
+/// has applied it cannot take back (`spec/cluster.md`, "The service"; ADR 0214).
+struct Applied {
+    /// The longest log any of them has applied.
+    log: Vec<u8>,
+    /// The highest term in which a member brought one of them further.
+    term: i64,
+    /// How far each member's own has read.
+    to: Vec<i64>,
 }
 
 impl Safety {
@@ -52,6 +66,68 @@ impl Safety {
             leaders: HashMap::new(),
             votes: HashMap::new(),
             votes_read: 0,
+            applied: None,
+        }
+    }
+
+    /// The same, and at every step what the services have applied: no two of them ever
+    /// applied logs that differ, whichever leader told them, one that an election then
+    /// deposed included; no member's log ends below what its own has applied, a start on
+    /// the log it kept included; and every leader of that term or a later one holds all of
+    /// it from its first step as leader, before it commits anything.
+    pub fn with_services(ids: &[i32]) -> Self {
+        let mut safety = Self::new(ids);
+        safety.applied = Some(Applied {
+            log: Vec::new(),
+            term: -1,
+            to: vec![0; ids.len()],
+        });
+        safety
+    }
+
+    fn check_applied(&mut self, cluster: &Cluster) {
+        let Some(applied) = self.applied.as_mut() else {
+            return;
+        };
+        for (&id, to) in self.ids.iter().zip(&mut applied.to) {
+            let member = cluster.member(id).expect("a member");
+            let end = cluster.append_position(id).expect("a member");
+            assert!(
+                end >= *to,
+                "member {id}'s log ends at {end}, below {to}, which its service has applied"
+            );
+            *to = cluster
+                .commit_position(id)
+                .expect("a member")
+                .min(end)
+                .max(*to);
+            let log = cluster.log_to(id, *to);
+            assert!(
+                applied.log.starts_with(&log) || log.starts_with(&applied.log),
+                "member {id}'s service has applied a log that differs from another's"
+            );
+            if log.len() > applied.log.len() {
+                applied.log = log;
+                applied.term = applied.term.max(member.leadership_term_id());
+            }
+        }
+        for &id in &self.ids {
+            let member = cluster.member(id).expect("a member");
+            assert!(
+                member.role() != Role::Leader
+                    || member.leadership_term_id() < applied.term
+                    || cluster.log(id).starts_with(&applied.log),
+                "member {id} leads term {} and lacks what a service has applied in term {}",
+                member.leadership_term_id(),
+                applied.term
+            );
+        }
+    }
+
+    /// A member that lost its log, or the end of it, has a service that starts anew.
+    fn forget_applied(&mut self, index: usize) {
+        if let Some(to) = self.applied.as_mut().and_then(|it| it.to.get_mut(index)) {
+            *to = 0;
         }
     }
 
@@ -121,6 +197,7 @@ impl Safety {
 
     pub fn check(&mut self, cluster: &Cluster) {
         self.check_terms(cluster);
+        self.check_applied(cluster);
         let mut led: Vec<i64> = self
             .ids
             .iter()
@@ -235,6 +312,7 @@ impl Safety {
             // A second wipe before the member holds as much again keeps the larger: an
             // append position sent before the first can still be on its way.
             self.appended_before_wipe[index] = self.appended_before_wipe[index].max(appended);
+            self.forget_applied(index);
         }
     }
 
@@ -248,6 +326,7 @@ impl Safety {
         self.restart(cluster, member);
         if let Some(index) = self.ids.iter().position(|&id| id == member) {
             self.appended_before_wipe[index] = self.appended_before_wipe[index].max(appended);
+            self.forget_applied(index);
         }
     }
 

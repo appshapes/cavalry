@@ -65,8 +65,10 @@ fn uneven(
         .copied()
         .filter(|id| *id != leader && !behind.contains(id))
         .collect();
+    // The leader too: what it has appended and its driver has not recorded goes with a start.
     safety.run_until(&mut cluster, 2_000, "the others hold them", |cluster| {
         with.iter()
+            .chain([&leader])
             .all(|&id| cluster.append_position(id) >= Some(end))
     });
     for &id in &with {
@@ -99,7 +101,7 @@ fn a_leader_whose_log_no_running_follower_holds_commits() {
         for lacked in LACKED {
             for seed in 1..=10 {
                 let ids: Vec<i32> = (0..voters).collect();
-                let mut safety = Safety::new(&ids);
+                let mut safety = Safety::with_services(&ids);
                 let (mut cluster, leader, behind, end) =
                     uneven(voters, behind, lacked, seed, &mut safety);
                 cluster.halt(leader);
@@ -132,10 +134,15 @@ fn members_that_all_start_again_on_uneven_logs_commit() {
         for lacked in LACKED {
             for seed in 1..=10 {
                 let ids: Vec<i32> = (0..voters).collect();
-                let mut safety = Safety::new(&ids);
-                let (mut cluster, _, _, _) = uneven(voters, behind, lacked, seed, &mut safety);
+                let mut safety = Safety::with_services(&ids);
+                let (mut cluster, last, behind, end) =
+                    uneven(voters, behind, lacked, seed, &mut safety);
                 for &id in &ids {
                     safety.restart(&mut cluster, id);
+                }
+                assert_eq!(cluster.append_position(last), Some(end));
+                for &id in &behind {
+                    assert!(cluster.append_position(id) < Some(end));
                 }
                 safety.run_until(&mut cluster, 90_000, "they close", |cluster| {
                     closed(cluster, &ids)
@@ -153,7 +160,7 @@ fn members_that_all_start_again_on_uneven_logs_commit() {
 fn the_commit_position_becomes_the_terms_base_in_the_election_and_not_before_a_quorum() {
     for lacked in LACKED {
         for seed in 1..=10 {
-            let mut safety = Safety::new(&[0, 1, 2]);
+            let mut safety = Safety::with_services(&[0, 1, 2]);
             let (mut cluster, last, behind, end) = uneven(3, 1, lacked, seed, &mut safety);
             let behind = behind[0];
             let next = 3 - last - behind;
@@ -203,7 +210,7 @@ fn what_an_election_that_failed_told_as_committed_stays_committed() {
     const ALONE: &[u8] = b"held by the last leader alone";
     for lacked in LACKED {
         for seed in 1..=10 {
-            let mut safety = Safety::new(&[0, 1, 2]);
+            let mut safety = Safety::with_services(&[0, 1, 2]);
             let (mut cluster, last, behind, end) = uneven(3, 1, lacked, seed, &mut safety);
             let behind = behind[0];
             let next = 3 - last - behind;
