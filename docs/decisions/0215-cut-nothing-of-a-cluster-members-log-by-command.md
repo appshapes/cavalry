@@ -96,15 +96,25 @@ That is by two readings of the code. No test purges the front of a recording of 
 log. Whole recordings deleted are another matter, the first ones too: one of them can have
 reached past the ones after it, and nothing shows that afterwards.
 
-`cavalry doctor` names the recordings that hold a member's older snapshots, and takes them
-from the same list, by the same rule, as the command does. Where the disk is nearly full and
-the member's log is one live recording, `doctor` said to set the log directory to one with
-room. On an empty one the member has lost its log. It names the page now. So do its other
-findings on a log directory that is full, cannot be written or is in the wrong place, and no
-text of it tells a member's operator to put an older copy back. Beside a driver that hosts a
-member, a directory without a member's list gets no such advice either: `doctor` asks to be
-run again with the directory that the member was started with. One test brings about each of
-these findings that exists today, in all three cases, and reads its text.
+**`cavalry doctor`'s part of this decision lands after it,** in the third pull request of
+work item 852. Three things come there: `doctor`'s part, the tests of its findings, and
+`record_cuts_no_recording_of_a_cluster_members_log`, the test that runs the real command. The
+step of [Free room on a member's disk](../how-to/run-a-cluster.md#free-room-on-a-members-disk)
+that removes the older snapshots comes with them, since it takes their numbers from
+`doctor`. Until then `cavalry doctor` still names `cavalry record --stop`, `--purge` and
+`--delete` for a recording of a member's log. The command refuses each of them, sends
+nothing and names the page. Nothing of the log is cut by that.
+
+From the third pull request on, `cavalry doctor` names the recordings that hold a member's
+older snapshots, and takes them from the same list, by the same rule, as the command does.
+Where the disk is nearly full and the member's log is one live recording, `doctor` says
+until then to set the log directory to one with room. On an empty one the member has lost
+its log. From the third pull request on, it names the page instead. So do its other findings
+on a log directory that is full, cannot be written or is in the wrong place, and no text of
+it tells a member's operator to put an older copy back. Beside a driver that hosts a member,
+a directory without a member's list gets no such advice either: `doctor` asks to be run
+again with the directory that the member was started with. One test there brings about each
+of these findings, in all three cases, and reads its text.
 
 A program is told the rule that holds without the command: it cuts only the recordings that
 it started itself, by their ids. The how-to on recordings and the documentation of the Rust
@@ -128,15 +138,20 @@ own start and its service's read the log. Nothing is deleted by it.
 ## Evidence
 
 - The refusal, by test. `a_members_log_is_never_cut` holds the rule.
-  `record_cuts_no_recording_of_a_cluster_members_log` holds it with the real command, and
-  with every condition met under which ADR 0213 let a deletion through.
-- On three real members of one Mac, with the real commands, on 2027-01-01. All four cuts of
-  the log were refused on a follower and on the leader. While a member recorded no live log,
-  one cut was tried, a deletion of another program's recording, and it was refused. The older
-  snapshots went by the numbers that `cavalry doctor` gave, and the member and its service
-  then started from the newest. The leader was moved to a copy of its log directory, and
-  then a follower, by the page's commands, each with about 150 MiB of log: the follower at
-  once, without the wait that the page asks for between two members. The cluster had no
+  `the_member_is_read_from_its_drivers_counters` holds what the command reads of the
+  member from the counters of its driver, in a counters file with the keys and the labels
+  that the member, its service and the driver write. Each of five wrong reads turns it red.
+  `record_cuts_no_recording_of_a_cluster_members_log` is to hold the rule with the real
+  command, and with every condition met under which ADR 0213 let a deletion through. It
+  lands with `doctor`'s part, as "Decision" says.
+- On three real members of one Mac, with the real commands, on 2027-01-01, at `527a1cc2`,
+  the tree of the third pull request of work item 852. All four cuts of the log were
+  refused on a follower and on the leader. While a member recorded no live log, one cut was
+  tried, a deletion of another program's recording, and it was refused. The older snapshots
+  went by the numbers that `cavalry doctor` gave at that tree, and the member and its
+  service then started from the newest. The leader was moved to a copy of its log
+  directory, and then a follower, by the page's commands, each with about 150 MiB of log:
+  the follower at once, without the wait that the page asks for between two members. The cluster had no
   leader for 10.3 s at the leader's move. Every answered number is in all three logs,
   130,310 of them. A reader held the logs and the answered numbers against the members'
   files. The rest is from the run's output. The run had no full disk, no loss of power and
@@ -157,14 +172,16 @@ own start and its service's read the log. Nothing is deleted by it.
   the cluster commits nothing until there is room, and nothing committed is lost.
 - Nothing removes an older snapshot by itself either. A snapshot is as large as the
   cluster's state, and a leader asks for one each 256 MiB of log, so with a large state the
-  snapshots grow faster than the log. They are what a member can spare. `cavalry doctor`
-  names them by number, `log-directory-snapshots`, since a wrong number can be another
-  program's recording. It names what the member lists, its newest 64. They stay where the
-  log may no longer begin at 0, since an older one can then be the only way to start. They
-  stay too where the command cannot see that the service started from a snapshot: beside no
-  service, and beside a program that never calls `ClusterService::restore`.
-- The command has one rule for a member's log, and the page two ways to get room: the older
-  snapshots go, and the member moves to a larger disk.
+  snapshots grow faster than the log. They are what a member can spare. From the third pull
+  request of work item 852 on, `cavalry doctor` names them by number, in the finding
+  `log-directory-snapshots`, since a wrong number can be another program's recording. It
+  names what the member lists, its newest 64. They stay where the log may no longer begin
+  at 0, since an older one can then be the only way to start. They stay too where the
+  command cannot see that the service started from a snapshot: beside no service, and
+  beside a program that never calls `ClusterService::restore`.
+- The command has one rule for a member's log. The page has one way to get room with this
+  change, the move to a larger disk, and a second with `doctor`'s part: the older snapshots
+  go.
 - Revisit when a member can start from a peer's snapshot. Then no member needs a log that
   begins at position 0, and the deletion below `cluster.log_purge_position` can come back,
   by the conditions that ADR 0213 wrote down. Work item 873 is for that.
