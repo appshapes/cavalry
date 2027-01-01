@@ -4242,7 +4242,8 @@ fn stopped_inside_a_truncation(test: &str, record_written: bool) {
     let mut pair = pair(test);
     let (two, first) = pair.follow_and_leave(0, 0, &[b"one", b"two"]);
     let (four, second) = pair.follow_and_leave(1, two, &[b"three", b"four"]);
-    for (term, base) in [(0, 0), (1, two), (2, four)] {
+    // Two terms above the cut, of which the start keeps the higher as its candidate term.
+    for (term, base) in [(0, 0), (1, two), (2, four), (3, four)] {
         pair.member
             .io
             .record_term(term, base)
@@ -4308,13 +4309,13 @@ fn stopped_inside_a_truncation(test: &str, record_written: bool) {
             .collect::<Vec<_>>(),
         vec![(0, 0), (1, two)]
     );
-    // The member never voted in term 2. Its record has lost the term, and its candidate
-    // term keeps it, so that it follows no leader that term 2 deposed (ADR 0213).
+    // The member never voted in term 3. Its record has lost the term, and its candidate
+    // term keeps it, so that it follows no leader that term 3 deposed (ADR 0213).
     assert_eq!(
         TermsFile::open(&member_log_dir)
             .expect("the record of terms opens")
             .candidate_term(),
-        2
+        3
     );
     // A recording missing from the catalog can be one an operator deleted, so the
     // member withholds its vote, and goes on doing so at a later start, which finds

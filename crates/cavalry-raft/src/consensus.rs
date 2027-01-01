@@ -3868,3 +3868,33 @@ impl Consensus {
         Ok(0)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{candidate_term_at_start, floor_at_start};
+
+    /// What a start keeps of a term its record loses (ADR 0213).
+    #[test]
+    fn a_start_stores_the_highest_term_it_deletes_when_no_vote_of_it_is_stored() {
+        // Based above the end of the log, so the record loses it.
+        assert_eq!(candidate_term_at_start(Some((3, 64)), 32, -1), Some(3));
+        assert_eq!(candidate_term_at_start(Some((3, 64)), 32, 2), Some(3));
+        // Based at the end, so the record keeps it.
+        assert_eq!(candidate_term_at_start(Some((3, 64)), 64, -1), None);
+        // Stored already, or a higher one is.
+        assert_eq!(candidate_term_at_start(Some((3, 64)), 32, 3), None);
+        assert_eq!(candidate_term_at_start(Some((3, 64)), 32, 4), None);
+        // No term recorded.
+        assert_eq!(candidate_term_at_start(None, 0, -1), None);
+    }
+
+    /// A start takes a floor of 0 for recordings that are missing, and leaves a floor the
+    /// member holds as it is (ADR 0213).
+    #[test]
+    fn a_start_takes_a_floor_for_missing_recordings_and_leaves_one_it_holds() {
+        assert_eq!(floor_at_start(true, -1), Some(0));
+        assert_eq!(floor_at_start(false, -1), None);
+        assert_eq!(floor_at_start(true, 0), None);
+        assert_eq!(floor_at_start(true, 96), None);
+    }
+}
