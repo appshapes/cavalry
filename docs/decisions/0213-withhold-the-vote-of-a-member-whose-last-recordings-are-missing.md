@@ -121,11 +121,29 @@ The runs on drivers are in the pull request.
 
 - **A member whose truncation was cut short withholds** until it has caught up, where it
   voted at once before. While it waits, the cluster elects only with its other voters.
-- **When every voter lost recordings, nobody is elected.** Before, the cluster went on
-  without the entries and said nothing. `docs/how-to/run-a-cluster.md` says what is left to
-  do.
+- **When every voter of two or more lost recordings, nobody is elected.** That is the
+  price of this record. Before, such a cluster went on without the entries and said
+  nothing. The way out is a new log directory on every member, which gives up what the
+  logs still hold (`docs/how-to/run-a-cluster.md`).
+
+  | Voters that lost their last recordings, all started again | Result |
+  | --- | --- |
+  | all but one, or fewer, of 2, 3 or 5 | the one with its whole log leads, the others catch up |
+  | the only voter | leads with what it has left |
+  | every voter, of 2, 3 or 5 | nobody leads |
+
+  It takes a hand on the disk of every voter, or a program that sends each driver the
+  commands that `cavalry record` refuses. By reading, neither a power loss nor a
+  truncation does it. A new recording's entry in the catalog is synced before the driver
+  reports the recording's id, and the member's list names it only after that, so a list on
+  the disk never names a recording that the catalog did not hold. And a member truncates
+  only under a leader, which holds no floor and owes no truncation itself. The test of
+  three hosts that lose power together,
+  `three_members_whose_hosts_lost_power_together_start_again_on_what_they_synced`, runs on
+  drivers and holds that the members start on what they synced. It does not stop a member
+  between those two writes, and no test does.
 - **The only voter of a cluster leads with what it has left.** It asks nobody, and no leader
-  answers it, so it holds the floor from then on.
+  answers it, so it holds the floor from then on, and `cavalry doctor` says so.
 - A leader of a version before 3 of the cluster protocol sends no floor answer, so the
   member waits for one of version 3, as ADR 0163 has it.
 
