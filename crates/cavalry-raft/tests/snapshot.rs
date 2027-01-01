@@ -1704,6 +1704,10 @@ fn a_member_whose_log_was_purged_below_its_snapshot_starts_from_the_snapshot() {
         .expect("a follower of both terms");
     let stopped = members.remove(follower);
     let log_dir = stopped.log_dir.clone();
+    // The sign an operator stops a member on, which `cavalry doctor` gives in the
+    // member's note: the gauge is at the position the snapshot was asked at, and the
+    // start below is from that snapshot (work item 825).
+    assert_eq!(counter(&stopped, CLUSTER_SNAPSHOT_POSITION.0), position);
     let id = meanwhile(&mut members, || stop(stopped));
     let record = RecordingsFile::open_kept(&log_dir, id).expect("the member's record of its log");
     let recordings: Vec<(i64, i64)> = record

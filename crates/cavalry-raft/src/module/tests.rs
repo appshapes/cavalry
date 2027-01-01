@@ -252,6 +252,8 @@ struct Leader {
     module: ConsensusModule,
     log: Subscription,
     catchup: Subscription,
+    /// The members string the member was started with.
+    members: String,
     _follower: Cavalry,
     _driver: Driver,
     _dir: TestDir,
@@ -285,6 +287,7 @@ fn leader(test: &str) -> Leader {
         module,
         log,
         catchup,
+        members,
         _follower: follower,
         _driver: driver,
         _dir: dir,
@@ -756,6 +759,7 @@ fn a_replay_with_no_subscriber_is_said_not_to_have_ended_at_its_end() {
         mut module,
         catchup,
         log,
+        members: _members,
         _follower,
         _driver,
         _dir,
@@ -813,6 +817,77 @@ fn the_recordings_kept_are_the_last_1024() {
     assert_eq!(io.recording_at(32), Some((1, Some(64))));
     assert_eq!(io.recording_at(32_768), Some((5_000, Some(32_800))));
     assert_eq!(io.recording_at(32_800), None);
+}
+
+/// A member that runs past 1,024 recordings of its log, each of a term it led on a real
+/// driver, forgets the oldest and runs on. Its record then begins where the oldest one
+/// left begins, and without a snapshot it does not start again on that directory: the
+/// refusal names that floor (`docs/how-to/run-a-cluster.md`,
+/// `WARN cluster.log_recordings_forgotten`; work item 825). The start from a snapshot
+/// above such a floor is `tests/snapshot.rs`'s, on a log purged below it.
+#[test]
+fn a_member_that_forgot_a_recording_runs_on_and_needs_a_snapshot_to_start_again() {
+    let mut leader = leader("forgets");
+    let terms = i64::try_from(KEPT_RECORDINGS).expect("a count") + 1;
+    let mut bases = Vec::new();
+    let mut end = 0;
+    for term in 0..terms {
+        bases.push(end);
+        leader
+            .module
+            .io
+            .record_term(term, end)
+            .expect("the term is recorded");
+        wait_for("the term's log has its recording", || {
+            leader
+                .module
+                .io
+                .add_log(term, end)
+                .expect("the driver takes the commands")
+        });
+        end = leader.append(b"one", end);
+        until_stopped("the log is given up", || leader.module.io.remove_log());
+    }
+    assert_eq!(leader.module.io.kept.len(), KEPT_RECORDINGS);
+    assert_eq!(leader.module.io.list_counts.forgotten, 1);
+    // It runs on: it leads one more term, whose recording is the first that the record
+    // is written for after the oldest was forgotten.
+    leader
+        .module
+        .io
+        .record_term(terms, end)
+        .expect("the term is recorded");
+    wait_for("the next term's log has its recording", || {
+        leader
+            .module
+            .io
+            .add_log(terms, end)
+            .expect("the driver takes the commands")
+    });
+    let Leader {
+        module,
+        log: _log,
+        catchup: _catchup,
+        members,
+        _follower,
+        _driver,
+        _dir,
+    } = leader;
+    module.close().expect("the member closes");
+    let (driver_dir, log_dir) = (_dir.0.join("driver"), _dir.0.join("log"));
+    let (floor, _, _) = record_in(&log_dir, 0);
+    assert_eq!(floor, bases[1], "the oldest recording left begins there");
+
+    let refused = ConsensusModule::start(&driver_dir, &log_dir, &members, 0)
+        .expect_err("a log that no longer begins at 0, and no snapshot");
+    assert!(
+        matches!(
+            &refused,
+            RaftError::LogForgotten { floor_position, from_position: 0, .. }
+                if *floor_position == floor
+        ),
+        "{refused}"
+    );
 }
 
 /// Members 0 and 1 of two, each a module over a driver of its own, as in a cluster:
@@ -2989,6 +3064,7 @@ fn a_member_that_closes_names_no_recording_before_it_removes_its_file() {
         mut module,
         log,
         catchup,
+        members: _members,
         _follower,
         _driver,
         _dir,
