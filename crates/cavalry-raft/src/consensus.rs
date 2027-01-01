@@ -1119,6 +1119,10 @@ pub struct Consensus {
     /// that an election in which every voter reports could make a leader, and `None`
     /// when it did not find so on the last (ADR 0201).
     could_elect_since_ns: Option<u64>,
+    /// Since when this member has had no leader, `None` while it has one.
+    leaderless_since_ns: Option<u64>,
+    /// [`Consensus::voters_silent`] as of its last duty cycle.
+    voters_silent: i64,
     /// Whether this member asked for the log publication of a term and has not given
     /// it up since: a call that faulted half way can have left one, which init gives
     /// up as it does one that is whole (ADR 0201).
@@ -1308,6 +1312,8 @@ impl Consensus {
             waits_for_voters: false,
             waits_on: None,
             could_elect_since_ns: None,
+            leaderless_since_ns: None,
+            voters_silent: 0,
             log_asked: false,
             began_recording_stopped: false,
             role: Role::Follower,
@@ -1357,9 +1363,18 @@ impl Consensus {
     /// member in the rising order of their ids, the lowest id's bit the lowest, set
     /// for a voter. Members that run one string hold one value.
     pub fn voters(&self) -> i64 {
+        self.voters_where(|_| true)
+    }
+
+    /// The voters that `holds` holds for, by their index, as [`Consensus::voters`] has
+    /// them: a bit for each, so at most [`MAX_MEMBERS`] bits.
+    fn voters_where(&self, holds: impl Fn(usize) -> bool) -> i64 {
         let all = self.peers.get(..self.members).unwrap_or(&[]);
         let mut mask = 0i64;
-        for voter in all.iter().take(self.count) {
+        for (index, voter) in all.iter().take(self.count).enumerate() {
+            if !holds(index) {
+                continue;
+            }
             // The voter's place among the ids, lowest first: at most 7.
             let place = all.iter().filter(|other| other.id < voter.id).count();
             if let Ok(place) = u32::try_from(place) {
@@ -1396,6 +1411,34 @@ impl Consensus {
             | ElectionState::FollowerBallot => -1,
             _ => i64::from(self.leader_id),
         }
+    }
+
+    /// While this member has had no leader for the leader heartbeat timeout, the voters
+    /// other than itself from which it has read no report for that long, as
+    /// [`Consensus::voters`] has them, and 0 otherwise: what the `cluster.voters_silent`
+    /// gauge holds (`spec/cluster.md`, "Counters"; ADR 0201). It shows what this member
+    /// has heard and decides nothing.
+    pub fn voters_silent(&self) -> i64 {
+        self.voters_silent
+    }
+
+    /// Sets [`Consensus::voters_silent`] for this cycle. A member with a leader hears no
+    /// other voter, so the time without one begins with the member's leaderless states
+    /// and not with a voter's last report.
+    fn note_silent_voters(&mut self, clock: Clock) {
+        if self.leader_gauge() >= 0 {
+            self.leaderless_since_ns = None;
+            self.voters_silent = 0;
+            return;
+        }
+        let since = *self.leaderless_since_ns.get_or_insert(clock.now_ns);
+        self.voters_silent = self.voters_where(|index| {
+            index != self.own
+                && clock
+                    .now_ns
+                    .saturating_sub(self.peer(index).at_ns.max(since))
+                    >= LEADER_HEARTBEAT_TIMEOUT_NS
+        });
     }
 
     /// Why this member's last election began, the one it is in or the one that
@@ -1529,6 +1572,7 @@ impl Consensus {
     /// fault of the state's work is returned before one of a replay, and a replay's
     /// fault is returned once the state's work has run.
     pub fn do_work<I: Io>(&mut self, clock: Clock, io: &mut I) -> Result<usize, I::Fault> {
+        self.note_silent_voters(clock);
         self.append_position = self.append_position.max(io.append_position());
         // A member in follower ready joined the live log of a leader it took by the
         // rules of "Taking a leader", at its append position, which the leader's sender

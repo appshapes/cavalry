@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-31
 - **Invariants affected:** 1, 3, 4, 5
-- **Supersedes:** none. Refines `spec/cluster.md`, "The commit position", within version 3, and adds three rows to its "Counters", one to its "Values" and one value to `cluster.election_cause`.
+- **Supersedes:** none. Refines `spec/cluster.md`, "The commit position", within version 3, and adds four rows to its "Counters", one to its "Values" and one value to `cluster.election_cause`.
 
 ## Context
 
@@ -64,6 +64,8 @@ A member clears its vote floor only behind a leader (ADR 0161, ADR 0163), and wh
 **That step must not cost a committed entry, with one more failure either.** What the member holds past the leader's log was never committed. What it holds below that may be, and its copy goes with the directory. So the leader names it only while a quorum without it holds all that the leader's recording does, and every voter is heard. An earlier form named it with a voter stopped and far behind. Had the leader's disk then been lost, that voter could have been elected without entries the cluster had committed. With two such members the leader names the second once the first is replaced and has taken that log again.
 
 **The wait has no time limit.** It ends by the ways above, or when the leader's active members fall below a quorum. It lasts while a voter that is needed is stopped or out of reach, which `doctor` says too.
+
+**A voter stopped just before the disk fills leaves nobody leading.** The leader counts a voter that it heard within the last 10 s, so with the first way out it can give up on the word of a voter that has stopped since. When the one other voter that runs may hold a floor, nobody leads until the stopped voter runs again. The cluster could commit nothing in that state if the leader led on, and nothing is lost. But two of three run, and no counter said which member to start. `cluster.voters_silent` (id 215) now has a bit for each voter that a member without a leader has not heard for 10 s, and `cluster-no-leader` in `doctor` names them. That finding used to say that fewer than a quorum run, which is false here. The gauge shows what a member has heard, and no rule reads it.
 
 **What stays open.** Two reads of the code asked in which states no member could be elected again. These are left, none of them reproduced: they are reasoned and not shown. Each needs a member that holds a vote floor, in a new cluster or after a log directory was replaced, and at least one failure more.
 

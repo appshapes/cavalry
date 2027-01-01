@@ -67,8 +67,8 @@ use cavalry_shm::counters::generated::{
     CLUSTER_SERVICE_TIMERS, CLUSTER_SNAPSHOTS_FAILED, CLUSTER_SNAPSHOTS_PASSED_OVER,
     CLUSTER_STANDBY, CLUSTER_STANDBY_VOTE_REQUESTS, CLUSTER_TIMERS, CLUSTER_TIMERS_CLEARED,
     CLUSTER_TRUNCATION_OWED, CLUSTER_TRUNCATIONS_FAULTED, CLUSTER_TRUNCATIONS_REFUSED,
-    CLUSTER_VOTE_FLOOR, CLUSTER_VOTE_FLOORS_CLEARED, CLUSTER_VOTERS, CLUSTER_VOTERS_UNHEARD,
-    CLUSTER_VOTES_WITHHELD,
+    CLUSTER_VOTE_FLOOR, CLUSTER_VOTE_FLOORS_CLEARED, CLUSTER_VOTERS, CLUSTER_VOTERS_SILENT,
+    CLUSTER_VOTERS_UNHEARD, CLUSTER_VOTES_WITHHELD,
 };
 use cavalry_shm::counters::generated::{
     DRIVER_REGISTRY_FULL, PUBLICATION_ADD_DEFERRED_WAITING, SUBSCRIPTION_ADD_DEFERRED_WAITING,
@@ -1429,6 +1429,10 @@ struct MemberCounters {
     /// present election (work item 476); `None` while the counters file holds no such
     /// record, as for a member of a build older than the counter.
     voters_unheard: Option<i64>,
+    /// `cluster.voters_silent`: the voters a member with no leader has not heard for 10 s,
+    /// a bit for each (ADR 0201); `None` while the counters file holds no such record, as
+    /// for a member of a build older than the counter.
+    voters_silent: Option<i64>,
     /// `cluster.truncation_owed`: the position of the truncation the member owes, −1
     /// for none (ADR 0148); `None` while the counters file holds no such record, as
     /// for a member of a build older than the counter.
@@ -1875,6 +1879,8 @@ fn cluster_checks(
             member.vote_floor = Some(value);
         } else if type_id == CLUSTER_VOTERS_UNHEARD.0 {
             member.voters_unheard = Some(value);
+        } else if type_id == CLUSTER_VOTERS_SILENT.0 {
+            member.voters_silent = Some(value);
         } else if type_id == CLUSTER_TRUNCATION_OWED.0 {
             member.truncation_owed = Some(value);
         } else if type_id == CLUSTER_VOTE_FLOORS_CLEARED.0 {
@@ -2084,6 +2090,62 @@ fn failed_elections_text(member: &MemberCounters) -> String {
     )
 }
 
+/// What `cluster-no-leader` says of why a member stays without a leader, from its
+/// counters alone (ADR 0201): the voters it has not heard for 10 s, by their ids, where
+/// `cluster.voters_silent` names some, and otherwise what it does know. It never says
+/// that too few voters run: two of three that run elect nobody while one holds a vote
+/// floor and the third has not reported.
+fn silent_voters_text(member: &MemberCounters, cluster: Option<&Cluster>, who: &str) -> String {
+    let timeout = LEADER_HEARTBEAT_TIMEOUT_NS / 1_000_000_000;
+    let holds_floor =
+        member.standby != Some(1) && member.vote_floor.is_some_and(|floor| floor >= 0);
+    let no_room = member.leader_recordings_stopped > 0;
+    let mut text = match member.voters_silent {
+        Some(silent) if silent > 0 => {
+            let named = cluster
+                .filter(|cluster| {
+                    cluster.ids().contains(&member.id) && silent & !cluster.voters_mask() == 0
+                })
+                .map_or_else(
+                    || {
+                        format!(
+                            "the {who}s that cluster.voters_silent, {silent}, has a bit for, in \
+                             the rising order of the ids"
+                        )
+                    },
+                    |cluster| cluster.voters_text(silent),
+                );
+            format!(
+                " It has heard nothing for {timeout} s from {named}: start each of them that \
+                 is stopped, on the log directory it kept, and mend the path to each that \
+                 runs. A majority that runs can be too few: a {who} that holds a vote floor \
+                 votes only once every {who} has reported."
+            )
+        }
+        Some(_) => format!(
+            " cluster.voters_silent names no {who}: each has reported within the last {timeout} s, or \
+             this member has been without a leader for less than that."
+        ),
+        None => format!(
+            " If this member stays without a leader, a {who} is stopped or out of reach, or \
+             one that runs cannot vote or stand."
+        ),
+    };
+    if holds_floor {
+        text.push_str(
+            " This member holds a vote floor: it does not stand, and see cluster.vote_floor \
+             for what clears it.",
+        );
+    }
+    if no_room {
+        text.push_str(
+            " This member gave up leadership because it could not write its log: it stands \
+             only after a wait, and see cluster-recording-stopped for what ends that.",
+        );
+    }
+    text
+}
+
 /// What `cluster-no-leader` says of a member that has no leader: where its election
 /// stands, why it began, what elects a leader, and where to look when it stays so
 /// (`spec/cluster.md`, "Roles and the election", states 1 to 4; ADR 0077). With
@@ -2140,6 +2202,7 @@ fn no_leader_message(member: &MemberCounters, state: i64, cluster: Option<&Clust
         ),
         _ => String::new(),
     };
+    let silent = silent_voters_text(member, cluster, who);
     let replicated = if state == 1 {
         " A member that has replicated a term it missed from a leader's recordings also \
          canvasses again, with no leader, in the same election: it waits there for that \
@@ -2156,10 +2219,9 @@ fn no_leader_message(member: &MemberCounters, state: i64, cluster: Option<&Clust
          voted for it. At its start a member that holds a log or a candidate term waits \
          in canvass up to {startup} s for every {who} to report, and moves to nominate at \
          once when all have; one that holds nothing, its log empty and no candidate term \
-         stored, waits for every {who}, with no bound. If this member stays without a \
-         leader, fewer than a quorum of the {who}s run or reach each other: run \
-         doctor on each member's host, and check that each reaches the consensus endpoint \
-         of every other, the third field of its entry in {members}.{unheard}{standby}{replicated}{}",
+         stored, waits for every {who}, with no bound.{silent} Run doctor on each member's \
+         host, and check that each reaches the consensus endpoint of every other, the third \
+         field of its entry in {members}.{unheard}{standby}{replicated}{}",
         election_state_name(state),
         failed_elections_text(member)
     )
@@ -8061,6 +8123,82 @@ mod tests {
     const THREE_MEMBERS: &str = "0,127.0.0.1:9000,127.0.0.1:9001,127.0.0.1:9002,127.0.0.1:9003,127.0.0.1:9004\
                                  |1,127.0.0.1:9010,127.0.0.1:9011,127.0.0.1:9012,127.0.0.1:9013,127.0.0.1:9014\
                                  |2,127.0.0.1:9020,127.0.0.1:9021,127.0.0.1:9022,127.0.0.1:9023,127.0.0.1:9024";
+
+    /// A member without a leader names the voters it has not heard for 10 s, from
+    /// `cluster.voters_silent` alone, and never says that too few voters run: here a
+    /// leader without room gave up while one voter was stopped and the other held a vote
+    /// floor, so that two of three run and elect nobody (ADR 0201). Without a name it
+    /// says what it does know, and with a mask that the string does not hold, or with no
+    /// string, it gives the value.
+    #[test]
+    fn a_member_without_a_leader_names_the_voters_it_has_not_heard() {
+        let cluster = Cluster::of(Some(THREE_MEMBERS)).expect("the members string parses");
+        let message = |test: &str, cluster: Option<&Cluster>, more: &[(CounterId, i64)]| {
+            let mut values = vec![
+                (CLUSTER_ROLE, 0),
+                (CLUSTER_ELECTION_STATE, 1),
+                (CLUSTER_LEADERSHIP_TERM_ID, 1),
+                (CLUSTER_LEADER_MEMBER_ID, -1),
+                (CLUSTER_APPEND_POSITION, 384),
+            ];
+            values.extend_from_slice(more);
+            let (_, findings) = cluster_findings_in(test, 0, cluster, &values);
+            let finding = findings
+                .into_iter()
+                .find(|finding| finding.check == "cluster-no-leader")
+                .expect("a cluster-no-leader finding");
+            assert_eq!(finding.doc, DOC_CLUSTER);
+            assert!(
+                !finding.message.contains("fewer than a quorum"),
+                "{}",
+                finding.message
+            );
+            finding.message
+        };
+        let names = "It has heard nothing for 10 s from member 2: start each of them that is \
+                     stopped, on the log directory it kept";
+        let no_room = message(
+            "silent-no-room",
+            Some(&cluster),
+            &[
+                (CLUSTER_VOTERS_SILENT, 0b100),
+                (CLUSTER_LEADER_RECORDINGS_STOPPED, 1),
+            ],
+        );
+        assert!(no_room.contains(names), "{no_room}");
+        assert!(no_room.contains("it could not write its log"), "{no_room}");
+        let floor = message(
+            "silent-floor",
+            Some(&cluster),
+            &[(CLUSTER_VOTERS_SILENT, 0b100), (CLUSTER_VOTE_FLOOR, 384)],
+        );
+        assert!(floor.contains(names), "{floor}");
+        assert!(floor.contains("This member holds a vote floor"), "{floor}");
+        let both = message(
+            "silent-two",
+            Some(&cluster),
+            &[(CLUSTER_VOTERS_SILENT, 0b110)],
+        );
+        assert!(both.contains("from members 1 and 2: start"), "{both}");
+        let none = message("silent-none", Some(&cluster), &[(CLUSTER_VOTERS_SILENT, 0)]);
+        assert!(
+            none.contains("cluster.voters_silent names no member"),
+            "{none}"
+        );
+        assert!(!none.contains("heard nothing for"), "{none}");
+        let older = message("silent-older", Some(&cluster), &[]);
+        assert!(older.contains("is stopped or out of reach"), "{older}");
+        for (test, string, mask) in [
+            ("silent-no-string", None, 0b100),
+            ("silent-beyond", Some(&cluster), 0b1000),
+        ] {
+            let value = message(test, string, &[(CLUSTER_VOTERS_SILENT, mask)]);
+            assert!(
+                value.contains(&format!("cluster.voters_silent, {mask}, has a bit for")),
+                "{value}"
+            );
+        }
+    }
 
     /// A member of a new cluster that holds nothing, its log empty and no candidate term
     /// stored, and that has not heard every voter, is told it neither stands nor votes

@@ -501,7 +501,22 @@ committed once a quorum, two of three, has it on disk.
   `cavalry run` again with the same directories.
 - `WARN cluster-no-leader`: the member is in an election and has no leader to follow.
   The message says which state its election is in and why it began, from
-  `cluster.election_cause`. A leader needs the votes of two of three members. A
+  `cluster.election_cause`. A leader needs the votes of two of three members. The
+  message names each voter that the member has not heard for 10 s, from
+  `cluster.voters_silent`. Start each of them that is stopped, on the log directory it
+  kept. Do this also when two of the three run. Here is such a case:
+  - Member 0 led, and its disk filled up. Member 2 had stopped a few seconds before.
+    Member 1 had joined the cluster a moment before and holds a vote floor.
+  - Member 0 gave up leadership. Member 1 votes only once every voter has reported. So
+    members 0 and 1 run, and nobody leads.
+  - On both, the message says `It has heard nothing for 10 s from member 2`. Member 0
+    also prints `WARN cluster-recording-stopped`, and member 1 `WARN cluster.vote_floor`.
+  - Start member 2 on the log directory it kept. Then free space for member 0 and start
+    it again, as `cluster-recording-stopped` above says. Room for member 0 alone elects
+    nobody while member 2 is stopped.
+
+  When the message names no voter, run `doctor` on each member and do what it says there
+  of a vote floor or of a member that cannot write its log. A
   member that holds nothing, its log empty and no candidate term stored, as a new
   cluster's members do before their first vote, waits until it has heard every other
   member, for as long as that takes: start the member it has not heard, a first

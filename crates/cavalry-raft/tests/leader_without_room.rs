@@ -6,6 +6,7 @@
 
 mod elected_cluster;
 
+use cavalry_proto::cluster::MAX_MEMBERS;
 use cavalry_raft::memory::Cluster;
 use cavalry_raft::{ElectionState, Role};
 use elected_cluster::{Safety, elected};
@@ -483,9 +484,50 @@ fn a_leader_without_room_that_counted_a_voter_just_stopped_names_no_member() {
                 );
             }
         }
+        // Nobody leads, and both say which voter to start: what `cluster-no-leader` in
+        // `cavalry doctor` names it from.
+        assert_eq!(cluster.leader(), None, "seed {seed}");
+        for id in [leader, ahead] {
+            let member = cluster.member(id).expect("a member");
+            assert_eq!(
+                member.voters_silent(),
+                1 << behind,
+                "seed {seed}, member {id}"
+            );
+        }
         cluster.resume(behind);
         let took = commits_without(&mut safety, &mut cluster, leader, 120_000)
             .unwrap_or_else(|| panic!("seed {seed}: the cluster is stuck"));
         println!("seed {seed}: committed again {took} ms after the voter came back");
+    }
+}
+
+/// The gauge at its bound: in a cluster of the most members there can be, one that runs
+/// alone names each other voter and not itself, 10 s after it began, and none before. A
+/// voter that comes back is named no more, and a standby never is, since it has no vote.
+#[test]
+fn a_member_without_a_leader_names_every_silent_voter_of_the_largest_cluster() {
+    let ids: Vec<i32> = (0..).take(MAX_MEMBERS).collect();
+    let all = (1i64 << ids.len()) - 1;
+    for standbys in [&[][..], &[3][..]] {
+        let mut cluster = Cluster::with_standbys(&ids, standbys, 1).expect("the most members");
+        let voters = standbys.iter().fold(all, |mask, &id| mask & !(1 << id));
+        for &id in &ids[1..] {
+            cluster.halt(id);
+        }
+        let silent = |cluster: &Cluster| cluster.member(0).expect("a member").voters_silent();
+        for _ in 0..9_900 {
+            cluster.step();
+            assert_eq!(silent(&cluster), 0);
+        }
+        for _ in 0..200 {
+            cluster.step();
+        }
+        assert_eq!(silent(&cluster), voters & !1);
+        cluster.resume(6);
+        for _ in 0..1_000 {
+            cluster.step();
+        }
+        assert_eq!(silent(&cluster), voters & !1 & !(1 << 6));
     }
 }

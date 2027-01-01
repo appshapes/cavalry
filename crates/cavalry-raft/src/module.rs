@@ -58,7 +58,7 @@ use cavalry_shm::counters::generated::{
     CLUSTER_LOG_RECORDINGS_UNSYNCED, CLUSTER_LOG_RECORDINGS_UNWRITTEN, CLUSTER_MESSAGES_REJECTED,
     CLUSTER_PROTOCOL_VERSION, CLUSTER_ROLE, CLUSTER_SESSIONS, CLUSTER_STANDBY,
     CLUSTER_TRUNCATION_OWED, CLUSTER_TRUNCATIONS_FINISHED, CLUSTER_VOTE_FLOOR, CLUSTER_VOTERS,
-    CLUSTER_VOTERS_UNHEARD, COUNTERS,
+    CLUSTER_VOTERS_SILENT, CLUSTER_VOTERS_UNHEARD, COUNTERS,
 };
 
 use crate::consensus::{
@@ -2888,6 +2888,9 @@ struct Counters {
     /// election, and 0 for any other member, stored each cycle; such a member stands and
     /// votes only once it is 0 (work item 476).
     voters_unheard: Stored,
+    /// `cluster.voters_silent`: the voters a member with no leader has not heard for the
+    /// leader heartbeat timeout (ADR 0201).
+    voters_silent: Stored,
     /// `cluster.floor_answer`: the lowest log position of the floor answers the member
     /// took since it stored its vote floor, in this run, −1 for none, stored each cycle
     /// (ADR 0163).
@@ -2984,6 +2987,11 @@ impl Counters {
                 CLUSTER_VOTERS_UNHEARD,
                 "cluster.voters_unheard",
                 core.voters_unheard(),
+            )?,
+            voters_silent: add(
+                CLUSTER_VOTERS_SILENT,
+                "cluster.voters_silent",
+                core.voters_silent(),
             )?,
             floor_answer: add(
                 CLUSTER_FLOOR_ANSWER,
@@ -3108,6 +3116,7 @@ impl Counters {
             .store(core.leader_waits_on_member().map_or(-1, i64::from));
         self.vote_floor.store(core.vote_floor());
         self.voters_unheard.store(core.voters_unheard());
+        self.voters_silent.store(core.voters_silent());
         self.floor_answer.store(core.floor_answer());
         self.truncation_owed.store(core.truncation_owed());
         self.append_position.store(core.append_position());
