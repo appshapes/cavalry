@@ -13,9 +13,9 @@
 
 mod elected_cluster;
 
-use cavalry_raft::ElectionState;
 use cavalry_raft::memory::Cluster;
-use elected_cluster::{Safety, elected, settled};
+use cavalry_raft::{ElectionState, Role};
+use elected_cluster::{Safety, elected, holds, settled};
 
 /// The members of `ids` other than `leader`.
 fn followers(ids: &[i32], leader: i32) -> Vec<i32> {
@@ -395,7 +395,7 @@ fn follows_no_deposed_leader(late_canvass: bool) {
         cluster.set_delivery(0, 0);
     }
     safety.run_until(&mut cluster, 30_000, "`parted` leads t + 1", |cluster| {
-        cluster.role(parted) == Some(cavalry_raft::Role::Leader)
+        cluster.role(parted) == Some(Role::Leader)
     });
     cluster.resume_sync(voter);
     let pair = [parted, voter];
@@ -416,7 +416,7 @@ fn follows_no_deposed_leader(late_canvass: bool) {
     let log = cluster.log_to(parted, committed);
     // A has not heard that it was deposed: it still leads t, its election closed.
     let deposed = cluster.member(old).expect("a member");
-    assert_eq!(deposed.role(), cavalry_raft::Role::Leader);
+    assert_eq!(deposed.role(), Role::Leader);
     assert_eq!(deposed.leadership_term_id(), term);
     assert_eq!(
         deposed.election_state(),
@@ -1314,5 +1314,170 @@ fn a_member_that_holds_nothing_stands_above_the_term_a_stale_report_names() {
     });
     for id in ids {
         assert_eq!(cluster.log(id), cluster.log(m), "member {id}");
+    }
+}
+
+/// A member on a new log directory beside a leader whose log no longer begins at 0 and
+/// a follower whose log does, as `docs/how-to/run-a-cluster.md` has it (`member stopped
+/// (recordings)`, a term and no log recordings file; work item 825). Each sentence there
+/// is a step here. The member does not catch up while that leader leads, and the other
+/// two commit on. With the leader stopped nobody is elected, and nothing is committed.
+/// Once it runs again, either of the two can be elected; the member joins once the one
+/// with the whole log leads, and then counts as any voter.
+#[test]
+fn a_member_on_a_new_log_directory_catches_up_once_the_one_with_the_whole_log_leads() {
+    let ids = [0, 1, 2];
+    let mut led_again = 0;
+    for seed in 1..=8 {
+        let mut safety = Safety::new(&ids);
+        let (mut cluster, first) = elected(seed, &mut safety);
+        offer(&mut cluster, &mut safety, 0, 10);
+        safety.run(&mut cluster, 1_000);
+        // A second term, so that the log is in two recordings. The one that leads it
+        // has the first one purged.
+        cluster.halt(first);
+        let two = followers(&ids, first);
+        safety.run_until(&mut cluster, 60_000, "the other two elect", |cluster| {
+            settled(cluster, &two)
+        });
+        cluster.resume(first);
+        safety.run_until(&mut cluster, 60_000, "the three settle", |cluster| {
+            settled(cluster, &ids)
+        });
+        let purged = cluster.leader().expect("a leader");
+        let base = cluster
+            .record_of_terms(purged)
+            .and_then(|(terms, _)| terms.last().map(|&(_, base)| base))
+            .expect("the term it leads");
+        assert!(base > 0, "seed {seed}");
+        cluster.purge(purged, base);
+        let others = followers(&ids, purged);
+        let (whole, new) = (others[0], others[1]);
+
+        // The third member starts on a new log directory.
+        safety.wipe(&mut cluster, new);
+        let end = offer(&mut cluster, &mut safety, 10, 10);
+        safety.run(&mut cluster, 30_000);
+        let out = |cluster: &Cluster| {
+            let member = cluster.member(new).expect("a member");
+            assert_eq!(cluster.append_position(new), Some(0), "seed {seed}");
+            assert!(member.vote_floor() >= 0, "seed {seed}: it holds a floor");
+            assert_ne!(member.election_state(), ElectionState::Closed);
+        };
+        out(&cluster);
+        let counts = cluster.counts(new).expect("a member");
+        assert!(
+            counts.log_replications_unavailable > 0,
+            "seed {seed}: {counts:?}"
+        );
+        for id in [purged, whole] {
+            assert_eq!(cluster.commit_position(id), Some(end), "seed {seed}");
+        }
+
+        // The leader changes until the one with the whole log leads.
+        let mut rounds = 0;
+        while cluster.leader() != Some(whole) {
+            rounds += 1;
+            assert!(rounds <= 30, "seed {seed}: the other one never led");
+            cluster.halt(purged);
+            safety.run(&mut cluster, 30_000);
+            assert_ne!(cluster.role(whole), Some(Role::Leader));
+            assert_eq!(cluster.commit_position(whole), Some(end), "seed {seed}");
+            out(&cluster);
+            cluster.resume(purged);
+            safety.run_until(&mut cluster, 120_000, "one of the two leads", |cluster| {
+                settled(cluster, &[purged, whole])
+            });
+            if cluster.leader() == Some(purged) {
+                led_again += 1;
+                safety.run(&mut cluster, 30_000);
+                out(&cluster);
+            }
+        }
+        safety.run_until(&mut cluster, 120_000, "the member joins", |cluster| {
+            settled(cluster, &ids)
+        });
+        // It is a voter as any other: a commit made without the purged one counts it.
+        assert_eq!(cluster.member(new).expect("a member").vote_floor(), -1);
+        cluster.halt(purged);
+        let end = offer(&mut cluster, &mut safety, 20, 5);
+        safety.run(&mut cluster, 1_000);
+        for id in [whole, new] {
+            assert_eq!(cluster.commit_position(id), Some(end), "seed {seed}");
+        }
+    }
+    assert!(led_again > 0, "the purged one was never elected again");
+}
+
+/// What a new cluster loses to one member that starts on a log directory of the old
+/// cluster, the reason `docs/how-to/run-a-cluster.md` says never to do it (work item
+/// 825). The new cluster has committed entries on all three in its first term. One
+/// member then starts on its old directory, whose log is of a later term. That log is
+/// ahead of every other, so its member wins the next election, and what the new cluster
+/// had committed is cut from the others. This is an operator's mistake that Cavalry
+/// does not detect, so the run is outside the check of `elected_cluster`.
+#[test]
+fn a_member_on_its_old_log_directory_takes_what_a_new_cluster_had_committed() {
+    let ids = [0, 1, 2];
+    // The old cluster, in its second term or a later one.
+    let mut safety = Safety::new(&ids);
+    let (mut cluster, first) = elected(3, &mut safety);
+    offer(&mut cluster, &mut safety, 0, 10);
+    safety.run(&mut cluster, 1_000);
+    cluster.halt(first);
+    let two = followers(&ids, first);
+    safety.run_until(&mut cluster, 60_000, "the other two elect", |cluster| {
+        settled(cluster, &two)
+    });
+    offer(&mut cluster, &mut safety, 10, 5);
+    safety.run(&mut cluster, 1_000);
+    let old = cluster.leader().expect("a leader");
+    let old_log = cluster.log(old);
+
+    // The new one: every member stops, and starts on a new log directory. One old
+    // directory is kept.
+    for id in ids {
+        cluster.halt(id);
+    }
+    cluster.run_ms(1_000);
+    let fresh = cluster.start_twin(old).expect("a run on a new directory");
+    cluster.move_address(fresh);
+    let others = followers(&ids, old);
+    for &id in &others {
+        cluster.wipe(id);
+    }
+    let new_ids = [others[0], others[1], fresh];
+    for _ in 0..60 {
+        cluster.run_ms(1_000);
+        if settled(&cluster, &new_ids) {
+            break;
+        }
+    }
+    assert!(settled(&cluster, &new_ids), "the new cluster has a leader");
+    let mut end = 0;
+    for i in 100u32..120 {
+        end = cluster.offer(&i.to_le_bytes()).expect("the leader appends");
+        cluster.run_ms(1);
+    }
+    cluster.run_ms(1_000);
+    for id in new_ids {
+        assert_eq!(cluster.commit_position(id), Some(end), "run {id}");
+    }
+    let committed = cluster.log_to(others[0], end);
+    assert!(holds(&committed, &119u32.to_le_bytes()));
+
+    // That member starts on its old directory instead.
+    cluster.halt(fresh);
+    cluster.move_address(old);
+    cluster.restart(old);
+    cluster.run_ms(120_000);
+    assert!(settled(&cluster, &ids), "the three have a leader");
+    for id in ids {
+        let log = cluster.log(id);
+        assert!(log.starts_with(&old_log), "member {id} holds the old log");
+        assert!(
+            !holds(&log, &119u32.to_le_bytes()),
+            "member {id} holds nothing of the new cluster's"
+        );
     }
 }

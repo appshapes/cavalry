@@ -257,6 +257,9 @@ struct Disk {
     /// its log ends: what [`Cluster::end_recording`] marked. A replication's replay
     /// of its log ends at the first of these above where the replay began.
     recording_ends: Vec<i64>,
+    /// Where its recordings of the log begin: 0, or what [`Cluster::purge`] set. It
+    /// serves no replay from below it.
+    log_begins: i64,
     /// When its cut began, for the image liveness timeout.
     cut_since_ns: Option<u64>,
     /// Its image of the log is gone, until it leaves the log and joins again.
@@ -306,6 +309,7 @@ impl Disk {
             synced: 0,
             sync_paused: false,
             recording_ends: Vec::new(),
+            log_begins: 0,
             cut_since_ns: None,
             image_lost: false,
             halted: false,
@@ -929,7 +933,7 @@ impl Io for MemberIo<'_> {
             let begins = disk.log.iter().any(|entry| {
                 entry.position == position && end.is_none_or(|end| entry.position_after <= end)
             });
-            begins || (end.is_none() && position == disk.received)
+            position >= disk.log_begins && (begins || (end.is_none() && position == disk.received))
         });
         if !held {
             return Ok(false);
@@ -2119,6 +2123,33 @@ impl Cluster {
             if end > 0 && !disk.recording_ends.contains(&end) {
                 disk.recording_ends.push(end);
             }
+        }
+    }
+
+    /// Purges the member's recordings of the log below `position`, as an operator does
+    /// with `cavalry record --purge`: as a leader it serves no member a replay from
+    /// below there (`spec/cluster.md`, "Messages during an election"). It keeps its
+    /// place in the cluster, and [`Cluster::log`] still gives the whole log, for a test
+    /// to compare. A position past where its log ends purges to that end.
+    ///
+    /// ```
+    /// use cavalry_raft::memory::Cluster;
+    ///
+    /// let mut cluster = Cluster::with_election(&[0, 1, 2], 1).expect("three members");
+    /// cluster.run_ms(2_000);
+    /// let leader = cluster.leader().expect("a leader");
+    /// let member = [0, 1, 2].into_iter().find(|&id| id != leader).expect("a follower");
+    /// cluster.offer(b"one").expect("the leader appends");
+    /// cluster.run_ms(100);
+    /// cluster.purge(leader, i64::MAX);
+    /// // A member on a new log directory asks for the log from 0, and receives none.
+    /// cluster.wipe(member);
+    /// cluster.run_ms(20_000);
+    /// assert_eq!(cluster.append_position(member), Some(0));
+    /// ```
+    pub fn purge(&mut self, member: i32, position: i64) {
+        if let Some(disk) = self.disk_mut(member) {
+            disk.log_begins = disk.log_begins.max(position.min(disk.received));
         }
     }
 

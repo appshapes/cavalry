@@ -3136,6 +3136,29 @@ fn a_member_and_its_service_start_from_their_snapshots_on_a_log_purged_below_the
     members.push(again);
     let settled = run_until_settled(&mut members, end);
     assert_eq!(settled, end, "{}", describe(&members));
+    // A program beside it that starts from no snapshot asks for the log from position 0,
+    // which this log no longer holds: its first read is refused, with the code that
+    // `docs/how-to/run-a-cluster.md` names, `WARN cluster.log_recordings_forgotten`
+    // (work item 825).
+    let mut without = Service::beside(&members[2]);
+    let refused = meanwhile(&mut members, || {
+        without.service.poll(
+            &mut without.client,
+            |_, _| panic!("no entry reaches it"),
+            16,
+        )
+    });
+    assert!(
+        matches!(
+            &refused,
+            Err(ClusterError::Client(ClientError::Refused {
+                raw_code: 23,
+                ..
+            }))
+        ),
+        "{refused:?}"
+    );
+    without.close();
     let (service, restored) = Service::restored_beside(&mut members, 2);
     assert_eq!(restored, Restored::State(entries(4)));
     assert_eq!(service.service.position(), position);
