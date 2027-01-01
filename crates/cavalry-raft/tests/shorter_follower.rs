@@ -145,3 +145,94 @@ fn members_that_all_start_again_on_uneven_logs_commit() {
         }
     }
 }
+
+/// The page's sentence itself: during an election the leader's commit position stays where
+/// it was until a quorum has recorded its term, and then it is the term's base, told to the
+/// follower before the election has closed.
+#[test]
+fn the_commit_position_becomes_the_terms_base_in_the_election_and_not_before_a_quorum() {
+    for lacked in LACKED {
+        for seed in 1..=10 {
+            let mut safety = Safety::new(&[0, 1, 2]);
+            let (mut cluster, last, behind, end) = uneven(3, 1, lacked, seed, &mut safety);
+            let behind = behind[0];
+            let next = 3 - last - behind;
+            let known = cluster.commit_position(next).expect("a member");
+            assert!(known < end);
+            cluster.halt(last);
+            safety.restart(&mut cluster, behind);
+            let (mut before, mut raised, mut told) = (0, 0, 0);
+            for _ in 0..90_000 {
+                safety.run(&mut cluster, 1);
+                let state = cluster.election_state(next);
+                if state == Some(ElectionState::Closed) && cluster.leader() == Some(next) {
+                    break;
+                }
+                if cluster.leader() != Some(next) {
+                    continue;
+                }
+                let term = cluster.member(next).expect("a member").leadership_term_id();
+                let recorded = cluster
+                    .record_of_terms(behind)
+                    .is_some_and(|(terms, _)| terms.contains(&(term, end)));
+                let commit = cluster.commit_position(next).expect("a member");
+                if recorded {
+                    assert!(commit == known || commit == end, "seed {seed}: {commit}");
+                } else {
+                    assert_eq!(commit, known, "seed {seed}: no quorum has recorded it");
+                    before += 1;
+                }
+                raised += u32::from(commit == end);
+                told += u32::from(cluster.commit_position(behind) == Some(end));
+            }
+            assert_eq!(cluster.leader(), Some(next), "seed {seed}");
+            assert!(
+                before > 0 && raised > 0 && told > 0,
+                "seed {seed}: {before} steps before a quorum, {raised} raised, {told} told"
+            );
+        }
+    }
+}
+
+/// A leader tells its term's base as committed, and stops before its election has closed.
+/// The last leader comes back with that whole log and an entry more, which no other member
+/// ever held. It is the follower that recorded the new term that leads, and every entry
+/// below the position it was told stays; the entry more goes.
+#[test]
+fn what_an_election_that_failed_told_as_committed_stays_committed() {
+    const ALONE: &[u8] = b"held by the last leader alone";
+    for lacked in LACKED {
+        for seed in 1..=10 {
+            let mut safety = Safety::new(&[0, 1, 2]);
+            let (mut cluster, last, behind, end) = uneven(3, 1, lacked, seed, &mut safety);
+            let behind = behind[0];
+            let next = 3 - last - behind;
+            cluster.cut(last);
+            cluster.offer(ALONE).expect("it still leads");
+            safety.run(&mut cluster, 5);
+            assert!(cluster.append_position(last) > Some(end));
+            assert_eq!(cluster.append_position(next), Some(end));
+            cluster.halt(last);
+            safety.restart(&mut cluster, behind);
+            safety.run_until(&mut cluster, 90_000, "the follower is told", |cluster| {
+                cluster.commit_position(behind) >= Some(end)
+            });
+            assert_eq!(cluster.leader(), Some(next));
+            assert_ne!(
+                cluster.election_state(next),
+                Some(ElectionState::Closed),
+                "seed {seed}: told before the election closed"
+            );
+            cluster.halt(next);
+            cluster.heal(last);
+            safety.restart(&mut cluster, last);
+            let running = [last, behind];
+            safety.run_until(&mut cluster, 90_000, "the two close", |cluster| {
+                closed(cluster, &running)
+            });
+            assert_eq!(cluster.leader(), Some(behind), "seed {seed}");
+            commits(&mut cluster, &running, &mut safety);
+            assert!(!holds(&cluster.log(last), ALONE));
+        }
+    }
+}
