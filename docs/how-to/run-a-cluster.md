@@ -952,8 +952,10 @@ committed once a quorum, two of three, has it on disk.
     Do not choose between the two steps by the positions. Two logs are compared by their
     last term first, and `cavalry doctor` cannot show that term for a member that has no
     leader. An entry that only the lost host and the members with this line held is gone
-    after the second step, and nothing says so. Both steps were run in memory, with three
-    voters.
+    after either step, and nothing says so. Where recordings were deleted, a voter
+    without this line that was below another, in the positions written down before the
+    first start, shows that there can have been such entries. Both steps were run in
+    memory, with three voters.
   - When recordings were deleted from the logs of some voters, every voter was started
     again and runs, and nobody was elected within two minutes. At least one voter does not
     print this line and has a `cluster.append_position` above 0. Take step 2 of the entry
