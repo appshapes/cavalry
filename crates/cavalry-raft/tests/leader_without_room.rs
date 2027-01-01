@@ -439,3 +439,53 @@ fn a_leader_without_room_names_no_member_while_a_voter_is_stopped_and_behind() {
         println!("seed {seed}: committed again {took} ms after the voter came back");
     }
 }
+
+/// The same state with that voter stopped a moment before the disk fills: the leader
+/// heard it within the leader heartbeat timeout, so it counts it among those that can
+/// vote, and gives up. The one member left running that it could hand over to may hold a
+/// floor, so nobody leads. No member is named, whoever leads meanwhile, and the cluster
+/// commits again once the voter that was stopped runs (ADR 0201).
+#[test]
+fn a_leader_without_room_that_counted_a_voter_just_stopped_names_no_member() {
+    for seed in 1..=3 {
+        let ids = [0, 1, 2];
+        let mut safety = Safety::new(&ids);
+        let mut cluster = Cluster::with_election(&ids, seed).expect("three members");
+        safety.run_until(&mut cluster, 5_000, "a leader", |cluster| {
+            cluster.leader().is_some()
+        });
+        let leader = cluster.leader().expect("a leader");
+        let [ahead, behind] = others(leader);
+        cluster.lose_floor_answers_to(ahead, true);
+        safety.run_until(&mut cluster, 10_000, "both follow", |cluster| {
+            [ahead, behind]
+                .iter()
+                .all(|&id| cluster.election_state(id) == Some(ElectionState::Closed))
+        });
+        safety.run(&mut cluster, 100);
+        cluster.halt(behind);
+        cluster.offer(b"by two").expect("the publication takes it");
+        safety.run(&mut cluster, 500);
+        cluster.fill(leader);
+        cluster.offer(b"no room").expect("the publication takes it");
+        safety.run_until(&mut cluster, 1_000, "the leader gives up", |cluster| {
+            cluster.role(leader) != Some(Role::Leader)
+        });
+        cluster.lose_floor_answers_to(ahead, false);
+        for ms in 0..60_000 {
+            safety.run(&mut cluster, 1);
+            for id in [leader, ahead] {
+                let member = cluster.member(id).expect("a member");
+                assert_eq!(
+                    member.leader_waits_on_member(),
+                    None,
+                    "seed {seed}, member {id}, {ms} ms"
+                );
+            }
+        }
+        cluster.resume(behind);
+        let took = commits_without(&mut safety, &mut cluster, leader, 120_000)
+            .unwrap_or_else(|| panic!("seed {seed}: the cluster is stuck"));
+        println!("seed {seed}: committed again {took} ms after the voter came back");
+    }
+}
