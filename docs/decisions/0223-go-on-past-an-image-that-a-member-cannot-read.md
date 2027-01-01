@@ -69,8 +69,11 @@ With the decision the 256 stayed connected. In the last run the first of them ha
 last said that it was connected too. Nobody reads it: it had between 961 and 1,024 taken,
 and then an offer was refused as back-pressured.
 
-`gone` has a unit test of the rule alone. No run has held a member up for the second that it
-needs.
+`gone` has a unit test of the rule alone. It was met once on real drivers, by chance and
+without the decision, in a run of the whole test suite on the same Mac on 2027-01-01. Under
+a load average of about 30, the members of one test stood still five times, for 1.0 to 2.0
+s, and a member's duty cycle then failed with `gone`. No test makes such a stall, so no run
+shows a member going on past one.
 
 ## Consequences
 
