@@ -5603,6 +5603,85 @@ fn a_leader_whose_own_recording_stops_is_replaced_and_the_cluster_commits_again(
     }
 }
 
+/// Prints what a member and its driver do about the recording of its log, a line at each
+/// change: the order of events a failure is read from.
+#[cfg(unix)]
+struct Trace {
+    began: Instant,
+    /// Where the driver's own counters are in its counters file: of recordings started,
+    /// refused for their files, refused for want of a slot, stopped and given up.
+    driver: Vec<(&'static str, u32)>,
+    last: String,
+}
+
+#[cfg(unix)]
+impl Trace {
+    fn new(module: &ConsensusModule, began: Instant) -> Self {
+        use cavalry_shm::counters::generated::{
+            RECORDING_CATALOG_FULL, RECORDING_START_FAILED, RECORDING_STARTED, RECORDING_STOPPED,
+            RECORDING_WRITE_FAILED,
+        };
+        let counters = module.io.client.counters();
+        let named = [
+            ("started", RECORDING_STARTED),
+            ("start_failed", RECORDING_START_FAILED),
+            ("catalog_full", RECORDING_CATALOG_FULL),
+            ("stopped", RECORDING_STOPPED),
+            ("write_failed", RECORDING_WRITE_FAILED),
+        ];
+        let driver = named
+            .into_iter()
+            .map(|(name, id)| {
+                let at = (0..counters.capacity()).find(|&at| {
+                    counters
+                        .record(at)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|record| record.type_id() == id.0)
+                });
+                (name, at.expect("the driver's counter"))
+            })
+            .collect();
+        Self {
+            began,
+            driver,
+            last: String::new(),
+        }
+    }
+
+    fn look(&mut self, module: &ConsensusModule) {
+        let counters = module.io.client.counters();
+        let driver: Vec<String> = self
+            .driver
+            .iter()
+            .map(|&(name, at)| format!("{name} {}", counters.read_acquire(at).expect("a value")))
+            .collect();
+        let now = format!(
+            "{:?} {:?}, term {}, gave up {}; refused {}, recording {:?}, listed {}, at {}; \
+             append {}, commit {}; the driver's recording.: {}",
+            module.role(),
+            module.election_state(),
+            module.leadership_term_id(),
+            module.leader_recordings_stopped(),
+            module.io.recording_refused,
+            module
+                .io
+                .log_recording
+                .as_ref()
+                .map(|recording| recording.recording_id()),
+            module.io.log_listed,
+            module.io.log_base,
+            module.append_position(),
+            module.commit_position(),
+            driver.join(", ")
+        );
+        if now != self.last {
+            eprintln!("{} ms: {now}", self.began.elapsed().as_millis());
+            self.last = now;
+        }
+    }
+}
+
 /// A member whose log directory has no room even for the files a recording begins with,
 /// here one it may not write in: the driver refuses the recording of the term it leads.
 /// Its duty cycles do not fail for that. It gives the term up, counted, and stands aside
@@ -5629,8 +5708,10 @@ fn a_leader_whose_recording_is_refused_gives_up_and_leads_once_it_can_record() {
         .expect("the log directory is closed to writes");
 
     let began = Instant::now();
+    let mut trace = Trace::new(&module, began);
     while module.leader_recordings_stopped() == 0 {
         module.do_work().expect("a refused recording is no fault");
+        trace.look(&module);
         assert!(
             began.elapsed() < Duration::from_secs(10),
             "it never gave up"
@@ -5639,10 +5720,15 @@ fn a_leader_whose_recording_is_refused_gives_up_and_leads_once_it_can_record() {
     assert_eq!(module.role(), Role::Follower);
     assert_eq!(module.commit_position(), 0);
     std::fs::set_permissions(&log_dir, writable).expect("writable again");
+    eprintln!(
+        "{} ms: the log directory is writable again",
+        began.elapsed().as_millis()
+    );
 
     let gave_up = Instant::now();
     while module.commit_position() == 0 {
         module.do_work().expect("the member's duty cycle");
+        trace.look(&module);
         assert!(
             gave_up.elapsed() < Duration::from_secs(40),
             "it did not commit once it could record: {:?} {:?} in term {}, append position \
