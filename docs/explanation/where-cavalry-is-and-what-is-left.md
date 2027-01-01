@@ -229,45 +229,29 @@ them delivers a message wrongly, and 0.1.0 ships with them
 The first was known on 2026-12-31, and the other four were found on 2027-01-01.
 
 - **A leader whose log directory has no room stays leader, and the cluster commits
-  nothing until you stop that member.** [Run a cluster of three
-  members](../how-to/run-a-cluster.md#when-it-does-not-work) has the sign and the steps.
-- **`cavalry doctor` can give a wrong reason when a cluster elects no leader.** When
-  one of three members starts on a new, empty log directory while another member is
-  stopped, the two that run may elect no leader. The `cluster-no-leader` finding then
-  says that fewer than a quorum of the members run or reach each other. That is not
-  the reason: the member on the empty log directory gives no vote until it has heard
-  every member, and `cavalry doctor` on that member says so. Start the stopped member
-  on the log directory it kept: the cluster then elects a leader. No committed entry
-  is lost.
+  nothing until you stop that member.**
+- **`cavalry doctor` can give a wrong reason when a cluster elects no leader.** The
+  `cluster-no-leader` finding says that fewer than a quorum of the members run or
+  reach each other. It says so too when one of three members started on an empty log
+  directory while another is stopped, and in the last two cases of this list, where
+  every member runs.
 - **A cluster of one member commits nothing.** 0.1.0 accepts a members string with one
   member: the member starts and leads, but it commits nothing, and a client that
   connects is refused after 20 s. Neither `cavalry run` nor `cavalry doctor` says so.
-  Run three members, as the tutorial and the how-to do.
+  Run three members.
 - **A new cluster can elect no leader when its first leader loses its log directory in
-  the cluster's first moments.** Another member of a new cluster does not stand for
-  leader until it follows the first leader's log and has had that leader's answer. If
-  the first leader's log directory is lost before that, and the member starts again on
-  an empty one, every member can run and none is elected. Starting the members again
-  on the log directories they have now does not help. If you still have that log
-  directory, start the member again on it, and the cluster elects. If not, start the
-  cluster again as a new cluster, every member on a new log directory. That gives up
-  the entries the cluster held from those first moments, and one of them can be a
-  committed entry. This was found by a seeded search of 0.1.0's consensus code in
-  memory, and was then made on running drivers by losing the first leader's answers on
-  the network.
+  the cluster's first moments.** With that directory the cluster elects again. Without
+  it the one step is a new cluster, which gives up the entries of those first moments,
+  and some or all of them can be committed.
 - **A cluster can go without a leader after its leader restarts.** It needs a leader
   that stops while it holds an entry no other member has, and that is back about 10 s
-  later, within about a tenth of a second of the others' first vote, or about a second
-  on a slow network. With three voters the cluster can then be without a leader for
-  about a minute, and longer on a slow network. With five voters it can stay without
-  one: none came in the time tried. To avoid it, start a stopped leader again at once,
-  so that it runs within about 5 s of stopping, or wait until `cavalry doctor` on
-  another member shows that another member leads. If it has happened, stop the member
-  that had stopped, wait until `cavalry doctor` shows that another member leads, and
-  start it again on its log directory. In every case tried, the cluster then elected
-  and no committed entry was lost; the entry that only that member held, which was
-  never committed, is dropped. This was found by a seeded search and tests of 0.1.0's
-  consensus code in memory, and has not been made on running drivers.
+  later, as the others begin to vote. With three voters the cluster can then be
+  without a leader for about a minute or longer, and with five voters it can stay
+  without one. A leader that runs again within about 5 s avoids it. This was shown in
+  memory, and has not been made on running drivers.
+
+The steps for each but the cluster of one member are in
+[Run a cluster of three members](../how-to/run-a-cluster.md#when-it-does-not-work).
 
 ## What Brigade's server runs
 
@@ -335,7 +319,7 @@ form, or not:
 | 4. The frozen surfaces are named and an upgrade across them has run | Smaller: the release ADR names every page's version and what 0.1.x promises ([ADR 0195](../decisions/0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md)), and a client refuses a driver whose files are of a version it does not read ([ADR 0194](../decisions/0194-state-which-driver-a-client-works-with-and-show-its-refusal-in-every-client.md)); the upgrade gates at the release's commit, with no candidate |
 | 5. Honest and explainable to a stranger | Smaller: no generated latency page |
 | 6. No fault is left to an operator's rule where a check can hold it | Smaller: two faults stay an operator's rule. The members string's rules are in `spec/cluster.md`, "Changing a standby's mark", and [Promote a standby to a voter](../how-to/promote-a-standby.md). The rule of one member id on one host and one log directory at a time is in `spec/cluster.md`, "A member's start", since work item 470, feature 3's last part ([ADR 0173](../decisions/0173-state-that-a-member-id-runs-on-one-host-and-one-log-directory-at-a-time.md)), with the steps in the prerequisites of [Run a cluster of three members](../how-to/run-a-cluster.md) and in [Promote a standby to a voter](../how-to/promote-a-standby.md#replace-a-lost-voter-with-a-standby), "Replace a lost voter with a standby" |
-| 7. A leader that stops, in any way, is replaced within a stated bound | Not held: a lost leader is replaced in about 11 s, and the other ways follow the beta |
+| 7. A leader that stops, in any way, is replaced within a stated bound | Not held: a lost leader is replaced in about 11 s, but for [one case](#known-limits-of-a-cluster-in-010), and the other ways follow the beta |
 | 8. Redundancy is restored while the cluster runs, and the cluster runs for days | Not held: one read of the old soak (work item 525) |
 | 9. What Brigade's server runs is a gate here, and the release carries its data | Smaller: one trial build of the server from the published crates after the publish; no soak week for the server of AppShapes' own team; the notice at the release says which conditions hold, and the notice of work item 312, that the cluster is ready for the server's second node, waits on conditions 7 and 8 |
 

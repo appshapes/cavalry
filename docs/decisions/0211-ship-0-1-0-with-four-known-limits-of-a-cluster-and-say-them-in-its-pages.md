@@ -19,7 +19,7 @@ of a cluster were found in that commit's code:
 
 None of them delivers a message wrongly or loses a committed entry, so none of them blocks
 a release by itself (`CLAUDE.md`, invariant 1). One way out of the third, a new cluster, can
-give up a committed entry. It is for a member whose log directory is gone for good.
+give up committed entries. It is for a member whose log directory is gone for good.
 
 The pages at fc18ee8a said things that these limits make untrue. The README said that a
 leader whose process ends "is replaced in about 11 s". A release's README, book and packages
@@ -30,12 +30,11 @@ are frozen at its tag.
 0.1.0 ships with the four limits, and its own pages say them. The README names the two that
 a reader is most likely to meet. [Known limits of a cluster in
 0.1.0](../explanation/where-cavalry-is-and-what-is-left.md#known-limits-of-a-cluster-in-010)
-has all four, each with what to do, and beside them one that was known before: a leader whose
-log directory has no room. The how-to pages that stop a leader say when to start it
-again. No behaviour changes, and every check of a release runs again at the new commit.
+names all four, and beside them one that was known before: a leader whose log directory has no
+room. [Run a cluster of three members](../how-to/run-a-cluster.md#when-it-does-not-work) has
+the steps. The how-to pages that stop a leader say when to start it again. No behaviour changes, and every check of a release runs again at the new commit.
 
-Whether 0.1.0 goes out so is the owner's choice. This record lands only once the owner has
-chosen it, and work item 371 holds the answer.
+Work item 371 holds the owner's decision.
 
 ## Alternatives considered
 
@@ -50,7 +49,11 @@ chosen it, and work item 371 holds the answer.
 
 ## Evidence
 
-All of it is at fc18ee8a, on one Mac, on 2027-01-01.
+All of it is at fc18ee8a, on one Mac, on 2027-01-01, but for the seeded search that found the
+third and led to the fourth. That search ran 2,000 seeds on the code of work item 808, which
+is for a later version, and five were red. The five ran again on fc18ee8a's consensus code.
+Three of them were red there by the third limit. The whole search has not run on fc18ee8a's
+code. The tests of the fourth were written for it, and ran on that code.
 
 - **The first limit.** Three `cavalry run` processes: two of three ran, nobody led, and both
   printed that fewer than a quorum run or reach each other. The stopped member was started
@@ -64,12 +67,20 @@ All of it is at fc18ee8a, on one Mac, on 2027-01-01.
   drivers, three drivers and three members in one test process, twice at the first try: a
   relay lost the first leader's answers and nothing else, three entries were committed, the
   leader's log directory was replaced, and nobody led in the 25 s watched. Started again on
-  the directory it had, the member ended it 20 of 20 times in memory and once on drivers,
+  the directory it had lost, the member ended it 20 of 20 times in memory and once on drivers,
   where a leader came after 0.5 s and every service read all the entries. Without the relay
-  a try on drivers did not make the state.
+  a try on drivers did not make the state. Starting each member again on the directory it has
+  then changes nothing (work item 824).
 - **The fourth, in memory alone,** over 20 seeds, three voters and five, and messages up to
   1, 20 and 200 ms late:
   - A leader back 0.1 s to 9.5 s after it stopped: 0 of 840 cases had no leader within 5 s.
+  - A leader back 0 to 90 ms before the others' first vote, messages up to 20 ms late, ten
+    cases at each moment. With five voters, 10, 10, 6 and 2 of them had no leader for about
+    60 s or longer, at 0, 10, 50 and 90 ms. In 19 of those 28 none came in 120 s, and none
+    came in 300 s where a test waited that long. With three voters, 7, 7, 4 and 0 of them had
+    none for about 60 s, the startup canvass timeout.
+  - Three voters, messages up to 200 ms late, 0 to 2 s before that vote: 6 of 220 had no
+    leader in the 90 s tried.
   - A leader back 100 ms to 2 s before the others' first vote: 1 of 840, with five voters and
     messages up to 200 ms late. It was back 9.9 s after its stop and 200 ms before the vote,
     and a leader came after 64.6 s.
@@ -96,12 +107,12 @@ All of it is at fc18ee8a, on one Mac, on 2027-01-01.
   the voter with no floor, and the leader's log directory is lost. No page has a step for
   that, since a new cluster would give up all that the cluster committed.
 - The fourth has not been made on running drivers. Its words say so.
-- The third and the fourth are work item 824's to mend.
+- The third is work item 824's to mend, and the fourth is work item 850's.
 - Revisit when a later version mends one of them: its page then says which version does.
 
 ## References
 
-- Work items 371, 808, 824 and 847.
+- Work items 371, 808, 824, 847 and 850.
 - [ADR 0195](0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md),
   "What 0.1.0 does not hold".
 - [ADR 0161](0161-hold-a-members-vote-floor-until-it-has-joined-the-live-log-and-then-clear-it.md),

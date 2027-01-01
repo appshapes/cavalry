@@ -74,17 +74,20 @@ has why.
 
 5. Do steps 2 to 4 for the other follower.
 
-6. Do steps 2 to 4 for the leader, last. When it stops, the two others wait the
+6. Do steps 2 to 4 for the leader, last, and start it again at once, so that it runs
+   again within about 5 s. A leader that is back about 10 s after it stopped, as the
+   others begin to vote, can leave the cluster without a leader for a minute or longer
+   ([Known limits of a cluster in 0.1.0](../explanation/where-cavalry-is-and-what-is-left.md#known-limits-of-a-cluster-in-010)).
+   If you cannot start it at once, wait until `doctor` on one of the others says `the
+   leader` and `election closed`, and then start it. Do not wait when `doctor` prints
+   `WARN cluster.vote_floor` for one of the others: no leader is elected until the
+   member you stopped runs, so start it. When it stops, the two others wait the
    leader heartbeat timeout, 10 s, and then elect one of them. About 11 s after
    the stop, `doctor` on one of them says `the leader in term` with the next term.
-   Start the member you stopped at once, so that it runs again within about 5 s. If that
-   is not possible, wait until `doctor` on one of the others says `the leader` and
-   `election closed`, and then start it. A leader that is back about 10 s
-   after it stopped, as the others begin to vote, can leave the cluster without a leader
-   for a minute or longer
-   ([Known limits of a cluster in 0.1.0](../explanation/where-cavalry-is-and-what-is-left.md#known-limits-of-a-cluster-in-010)).
    Nothing is committed in those seconds. A client's session moves to the new
-   leader by itself. The member you stopped starts as a follower of that leader.
+   leader by itself. The member you stopped follows that leader. When it was
+   back at once, the election's rules let it be elected again too: in step 4 its line then says `the leader
+   in term` in place of `a follower in term`.
    Upgrading the leader last costs the cluster one election. In any other order it
    can cost up to three: each stop of a member that leads at that moment holds
    one, and the member that wins an election may be one you still have to stop.
@@ -143,7 +146,11 @@ compute another state from the same log (`spec/cluster.md`, "Versions and the up
   counters show.
 - After the leader's stop, no member says `the leader in term`, and `doctor`
   prints `WARN cluster-no-leader`. Fewer than two members run: check that the
-  member of the step before came back, as step 4 asks, and start it.
+  member of the step before came back, as step 4 asks, and start it. When all three
+  run and reach each other, and the leader of step 6 was back about 10 s after it
+  stopped, the reason is another one:
+  "A cluster can go without a leader after its leader restarts" in
+  [Run a cluster of three members](run-a-cluster.md#when-it-does-not-work) has the step.
 - A member that lost its log directory during the upgrade holds a vote floor, and
   `cavalry doctor` prints `WARN cluster.vote_floor` for it. When that member runs a
   build of version 3 of the cluster protocol or later and the leader an older one,
