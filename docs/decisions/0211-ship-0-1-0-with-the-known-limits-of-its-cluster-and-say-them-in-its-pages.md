@@ -72,9 +72,10 @@ the third limit.
 The search then ran on fc18ee8a's own consensus code, in memory, 1,000 seeds without full
 disks: 997 were green, and three were red, 466, 639 and 700, all by the third limit. No
 check of safety failed. That counts the faults the search draws, and not what 0.1.0 does
-under every fault. It deletes no recording, its model of an append refuses only under
-back-pressure, and it does not run the code by which a member reads its log back at a start.
-So it could not have found the loss of entries below.
+under every fault. It deletes no recording, and it does not run the code by which a member
+reads its log back at a start, so it could not have found the loss of entries below. Nor
+does it ever refuse an append, as a real publication does while nobody has joined it (work
+item 855). Work item 824 has the run.
 
 - **The first limit.** Three `cavalry run` processes: two of three ran, nobody led, and both
   printed that fewer than a quorum run or reach each other. The stopped member was started
@@ -206,7 +207,7 @@ So it could not have found the loss of entries below.
 
 ## References
 
-- Work items 371, 528, 807, 808, 824, 847, 850, 851, 852 and 853.
+- Work items 371, 528, 807, 808, 824, 847, 850, 851, 852, 853 and 855.
 - [ADR 0195](0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md),
   "What 0.1.0 does not hold".
 - [ADR 0161](0161-hold-a-members-vote-floor-until-it-has-joined-the-live-log-and-then-clear-it.md),
