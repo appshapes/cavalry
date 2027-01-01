@@ -672,11 +672,10 @@ fn a_term_fewer_than_a_quorum_recorded_strands_no_member() {
 /// throughout: no committed entry is lost or replaced, and no member holds, below
 /// the commit position it knows, bytes that were not committed. No member refuses a
 /// truncation, and once the messages arrive in order again the three settle on one
-/// leader and one log. The rule runs under these messages: over the eight seeds
-/// members drop two terms and truncate one log, and the check holds through each.
-/// Before ADR 0145 the first election ran under late messages too, and twelve drops
-/// and three truncations ran; the seeds hold both kinds of step, which the last two
-/// assertions check. `dropped_terms.rs` has the rule's own cases.
+/// leader and one log. Before it is stopped the leader appends an entry that no other
+/// member receives. So over the eight seeds members truncate 23 logs and drop three terms,
+/// and the check holds through each; the last two assertions hold that both kinds of step
+/// ran. `dropped_terms.rs` has the rule's own cases.
 #[test]
 fn late_new_leadership_terms_cut_nothing_that_was_committed() {
     let (mut dropped, mut truncated) = (0, 0);
@@ -712,10 +711,16 @@ fn late_new_leadership_terms_cut_nothing_that_was_committed() {
                 cluster.leader().is_some()
             });
             let leader = cluster.leader().expect("a leader");
+            // It appends what no other member receives: once it runs again, that is what it
+            // truncates. A leader that no member has joined takes nothing (ADR 0214).
+            cluster.hold_sender(leader, cluster.append_position(leader));
+            let _ = cluster.offer(&[b'x'; 40]);
+            safety.run(&mut cluster, 20);
             cluster.halt(leader);
             safety.run_until(&mut cluster, 120_000, "another member leads", |cluster| {
                 cluster.leader().is_some_and(|id| id != leader)
             });
+            cluster.hold_sender(leader, None);
             cluster.resume(leader);
             safety.run(&mut cluster, 15_000);
         }
