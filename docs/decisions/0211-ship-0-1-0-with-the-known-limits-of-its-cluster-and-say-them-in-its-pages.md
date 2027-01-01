@@ -1,4 +1,4 @@
-# 0211. Ship 0.1.0 with four known limits of a cluster, and say them in its pages
+# 0211. Ship 0.1.0 with the known limits of its cluster, and say them in its pages
 
 - **Status:** Accepted
 - **Date:** 2027-01-01
@@ -7,8 +7,8 @@
 
 ## Context
 
-Every check of 0.1.0 was green at commit fc18ee8a. In the night before the tag, four limits
-of a cluster were found in that commit's code:
+Every check of 0.1.0 was green at commit fc18ee8a. In the night before the tag, these
+limits of a cluster were found in that commit's code:
 
 1. `cavalry doctor` can give a wrong reason when a cluster elects no leader.
 2. A cluster of one member starts and leads, and commits nothing.
@@ -16,6 +16,10 @@ of a cluster were found in that commit's code:
    cluster's first moments.
 4. A cluster can go without a leader for a minute or longer when its leader stops and is
    back about 10 s later, as the others begin to vote.
+5. A cluster of five can elect no leader while two members are stopped and a third has an empty
+   log directory, where one link is about 100 ms slower than the others.
+6. After a network cut, a cluster of three can be without a settled leader for a time that grows
+   with the cut.
 
 None of them delivers a message wrongly or loses a committed entry, so none of them blocks
 a release by itself (`CLAUDE.md`, invariant 1). One way out of the third, a new cluster, can
@@ -28,12 +32,14 @@ are frozen at its tag.
 
 ## Decision
 
-0.1.0 ships with the four limits, and its own pages say them. The README names the two that
+0.1.0 ships with these limits, and its own pages say them. The README names the two that
 a reader is most likely to meet. [Known limits of a cluster in
 0.1.0](../explanation/where-cavalry-is-and-what-is-left.md#known-limits-of-a-cluster-in-010)
-names all four, and beside them one that was known before: a leader whose log directory has no
-room. [Run a cluster of three members](../how-to/run-a-cluster.md#when-it-does-not-work) has
-the steps. The how-to pages that stop a leader say when to start it again. No behaviour changes, and every check of a release runs again at the new commit.
+names them all, and beside them two that were known before: a leader, and a follower, whose
+log directory has no room. [Run a cluster of three
+members](../how-to/run-a-cluster.md#when-it-does-not-work) has the steps. The how-to pages
+that stop a leader say when to start it again. No behaviour changes, and every check of a
+release runs again at the new commit.
 
 Work item 371 holds the owner's decision.
 
@@ -81,6 +87,12 @@ code. The tests of the fourth were written for it, and ran on that code.
   240 s. With that floor already ended, 0 of 20 were without a leader.
   The lost leader, started again on the directory it had lost, ended it in 20 of 20, with every
   committed entry on every member.
+- **A follower without room.** Work item 807's test of three `cavalry run` processes, 20 runs on
+  one Mac and 2 in a Linux container, on product code that differs from fc18ee8a in comments
+  and message wording alone. The test is not in the tree yet. In all 22 the follower's append position was the same 12 s after the space was
+  freed, and the other two went on committing. Stopped and started again on its log directory,
+  it followed the leader, and its service read every entry. That it stays behind for longer
+  than 12 s is by reading (work item 528).
 - **The fourth, in memory alone,** over 20 seeds, three voters and five, and messages up to
   1, 20 and 200 ms late:
   - A leader back 0.1 s to 9.5 s after it stopped: 0 of 840 cases had no leader within 5 s.
@@ -101,12 +113,33 @@ code. The tests of the fourth were written for it, and ran on that code.
     after 4.4 s. Starting another voter again failed in 39 of 294, so the page does not give
     it.
   - No committed entry was missing in any case.
+- **The fifth, in memory alone.** Two of five voters stopped after they had reported, one of the
+  other three with an empty log. Only the candidate's messages to that one were late, and every
+  other message took 1 to 2 ms. 20 seeds at each delay.
+  - Late by 110, 150, 200 and 300 ms: no leader in 60 s, in 20 of 20 at each.
+  - Late by 90 ms: a leader every time, after up to 49 s. By 50 ms: after up to 7.4 s. With no
+    delay: within 1.3 s.
+  - The same member with its log kept: a leader in all 80, within 1.9 s.
+  - One of the two stopped voters started again, and the messages fast again: each ended 40 of
+    40 within 2.5 s.
+  - Every link late by 110, 150 and 200 ms, or the members in two regions, in four ways: a leader
+    in every one of 300 cases, within 1.7 s. So it needs one link slower than the others. The
+    delays were fixed for each link. One that changes from message to message was not run.
+- **The sixth, in memory alone.** Three voters. The one with the shorter log is cut off as it is
+  about to stand, and stands alone for the whole cut.
+  - Cuts of 60 to 65 s, ended at 200 moments spread over 5 s: longer than 10 s without one
+    settled leader in 11, and 15.6 s at most. The others settled within 2 s.
+  - Cuts of 60 s ended at a chosen moment: longer than 10 s in 1 of 10 in its ballot, 12.4 s, and
+    in 0 of 10 in its nomination delay and in canvass.
+  - Cuts of 10 minutes: 125 s when the cut ended in that member's nomination delay, in 1 of 10,
+    124 s in its ballot, in 1 of 10, and 0 of 10 in canvass.
+  - The shares are of cuts that begin as that member is about to stand, and not of all cuts.
+  - No check of safety failed in the fifth or the sixth, and no committed entry was lost.
 
 ## Consequences
 
 - The list has the main limits found by 2027-01-01, and is not complete. The book says so. Work
-  items 528, 824 and 850 hold more that were known on that day, most of them by reading the
-  code and not by a run.
+  items 824 and 850 hold more that were known on that day, by reading the code and not by a run.
 - A reader of 0.1.0's packages finds the limits without a network.
 - An operator has a rule to keep: start a stopped leader again at once, or wait until
   another member leads. No check holds it. A service manager that waits about 10 s before
@@ -121,13 +154,14 @@ code. The tests of the fourth were written for it, and ran on that code.
   The how-to says so, and
   `cavalry doctor` does not: its text for `cluster.vote_floor` names a new cluster, with what
   that gives up.
-- The fourth has not been made on running drivers. Its words say so.
-- The third is work item 824's to mend, and the fourth is work item 850's.
+- The fourth, the fifth and the sixth have not been made on running drivers. Their words say so.
+- The third is work item 824's to mend, the fourth and the fifth are work item 850's, and the
+  sixth is work item 851's. Work item 824 has the tables.
 - Revisit when a later version mends one of them: its page then says which version does.
 
 ## References
 
-- Work items 371, 528, 808, 824, 847 and 850.
+- Work items 371, 528, 807, 808, 824, 847, 850 and 851.
 - [ADR 0195](0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md),
   "What 0.1.0 does not hold".
 - [ADR 0161](0161-hold-a-members-vote-floor-until-it-has-joined-the-live-log-and-then-clear-it.md),

@@ -436,6 +436,13 @@ committed once a quorum, two of three, has it on disk.
   while this one is stopped. The reason to wait: a leader that is back as the others
   begin to vote can leave the cluster without one ("A cluster can go without a leader
   after its leader restarts", below).
+- The cluster commits, and the append position of one follower stays the same. When
+  that member's counter `recording.write_failed` is above 0, it could not write its
+  log, normally because the file system of its log directory is full. It stays behind,
+  also once there is room again. The other two go on committing, and until this member
+  has caught up the cluster tolerates no failed member. Free space, stop that member
+  with `SIGTERM`, and start it again on the log directory it had. It then follows the
+  leader and catches up, and nothing committed is lost.
 - `cavalry run: member refused (log-forgotten)`: the member's log no longer reaches
   back to where its start reads it from. A member that starts takes its sessions
   from its newest snapshot and reads its log from that snapshot's position, or from
@@ -508,8 +515,8 @@ committed once a quorum, two of three, has it on disk.
 - `WARN cluster-no-leader`: the member is in an election and has no leader to follow.
   The message says which state its election is in and why it began, from
   `cluster.election_cause`. A leader needs the votes of two of three members. A
-  cluster whose members all run and reach each other can stay without a leader too: the
-  second and the third entry after this one have the cases, and what to do. A
+  cluster with a quorum that runs, and reaches each other, can stay without a leader
+  too: the entries in bold after this one have the cases, and what to do. A
   member that holds nothing, its log empty and no candidate term stored, as a new
   cluster's members do before their first vote, waits until it has heard every other
   member, for as long as that takes: start the member it has not heard, a first
@@ -546,8 +553,8 @@ committed once a quorum, two of three, has it on disk.
   heard, the leader among them. Do not restart the leader: the step is the same, start
   the stopped member.
 
-  The finding gives the same wrong reason in the two cases below in which every member
-  runs and none leads.
+  The finding gives the same wrong reason in the cases below in which a quorum of the
+  members runs, and reaches each other, and none leads.
 - **A new cluster can elect no leader when its first leader loses its log directory in
   the cluster's first moments.** Another member of a new cluster does not stand for
   leader until it follows the first leader's log and has had that leader's answer. If
@@ -606,6 +613,29 @@ committed once a quorum, two of three, has it on disk.
   entry that only that member held, which was never committed, is dropped. This was
   found by a seeded search and shown by tests of 0.1.0's own consensus code, both in
   memory. It has not been made on running drivers.
+- **A cluster of five can elect no leader while two members are stopped and a third
+  has an empty log directory.** It needs one link that is slower than the others:
+  where a candidate's messages to that third member took 110 ms or longer, and all
+  others 1 to 2 ms, no leader came in the 60 s watched, in every case tried. At 90 ms
+  a leader came every time, after up to 49 s. Where every link was slow alike, or the
+  members were in two regions, a leader came within 1.7 s in every case tried.
+
+  Start one of the two stopped members again on the log directory it kept: the cluster
+  then elects. It also elects once that link is fast again.
+
+  This was shown in memory on 0.1.0's own election code, and has not been made on
+  running drivers.
+- **After a network cut, a cluster of three can be without a settled leader for a time
+  that grows with the cut.** It needs a member with a shorter log that is cut off at
+  the moment it is about to stand for leader, and that stands alone for as long as the
+  cut lasts.
+
+  Once the cut has ended, the cluster settles on a leader by itself, and there is no
+  step to take. After such cuts of 60 to 65 s it took longer than 10 s in 11 of 200
+  cases, 15.6 s at most. After such cuts of 10 minutes it took up to 125 s.
+
+  This was shown in memory on 0.1.0's own election code, and has not been made on
+  running drivers.
 - `note cluster-joining`: the member has taken its leader, which the message names
   from `cluster.leader_member_id`, and joins the leader's log. The message says what
   the state the member is in waits for: an image of the leader's log on the member's

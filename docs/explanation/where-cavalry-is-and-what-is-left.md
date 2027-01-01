@@ -207,7 +207,7 @@ commit of ADR 0187 it does not yet name them.
 | The leader is stopped on purpose | The same 11 s, and the same exception | It hands the lead over at once | After the beta |
 | The leader's consensus module is silent while its driver runs | Replaced after 10.3 s to 52.2 s in 17 runs (work item 280) | Within the bound | After the beta |
 | The leader's service is gone, or its recorder cannot sync | Nothing detects a service that is gone (ADR 0118), and no test holds what a member does whose recorder cannot sync. Seen on 2026-12-31 (work item 808): a leader whose log directory has no room stays leader, and the cluster commits nothing until that member is stopped. Nothing committed was lost, and `cavalry doctor` on that member reports `recording-write-failed` | It gives the lead up | After the beta |
-| A follower is cut off or started again | It rejoins about 10 s after the cut is mended; tests over drivers | As today | Done |
+| A follower is cut off or started again | It rejoins about 10 s after the cut is mended, but for one case in which the cluster settles later ([Known limits](#known-limits-of-a-cluster-in-010)); tests over drivers | As today | Done |
 | A member takes the log slowly | It paces the whole cluster under `fc=min`; `doctor` has no finding | `doctor` names the member | After the beta |
 | A host loses power | Since 2026-11-22, held by work item 287, three pull requests on `master`: the driver cuts each recording a crash left live to what it had synced, and the member starts on its directory again (ADR 0143, ADR 0144). A test over three drivers has all three hosts lose power together. A member that lost power under a driver of an earlier version, a build of `master` before commit dfbbe930 of 2026-11-22 that no release carries, is not started on its directory, which nothing refuses: it is started on a new one, as the next row says | A check at the start | Done |
 | A member's log directory is lost | Since 2026-11-22 the member is started on a new log directory, and it comes back with no vote on what it forgot (ADR 0145). It takes a leader only once it has heard every other member, so it follows no leader that a later term deposed. Then it withholds its vote and seeks no leadership for as long as it holds its vote floor, which it clears once it has joined its leader's live log in one run with its log at or past the floor and past its leader's answer to that run, and so holds every committed entry it could have acknowledged, a new leadership term the leader's sender held back by flow control included, and an entry a late report of its earlier run commits (since 2026-11-25, ADR 0161, ADR 0163, work items 411 and 463). `cluster.vote_floor`, `cluster.floor_answer`, `cluster.vote_floors_cleared`, `cluster.votes_withheld` and `cluster.leaders_withheld` say so, and `cavalry doctor` names a member that holds a vote floor, with where its log is and whether its leader has answered it, and one that has taken no leader yet. While another member is stopped it follows no leader, and while it withholds, a cluster of three elects a leader only while both other members run. Since 2026-11-26 a member that holds nothing, its log empty and no candidate term stored, stands and votes only once every other voter has reported in its election (ADR 0174, work item 476). So two members of three whose logs are empty, both lost or one lost and the other never caught up, wait for the third, which holds the log, while it is stopped; before, they elected as a new cluster and started an empty history. Once the third runs, they withhold and it leads. A new cluster elects only once each of its members has run. `cluster.voters_unheard` and `cavalry doctor`'s `cluster-no-leader` show the wait. Tests of three members in memory hold each of these cases | The member comes back with no vote on what it forgot | Done, feature 3 |
@@ -223,20 +223,27 @@ soak.
 
 ### Known limits of a cluster in 0.1.0
 
-The table above has what the cluster does at each fault. These limits are beside it. They are
-the main ones found by 2027-01-01, and the list is not complete. None of them delivers a
-message wrongly, and in no case tried of these limits did the cluster itself lose a committed
-entry. 0.1.0 ships with them
-([ADR 0211](../decisions/0211-ship-0-1-0-with-four-known-limits-of-a-cluster-and-say-them-in-its-pages.md)).
-The first was known on 2026-12-31, and the other four were found on 2027-01-01.
+The table above has what the cluster does at each fault. These limits are beside it. They
+are the main ones found by 2027-01-01, and the list is not complete. Together they say one
+thing: the elections of 0.1.0 are not yet robust under faults. After some losses, restarts
+and cuts, a cluster can stay without a leader for a minute or longer, or until an operator
+acts, and in one case no step is known. None of them delivers a message wrongly, and in no
+case tried of these limits did the cluster itself lose a committed entry. 0.1.0 ships with
+them
+([ADR 0211](../decisions/0211-ship-0-1-0-with-the-known-limits-of-its-cluster-and-say-them-in-its-pages.md)).
+The first two were known on 2026-12-31, and the others were found on 2027-01-01.
 
 - **A leader whose log directory has no room stays leader, and the cluster commits
   nothing until you stop that member.**
+- **A follower whose log directory has no room stays behind, also once there is room
+  again.** The cluster goes on with the other two members, and then tolerates no
+  failed member. That member catches up once it is stopped and started again with
+  room.
 - **`cavalry doctor` can give a wrong reason when a cluster elects no leader.** The
   `cluster-no-leader` finding says that fewer than a quorum of the members run or
   reach each other. It says so too when one of three members started on an empty log
-  directory while another is stopped, and in the last two cases of this list, where
-  every member runs.
+  directory while another is stopped, and in the cases below in which a quorum of the
+  members runs, and reaches each other, and none leads.
 - **A cluster of one member commits nothing.** 0.1.0 accepts a members string with one
   member: the member starts and leads, but it commits nothing, and a client that
   connects is refused after 20 s. Neither `cavalry run` nor `cavalry doctor` says so.
@@ -254,8 +261,16 @@ The first was known on 2026-12-31, and the other four were found on 2027-01-01.
   without a leader for about a minute or longer, and with five voters it can stay
   without one. A leader that runs again within about 5 s avoids it. This was shown in
   memory, and has not been made on running drivers.
+- **A cluster of five can elect no leader while two members are stopped and a third
+  has an empty log directory,** where one link is about 100 ms slower than the others.
+  A stopped member that starts again ends it. This was shown in memory, and has not been
+  made on running drivers.
+- **After a network cut, a cluster of three can be without a settled leader for a time
+  that grows with the cut.** It ends by itself: after up to 15.6 s in the cuts of
+  about a minute that were tried, and after up to 125 s in those of 10 minutes. This
+  was shown in memory, and has not been made on running drivers.
 
-The steps for each but the cluster of one member are in
+The steps, where there are any, are in
 [Run a cluster of three members](../how-to/run-a-cluster.md#when-it-does-not-work).
 
 ## What Brigade's server runs
