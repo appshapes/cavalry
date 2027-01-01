@@ -251,21 +251,23 @@ evidence. The first two were known on 2026-12-31, and the others were found on 2
 - **A new cluster can elect no leader when its first leader loses its log directory in
   the cluster's first moments.** With that directory the cluster elects again. Without
   it the one step is a new cluster, which gives up the entries of those first moments,
-  and some or all of them can be committed. The same can come later in a cluster's
-  life, while `cavalry doctor` still prints `WARN cluster.vote_floor` for a member that
-  was given a new log directory. Without that directory there is a step that gives up the entries that only this member
-  still holds, and a new cluster would give up everything committed.
+  and some or all of them can be committed. The same can come later in a cluster's life,
+  while `cavalry doctor` still prints `WARN cluster.vote_floor` for a member that was
+  given a new log directory. Without that directory there is a step that gives up the
+  entries that only this member still holds, and a new cluster would give up everything
+  committed.
 - **When recordings were deleted from the end of every voter's log, nobody leads.** A
   member that finds the end of its log missing at its start gives no vote until it has
   caught up with a leader. When every voter is in that state, nothing ends it by itself.
   The one step is a new cluster, which gives up everything committed. Work item 859 is to
   bring a better one.
 - **A member does not see every cut of its log.** It starts and votes as if it had lost
-  nothing after a recording of its log was truncated, after its newest segment files were
-  removed by hand, after a first recording was deleted that reached past the ones after
-  it, and on an older copy of its log directory. A committed entry can then be lost. Never
-  do any of these to a member's log directory. `cavalry record --truncate` does the first,
-  and nothing refuses it for a member's log: [Free room on a member's
+  nothing after a recording of its log was truncated or purged, after its newest segment
+  files were removed by hand, after a first recording was deleted that reached past the
+  ones after it, and on an older copy of its log directory. A committed entry can then
+  be lost. Never do any of these to a member's log directory. `cavalry record` does the
+  first two with `--truncate` and `--purge`, and nothing refuses them for a member's
+  log: [Free room on a member's
   disk](../how-to/run-a-cluster.md#free-room-on-a-members-disk) has what to do instead.
 - **A cluster can go without a leader after its leader restarts.** It needs a leader
   that stops while it holds an entry no other member has, and that is back about 10 s

@@ -85,12 +85,14 @@ below the position.
 | `terms` or `log-recordings` gone | refused (ADR 0108) |
 | The whole directory gone | withholds once it hears a log (ADR 0145) |
 | A recording cut with `truncate recording` by another client, above the snapshot or with none | **open** |
+| The bytes of a recording purged, with `purge segments` by another client | **open** |
 | The newest segment files removed by hand after a crash | **open** |
 | A first recording deleted that reached past the end of the ones after it | **open** |
 | An older copy of the directory put back | **open** |
 
-Work item 856 has the first three open rows, which need a field on disk. No record on a
-disk can show the fourth.
+Work item 856 has every open row but the last. A purge can be seen with what the disk holds
+now: the catalog has the position where a recording's bytes begin, and the start does not
+read it. The other three need a field on disk. No record on a disk can show the last row.
 
 Open beside the command:
 
@@ -140,8 +142,9 @@ searches also stand. "Without" is the same source with that one rule taken out.
   term both are red.
 - **A search with three voters,** `tests/lost_log_search.rs`, its second form, seeds 1 to
   1,000 of 60 s each. Without the floor 240 elect a leader that lacks a committed entry, or
-  end with such a log. With it none does. Its first form had drawn a deletion only while both
-  other members held everything, and found nothing without the rule.
+  end with such a log. With it none does. The first form of this search deleted a recording
+  only at moments when both other members held every entry. A deletion could then cost
+  nothing, so that form was green without the floor as well. It is not evidence.
 
 A search with five voters, `tests/election_search.rs`, comes with ADR 0214's change. Its
 counts, and the runs on real members, are in the pull request.
@@ -156,11 +159,20 @@ counts, and the runs on real members, are in the pull request.
   lost host. The third voter holds the whole log and has nobody to vote for it. A voter on a
   new log directory reports, both then vote for the one that holds the log, and it leads.
 - **When that third voter's log is shorter than what the withholding member has left, that
-  is not enough.** The member gives no vote to a shorter log, and does not stand itself. In
-  memory nobody led in 300 s, 20 of 20. The way out is to start the withholding member on a
-  new log directory too: the third voter then leads, 20 of 20. That gives up every entry
-  the third voter lacks, and a committed one can be among them. Before this record, the
-  cluster could have gone on without such entries and said nothing.
+  is not enough.** The member gives no vote to a shorter log, and does not stand itself. The
+  way out is to start the withholding member on a new log directory too: the third voter
+  then leads. A run in memory for this record had nobody lead in 300 s without that step, on
+  20 of 20 seeds, and the third voter lead with it, on 20 of 20. The test that is kept,
+  `a_voter_shorter_than_the_one_that_withholds_leads_only_once_that_one_starts_anew`, has 5
+  seeds and waits 120 s. That gives up every entry the third voter lacks, and a committed
+  one can be among them. Before this record, the cluster could have gone on without such
+  entries and said nothing.
+- **A member that runs on after the deletion is not held by this rule.** It remembers the
+  end that its log had, votes, and can be elected. In memory it was, on 160 of 160 runs with
+  three voters, one of them behind and the leader lost. It told nothing above the last
+  answered entry as committed, and with the old leader back no answered entry was lost. But
+  the voter that is behind cannot copy from it what was deleted. So the page has an operator
+  start that member again before any other step.
 - **When every voter of two or more lost recordings, nobody is elected.** That is the
   price of this record. Before, such a cluster went on without the entries and said
   nothing. The way out is a new log directory on every member, which gives up what the
