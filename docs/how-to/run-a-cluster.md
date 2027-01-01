@@ -544,20 +544,22 @@ committed once a quorum, two of three, has it on disk.
   When the member ran such a driver at the loss, do not start it on that log
   directory again, even under a newer driver: start it on a new log directory, as
   for a directory with no `log-recordings` file, above.
-- `cavalry run: the cluster member stopped, so the driver stops`, and the process
-  exits with 1. The member could not go on, so `cavalry run` gave it up and closed
-  its driver: a driver that runs on with the cluster's keys set and no member is
-  not the member you started. The rest of the line says why. Either the member's
-  duty cycle failed for 10 s on end, and the line ends with the last error, which
-  an entry above explains. Or the member's thread panicked, which is a fault of
-  Cavalry: report it with the panic's message, which the process printed before
-  that line. Correct what the line names, then start `cavalry run` again with the
-  same directories. The other two members elect a leader meanwhile. The line
-  `cavalry run: the cluster member's thread panicked as the member stopped` is the
-  same fault, met while `cavalry run` was already stopping the member: for a signal,
+- `cavalry run: the cluster member stopped, so the driver stops`, and the process exits
+  with 1. The member could not go on, so `cavalry run` gave it up and closed its driver:
+  a driver that runs on with the cluster's keys set and no member is not the member you
+  started. The rest of the line says why. Either the member's duty cycle failed for 10 s
+  on end, and the line ends with the last error, which an entry above explains. Or the
+  member's thread panicked, which is a fault of Cavalry: report it with the panic's
+  message, which the process printed before that line. Correct what the line names, then
+  start `cavalry run` again with the same directories. The other two members elect a
+  leader meanwhile. When the line says `its slot is deleted`, a recording of the
+  member's log was deleted: [When a recording of a member's log was
+  deleted](#when-a-recording-of-a-members-log-was-deleted) has the order of the steps.
+  The line `cavalry run: the cluster member's thread panicked as the member stopped` is
+  the same fault, met while `cavalry run` was already stopping the member: for a signal,
   or after it gave the member up for duty cycles that failed. In the second case the
-  process printed the line this entry begins with first. The driver closes all the
-  same, the exit is 1, and the report is the same.
+  process printed the line this entry begins with first. The driver closes all the same,
+  the exit is 1, and the report is the same.
 - `WARN run.member_given_up` in `doctor`, beside `FAIL driver-heartbeat`: the driver
   that made this directory closed because `cavalry run` gave its cluster member up,
   as the entry above says. The count is in the directory the closed driver left, so
@@ -618,23 +620,24 @@ committed once a quorum, two of three, has it on disk.
 
   The finding gives the same wrong reason in the cases below in which a quorum of the
   members runs, and reaches each other, and none leads.
-- **A new cluster can elect no leader when its first leader loses its log directory in
-  the cluster's first moments.** Another member of a new cluster does not stand for
-  leader until it follows the first leader's log and has had that leader's answer. If
-  the first leader's log directory is lost before that, and the member starts again on
-  an empty one, every member can run and none is elected.
+- **A new cluster can elect no leader when its first leader loses its log in the
+  cluster's first moments.** Another member of a new cluster does not stand for leader
+  until it follows the first leader's log and has had that leader's answer. If the first
+  leader's log directory is lost before that, and the member starts again on an empty
+  one, every member can run and none is elected. The same happens when the recordings of
+  its log are deleted before that. It does not end by itself.
 
-  Starting the members again on the log directories they have now does not help. If
-  you still have that log directory, start the member again on it, and the cluster
-  elects.
+  Starting the members again on the log directories they have now does not help. If you
+  still have that log directory, with the recordings in it, start the member again on
+  it, and the cluster elects.
 
-  If not, start the cluster again as a new cluster: stop every member, give every
-  member a new log directory, and start them together. That gives up the entries the
-  cluster held from those first moments, and some or all of them can be committed.
-  Keep the old log directories, which hold the only copies, and never start a member
-  of the new cluster on one of them. This step is for a cluster in its first moments
-  alone. In a cluster that has run for longer, it gives up everything the cluster has
-  committed.
+  If not, start the cluster again as a new cluster: stop every member, give every member
+  a new log directory, and start them together. That gives up the entries the cluster
+  held from those first moments, and some or all of them can be committed and answered
+  to a client. Keep the old log directories: one of them can hold the only copy. This
+  page has no step yet that takes it back into a cluster. Never start a member of the
+  new cluster on one of them. This step is for a cluster in its first moments alone. In
+  a cluster that has run for longer, it gives up everything the cluster has committed.
 
   This was found by a seeded search in memory, was shown there on 0.1.0's own
   consensus code, and was then made on running drivers by losing the first leader's
@@ -941,8 +944,11 @@ committed once a quorum, two of three, has it on disk.
     1. Start the lost voter on a new log directory, at its address in the members
        string. Do the same with a voter whose start was refused, and keep its old
        directory: what only that one held is given up here. Wait until every voter runs
-       and reaches the others, and then two minutes more. If a leader is elected, the
-       others catch up with it, and there is nothing more to do.
+       and reaches the others, and then five minutes more: a try to elect that fails can
+       cost 60 s, and the next one can succeed. With every voter running that is a wide
+       margin, but it is not a bound: it was tried in memory with three voters, and not
+       with five or over a slow network. If a leader is elected, the others catch up
+       with it, and there is nothing more to do.
     2. If none is, stop each voter that prints this line and has a
        `cluster.append_position` above 0. Keep its log directory, and start it on a new one
        too. A voter without the line is then elected. **This gives up every entry that it
@@ -957,10 +963,10 @@ committed once a quorum, two of three, has it on disk.
     first start, shows that there can have been such entries. Both steps were run in
     memory, with three voters.
   - When recordings were deleted from the logs of some voters, every voter was started
-    again and runs, and nobody was elected within two minutes. At least one voter does not
-    print this line and has a `cluster.append_position` above 0. Take step 2 of the entry
-    before this one. It gives up the same: every entry that the voter which is then
-    elected does not hold.
+    again and runs, and nobody was elected within five minutes. At least one voter does
+    not print this line and has a `cluster.append_position` above 0. Take step 2 of the
+    entry before this one. It gives up the same: every entry that the voter which is
+    then elected does not hold.
   - Only when you know that recordings were deleted from the end of every voter's log,
     or of every voter's that is left when the log directories of the others are gone for
     good: every voter that runs prints this line, and nobody leads. Nothing ends that by
@@ -1208,57 +1214,71 @@ was. If you cannot tell which it was, take the second. Neither is about the one 
 in the section before.
 
 **The last recordings of the log were deleted.** Until the member is started again, it
-votes and can be elected as if it still had them. First write down every member's
-`cluster.append_position`: after a start, nothing shows what was lost. Then start the
-member again, before you stop any other. But when it is the leader and every other voter
-runs, do not stop it yet: take the case below that fits, and do its steps in their
-order. The member finds its recordings missing at that start. `cavalry doctor` then
-prints `WARN cluster.vote_floor` for it, and the member gives no vote until it has
-caught up.
+votes and can be elected as if it still had them. `cavalry run` mostly ends by itself
+about 10 s after the deletion, or 10 s after the member was elected, with `the cluster
+member stopped, so the driver stops` and `its slot is deleted`. Then the member is
+stopped already. First write down the `cluster.append_position` of every member that
+runs: after a start, nothing shows what was lost. Then start the member again, before
+you stop any other. But when it is the leader, or was when it stopped, and every other
+voter runs, do not stop it and do not start it yet: take the case below that fits, and
+do its steps in their order. The member finds its recordings missing at that start.
+`cavalry doctor` then prints `WARN cluster.vote_floor` for it, and the member gives no
+vote until it has caught up.
 
 If that start is refused with `listed-recording`, the member has recorded more of the
 log since the deletion: it was elected, or it joined a leader's log again. Keep its log
-directory. While another member leads, start it on a new, empty one. If none leads,
-leave it stopped, go on with the steps below, and start it on a new, empty one once a
-member leads.
+directory. While another member leads, or once every other voter runs on the log
+directory it kept and no recording of its log was cut, start it on a new, empty one.
+Until then leave it stopped, and go on with the steps below.
 
 - **A follower, and a leader runs.** Stop the member, and start it again on the log
   directory it has. Wait until the line has gone. When it cannot catch up, the entry on
   `WARN cluster.vote_floor`, above, says what to do.
-- **The leader.** If its recordings were deleted while it led, it commits nothing more,
-  and its own append position stands still. If they were deleted before it was elected,
-  it can commit with one other voter, while a voter that is behind never catches up. In
-  both cases check first that every other voter runs on the log directory it kept, that
-  no recording of its log was cut, and that it does not print `WARN cluster.vote_floor`.
-  Then those voters hold every committed entry between them, and the rules of the
-  election choose one that has them all. If the check fails, go to the next case. If it
-  holds, have the clients stop sending, and stop the leader. Wait until `cavalry doctor`
-  on another member says `the leader` and `election closed`, and start the one you
-  stopped again on the log directory it has. If the new leader commits nothing, take the
-  step under "A new leader is elected and the cluster commits nothing", above. Until
-  every other member has caught up, do not stop the new leader: it can hold the only
-  whole copy.
-- **More than one member, and every voter can run.** Have the clients stop sending.
-  Start the followers among them again first, one at a time, each on the log directory
-  it has. If the leader's own recordings are whole, wait after each start until the line
-  has gone. Leave the leader running: nothing more is to do. If the leader's recordings
-  were deleted too, before it was elected or after, no follower can catch up from it. Do
-  not wait for the line then, go on once the member runs, and start the leader again
-  last. If a start is refused with `listed-recording`, start that member on a new, empty
-  log directory at once, since nobody is elected before every voter runs. Then one whose
-  recordings were not deleted is elected, and the others catch up with it. **If its
-  position was below another's in what you wrote down, committed entries can be gone
-  with the recordings, and no step brings them back.** If nobody is elected within two
-  minutes, the voters with whole logs can be behind what the others have left. Under
-  `WARN cluster.vote_floor`, above, the entry on recordings that were deleted from the
-  logs of some voters has the step, and what it gives up.
-- **The leader is lost too.** First start the member whose recordings were deleted again,
-  on the log directory it has. If it goes on as it is, it can be elected, and the other
-  members cannot copy from it what was deleted. Then start the lost leader again on the log
-  directory it had. Until then it can be that nobody is elected, and rightly: that leader
-  can be the only member with the last committed entries. When its host, or its log
-  directory, is gone for good, or when recordings were deleted from every voter's log, the
-  entry on `WARN cluster.vote_floor` has the step, and what it gives up.
+- **The leader.** Mostly it has stopped by itself. In a run of three members its process
+  ended 10 s after the deletion, and the other two elected a leader 10 s later. While it
+  runs it can look well: if its recordings were deleted while it led, it commits nothing
+  more, and its own append position stands still. If they were deleted before it was
+  elected, it can commit with one other voter, while a voter that is behind never
+  catches up. Whether it runs or has stopped, check first that every other voter runs on
+  the log directory it kept, that no recording of its log was cut, and that it does not
+  print `WARN cluster.vote_floor`. Then those voters hold every committed entry between
+  them, and the rules of the election choose one that has them all. If a voter does not
+  run, start it first, on the log directory it kept, and check again. If the check
+  fails, go to the next case. If it holds and the leader still runs, have the clients
+  stop sending, and stop the leader. Then wait until `cavalry doctor` on another member
+  says `the leader` and `election closed`, and start the one you stopped again on the
+  log directory it has. If none leads within a minute, do not wait longer, and start it.
+  If the new leader commits nothing, take the step under "A new leader is elected and
+  the cluster commits nothing", above. Until every other member has caught up, do not
+  stop the new leader: it can hold the only whole copy.
+- **More than one member, and every voter can run.** Have the clients stop sending. A
+  follower whose recording was truncated or purged is the second part's, below: see to
+  it first. Start the followers among them again first, one at a time, each on the log
+  directory it has. If the leader's own recordings are whole, wait after each start
+  until the line has gone. Leave the leader running: nothing more is to do. If the
+  leader's recordings were deleted too, before it was elected or after, no follower can
+  catch up from it. Do not wait for the line then, go on once the member runs, and start
+  the leader again last. If a start is refused with `listed-recording`, start that
+  member on a new, empty log directory at once, since nobody is elected before every
+  voter runs. Then one whose recordings were not deleted is elected, and the others
+  catch up with it. **If its position was below another's in what you wrote down,
+  committed entries can be gone with the recordings, and no step brings them back.**
+  Where a position is missing, because that member had stopped, you cannot tell. If
+  nobody is elected within five minutes, the voters with whole logs can be behind what
+  the others have left. Under `WARN cluster.vote_floor`, above, the entry on recordings
+  that were deleted from the logs of some voters has the step, and what it gives up.
+- **The leader is lost too.** First start the member whose recordings were deleted
+  again, on the log directory it has. If it goes on as it is, it can be elected, and the
+  other members cannot copy from it what was deleted. Then start the lost leader again
+  on the log directory it had. If the start of the first one was refused, start that one
+  now, on a new, empty log directory: with every voter running, the election closed
+  within 9 s in every case tried in memory, with three voters and with five. While a
+  voter stays stopped, it can take minutes, and nothing bounds it: in a run of three
+  members it took 120 s. Until the lost leader runs, it can be that nobody is elected,
+  and rightly: that leader can be the only member with the last committed entries. When
+  its host, or its log directory, is gone for good, or when recordings were deleted from
+  every voter's log, the entry on `WARN cluster.vote_floor` has the step, and what it
+  gives up.
 
 **A recording was truncated or purged, files were removed by hand, a first recording was
 deleted that reached past the ones after it, or an older copy of the directory was put
