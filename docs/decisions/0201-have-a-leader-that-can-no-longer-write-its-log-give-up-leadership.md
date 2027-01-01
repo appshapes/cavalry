@@ -125,7 +125,7 @@ In the last row 1,657 leaders gave up, 335 of them again, and the slowest cluste
 
 ## Consequences
 
-- A cluster of three whose leader's disk fills commits again by itself. A cluster of one does so within its waiting time once there is room.
+- A cluster of three whose leader's disk fills commits again by itself. A cluster's only voter has nobody else to elect. It waits all the same, since it finds out whether it can record only by leading a term, and each try costs a recording.
 - `cavalry run` does not end the member. It ends a member whose duty cycles fail for 10 s, and one that gave up has none that fail. If the full disk also refuses a file the member must write, its cycles do fail, and `cavalry run` ends it with that error.
 - The member that gave up follows with a disk that is still full. Its recording as a follower stops too, and it stays behind until it is started again. That is work item 528's.
 - With one member stopped and another without room, no quorum can write, and nothing commits until one of them can.

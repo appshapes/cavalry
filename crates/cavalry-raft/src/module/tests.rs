@@ -5685,10 +5685,12 @@ impl Trace {
 /// A member whose log directory has no room even for the files a recording begins with,
 /// here one it may not write in: the driver refuses the recording of the term it leads.
 /// Its duty cycles do not fail for that. It gives the term up, counted, and stands aside
-/// for 20 s, and once a recording can start it leads and commits (ADR 0201).
+/// for 20 s, and the term it leads next has its recording (ADR 0201). The test ends
+/// there: a cluster of one takes no entry over a driver, whose log publication no other
+/// member connects (ADR 0129).
 #[cfg(unix)]
 #[test]
-fn a_leader_whose_recording_is_refused_gives_up_and_leads_once_it_can_record() {
+fn a_leader_whose_recording_is_refused_gives_up_and_records_the_next_term_it_leads() {
     use std::os::unix::fs::PermissionsExt;
     let dir = TestDir::new("recording-refused");
     let ports = free_ports(5);
@@ -5726,12 +5728,12 @@ fn a_leader_whose_recording_is_refused_gives_up_and_leads_once_it_can_record() {
     );
 
     let gave_up = Instant::now();
-    while module.commit_position() == 0 {
+    while module.log_recording_id().is_none() {
         module.do_work().expect("the member's duty cycle");
         trace.look(&module);
         assert!(
             gave_up.elapsed() < Duration::from_secs(40),
-            "it did not commit once it could record: {:?} {:?} in term {}, append position \
+            "it did not record once it could: {:?} {:?} in term {}, append position \
              {}, commit position {}, gave up {} times, recording {:?}, {:?}",
             module.role(),
             module.election_state(),
@@ -5747,6 +5749,8 @@ fn a_leader_whose_recording_is_refused_gives_up_and_leads_once_it_can_record() {
         gave_up.elapsed() >= Duration::from_secs(19),
         "it stood aside"
     );
+    assert_eq!(module.role(), Role::Leader);
+    assert_eq!(module.counts().terms_led, 2);
     assert_eq!(module.leader_recordings_stopped(), 1);
     module.close().expect("the member closes");
     driver.close().expect("the driver closes");
