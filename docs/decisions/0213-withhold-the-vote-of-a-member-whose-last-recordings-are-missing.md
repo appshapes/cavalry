@@ -63,16 +63,22 @@ which recordings are its log. The list of them is the member's file.
 
 **The log directory has to prove that it is the member's.** The command is not told where
 its driver records. Where the driver hosts a member, the list in the directory has to be of
-that member's id and to name the recording in `cluster.log_recording_id`. Where it does
-not, every cut is refused, and the message asks for `--log-dir`. While the member records no
-live log, its id alone has to match. Where the driver hosts no member, the command still
-reads the lists in the directory, and refuses what they name. A list that is there and
-cannot be read refuses every cut.
+that member's id and to name the recording in `cluster.log_recording_id`. Where it does not,
+every cut is refused, and the message asks for `--log-dir`. And the directory's catalog has
+to hold that recording as live, of the session that the driver records. While the member
+records no live log, nothing shows that a directory is the one it runs on, and every cut is
+refused, also of a recording that is no member's. Where the driver hosts no member, the
+command still reads the lists in the directory, and refuses what they name. A list that is
+there and cannot be read refuses every cut.
 
 **A `--delete` needs the member running,** since the position is a gauge that goes with the
 member. It is refused too while `cluster.snapshots_passed_over` or
 `cluster.service_snapshots_passed_over` is above 0, since the next start can then read from
-below the position.
+below the position. A service that takes snapshots and never starts from one needs the log
+from position 0, and the member cannot see that. Such a service never adds
+`cluster.service_snapshots_passed_over`, and the command refuses a `--delete` while that
+counter is missing. A service that began before the first snapshot has to be started again
+first, for the same reason.
 
 ## What a start sees, and what stays open
 
@@ -111,9 +117,9 @@ Open beside the command:
   default. The command then sees neither the member nor its lists, and the cut goes through.
   To refuse it would refuse users who have no cluster. Work item 860 is to have the driver
   say where it records.
-- A service that never starts from a snapshot needs the log from position 0, and neither
-  the member nor the command can see that.
 - The list can change between the check and the command.
+- An older log directory of the same member can still pass, when it was left by a kill, its
+  list names the same recording id, and the same leader's session was recorded in both.
 
 ## Alternatives considered
 
