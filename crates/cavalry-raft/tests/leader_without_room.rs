@@ -576,6 +576,38 @@ fn a_leader_without_room_names_no_member_while_a_voter_is_stopped_and_behind() {
     }
 }
 
+/// Two of three run and nobody leads: the leader gave up with no room, on the word of a
+/// voter that had just stopped, and the one other that runs holds a vote floor and the
+/// longest log. Returns the member without room, the one with the floor and the one that
+/// is stopped.
+fn nobody_leads(seed: u64) -> (Safety, Cluster, [i32; 3]) {
+    let ids = [0, 1, 2];
+    let mut safety = Safety::new(&ids);
+    let mut cluster = Cluster::with_election(&ids, seed).expect("three members");
+    safety.run_until(&mut cluster, 5_000, "a leader", |cluster| {
+        cluster.leader().is_some()
+    });
+    let leader = cluster.leader().expect("a leader");
+    let [ahead, behind] = others(leader);
+    cluster.lose_floor_answers_to(ahead, true);
+    safety.run_until(&mut cluster, 10_000, "both follow", |cluster| {
+        [ahead, behind]
+            .iter()
+            .all(|&id| cluster.election_state(id) == Some(ElectionState::Closed))
+    });
+    safety.run(&mut cluster, 100);
+    cluster.halt(behind);
+    cluster.offer(b"by two").expect("the publication takes it");
+    safety.run(&mut cluster, 500);
+    cluster.fill(leader);
+    cluster.offer(b"no room").expect("the publication takes it");
+    safety.run_until(&mut cluster, 1_000, "the leader gives up", |cluster| {
+        cluster.role(leader) != Some(Role::Leader)
+    });
+    cluster.lose_floor_answers_to(ahead, false);
+    (safety, cluster, [leader, ahead, behind])
+}
+
 /// The same state with that voter stopped a moment before the disk fills: the leader
 /// heard it within the leader heartbeat timeout, so it counts it among those that can
 /// vote, and gives up. The one member left running that it could hand over to may hold a
@@ -584,30 +616,7 @@ fn a_leader_without_room_names_no_member_while_a_voter_is_stopped_and_behind() {
 #[test]
 fn a_leader_without_room_that_counted_a_voter_just_stopped_names_no_member() {
     for seed in 1..=3 {
-        let ids = [0, 1, 2];
-        let mut safety = Safety::new(&ids);
-        let mut cluster = Cluster::with_election(&ids, seed).expect("three members");
-        safety.run_until(&mut cluster, 5_000, "a leader", |cluster| {
-            cluster.leader().is_some()
-        });
-        let leader = cluster.leader().expect("a leader");
-        let [ahead, behind] = others(leader);
-        cluster.lose_floor_answers_to(ahead, true);
-        safety.run_until(&mut cluster, 10_000, "both follow", |cluster| {
-            [ahead, behind]
-                .iter()
-                .all(|&id| cluster.election_state(id) == Some(ElectionState::Closed))
-        });
-        safety.run(&mut cluster, 100);
-        cluster.halt(behind);
-        cluster.offer(b"by two").expect("the publication takes it");
-        safety.run(&mut cluster, 500);
-        cluster.fill(leader);
-        cluster.offer(b"no room").expect("the publication takes it");
-        safety.run_until(&mut cluster, 1_000, "the leader gives up", |cluster| {
-            cluster.role(leader) != Some(Role::Leader)
-        });
-        cluster.lose_floor_answers_to(ahead, false);
+        let (mut safety, mut cluster, [leader, ahead, behind]) = nobody_leads(seed);
         for ms in 0..60_000 {
             safety.run(&mut cluster, 1);
             for id in [leader, ahead] {
@@ -653,6 +662,34 @@ fn a_leader_without_room_that_counted_a_voter_just_stopped_names_no_member() {
         show(&cluster, "after it");
         let took = took.unwrap_or_else(|| panic!("seed {seed}: the cluster is stuck"));
         println!("seed {seed}: committed again {took} ms after the voter came back");
+        // The member without room led first, to pass its log on, and gave up again.
+        let member = cluster.member(leader).expect("a member");
+        assert_eq!(member.counts().terms_led, 2, "seed {seed}");
+        assert_eq!(member.leader_recordings_stopped(), 2, "seed {seed}");
+        let other = cluster.member(ahead).expect("a member");
+        assert_eq!(other.vote_floor(), -1, "seed {seed}: its floor is cleared");
+    }
+}
+
+/// In that state room for the member that led elects nobody while the third voter is
+/// stopped, also once it is started again: the one that holds a floor waits for every
+/// voter's report. The stopped voter ends it, as the how-to says.
+#[test]
+fn room_for_the_member_that_led_elects_nobody_while_a_voter_is_stopped() {
+    for seed in 1..=3 {
+        let (mut safety, mut cluster, [leader, _, behind]) = nobody_leads(seed);
+        safety.run(&mut cluster, 20_000);
+        cluster.free(leader);
+        safety.restart(&mut cluster, leader);
+        // Past the startup canvass timeout, 60 s.
+        for ms in 0..120_000 {
+            safety.run(&mut cluster, 1);
+            assert_eq!(cluster.leader(), None, "seed {seed}, {ms} ms");
+        }
+        cluster.resume(behind);
+        safety.run_until(&mut cluster, 30_000, "a leader again", |cluster| {
+            cluster.leader().is_some()
+        });
     }
 }
 
