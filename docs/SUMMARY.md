@@ -276,3 +276,4 @@ page, before the four, is the book's root, `index.html`, which says what each ki
 - [0207. Correct two statements of ADR 0204, and describe four functions in plain words](decisions/0207-correct-two-statements-of-adr-0204-and-describe-four-functions-in-plain-words.md)
 - [0208. Treat a phrase that stands in for a product as its name](decisions/0208-treat-a-phrase-that-stands-in-for-a-product-as-its-name.md)
 - [0209. Reword the decision records before the first tag, and hold what the edit may change](decisions/0209-reword-the-decision-records-before-the-first-tag.md)
+- [0213. Withhold the vote of a member whose last recordings are missing](decisions/0213-withhold-the-vote-of-a-member-whose-last-recordings-are-missing.md)
