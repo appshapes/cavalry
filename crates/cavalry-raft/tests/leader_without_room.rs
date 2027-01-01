@@ -483,9 +483,28 @@ fn a_leader_without_room_that_counted_a_voter_just_stopped_names_no_member() {
                 );
             }
         }
+        let show = |cluster: &Cluster, when: &str| {
+            for (id, was) in [(leader, "led"), (ahead, "ahead"), (behind, "stopped")] {
+                let member = cluster.member(id).expect("a member");
+                println!(
+                    "seed {seed}, {when}: member {id} ({was}) {:?} {:?}, term {}, append {}, \
+                     commit {}, vote floor {}, gave up {}, {:?}",
+                    member.role(),
+                    member.election_state(),
+                    member.leadership_term_id(),
+                    member.append_position(),
+                    member.commit_position(),
+                    member.vote_floor(),
+                    member.leader_recordings_stopped(),
+                    member.counts()
+                );
+            }
+        };
+        show(&cluster, "before the voter comes back");
         cluster.resume(behind);
-        let took = commits_without(&mut safety, &mut cluster, leader, 120_000)
-            .unwrap_or_else(|| panic!("seed {seed}: the cluster is stuck"));
+        let took = commits_without(&mut safety, &mut cluster, leader, 120_000);
+        show(&cluster, "after it");
+        let took = took.unwrap_or_else(|| panic!("seed {seed}: the cluster is stuck"));
         println!("seed {seed}: committed again {took} ms after the voter came back");
     }
 }
