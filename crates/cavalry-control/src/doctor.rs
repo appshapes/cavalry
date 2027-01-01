@@ -9665,6 +9665,14 @@ mod tests {
             "{}",
             withheld.message
         );
+        // A floor from a start that found recordings missing is a cause too (ADR 0213).
+        assert!(
+            withheld
+                .message
+                .contains("its start found the last recordings of its log missing"),
+            "{}",
+            withheld.message
+        );
 
         // At its floor and still holding it, it withholds until it joins the live log
         // in this run too, and doctor says so (ADR 0161).

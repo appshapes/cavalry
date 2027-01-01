@@ -4,7 +4,7 @@
 //! wait for none: they drive the module's [`Io`] itself, over a driver, each call
 //! where the test puts it (ADR 0091).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use cavalry_driver::Driver;
 use cavalry_log::catalog::CatalogReader;
@@ -4242,7 +4242,8 @@ fn stopped_inside_a_truncation(test: &str, record_written: bool) {
     let mut pair = pair(test);
     let (two, first) = pair.follow_and_leave(0, 0, &[b"one", b"two"]);
     let (four, second) = pair.follow_and_leave(1, two, &[b"three", b"four"]);
-    for (term, base) in [(0, 0), (1, two), (2, four)] {
+    // Two terms above the cut, of which the start keeps the higher as its candidate term.
+    for (term, base) in [(0, 0), (1, two), (2, four), (3, four)] {
         pair.member
             .io
             .record_term(term, base)
@@ -4308,6 +4309,30 @@ fn stopped_inside_a_truncation(test: &str, record_written: bool) {
             .collect::<Vec<_>>(),
         vec![(0, 0), (1, two)]
     );
+    // The member never voted in term 3. Its record has lost the term, and its candidate
+    // term keeps it, so that it follows no leader that term 3 deposed (ADR 0213).
+    assert_eq!(
+        TermsFile::open(&member_log_dir)
+            .expect("the record of terms opens")
+            .candidate_term(),
+        3
+    );
+    // A recording missing from the catalog can be one an operator deleted, so the
+    // member withholds its vote, and goes on doing so at a later start, which finds
+    // nothing missing (ADR 0213). The truncation that had written the record of its
+    // recordings had cut what the record of terms allows it to, and takes none.
+    let floor = (!record_written).then_some(0);
+    let held = |dir: &Path| {
+        TermsFile::open(dir)
+            .expect("the record of terms opens")
+            .vote_floor()
+    };
+    assert_eq!(held(&member_log_dir), floor);
+    member.close().expect("the member closes");
+    let member = ConsensusModule::start(&member_driver_dir, &member_log_dir, &members, 1)
+        .expect("the member starts a second time");
+    assert_eq!(member.io.list_counts.truncations_finished, 0);
+    assert_eq!(held(&member_log_dir), floor);
 }
 
 /// A log directory whose record of terms holds a term and that holds no record of
