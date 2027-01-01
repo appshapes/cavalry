@@ -190,10 +190,10 @@ fn a_member_without_room_passes_committed_entries_on_to_the_only_other_that_runs
         led += 1;
         assert!(led < 10_000, "it never gave its second term up");
     }
-    println!("it led again after {waited} ms, for {led} ms");
-    safety.run_until(&mut cluster, 60_000, "the other leads", |cluster| {
+    let next = safety.run_until(&mut cluster, 60_000, "the other leads", |cluster| {
         cluster.leader() == Some(behind)
     });
+    println!("it led again after {waited} ms, for {led} ms, and the other {next} ms later");
     assert!(cluster.append_position(behind) >= Some(committed));
     cluster.resume(stopped);
     let took = commits_without(&mut safety, &mut cluster, leader, 30_000)
