@@ -753,7 +753,7 @@ pub const COUNTERS: &[CounterDef] = &[
         kind: Kind::Counter,
         scope: Scope::Static,
         doc: "Commands the driver refused at decoding, for their channel or for a field outside its bound: a message too short to carry a correlation id, an unknown type, a message of the wrong length, a bad string, a channel that is not cavalry:ipc, or a replay length below -1 (spec/client-protocol.md, What the driver rejects); the client got an error event when its correlation id was readable.",
-        doctor: "A client sent a command the protocol does not allow: a binding that does not conform to spec/client-protocol.md or was upgraded apart from the driver. The error event names the command; stop that client and check its version against the driver's.",
+        doctor: "A client sent a command the protocol does not allow: a binding that does not conform to spec/client-protocol.md or was upgraded apart from the driver. The error event names the command; stop that client and check its version against the driver's. One case is no fault of the client: a client newer than the driver asked for a counter that the driver does not know, client.dropped_message_reports for one, at most once for each reason it counts. That client goes on without the counter; upgrade the driver.",
     },
     CounterDef {
         id: CLIENT_PROTOCOL_ERRORS,

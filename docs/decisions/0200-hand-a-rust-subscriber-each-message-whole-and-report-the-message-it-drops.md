@@ -78,12 +78,19 @@ It counts reports, which can be more than the messages.
 - **When the driver refuses it,** because its 256 client counters are taken or because it
   is of a version that does not know id 216 (error code 11), the conductor does not ask
   again. The reports are then in no counter, and `doctor` cannot say that a message was
-  dropped. The program is told as before.
+  dropped. The program is told as before. The refusal itself is counted, one for each
+  reason: a full table in `driver.registry_full`, and an id the driver does not know in
+  `client_protocol.rejected_command`. For the second, the `doctor` of 0.1.0 says that a
+  client sent a command the protocol does not allow, and to stop that client, though the
+  client is sound. That text cannot change any more; from this version on `doctor`'s
+  says that a newer client may have asked for a counter the driver does not know.
 - **When the client closes** or is timed out, the driver frees the counter and the count
   goes with it. An operator who looks after the program has ended finds nothing.
 
 No page of `spec/` changes its version for it: a counter a client adds is an entry of
-`counters.toml`, and `add counter` is as it was.
+`counters.toml`, and `add counter` is as it was. ADR 0195 says that a driver's counter is
+no public API, because it is such an entry and the counters file stays at its version.
+Both are so of a client's counter, so a 0.1.x may add this one.
 
 `AssemblyFault` is a type of its own, whose other variant carries the subscription's
 `Fault`: a new variant of `Fault` would be 0.2.0 (ADR 0195).
@@ -152,7 +159,10 @@ conforms, as the five other clients' do, so no conformance vector or test change
 - **A counter for each subscription and reason,** so that `doctor` names every stream.
   Lost: a driver holds 256 client counters for all its clients, and a cluster member's
   are among them. One program with many subscriptions could fill the table, and a member
-  that started later would be refused its own. A bound outranks what is observed.
+  that started later would be refused its own. A bound outranks what is observed. The
+  choice makes that rarer and does not end it: four is the bound of a client, and a
+  driver takes 256 clients. Sixty-four clients with a report for each reason fill the
+  table, and so do 256 that each joined a `cavalry:udp` stream inside a message.
 
 ## Evidence
 

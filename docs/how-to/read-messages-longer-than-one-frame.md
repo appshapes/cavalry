@@ -70,9 +70,15 @@ Publish one message of 100,000 bytes. `handle` is called once, with a `message.l
 stream it first did, from the counter `client.dropped_message_reports`
 ([Run a driver and read doctor](run-the-driver.md)). Look while the program runs: the
 count goes when its client closes. It names the first stream alone; the fault your
-program prints names each message's session and position. And it can be silent though a
-message was dropped: when the driver already holds 256 counters of its clients, or is
-older than 0.1.1, the client has no counter to add to.
+program prints names each message's session and position.
+
+Two cases leave the count out, and `doctor` then says something else:
+
+- **The driver already holds 256 counters of its clients.** `doctor` reports
+  `driver.registry_full`.
+- **The driver is older than 0.1.1.** It does not know the counter, and `doctor` reports
+  `client_protocol.rejected_command`. The `doctor` of 0.1.0 tells you to stop the client
+  and check its version. The client is sound: upgrade the driver.
 
 - `MessageDropped` with `no-begin`, once, at the start: the subscription joined the
   stream inside a message. That is expected for a subscriber that joins a busy
