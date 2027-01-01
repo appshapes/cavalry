@@ -2,11 +2,12 @@
 #![deny(missing_docs, rustdoc::broken_intra_doc_links)]
 
 pub use cavalry_client::{
-    Action, ArmedRecording, BufferClaim, Cavalry, ClientError, Closed, ClusterError,
+    Action, ArmedRecording, AssemblyFault, BufferClaim, Cavalry, ClientError, Closed, ClusterError,
     ClusterService, ClusterSession, Committed, CommittedLog, Counter, DataFrameHeader, Entry,
-    FOLLOW_LENGTH, Fault, Flags, FrameType, Image, LOG_REPLAY_STREAM_ID, MAX_IMAGES, NULL_LENGTH,
-    NULL_POSITION, Offer, Positions, Publication, Recording, Replay, ReplayStopReason, Replies,
-    Reply, ReplyHeader, Restored, SERVICE_LOG_STREAM_ID, SnapshotCause, Subscription, TimersFull,
+    FOLLOW_LENGTH, Fault, Flags, FragmentAssembler, FrameType, Image, LOG_REPLAY_STREAM_ID,
+    MAX_IMAGES, NULL_LENGTH, NULL_POSITION, Offer, Positions, Publication, Recording, Replay,
+    ReplayStopReason, Replies, Reply, ReplyHeader, Restored, SERVICE_LOG_STREAM_ID, SnapshotCause,
+    Subscription, TimersFull,
 };
 pub use cavalry_driver::{
     Driver, DriverError, DriverThread, IdleStrategy, Idler, ThreadStart, spec,

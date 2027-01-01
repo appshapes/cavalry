@@ -59,10 +59,12 @@ and 0.1.0 does not keep all of it:
   ([ADR 0139](docs/decisions/0139-run-the-latency-gate-each-night-as-a-coarse-check.md)).
 - **What a program may need, and 0.1.0 lacks**
   ([ADR 0187](docs/decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md), condition 2):
-  a whole message handed to a subscriber when it was sent in fragments; a list and a
-  description of recordings; `cavalry counters`; more than 10 sessions of a cluster; a
-  session message longer than one frame; a term length on `cavalry:ipc`; and a
-  reference of the channel parameters.
+  a whole message handed to a subscriber when it was sent in fragments, which Rust has
+  from the release after it
+  ([how](docs/how-to/read-messages-longer-than-one-frame.md)) and the other five
+  languages do not; a list and a description of recordings; `cavalry counters`; more
+  than 10 sessions of a cluster; a session message longer than one frame; a term length
+  on `cavalry:ipc`; and a reference of the channel parameters.
 - **What 0.1.0 does not hold of its own promise** is in
   [ADR 0195, "What 0.1.0 does not hold"](docs/decisions/0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md#what-010-does-not-hold).
 

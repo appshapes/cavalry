@@ -173,7 +173,7 @@ commit of ADR 0187 it does not yet name them.
 | One publication to several destinations | Works in manual control mode, 64 destinations; the dynamic control mode is refused | Done; the rest is out |
 | Multicast | A multicast address is refused | Out |
 | Claim and commit; an offer that fragments | Works; an offer carries up to the lesser of a term ÷ 8 and 16 MiB | Done |
-| A whole message handed to the subscriber | Absent: the handler is handed fragments | After the beta |
+| A whole message handed to the subscriber | Absent at that commit. Rust has it since, with `FragmentAssembler` ([ADR 0200](../decisions/0200-hand-a-rust-subscriber-each-message-whole-and-report-the-message-it-drops.md)); in the other five languages the handler is handed fragments | After the beta |
 | Channel parameters | Ten keys are read; any other is refused with error code 1; `cavalry:ipc` takes none, and its publication holds three terms of 64 MiB | After the beta |
 | Flow control | `max` and `min`; `tagged` is refused | Out |
 | Loss recovered by the receiver | Works | Done |

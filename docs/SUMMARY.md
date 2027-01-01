@@ -50,6 +50,7 @@ page, before the four, is the book's root, `index.html`, which says what each ki
 - [Report a problem](how-to/report-a-problem.md)
 - [Publish the book](how-to/publish-the-book.md)
 - [Cut a release](how-to/cut-a-release.md)
+- [Read messages longer than one frame](how-to/read-messages-longer-than-one-frame.md)
 
 # Reference
 
@@ -276,3 +277,4 @@ page, before the four, is the book's root, `index.html`, which says what each ki
 - [0207. Correct two statements of ADR 0204, and describe four functions in plain words](decisions/0207-correct-two-statements-of-adr-0204-and-describe-four-functions-in-plain-words.md)
 - [0208. Treat a phrase that stands in for a product as its name](decisions/0208-treat-a-phrase-that-stands-in-for-a-product-as-its-name.md)
 - [0209. Reword the decision records before the first tag, and hold what the edit may change](decisions/0209-reword-the-decision-records-before-the-first-tag.md)
+- [0200. Hand a Rust subscriber each message whole, and report the message it drops](decisions/0200-hand-a-rust-subscriber-each-message-whole-and-report-the-message-it-drops.md)
