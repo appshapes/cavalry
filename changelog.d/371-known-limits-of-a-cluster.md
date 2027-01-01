@@ -1,9 +1,8 @@
-- Two how-to pages change what an operator does before a cluster's leader is stopped:
-  [Upgrade a cluster one member at a time](docs/how-to/upgrade-a-cluster.md) and
-  [Promote a standby to a voter](docs/how-to/promote-a-standby.md). The clients stop
-  sending first, and every member names the same append position and the same commit
-  position. A leader that stops while a follower lacks one of its entries can leave a
-  cluster that commits nothing.
+- Two how-to pages say how a cluster's leader is stopped: [Upgrade a cluster one member at
+  a time](docs/how-to/upgrade-a-cluster.md) and [Promote a standby to a
+  voter](docs/how-to/promote-a-standby.md). Start it again within about 5 s, or wait
+  until another member leads. A leader that is back about 10 s after it stopped can leave
+  the cluster without one for a minute or longer.
 - The book names the [known limits of a
   cluster](docs/explanation/where-cavalry-is-and-what-is-left.md#known-limits-of-a-cluster),
   and [Run a cluster of three members](docs/how-to/run-a-cluster.md) has the steps where
