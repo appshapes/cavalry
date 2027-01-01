@@ -38,7 +38,12 @@ The command refuses `--stop`, `--truncate` and `--purge` for every recording of 
 member's log, before anything is sent. It lets `--delete` through for a whole stopped
 recording when all before it in the member's list have gone, and when both its stop and the
 start of the next one, which has to be held, are at or below `cluster.log_purge_position`.
-`cavalry doctor` names none of the four commands for a recording of a member's log.
+
+The newest listed snapshot of each state, the member's own or a service's, is cut by none of
+the four commands. Once the log below it was deleted, it is this member's only copy of what
+that log held. An older one may be cut, unless the member does not run or one of its starts
+passed a newer one over, since a start can then need the older one. `cavalry doctor` names
+no cut for any recording that the member's two lists name.
 
 **It is in the command and not in the driver.** The member cuts its own log with the same
 driver commands when it truncates. A driver does not know which client is the member, or
@@ -76,14 +81,13 @@ Open beside the command:
 
 - A program that sends the driver's cutting commands itself is not refused. The rule at the
   start covers the recordings that it deletes, and not the ones that it truncates.
-- With the member down and no `--log-dir` given, nothing tells the command that a member
-  was there, and the cut goes through.
+- On a driver that was started on a member's log directory without the cluster's keys, or in
+  the seconds while a member starts, a `cavalry record` that is not given that `--log-dir`
+  sees neither the member nor its lists, and the cut goes through. To refuse it would refuse
+  users who have no cluster.
 - A service that never starts from a snapshot needs the log from position 0, and neither
   the member nor the command can see that.
 - The list can change between the check and the command.
-- The recordings of a member's newest snapshots are not refused yet. Without them one
-  member does not start, and loses nothing. Cut on a quorum after the log below them was
-  deleted, the state can be lost.
 
 ## Alternatives considered
 
@@ -151,7 +155,7 @@ Revisit when the on-disk format next changes, with work item 856.
 
 ## References
 
-- Work items 853, 852 and 856.
+- Work items 853, 856, 858 and 859.
 - `spec/cluster.md`, "A member's start" and "A member that lost its log".
 - [Run a cluster](../how-to/run-a-cluster.md), `WARN cluster.vote_floor`.
 - ADRs 0083, 0095, 0108, 0130, 0145, 0161, 0163 and 0174.
