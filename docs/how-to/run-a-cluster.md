@@ -500,6 +500,9 @@ committed once a quorum, two of three, has it on disk.
 - `WARN cluster-no-leader`: the member is in an election and has no leader to follow.
   The message says which state its election is in and why it began, from
   `cluster.election_cause`. A leader needs the votes of two of three members. A
+  cluster whose members all run and reach each other can stay without a leader too:
+  [Known limits of a cluster in 0.1.0](../explanation/where-cavalry-is-and-what-is-left.md#known-limits-of-a-cluster-in-010)
+  has the cases, and what to do. A
   member that holds nothing, its log empty and no candidate term stored, as a new
   cluster's members do before their first vote, waits until it has heard every other
   member, for as long as that takes: start the member it has not heard, a first
@@ -702,8 +705,9 @@ committed once a quorum, two of three, has it on disk.
 
   It lost its log directory, it joined a new cluster after the first term began,
   or it is a new cluster's follower that has not been answered yet. Until its floor
-  clears, it withholds its vote and seeks no leadership, so the cluster elects a
-  leader only while both other members run. A member at or past its floor withholds still
+  clears, it does not stand for leader, and it votes only once every voter has
+  reported and no voter's log is longer than the candidate's. So both other members
+  have to run for an election to succeed, and that is not always enough. A member at or past its floor withholds still
   after a start that came before it joined: it waits for the live log too, not for
   the position alone. It catches up and joins from its leader by itself, and the line goes once
   it has. If its leader is lost for good before it joins, no member that prints this
@@ -715,6 +719,12 @@ committed once a quorum, two of three, has it on disk.
     was lost, no voter that runs holds an entry: whatever the cluster committed is on
     the lost leader alone. Start the cluster again as a new cluster, every member on a
     new log directory, which gives up what that leader held.
+  - When you have only now started a new cluster, every voter runs, none leads, and the
+    first leader lost its log directory: if you still have that directory, start that
+    member again on it, and the cluster elects. If not, start the cluster again as a
+    new cluster, every member on a new log directory. That gives up every entry the
+    cluster held, and one of them can be a committed entry
+    ([Known limits of a cluster in 0.1.0](../explanation/where-cavalry-is-and-what-is-left.md#known-limits-of-a-cluster-in-010)).
   - When the members were upgraded all at once from a build before ADR 0161, each
     holds the floor that build stored and never cleared. With every voter running,
     start again on that build before ADR 0161 the member whose
@@ -775,8 +785,8 @@ committed once a quorum, two of three, has it on disk.
   times. A vote from it could have elected a leader that lacks an entry the cluster
   committed with its acknowledgement before it lost its log. An election succeeds
   without it while a quorum of the other members votes. If no leader is elected
-  while the count rises, a member that holds the log is stopped: start it again on
-  the log directory it kept, and the cluster elects once it runs. The count stays
+  while the count rises, start every stopped voter on the log directory it kept.
+  The count stays
   until this member starts again. When this member's `note cluster-member` line
   says `election closed` and `cavalry doctor` prints no `WARN cluster.vote_floor`
   for it, the count is history: the member has caught up and votes again.

@@ -68,6 +68,10 @@ All of it is at fc18ee8a, on one Mac, on 2027-01-01.
 - **The fourth, in memory alone,** over 20 seeds, three voters and five, and messages up to
   1, 20 and 200 ms late:
   - A leader back 0.1 s to 9.5 s after it stopped: 0 of 840 cases had no leader within 5 s.
+  - A leader back 100 ms to 2 s before the others' first vote: 1 of 840, at 200 ms, with five
+    voters and messages up to 200 ms late. It was a pause and not for ever.
+  - A leader back after the others' first vote: 80 of 240 with five voters and messages up to
+    200 ms late, up to a second after it, and 0 of 1,200 in every other setting.
   - A leader back once another member leads: 0 of 720.
   - The way out that the page gives ended 466 of 466 cases without a leader, the slowest
     after 4.4 s. Starting another voter again failed in 39 of 294, so the page does not give
@@ -80,6 +84,10 @@ All of it is at fc18ee8a, on one Mac, on 2027-01-01.
 - An operator has a rule to keep: start a stopped leader again at once, or wait until
   another member leads. No check holds it. A service manager that waits about 10 s before
   it starts a process again can break it.
+- Every run had one members string. None had two side by side, as the promotion of a
+  standby has while its last member is started again.
+- `cavalry doctor` keeps its wrong reason in 0.1.0. No code changes, so the code is the code
+  that every check had passed.
 - The fourth has not been made on running drivers. Its words say so.
 - Revisit when a later version mends one of them: its page then says which version does.
 

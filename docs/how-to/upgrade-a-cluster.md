@@ -77,8 +77,9 @@ has why.
 6. Do steps 2 to 4 for the leader, last. When it stops, the two others wait the
    leader heartbeat timeout, 10 s, and then elect one of them. About 11 s after
    the stop, `doctor` on one of them says `the leader in term` with the next term.
-   Start the member you stopped at once, so that it runs within about 5 s of stopping,
-   or only after one of the others says that it leads. A leader that is back about 10 s
+   Start the member you stopped at once, so that it runs within about 5 s. If that is
+   not possible, wait until `doctor` on one of the others says `the leader`, and then
+   start it. A leader that is back about 10 s
    after it stopped, as the others begin to vote, can leave the cluster without a leader
    for a minute or longer
    ([Known limits of a cluster in 0.1.0](../explanation/where-cavalry-is-and-what-is-left.md#known-limits-of-a-cluster-in-010)).
