@@ -149,7 +149,7 @@ pub const SENDER_FRAMES_SENT: CounterId = CounterId(46);
 /// `sender.setups_sent`, a static counter: Setup frames sent: one every setup interval until a publication's first status message without the send-setup flag, and one for each status message with it (spec/udp.md, The sender).
 pub const SENDER_SETUPS_SENT: CounterId = CounterId(47);
 
-/// `sender.heartbeats_sent`, a static counter: Heartbeats sent: one after each heartbeat interval without a data frame, once a publication has its first status message (spec/udp.md, Heartbeat).
+/// `sender.heartbeats_sent`, a static counter: Heartbeats sent: one after each heartbeat interval without a data frame, once a publication has its first status message, and one at once when a closed publication has sent everything (spec/udp.md, Heartbeat).
 pub const SENDER_HEARTBEATS_SENT: CounterId = CounterId(48);
 
 /// `sender.retransmits_sent`, a static counter: NAKs answered with the frames of the range they name, from the publication's own term (spec/udp.md, The sender).
@@ -1076,7 +1076,7 @@ pub const COUNTERS: &[CounterDef] = &[
         name: "sender.heartbeats_sent",
         kind: Kind::Counter,
         scope: Scope::Static,
-        doc: "Heartbeats sent: one after each heartbeat interval without a data frame, once a publication has its first status message (spec/udp.md, Heartbeat).",
+        doc: "Heartbeats sent: one after each heartbeat interval without a data frame, once a publication has its first status message, and one at once when a closed publication has sent everything (spec/udp.md, Heartbeat).",
         doctor: "",
     },
     CounterDef {

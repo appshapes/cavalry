@@ -13392,6 +13392,228 @@ mod recording {
         assert!(!h.conductor.publications[0].log.is_connected());
     }
 
+    /// A `cavalry:udp` publication with two messages of 64 bytes as frames, closed with
+    /// the second unsent because the receiver's window holds the first alone, and the
+    /// clock reading of the close. The first datagram is read.
+    fn closed_with_one_message_unsent(
+        h: &mut Harness,
+        receiver: &mut TestReceiver,
+    ) -> (SetupFrame, i64) {
+        let setup = connect_udp(h, receiver, 2, 7, 64);
+        let mut appender = h.conductor.publications[0]
+            .log
+            .appender()
+            .expect("an appender");
+        for _ in 0..2 {
+            loop {
+                match appender.offer(&[7u8; 32], 1 << 20, 0) {
+                    Ok(_) => break,
+                    Err(ClaimError::AdminAction) => {}
+                    Err(error) => panic!("{error}"),
+                }
+            }
+        }
+        let closed_at = now_nanos();
+        h.sender.duty_cycle(closed_at);
+        h.conductor.remove_publication(1, 20, 2, closed_at);
+        h.sender.duty_cycle(closed_at);
+        assert_eq!(
+            h.sender.positions_of(2).expect("the sender holds it").0,
+            64,
+            "the window holds the first message alone"
+        );
+        (setup, closed_at)
+    }
+
+    /// Opens the window for the second message and cycles the sender at `now`, its own
+    /// clock standing still, until it has sent it.
+    fn send_the_rest(h: &mut Harness, receiver: &TestReceiver, setup: &SetupFrame, now: i64) {
+        receiver.send_status_message(&StatusMessage {
+            flags: 0,
+            session_id: setup.session_id,
+            stream_id: 7,
+            consumption_term_id: setup.active_term_id,
+            consumption_term_offset: 64,
+            receiver_window_length: 64,
+            receiver_id: 9,
+            group_tag: None,
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while h.sender.positions_of(2).expect("the sender holds it").0 < 128 {
+            assert!(Instant::now() < deadline, "the status message did not come");
+            std::thread::sleep(Duration::from_millis(1));
+            h.sender.duty_cycle(now);
+        }
+    }
+
+    /// The positions of the heartbeats with EOS that wait at the receiver, in order.
+    fn ends_told(receiver: &mut TestReceiver) -> Vec<u32> {
+        let mut told = Vec::new();
+        while let Some(frame) = receiver.next_control() {
+            if let ControlFrame::Heartbeat(heartbeat) = frame
+                && heartbeat.is_end_of_stream()
+            {
+                told.push(heartbeat.term_offset as u32);
+            }
+        }
+        told
+    }
+
+    /// The last data of a closed publication goes 50 ms before its linger ends, less than
+    /// a heartbeat interval: the receiver is told the end all the same, because the first
+    /// heartbeat with EOS goes in the cycle that sends the last data (`spec/udp.md`, "The
+    /// sender", step 3; ADR 0221). A receiver that is told nothing counts a stream that
+    /// arrived whole as timed out.
+    #[test]
+    fn a_stream_whose_last_data_goes_at_the_end_of_the_linger_is_told_as_ended() {
+        let mut h = Harness::new("udp-end-late");
+        let mut receiver = TestReceiver::bind();
+        let (setup, closed_at) = closed_with_one_message_unsent(&mut h, &mut receiver);
+        let linger_ends = closed_at + spec::nanos(cavalry_proto::udp::LINGER);
+        let late = linger_ends - spec::nanos(Duration::from_millis(50));
+        send_the_rest(&mut h, &receiver, &setup, late);
+        h.sender.duty_cycle(linger_ends);
+        assert!(
+            h.sender.positions_of(2).is_none(),
+            "the linger has ended and the sender let the publication go"
+        );
+        assert_eq!(ends_told(&mut receiver), [128]);
+    }
+
+    /// The heartbeat with EOS that goes at once goes once: the next is a heartbeat
+    /// interval later, as every heartbeat is (ADR 0221).
+    #[test]
+    fn the_first_heartbeat_with_eos_goes_at_once_and_the_next_after_the_interval() {
+        let mut h = Harness::new("udp-end-once");
+        let mut receiver = TestReceiver::bind();
+        let (setup, closed_at) = closed_with_one_message_unsent(&mut h, &mut receiver);
+        let sent_at = closed_at + spec::nanos(Duration::from_secs(1));
+        send_the_rest(&mut h, &receiver, &setup, sent_at);
+        let interval = spec::nanos(cavalry_proto::udp::HEARTBEAT_INTERVAL);
+        h.sender.duty_cycle(sent_at);
+        h.sender.duty_cycle(sent_at + interval - 1);
+        assert_eq!(ends_told(&mut receiver), [128], "one, at once");
+        h.sender.duty_cycle(sent_at + interval);
+        h.sender.duty_cycle(sent_at + interval + 1);
+        assert_eq!(ends_told(&mut receiver), [128], "the next, at the interval");
+    }
+
+    /// A publication that has sent everything before it is closed: the first heartbeat with
+    /// EOS goes in the cycle in which the sender takes the close, though a heartbeat
+    /// without it went at the same reading of the clock (ADR 0221).
+    #[test]
+    fn a_close_after_everything_was_sent_is_told_in_the_cycle_that_takes_it() {
+        let mut h = Harness::new("udp-end-at-close");
+        let mut receiver = TestReceiver::bind();
+        connect_udp(&mut h, &mut receiver, 2, 7, 131072);
+        let now = now_nanos() + spec::nanos(Duration::from_secs(1));
+        h.sender.duty_cycle(now);
+        assert_eq!(ends_told(&mut receiver), [0u32; 0], "not closed");
+        h.conductor.remove_publication(1, 20, 2, now);
+        h.sender.duty_cycle(now);
+        assert_eq!(ends_told(&mut receiver), [0]);
+    }
+
+    /// A closed publication that was alone with its recording, its sender position at the
+    /// end and the end told, goes back for a receiver that returns (ADR 0098): what the
+    /// receiver missed fits one burst, so the position is at the end again in the same
+    /// cycle, and the end is told again in that cycle too. Told once and for all, it
+    /// would wait for the interval, which the linger need not last (ADR 0221).
+    #[test]
+    fn the_end_is_told_again_at_once_after_going_back_for_a_receiver() {
+        use cavalry_shm::counters::generated::{
+            SENDER_BYTES_SENT, SENDER_STATUS_MESSAGES_RECEIVED,
+        };
+        let mut h = Harness::new("udp-end-back-again");
+        let mut receiver = TestReceiver::bind();
+        receiver.set_read_timeout(Duration::from_millis(20));
+        let channel = format!(
+            "{}|ssc=true",
+            String::from_utf8(receiver.channel()).expect("utf-8")
+        );
+        let now = h.now;
+        h.conductor
+            .add_publication(1, 2, 7, channel.as_bytes(), false, now);
+        assert_eq!(h.last_error(2), None);
+        h.conductor.start_recording(3, 7, &receiver.channel(), now);
+        assert_eq!(h.last_error(3), None);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !matches!(
+            h.conductor.publications[0]
+                .udp
+                .as_ref()
+                .expect("udp")
+                .followed,
+            Followed::Recording(_)
+        ) {
+            let now = now_nanos();
+            h.recorder.duty_cycle(now);
+            h.sender.duty_cycle(now);
+            h.conductor.duty_cycle(now);
+            assert!(Instant::now() < deadline, "the recording went live");
+        }
+        let setup = loop {
+            match receiver.next_control() {
+                Some(ControlFrame::Setup(setup)) => break setup,
+                Some(_) => {}
+                None => {
+                    h.sender.duty_cycle(now_nanos());
+                }
+            }
+            assert!(Instant::now() < deadline, "a setup frame");
+        };
+        receiver.send_status_message(&status(&setup, 131072, 9));
+        assert!(wait_for(&mut h, |h| {
+            h.conductor.publications[0]
+                .udp
+                .as_ref()
+                .is_some_and(|udp| udp.connected)
+        }));
+
+        // The receiver goes quiet for the connection timeout. Five messages are offered,
+        // and the sender position passes them with the recording, none of them sent.
+        let quiet = now_nanos() + spec::nanos(CONNECTION_TIMEOUT) * 2;
+        h.sender.duty_cycle(quiet);
+        h.conductor.duty_cycle(now_nanos());
+        let mut appender = h.conductor.publications[0]
+            .log
+            .appender()
+            .expect("an appender");
+        let limit = h.conductor.publications[0].limit.get();
+        for n in 0..5u64 {
+            appender.offer(&n.to_le_bytes(), limit, 0).expect("offered");
+        }
+        let end = 5 * 64;
+        while h.sender.positions_of(2).map(|(position, _)| position) != Some(end) {
+            h.recorder.duty_cycle(quiet);
+            h.sender.duty_cycle(quiet);
+            h.conductor.duty_cycle(now_nanos());
+            assert!(
+                Instant::now() < deadline,
+                "the sender followed the recorder"
+            );
+        }
+        assert_eq!(h.counter(SENDER_BYTES_SENT), 0, "passed and not sent");
+
+        // The close: the end is told. A second later the next heartbeat has gone too.
+        h.conductor.remove_publication(1, 20, 2, quiet);
+        h.sender.duty_cycle(quiet);
+        let back = quiet + spec::nanos(Duration::from_secs(1));
+        h.sender.duty_cycle(back);
+        assert!(!ends_told(&mut receiver).is_empty(), "told after the close");
+
+        // The receiver returns at position 0: the sender goes back, sends all five in
+        // one burst, and tells the end in the same cycle.
+        let taken = h.counter(SENDER_STATUS_MESSAGES_RECEIVED);
+        receiver.send_status_message(&status(&setup, 131072, 9));
+        while h.counter(SENDER_STATUS_MESSAGES_RECEIVED) == taken {
+            h.sender.duty_cycle(back);
+            assert!(Instant::now() < deadline, "the status message did not come");
+        }
+        assert_eq!(h.counter(SENDER_BYTES_SENT), end, "sent after going back");
+        assert_eq!(ends_told(&mut receiver), [end as u32]);
+    }
+
     /// A closed publication lingers with the sender: the conductor keeps its log until
     /// the sender's reply, the heartbeats carry EOS once the sender position reached the
     /// end, a status message with the end-of-stream flag ends the linger, and the last
