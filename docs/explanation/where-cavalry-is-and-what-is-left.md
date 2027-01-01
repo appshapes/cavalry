@@ -224,10 +224,10 @@ soak.
 ### Known limits of a cluster in 0.1.0
 
 The table above has what the cluster does at each fault. These limits are beside it. They
-are the main ones found by 2027-01-01, and the list is not complete. Together they say one
+are the main ones found by 2027-01-01, and the list is not complete. Most of them say one
 thing: the elections of 0.1.0 are not yet robust under faults. After some losses, restarts
 and cuts, a cluster can stay without a leader for a minute or longer, or until an operator
-acts, and in one case no step is known. None of them delivers a message wrongly, and in no
+acts, and in some cases no step is known. None of them delivers a message wrongly, and in no
 case tried of these limits did the cluster itself lose a committed entry. 0.1.0 ships with
 them
 ([ADR 0211](../decisions/0211-ship-0-1-0-with-the-known-limits-of-its-cluster-and-say-them-in-its-pages.md)).
@@ -262,8 +262,9 @@ The first two were known on 2026-12-31, and the others were found on 2027-01-01.
   without one. A leader that runs again within about 5 s avoids it. This was shown in
   memory, and has not been made on running drivers.
 - **A cluster of five can elect no leader while two members are stopped and a third
-  has an empty log directory,** where one link is about 100 ms slower than the others.
-  A stopped member that starts again ends it. This was shown in memory, and has not been
+  has an empty log directory.** It can when the two were stopped before the third
+  started, and also where one link is about 100 ms slower than the others. A stopped
+  member that starts again ends it. The second was shown in memory, and has not been
   made on running drivers.
 - **After a network cut, a cluster of three can be without a settled leader for a time
   that grows with the cut.** It ends by itself: after up to 15.6 s in the cuts of

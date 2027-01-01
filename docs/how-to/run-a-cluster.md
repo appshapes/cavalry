@@ -430,12 +430,13 @@ committed once a quorum, two of three, has it on disk.
   and `cavalry run` prints nothing. Nothing committed is lost. Stop that member with
   `SIGTERM`: the other two elect a leader and commit the entries they hold. Room on
   the disk alone does not mend it, since the stopped recording does not start again by
-  itself. Free space, and wait until `doctor` on another member says `the leader` and
-  `election closed`, before you start the member again. When `doctor` prints `WARN
-  cluster.vote_floor` for another member, do not wait for a leader, since none comes
-  while this one is stopped. The reason to wait: a leader that is back as the others
-  begin to vote can leave the cluster without one ("A cluster can go without a leader
-  after its leader restarts", below).
+  itself. Free space by removing files that are not the member's, and by no command
+  that `doctor` names: the next entry says why. Wait until `doctor` on another member
+  says `the leader` and `election closed`, before you start the member again. When
+  `doctor` prints `WARN cluster.vote_floor` for another member, do not wait for a
+  leader, since none comes while this one is stopped. The reason to wait: a leader
+  that is back as the others begin to vote can leave the cluster without one ("A
+  cluster can go without a leader after its leader restarts", below).
 - The cluster commits, and one follower stays behind. `cavalry doctor` on that member
   prints `WARN recording-write-failed`, and does not say that the member is behind:
   run it twice, and in the `note cluster-member` line the append position stays the
@@ -444,15 +445,24 @@ committed once a quorum, two of three, has it on disk.
   there is room again. The other two go on committing, and until this member has
   caught up the cluster tolerates no failed member.
 
-  Free space, stop that member with `SIGTERM`, and start it again on the log directory
-  it had. It then follows the leader and catches up, and nothing committed is lost. It
-  starts its recording by itself, so leave out the last step that the `WARN` line
-  names.
+  Free space by removing files that are not the member's. Stop that member with
+  `SIGTERM`, and start it again on the log directory it had. It then follows the
+  leader and catches up, and nothing committed is lost. If you cannot free space, stop
+  the member, copy its whole log directory to a disk with room, and start it on the
+  copy.
 
-  On a small file system `doctor` can also print `recording-over-half`, which names
-  `cavalry record --stop` or `--delete` for a recording. Do not run either for the
-  recording of a member's log: it is that member's own copy of what the cluster
-  committed.
+  Two parts of the `WARN` line are not for a member. Leave out "then start the
+  recording again": the member does that by itself. Leave out "move the log
+  directory", unless you copy the whole directory: on an empty one the member starts
+  without its log and without a vote.
+
+  `doctor` can also print `log-directory-space`, when under a tenth of the file system
+  is free, and `recording-over-half`, when one recording takes over half of it, as a
+  member's log can on any disk as it grows. They name `cavalry record --stop`,
+  `--purge` and `--delete`, ready to run, and the recording they name can be the
+  member's log: its own copy of what the cluster committed. Do not run them for it:
+  what a cluster then does has not been tried. The one exception is the purge that
+  `member refused (listed-recording)`, above, allows.
 - `cavalry run: member refused (log-forgotten)`: the member's log no longer reaches
   back to where its start reads it from. A member that starts takes its sessions
   from its newest snapshot and reads its log from that snapshot's position, or from
@@ -624,17 +634,23 @@ committed once a quorum, two of three, has it on disk.
   found by a seeded search and shown by tests of 0.1.0's own consensus code, both in
   memory. It has not been made on running drivers.
 - **A cluster of five can elect no leader while two members are stopped and a third
-  has an empty log directory.** It needs one link that is slower than the others:
-  where a candidate's messages to that third member took 110 ms or longer, and all
-  others 1 to 2 ms, no leader came in the 60 s watched, in every case tried. At 90 ms
-  a leader came every time, after up to 49 s. Where every link was slow alike, or the
-  members were in two regions, a leader came within 1.7 s in every case tried.
+  has an empty log directory.** When the two were stopped before the third started, no
+  leader comes, whatever the network: a member with an empty log directory gives no
+  vote until it has heard every member. That is by the rules of the election, and not
+  by a run.
+
+  When the two stopped after the third had heard them, it needs one link that is
+  slower than the others: where a candidate's messages to that third member took 110
+  ms or longer, and all others 1 to 2 ms, no leader came in the 60 s watched, in every
+  case tried. At 90 ms a leader came every time, after up to 49 s. Where every link
+  was slow alike, or the members were in two regions, a leader came within 1.7 s in
+  every case tried.
 
   Start one of the two stopped members again on the log directory it kept: the cluster
   then elects. It also elects once that link is fast again.
 
-  This was shown in memory on 0.1.0's own election code, and has not been made on
-  running drivers.
+  The case of the slower link was shown in memory on 0.1.0's own election code, and
+  has not been made on running drivers.
 - **After a network cut, a cluster of three can be without a settled leader for a time
   that grows with the cut.** It needs a member with a shorter log that is cut off at
   the moment it is about to stand for leader, and that stands alone for as long as the

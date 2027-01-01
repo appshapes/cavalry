@@ -17,7 +17,8 @@ limits of a cluster were found in that commit's code:
 4. A cluster can go without a leader for a minute or longer when its leader stops and is
    back about 10 s later, as the others begin to vote.
 5. A cluster of five can elect no leader while two members are stopped and a third has an empty
-   log directory, where one link is about 100 ms slower than the others.
+   log directory: when the two were stopped before the third started, and also where one link is
+   about 100 ms slower than the others.
 6. After a network cut, a cluster of three can be without a settled leader for a time that grows
    with the cut.
 
@@ -48,11 +49,11 @@ Work item 371 holds the owner's decision.
 - **Ship fc18ee8a, and name the limits in the GitHub Release's text alone.** That text can
   be changed after the release, and the packages cannot. Lost: a reader of the README or the
   book would be promised what the fourth limit breaks, for as long as 0.1.0 is used.
-- **Hold 0.1.0 until the limits are mended.** The mends of the third and the fourth change
-  the rules of the election, and each needs a seeded search of its own. Lost: that is about a
+- **Hold 0.1.0 until the limits are mended.** The mends of the limits of the election
+  change its rules, and each needs a seeded search of its own. Lost: that is about a
   week by the leading session's reckoning, and no limit is a wrong delivery.
 - **Mend the first or the second before the tag.** Lost: either is a change of behaviour or
-  of a counter, which needs its own tests, and the third and the fourth would stay.
+  of a counter, which needs its own tests, and the limits of the election would stay.
 
 ## Evidence
 
@@ -60,7 +61,8 @@ All of it is at fc18ee8a, on one Mac, on 2027-01-01, but for the seeded search t
 third and led to the fourth. That search ran 2,000 seeds on the code of work item 808, which
 is for a later version, and five were red. The five ran again on fc18ee8a's consensus code.
 Three of them were red there by the third limit. The whole search has not run on fc18ee8a's
-code. The tests of the fourth were written for it, and ran on that code.
+code. The tests of the fourth were written for it, and ran on that code. The runs of a follower
+without room are the other exception, as they say below.
 
 - **The first limit.** Three `cavalry run` processes: two of three ran, nobody led, and both
   printed that fewer than a quorum run or reach each other. The stopped member was started
@@ -87,15 +89,16 @@ code. The tests of the fourth were written for it, and ran on that code.
   240 s. With that floor already ended, 0 of 20 were without a leader.
   The lost leader, started again on the directory it had lost, ended it in 20 of 20, with every
   committed entry on every member.
-- **A follower without room.** Work item 807's test of three `cavalry run` processes, 20 runs on
-  one Mac and 2 in a Linux container, on product code that differs from fc18ee8a in comments
-  and message wording alone. The test is not in the tree yet. In all 22 the follower's append position was the same 12 s after the space was
-  freed, and the other two went on committing. Stopped and started again on its log directory,
-  it followed the leader, and its service read every entry. In one run more, `cavalry doctor`
-  on that member printed `WARN recording-write-failed`, did not say that it was behind, and
-  printed `recording-over-half` with the commands that stop and delete a recording, for the
-  member's own log. That it stays behind for longer
-  than 12 s is by reading (work item 528).
+- **A follower without room.** Work item 807's test of three `cavalry run` processes, 20
+  runs on one Mac and 2 in a Linux container, on product code that differs from fc18ee8a in
+  comments and message wording alone. The test is not in the tree yet. In all 22 the
+  follower's append position was the same 12 s after the space was freed, and the other two
+  went on committing. Stopped and started again on its log directory, it followed the
+  leader, and its service read every entry. In one run more, `cavalry doctor` on that member
+  printed `WARN recording-write-failed`, did not say that it was behind, and printed
+  `recording-over-half` with the commands that stop and delete a recording, for the member's
+  own log. By the code, `log-directory-space` names `--purge` and `--delete` in the same
+  way. That it stays behind for longer than 12 s is by reading (work item 528).
 - **The fourth, in memory alone,** over 20 seeds, three voters and five, and messages up to
   1, 20 and 200 ms late:
   - A leader back 0.1 s to 9.5 s after it stopped: 0 of 840 cases had no leader within 5 s.
@@ -125,6 +128,9 @@ code. The tests of the fourth were written for it, and ran on that code.
   - The same member with its log kept: a leader in all 80, within 1.9 s.
   - One of the two stopped voters started again, and the messages fast again: each ended 40 of
     40 within 2.5 s.
+  - When the two were stopped before the third started, no leader can come on any link: by the
+    rule that a member with an empty log votes only once it has heard every voter
+    (`spec/cluster.md`), and not by a run.
   - Every link late by 110, 150 and 200 ms, or the members in two regions, in four ways: a leader
     in every one of 300 cases, within 1.7 s. So it needs one link slower than the others. The
     delays were fixed for each link. One that changes from message to message was not run.
