@@ -134,7 +134,7 @@ item 855). Work item 824 has the run.
   came back it was elected, but the election did not close within 90 s, and the cluster
   answered nobody: the members stood as in the next entry.
 - **A new leader that commits nothing.** Three `cavalry run` processes on one Mac, one run
-  of each case, on the same product code, 90 s watched in each (work item 854):
+  of each case, on the same product code, 90 s watched in each (work item 857):
   - The followers were killed 2 s before the leader, with their logs at 10208 and 11168 and
     the leader's at 47936. All three were started on their own directories. All logs reached
     48416, and the commit position stayed at 0.
@@ -221,7 +221,7 @@ item 855). Work item 824 has the run.
 
 ## References
 
-- Work items 371, 528, 807, 808, 824, 847, 850, 851, 852, 853, 854 and 855.
+- Work items 371, 528, 807, 808, 824, 847, 850, 851, 852, 853, 855 and 857.
 - [ADR 0195](0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md),
   "What 0.1.0 does not hold".
 - [ADR 0161](0161-hold-a-members-vote-floor-until-it-has-joined-the-live-log-and-then-clear-it.md),
