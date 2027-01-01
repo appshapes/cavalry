@@ -721,15 +721,20 @@ impl ClusterSession {
     /// that closes itself: `closed()` gives `NO LEADER`.
     ///
     /// A fault whose reason is [`Fault::UNREAD`] says that a publication of the cluster's
-    /// to this session went while messages of it were not read yet: the program did not
-    /// poll for 5 s or more after the publication closed. Those replies are not handed
-    /// over. The session stays open, and the next poll goes on: send again what has no
-    /// answer. A leader that is lost is no fault here. Replies that its loss cut off are
-    /// those of an earlier term, above. One case is not reported: when nothing reaches
-    /// the client for 10 s while the leader still hears it, and then the leader's image
-    /// is back in the same term, the messages sent meanwhile are lost and the session
-    /// goes on. A program that lives from messages it did not ask for has its service
-    /// number them.
+    /// to this session went while messages of it were not read yet. It has two causes.
+    /// The program did not poll for 5 s or more after the publication closed. Or, over
+    /// `cavalry:udp`, the leader was lost, and the program did not poll in the 10 s in
+    /// which nothing arrived from it. Those replies are not handed over. The session
+    /// stays open, and the next poll goes on: when the image was its leader's, it waits
+    /// for the next leader, as above. Send again what has no answer.
+    ///
+    /// A leader that is lost after every reply of its was read is no fault here: its
+    /// image goes with the reason [`Fault::END_NOT_SEEN`], which the session passes over.
+    /// Replies that its loss cut off are those of an earlier term, above. One case is not
+    /// reported: when nothing reaches the client for 10 s while the leader still hears
+    /// it, and then the leader's image is back in the same term, the messages sent
+    /// meanwhile are lost and the session goes on. A program that lives from messages it
+    /// did not ask for has its service number them.
     ///
     /// When the keepalive interval, 500 ms, has passed since the session last sent
     /// anything, a keepalive is sent. A message [`offer`](Self::offer) sent counts
