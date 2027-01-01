@@ -92,8 +92,12 @@ In memory, with ADR 0213's change, on 2027-01-01. `tests/shorter_follower.rs`, e
 base.** A test of its own holds that: it is red when the leader tells the base as soon as a
 quorum holds it. It shows the early telling, and not a loss by it. No search reaches that form.
 
-`tests/election_search.rs` searches three and five voters, with both records' changes taken
-out one at a time. Its counts are in the pull request.
+A search over three and five voters, `tests/election_search.rs`, with both records' changes
+taken out one at a time, is the one that ADR 0213 names. It was written with this change and
+left out of it, since the change was over the size of one review with it. It is to land in a
+pull request of its own after this one, with its counts in that pull request's body. This
+record does not stand on it: it stands on the table above and on the runs on three drivers
+below.
 
 On three drivers, one run of each of the three cases above under Context: without this change
 and ADR 0213's, all three stood still for the 30 s they were watched. With both, all three
