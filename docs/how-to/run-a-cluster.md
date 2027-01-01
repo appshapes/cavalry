@@ -639,9 +639,10 @@ committed once a quorum, two of three, has it on disk.
   new cluster on one of them. This step is for a cluster in its first moments alone. In
   a cluster that has run for longer, it gives up everything the cluster has committed.
 
-  This was found by a seeded search in memory, was shown there on 0.1.0's own
-  consensus code, and was then made on running drivers by losing the first leader's
-  answers on the network.
+  This was found by a seeded search in memory, was shown there on 0.1.0's own consensus
+  code, and was then made on running drivers by losing the first leader's answers on the
+  network. On drivers it was made with a lost log directory. With deleted recordings it
+  was made in memory alone.
 
   The same can come later in a cluster's life, when three things meet: a member that was
   given a new log directory still holds its vote floor, so that `cavalry doctor` prints
@@ -921,8 +922,8 @@ committed once a quorum, two of three, has it on disk.
     committed. Keep the old log directories, and never start a member of the new
     cluster on one of them.
   - When you have only now started a new cluster, every voter runs, none leads, and the
-    first leader lost its log directory: do the step of "A new cluster can elect no
-    leader", above.
+    first leader lost its log directory, or the recordings in it were deleted: do the
+    step of "A new cluster can elect no leader", above.
   - When the members were upgraded all at once from a build before ADR 0161, each
     holds the floor that build stored and never cleared. With every voter running,
     start again on that build before ADR 0161 the member whose
@@ -1229,7 +1230,8 @@ If that start is refused with `listed-recording`, the member has recorded more o
 log since the deletion: it was elected, or it joined a leader's log again. Keep its log
 directory. While another member leads, or once every other voter runs on the log
 directory it kept and no recording of its log was cut, start it on a new, empty one.
-Until then leave it stopped, and go on with the steps below.
+Until then leave it stopped, unless a step below says to start it at once, and go on
+with the steps below.
 
 - **A follower, and a leader runs.** Stop the member, and start it again on the log
   directory it has. Wait until the line has gone. When it cannot catch up, the entry on
@@ -1243,30 +1245,37 @@ Until then leave it stopped, and go on with the steps below.
   the log directory it kept, that no recording of its log was cut, and that it does not
   print `WARN cluster.vote_floor`. Then those voters hold every committed entry between
   them, and the rules of the election choose one that has them all. If a voter does not
-  run, start it first, on the log directory it kept, and check again. If the check
-  fails, go to the next case. If it holds and the leader still runs, have the clients
-  stop sending, and stop the leader. Then wait until `cavalry doctor` on another member
-  says `the leader` and `election closed`, and start the one you stopped again on the
-  log directory it has. If none leads within a minute, do not wait longer, and start it.
-  If the new leader commits nothing, take the step under "A new leader is elected and
-  the cluster commits nothing", above. Until every other member has caught up, do not
-  stop the new leader: it can hold the only whole copy.
-- **More than one member, and every voter can run.** Have the clients stop sending. A
-  follower whose recording was truncated or purged is the second part's, below: see to
-  it first. Start the followers among them again first, one at a time, each on the log
-  directory it has. If the leader's own recordings are whole, wait after each start
-  until the line has gone. Leave the leader running: nothing more is to do. If the
-  leader's recordings were deleted too, before it was elected or after, no follower can
-  catch up from it. Do not wait for the line then, go on once the member runs, and start
-  the leader again last. If a start is refused with `listed-recording`, start that
-  member on a new, empty log directory at once, since nobody is elected before every
-  voter runs. Then one whose recordings were not deleted is elected, and the others
-  catch up with it. **If its position was below another's in what you wrote down,
-  committed entries can be gone with the recordings, and no step brings them back.**
-  Where a position is missing, because that member had stopped, you cannot tell. If
-  nobody is elected within five minutes, the voters with whole logs can be behind what
-  the others have left. Under `WARN cluster.vote_floor`, above, the entry on recordings
-  that were deleted from the logs of some voters has the step, and what it gives up.
+  run, and no recording of its log was truncated or purged, start it first, on the log
+  directory it kept, and check again. If the check fails, go to the case below that
+  fits. If it holds and the leader still runs, have the clients stop sending, and stop
+  the leader. Then wait until `cavalry doctor` on another member says `the leader` and
+  `election closed`, and start the one you stopped again on the log directory it has. If
+  none leads within a minute, do not wait longer, and start it. If the new leader
+  commits nothing, take the step under "A new leader is elected and the cluster commits
+  nothing", above. Until every other member has caught up, do not stop the new leader:
+  it can hold the only whole copy.
+- **More than one member, and every voter can run.** Have the clients stop sending. If a
+  follower's recording was truncated or purged, look at the leader first. When the
+  leader's own recordings are whole, see to that follower before the others, by the
+  second part, below. When they are not, stop nothing and start nothing, and keep every
+  log directory: the follower's cut log can be the best copy left, and this page has no
+  step for that. Start the followers among them again first, one at a time, each on the
+  log directory it has. If the leader's own recordings are whole, wait after each start
+  until the line has gone, and leave the leader running: nothing more is to do. Wait
+  like that only while the leader leads. If it does not, because the followers among
+  them have stopped by themselves, do not wait for the line: start each of them, one
+  after another. If the leader's recordings were deleted too, before it was elected or
+  after, no follower can catch up from it. Do not wait for the line then, go on once the
+  member runs, and start the leader again last. If a start is refused with
+  `listed-recording`, start that member on a new, empty log directory at once, since
+  nobody is elected before every voter runs. Then one whose recordings were not deleted
+  is elected, and the others catch up with it. **If its position was below another's in
+  what you wrote down, committed entries can be gone with the recordings, and no step
+  brings them back.** Where a position is missing, because that member had stopped, you
+  cannot tell. If nobody is elected within five minutes, the voters with whole logs can
+  be behind what the others have left. Under `WARN cluster.vote_floor`, above, the entry
+  on recordings that were deleted from the logs of some voters has the step, and what it
+  gives up.
 - **The leader is lost too.** First start the member whose recordings were deleted
   again, on the log directory it has. If it goes on as it is, it can be elected, and the
   other members cannot copy from it what was deleted. Then start the lost leader again
