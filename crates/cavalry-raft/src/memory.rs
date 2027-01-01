@@ -51,7 +51,7 @@ use cavalry_proto::cluster::{LEADER_HEARTBEAT_TIMEOUT_NS, Message, Stream, entry
 
 use crate::consensus::{
     Clock, Consensus, Counts, ElectionState, Io, Log, MembersRefused, Refused, ReplayStopped, Role,
-    base_above, term_at_or_below, terms_above,
+    base_above, floor_at_start, term_at_or_below, terms_above,
 };
 
 /// The MTU length the cluster's log positions are computed with: the UDP transport's
@@ -829,6 +829,8 @@ impl Io for MemberIo<'_> {
                 break;
             }
             disk.log.retain(|entry| entry.position < start);
+            // Until the list is written it names a recording the catalog lacks.
+            disk.recordings_missing = true;
             done += 1;
         }
         if !faulted && disk.log.iter().any(|entry| entry.position_after > position) {
@@ -844,6 +846,7 @@ impl Io for MemberIo<'_> {
             if (second && done == 1) || armed == Some(TruncationFault::List) {
                 faulted = true;
             } else {
+                disk.recordings_missing = false;
                 done += 1;
             }
         }
@@ -1904,6 +1907,10 @@ impl Cluster {
             // since a member records a term only at a base its append position, what
             // its recording has synced, has reached.
             let end = disk.log.last().map_or(0, |entry| entry.position_after);
+            if let Some(floor) = floor_at_start(disk.recordings_missing, disk.vote_floor) {
+                disk.vote_floor = floor;
+            }
+            disk.recordings_missing = false;
             disk.synced = synced.min(end);
             disk.terms.retain(|&(_, base)| base <= end);
             disk.cut_short = false;

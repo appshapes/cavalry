@@ -62,7 +62,7 @@ use cavalry_shm::counters::generated::{
 
 use crate::consensus::{
     Clock, Consensus, Counts, ElectionState, Io, Log, MembersRefused, Refused, ReplayStopped, Role,
-    base_above, term_at_or_below, terms_above,
+    base_above, floor_at_start, term_at_or_below, terms_above,
 };
 use crate::sessions::OpenSession;
 use crate::sessions::{EGRESS_SLOTS, Ingress, Leadership, SessionCounts, SessionIo, Sessions};
@@ -3396,6 +3396,12 @@ impl ConsensusModule {
             listed: u64::from(recordings.was_created()),
             ..ListCounts::default()
         };
+        // Before the list is written, and not after: once it is, a later start finds
+        // nothing missing, and a stop between the two would leave a member that votes
+        // on a log shorter than it reported (ADR 0213).
+        if let Some(floor) = floor_at_start(cut_short, terms.vote_floor().unwrap_or(-1)) {
+            terms.set_vote_floor(floor)?;
+        }
         if !unchanged {
             // A list that cannot be written ends the start before a term is deleted.
             write_list(&mut recordings, &kept, [None, None], stopped_at)?;

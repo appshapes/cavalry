@@ -1000,6 +1000,25 @@ const LIVE_ADD_WINDOW: i64 = {
     }
 };
 
+/// The vote floor a member's start stores before it writes the list of its log's
+/// recordings, or `None` for none (`spec/cluster.md`, "A member's start"; ADR 0213):
+/// `last_recordings_missing` whether the driver's catalog lacks the last recordings that
+/// the list names, `held` the floor the member's record of terms holds, −1 for none.
+///
+/// Such a log is shorter than the member may have reported, by a recording deleted or by
+/// a truncation that its stop cut short, and nothing on its disk tells the two apart. So
+/// the member withholds until it has joined a leader's live log and passed that leader's
+/// floor answer, which is what ends any floor (ADR 0161, ADR 0163). The floor is 0, since
+/// the answer and not the floor's value is what says that the member has caught up. A
+/// floor held already stays.
+pub(crate) const fn floor_at_start(last_recordings_missing: bool, held: i64) -> Option<i64> {
+    if last_recordings_missing && held < 0 {
+        Some(0)
+    } else {
+        None
+    }
+}
+
 /// One cluster member's consensus state: its role, its election, its terms and the
 /// positions it knows. See the module's page for how it is driven.
 #[derive(Debug)]
