@@ -559,79 +559,87 @@ impl ClusterSession {
         correlation_id: i64,
     ) -> Result<Option<Answer>, ClusterError> {
         let mut answer = None;
+        // An image that went is a member, or the service beside one, that stopped or was
+        // cut off (ADR 0220): the connect timeout turns to the next member, as for one
+        // that never answered.
         // A controlled poll (ADR 0114), so that the connect takes nothing that is the
         // session's. A service may answer a session from its open event on, on a
         // publication of its own, and its reply can reach the response channel
         // before the leader's ok event does or beside it: a session message is left
         // where it is, and so is everything that follows the answer. The session's
         // polls hand them over (`spec/cluster.md`, "Sessions"; ADR 0118).
-        egress
-            .controlled_poll(
-                |body: &[u8], header: &DataFrameHeader| {
-                    if answer.is_some() {
-                        return Action::Abort;
-                    }
-                    if !header.flags().contains(Flags::UNFRAGMENTED) {
-                        return Action::Continue;
-                    }
-                    let (
+        let polled = egress.controlled_poll(
+            |body: &[u8], header: &DataFrameHeader| {
+                if answer.is_some() {
+                    return Action::Abort;
+                }
+                if !header.flags().contains(Flags::UNFRAGMENTED) {
+                    return Action::Continue;
+                }
+                let (
+                    cluster_session_id,
+                    answered,
+                    leadership_term_id,
+                    leader_member_id,
+                    code,
+                    version,
+                    leader_heartbeat_timeout_ns,
+                    detail,
+                ) = match Message::parse(Stream::Egress, body) {
+                    Ok(Message::SessionEvent {
                         cluster_session_id,
-                        answered,
+                        correlation_id,
                         leadership_term_id,
                         leader_member_id,
                         code,
                         version,
                         leader_heartbeat_timeout_ns,
                         detail,
-                    ) = match Message::parse(Stream::Egress, body) {
-                        Ok(Message::SessionEvent {
-                            cluster_session_id,
-                            correlation_id,
+                    }) => (
+                        cluster_session_id,
+                        correlation_id,
+                        leadership_term_id,
+                        leader_member_id,
+                        code,
+                        version,
+                        leader_heartbeat_timeout_ns,
+                        detail,
+                    ),
+                    Ok(Message::SessionMessage { .. }) => return Action::Abort,
+                    _ => return Action::Continue,
+                };
+                if answered != correlation_id {
+                    return Action::Continue;
+                }
+                answer = Some(if version >> 16 != PROTOCOL_VERSION >> 16 {
+                    Answer::Version { version }
+                } else {
+                    match code {
+                        EventCode::Ok => Answer::Ok {
+                            session_id: cluster_session_id,
                             leadership_term_id,
                             leader_member_id,
-                            code,
-                            version,
+                            image: header.session_id(),
                             leader_heartbeat_timeout_ns,
-                            detail,
-                        }) => (
-                            cluster_session_id,
-                            correlation_id,
-                            leadership_term_id,
-                            leader_member_id,
-                            code,
-                            version,
-                            leader_heartbeat_timeout_ns,
-                            detail,
-                        ),
-                        Ok(Message::SessionMessage { .. }) => return Action::Abort,
-                        _ => return Action::Continue,
-                    };
-                    if answered != correlation_id {
-                        return Action::Continue;
+                        },
+                        EventCode::Redirect => Answer::Redirect { leader_member_id },
+                        _ => Answer::Refused {
+                            detail: String::from_utf8_lossy(detail).into_owned(),
+                        },
                     }
-                    answer = Some(if version >> 16 != PROTOCOL_VERSION >> 16 {
-                        Answer::Version { version }
-                    } else {
-                        match code {
-                            EventCode::Ok => Answer::Ok {
-                                session_id: cluster_session_id,
-                                leadership_term_id,
-                                leader_member_id,
-                                image: header.session_id(),
-                                leader_heartbeat_timeout_ns,
-                            },
-                            EventCode::Redirect => Answer::Redirect { leader_member_id },
-                            _ => Answer::Refused {
-                                detail: String::from_utf8_lossy(detail).into_owned(),
-                            },
-                        }
-                    });
-                    Action::Break
-                },
-                CONNECT_POLL_LIMIT,
-            )
-            .map_err(ClusterError::Egress)?;
-        Ok(answer)
+                });
+                Action::Break
+            },
+            CONNECT_POLL_LIMIT,
+        );
+        match polled {
+            Ok(_)
+            | Err(Fault::Image {
+                reason: Fault::UNREAD | Fault::END_NOT_SEEN,
+                ..
+            }) => Ok(answer),
+            Err(fault) => Err(ClusterError::Egress(fault)),
+        }
     }
 
     /// Sends `message` to the leader as a session message: the session message
@@ -712,6 +720,17 @@ impl ClusterSession {
     /// timeout the leader gave it, 20 s, offering its keepalive meanwhile, and after
     /// that closes itself: `closed()` gives `NO LEADER`.
     ///
+    /// A fault whose reason is [`Fault::UNREAD`] says that a publication of the cluster's
+    /// to this session went while messages of it were not read yet: the program did not
+    /// poll for 5 s or more after the publication closed. Those replies are not handed
+    /// over. The session stays open, and the next poll goes on: send again what has no
+    /// answer. A leader that is lost is no fault here. Replies that its loss cut off are
+    /// those of an earlier term, above. One case is not reported: when nothing reaches
+    /// the client for 10 s while the leader still hears it, and then the leader's image
+    /// is back in the same term, the messages sent meanwhile are lost and the session
+    /// goes on. A program that lives from messages it did not ask for has its service
+    /// number them.
+    ///
     /// When the keepalive interval, 500 ms, has passed since the session last sent
     /// anything, a keepalive is sent. A message [`offer`](Self::offer) sent counts
     /// from the first poll after it, since `offer` reads no clock. So the keepalive
@@ -742,7 +761,7 @@ impl ClusterSession {
             closed_detail_length,
         } = self;
         let mut delivered = 0;
-        egress.poll(
+        let polled = egress.poll(
             |body: &[u8], header: &DataFrameHeader| {
                 if !header.flags().contains(Flags::UNFRAGMENTED) {
                     return;
@@ -810,7 +829,19 @@ impl ClusterSession {
                 }
             },
             fragment_limit,
-        )?;
+        );
+        // An image that went with its end not seen is a leader that was lost, or the
+        // service beside it: the session waits for the next leader below, and is no
+        // error for it (ADR 0220). Every other fault is the program's to hear, one that
+        // says that replies were there and were not handed over among them.
+        match polled {
+            Ok(_)
+            | Err(Fault::Image {
+                reason: Fault::END_NOT_SEEN,
+                ..
+            }) => {}
+            Err(fault) => return Err(fault),
+        }
         if *closed {
             return Ok(delivered);
         }

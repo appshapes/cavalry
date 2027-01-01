@@ -196,6 +196,18 @@ impl Fault {
     /// reader rejects").
     pub const GONE: &'static str = "gone";
 
+    /// The reason of a [`Fault::Image`] for an image that went with messages unread: the
+    /// driver withdrew it while a message stood at the reader's position, or while that
+    /// position was below the stream's end (ADR 0220). The position is the reader's, and
+    /// nothing from it on was delivered, nor is anything the publisher sent later.
+    pub const UNREAD: &'static str = "unread";
+
+    /// The reason of a [`Fault::Image`] for an image that went before its end of stream
+    /// was seen: everything up to the fault's position was read, no message stood there,
+    /// and the publisher may have sent more. A message that arrived behind a gap is not
+    /// delivered (ADR 0220).
+    pub const END_NOT_SEEN: &'static str = "end-not-seen";
+
     /// The fault's name: `image`, `images-full`, `image-refused` or `closed`.
     pub const fn reason(&self) -> &'static str {
         match self {

@@ -139,8 +139,19 @@ const ON_A_NEW_LOG_DIRECTORY: &str = "start the member on a new log directory: i
      cluster has committed. Keep the old log directories, which hold the only copies, and \
      start no member of the new cluster on one of them";
 
-/// A poll's answer with an image the driver refused passed over as a poll that read
-/// nothing (ADR 0190). The member does not stop for it: a refused image of the
+/// A poll's answer with an image the driver refused (ADR 0190), and with one that went
+/// before its stream was known to be read to its end ([`Fault::UNREAD`],
+/// [`Fault::END_NOT_SEEN`]; ADR 0220), passed over as a poll that read nothing.
+///
+/// An image that went is a peer, a cluster client or a service that stopped or was cut
+/// off. What the member did not read of it, it takes as not sent: an election's timeouts
+/// act on a peer that is silent, a client's offer is not a commit, a service tells its
+/// timers again, and the member's log is its recording and not its read of the image,
+/// whose going the election is told ([`LogImage::Gone`]). So a peer's loss is no fault
+/// of this member's duty cycle. The image is out of the subscription already, and the
+/// next poll reads the others.
+///
+/// The member does not stop for a refused image: a refused image of the
 /// consensus stream or the log is a peer this member does not hear, and one of the
 /// ingress stream a cluster client whose session never opens, each of which looks
 /// like a partition, and the protocol's own timeouts report it, election and connect.
@@ -153,7 +164,13 @@ const ON_A_NEW_LOG_DIRECTORY: &str = "start the member on a new log directory: i
 /// the replay.
 pub(crate) fn passed_over<T: Default>(polled: Result<T, Fault>) -> Result<T, Fault> {
     match polled {
-        Err(Fault::ImageRefused { .. }) => Ok(T::default()),
+        Err(
+            Fault::ImageRefused { .. }
+            | Fault::Image {
+                reason: Fault::UNREAD | Fault::END_NOT_SEEN,
+                ..
+            },
+        ) => Ok(T::default()),
         other => other,
     }
 }
@@ -4150,8 +4167,27 @@ mod tests;
 mod refusal_tests {
     use super::*;
 
+    /// An image that went with messages unread, or before its end was seen, is passed
+    /// over as a poll that read nothing (ADR 0220): it is a peer, a client or a service
+    /// that the member no longer hears.
+    #[test]
+    fn an_image_that_went_before_its_end_is_passed_over() {
+        for reason in [Fault::UNREAD, Fault::END_NOT_SEEN] {
+            let went = Fault::Image {
+                session_id: 4,
+                position: 4096,
+                reason,
+            };
+            assert!(matches!(passed_over::<usize>(Err(went)), Ok(0)), "{reason}");
+            assert!(
+                matches!(passed_over::<(usize, usize, u64)>(Err(went)), Ok((0, 0, 0))),
+                "{reason}"
+            );
+        }
+    }
+
     /// An image the driver refused is passed over as a poll that read nothing, and every
-    /// other fault still stops the member (ADR 0190).
+    /// other fault but the two above still fails the duty cycle (ADR 0190).
     #[test]
     fn a_refused_image_is_passed_over_and_every_other_fault_is_not() {
         let refused = Fault::ImageRefused {
@@ -4169,6 +4205,11 @@ mod refusal_tests {
                 session_id: 4,
                 position: 0,
                 reason: Fault::GONE,
+            },
+            Fault::Image {
+                session_id: 4,
+                position: 4096,
+                reason: "frame",
             },
             Fault::ImagesFull { session_id: 4 },
             Fault::Closed,
