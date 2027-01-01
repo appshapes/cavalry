@@ -94,9 +94,10 @@ quorum holds it. It shows the early telling, and not a loss by it. No search rea
 `tests/election_search.rs` searches three and five voters, with both records' changes taken
 out one at a time. Its counts are in the pull request.
 
-On three drivers, one run of each of the three cases above under Context: all three stood
-still without this change. With it all three went on, 0.98 s, 0.99 s and 10.5 s after the last
-start. The 10.5 s are the 10 s for a silent leader.
+On three drivers, one run of each of the three cases above under Context: without this change
+and ADR 0213's, all three stood still for the 30 s they were watched. With both, all three
+went on, 0.98 s, 0.99 s and 10.5 s after the last start. The 10.5 s are the 10 s for a silent
+leader.
 
 The change adds no work for a message. It runs once in an election, in leader log
 replication, and sends one commit position more to each other member. A leader whose election

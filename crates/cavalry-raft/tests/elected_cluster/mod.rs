@@ -108,7 +108,8 @@ impl Safety {
     }
 
     /// The most steps that one leader of one term stayed in leader ready, state 8, which
-    /// it leaves once a member has joined its log.
+    /// it leaves once a member has joined its log. Steps at which it was halted or stalled
+    /// are left out.
     pub fn longest_ready(&self) -> u64 {
         self.applied.as_ref().map_or(0, |it| it.longest_ready)
     }
@@ -153,14 +154,18 @@ impl Safety {
             }
             applied.compared[index] = (run, *to, applied.log.len());
         }
-        let mut ready = (-1, -1, 0);
+        // Steps that a leader stood still for neither count nor begin its count again.
+        let mut ready = applied.ready;
         for (index, &id) in self.ids.iter().enumerate() {
             let member = cluster.member(id).expect("a member");
             let term = member.leadership_term_id();
             if member.role() != Role::Leader {
                 continue;
             }
-            if member.election_state() == ElectionState::LeaderReady && term > ready.1 {
+            // The leader that runs: a halted or a stalled one stands in a state and waits for
+            // nothing.
+            if member.election_state() == ElectionState::LeaderReady && cluster.leader() == Some(id)
+            {
                 let steps = if (applied.ready.0, applied.ready.1) == (id, term) {
                     applied.ready.2
                 } else {
