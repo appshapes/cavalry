@@ -949,27 +949,42 @@ term it was reported for and the time it arrived, its own among them, set to its
 append position and term on every duty cycle. A member is active while its last
 append position is younger than the leader heartbeat timeout: the position it last
 reported, in an append position or in a canvass position, which carries its append
-position too, so that either keeps it active (ADR 0083). A member counts toward
-the quorum position only when it is active, its last report was for the leader's
-term, and the position is at or past the leader's term base log position: a position
-below the base, a canvass position for an older term and an append position for an
-older term count for nothing, since a member whose highest recorded term is older may
-vote for a log that lacks what the leader would commit, Raft's rule that a leader
-commits no older term's entries by counting replicas (ADR
-0058). The quorum position is the quorum-th highest position among the members that
-count, 0 when fewer than a quorum count; the commit position is the lesser of the
-quorum position and the leader's own append position, and it never falls: during an
-election it stays where it was until a quorum has recorded the leader's term, and
-then it becomes the term base log position. The `commit-position` vectors pin the
-count. The leader sends commit position to every follower when it rises and, as its
-heartbeat, when the leader heartbeat interval has passed since the last. A follower
-that has had no commit position or new leadership term from its leader for the leader
-heartbeat timeout holds an election; a leader whose active members fall below a quorum
-holds one too, counted in `cluster.leader_quorum_losses`. A follower whose image of its leader's
-log is no longer available (`spec/client-protocol.md`, "Events", unavailable image)
-holds one as well, counted in `cluster.log_images_lost`: it can append nothing more
-from an image it does not have, and the image it joins after is checked where it
+position too, so that either keeps it active (ADR 0083). A member counts toward the
+quorum position only when it is active, its last report was for the leader's term,
+and the position is at or past the leader's term base log position: a position below
+the base, a canvass position for an older term and an append position for an older
+term count for nothing, since a member whose highest recorded term is older may vote
+for a log that lacks what the leader would commit, Raft's rule that a leader commits
+no older term's entries by counting replicas (ADR 0058). The quorum position is the
+quorum-th highest position among the members that count, 0 when fewer than a quorum
+count; the commit position is the lesser of the quorum position and the leader's own
+append position, and it does not fall but in the one case below: during an election
+it stays where it was until a quorum has recorded the leader's term, and then it
+becomes the term base log position. The `commit-position` vectors pin the count. The
+leader sends commit position to every follower when it rises and, as its heartbeat,
+when the leader heartbeat interval has passed since the last. A follower that has had
+no commit position or new leadership term from its leader for the leader heartbeat
+timeout holds an election; a leader whose active members fall below a quorum holds
+one too, counted in `cluster.leader_quorum_losses`. A follower whose image of its
+leader's log is no longer available (`spec/client-protocol.md`, "Events", unavailable
+image) holds one as well, counted in `cluster.log_images_lost`: it can append nothing
+more from an image it does not have, and the image it joins after is checked where it
 joins (state 15).
+
+**A commit position past a member's log.** A leader tells its commit position to a
+follower that holds less, as one that is catching up does. Such a member goes on from
+that position only while it follows the leader that told it. As it begins to lead a
+term, and as it takes a leader, going to follower replay or to follower log
+replication, its commit position becomes the lesser of that position and its own
+append position, before it reads the position that the new leader names (ADR 0225).
+Where a quorum still holds the entries above its end, the leader it takes holds them,
+and tells their position again. Where none does, they are gone, and so is their
+position: the entries written there next are committed when a quorum holds them, as
+any are. A member that begins to lead adds the bytes by which the position fell to
+`cluster.committed_bytes_given_up`, since no voter that took part in its election
+held those entries. That is the least that is gone: what was committed after the last
+position the member was told is not in it, so 0 does not show that nothing is gone. A
+follower counts nothing: its leader can hold them.
 
 **Logs compared.** One log is at least another when its log leadership term id, the
 highest term in its record, is higher, or equal with a log position at least the other's: the
@@ -2772,6 +2787,7 @@ that a reader of a counters file knows which transition it saw.
 | `cluster.leader_quorum_losses` | a leader whose active members fell below a quorum, once each time they fall: the election's leader holds an election, which in leader log replication and leader ready is its election failed, counted in `cluster.elections_failed` too (ADR 0082) |
 | `cluster.images_beyond_bound` | an image announced on a subscription that the member polls in its duty cycle and that held 256, which is not read ("Values"; ADR 0223). The member's read of its own committed log, and the load of a snapshot at its start, pass over another replay's image and count nothing |
 | `cluster.images_gone` | an image whose log the driver had removed before the member could open it, its publisher having left while the member was held up; counted where the one above is (ADR 0223) |
+| `cluster.committed_bytes_given_up` | the bytes between the end of the member's log and the highest commit position a leader had told it, added as the member begins to lead a term: at least that much of what was committed is gone ("A commit position past a member's log"; ADR 0225) |
 | `cluster.log_images_lost` | a follower whose image of its leader's log was no longer available, so that it held an election |
 | `cluster.elections_failed` | an election that failed in a state and began again at init |
 | `cluster.elections_closed` | an election that closed: leader ready to closed, the term's first entry appended, or follower ready to closed, the append position sent |

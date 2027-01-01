@@ -53,16 +53,19 @@
 //! - A test that starts child processes while another thread of it chooses a port. A
 //!   port is tried by binding a socket, and on macOS a socket is marked close-on-exec
 //!   a moment after it is created, so a child started in that moment keeps the socket
-//!   and the port. Two tests that take this file start child processes:
-//!   `tests/throttle.rs`, whose three members are processes, and
-//!   `crates/cavalry/tests/feed_held_still.rs`, whose six feeds are. Each is a program
-//!   with no test harness that chooses all its ports on its one thread before it starts
+//!   and the port. Three tests that take this file start child processes:
+//!   `tests/throttle.rs`, whose three members are processes,
+//!   `crates/cavalry/tests/feed_held_still.rs`, whose six feeds are, and
+//!   `crates/cavalry/tests/cluster_faults.rs`, whose members and services are. Each is
+//!   a program with no test harness that chooses all its ports on its one thread before it starts
 //!   its first child; `feed_held_still` then starts a thread for each child, which reads
-//!   the child's output and creates no socket. So no socket is being created when a
+//!   the child's output and creates no socket. `cluster_faults` creates sockets while its
+//!   children start, its relay's and its clients' drivers', and each is bound to port 0 or
+//!   to a port no child binds. So no port that a child is to bind is being tried when a
 //!   child starts. A slot's lock is such a socket too, taken at a choice: at the first,
-//!   and at the one that spends a slot. Both programs choose fewer ports than a slot
+//!   and at the one that spends a slot. The three programs choose fewer ports than a slot
 //!   holds, all before their first child, so they take their one lock first too.
-//!   A third, `crates/cavalry-client/tests/publication.rs`, takes this file and starts
+//!   A fourth, `crates/cavalry-client/tests/publication.rs`, takes this file and starts
 //!   one child, itself, for one test: no test in the parent process chooses a port, and
 //!   the child runs that one test on one thread, which chooses its one port after it
 //!   has started.

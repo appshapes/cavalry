@@ -353,6 +353,78 @@ fn a_service_takes_no_commit_position_stored_after_its_member_named_another_reco
     member.close();
 }
 
+/// A service holds no commit position of its member's longer than the recording that the
+/// member named with it (ADR 0225; work item 896). The member had been told a commit
+/// position far past the end of its log, and the service's handle took it. Then the member
+/// goes on with a new leader: it names no recording, its commit position falls to the end
+/// of its log, and it names the next recording. The service opens the log again, in the
+/// same process, and its new handle takes the position that fell. It is handed nothing of
+/// the next recording, which holds entries already, until the member calls them committed.
+#[test]
+fn a_service_that_opens_the_log_again_takes_the_commit_position_that_fell() {
+    let mut member = Member::start("fell");
+    let first = member.record(71, 10);
+    let (first_id, first_end) = member.stop(first);
+    let live = member.record(72, 12);
+    let live_id = live.recording.recording_id();
+    let told = 1_000 * ENTRY;
+    member.name(live_id, first_end, &[(first_id, 0, first_end)], told);
+
+    let mut service = Cavalry::connect_to(&member.dir).expect("the service's client connects");
+    let mut log = open(&mut service, 0);
+    let mut read = Read::new();
+    wait("the service read the first recording", || {
+        poll(&mut log, &mut read);
+        log.is_ended()
+    });
+    assert_eq!(log.position(), first_end);
+    assert_eq!(
+        log.commit_position(),
+        told,
+        "the control: it took the number"
+    );
+    log.close(&mut service).expect("the handle closes");
+
+    // The member takes a new leader with its log ending at `first_end`.
+    member.log_recording_id.store_release(-1).expect("stores");
+    member
+        .commit_position
+        .store_release(first_end)
+        .expect("stores");
+    let next = member.record(73, 12);
+    member.name(
+        next.recording.recording_id(),
+        first_end,
+        &[(first_id, 0, first_end)],
+        first_end,
+    );
+    let mut log = open(&mut service, first_end);
+    assert_eq!(log.recording_id(), next.recording.recording_id());
+    let until = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < until {
+        poll(&mut log, &mut read);
+    }
+    assert_eq!(log.commit_position(), first_end, "the number that fell");
+    assert_eq!(
+        read.len(),
+        10,
+        "an entry that is not committed was handed over"
+    );
+
+    member
+        .commit_position
+        .store_release(first_end + ENTRY)
+        .expect("stores");
+    wait("the service reads what is committed now", || {
+        poll(&mut log, &mut read);
+        log.position() == first_end + ENTRY
+    });
+    assert_eq!(read.last(), Some(&(first_end, 10, 73)));
+    log.close(&mut service).expect("the handle closes");
+    service.close().expect("the service's client closes");
+    member.close();
+}
+
 /// The committed log's controlled poll (ADR 0114, ADR 0118): the handler says for each
 /// entry whether the read takes it. An entry it aborts is left, with the log's
 /// position before it, and is handed over again; a break takes its entry and ends

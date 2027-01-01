@@ -219,7 +219,15 @@ that an agent wrote only after a person has read its diff.
   temporary directory, which the runner empties before and after every job. `df -h
   /home/runner/actions-runner/_work` on `kip` prints what is left; the soak's volume
   is another one and is not the tests' to use
-  ([Set up a soak host](set-up-a-soak-host.md)).
+  ([Set up a soak host](set-up-a-soak-host.md)). A test with three members takes up to
+  3 GiB while it runs, because a driver on Linux reserves the whole of each log buffer,
+  and four run at a time.
+- **`cluster_faults` ends with `no test was begun`.** The same line says why. Where it
+  names a directory and what is free, there is less room than its tests can take, 23 GiB
+  for four at a time: free some, as for the entry above. Where it says that the directory
+  is in memory, the runner's `TMPDIR` is not on a disk. Where it names `setpriv`, the
+  package `util-linux` is missing or too old, and no member would end with a run that is
+  killed.
 - **Every cluster test fails at once, with waits that ran out.** Something else is
   taking `kip`'s processors or its disk. `uptime` there prints the load: the soak
   alone is about 1.5. Find what runs, and start the night again when it has ended.

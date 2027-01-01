@@ -799,6 +799,17 @@ deleted](#when-a-recording-of-a-members-log-was-deleted) first.
 - `WARN cluster.images_gone`: a peer or a cluster client left while this member's process
   was held up for more than 1 s. Nothing committed is lost. Look for what holds the process
   up: `doctor` on this host reports CPU throttling.
+- `cluster.committed_bytes_given_up` above 0: this member was elected without entries that
+  the cluster had committed, and at least that many bytes of them are gone from the
+  cluster's log. It happens only when the voters that held them lost their log
+  directories, were started on new ones, or had the end of their logs truncated. Keep every old log directory of the cluster,
+  since one of them can hold the entries. No command of this version puts them back. What
+  is committed from then on is on a quorum, as before. A count of 0 does not show that
+  nothing is gone: the member counts from the last position it was told. It starts again
+  at 0 with the member. `doctor` does not print that counter: read it from the `counters`
+  file in the driver's directory ([the counters file](../reference/counters-file.md)).
+  [ADR 0225](../decisions/0225-hold-no-commit-position-past-the-end-of-a-members-own-log.md)
+  has the reason.
 - `WARN cluster.leader_heartbeat_timeouts`: the follower heard nothing from its leader
   for 10 s and began its election again. Check that the leader runs, that `doctor` on
   the leader's host shows no `cluster-quorum-lost`, and that this host reaches the
