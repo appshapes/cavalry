@@ -42,10 +42,21 @@ below it. A later leader needs the vote of one of them, and a member votes for n
 highest term is lower ("Logs compared"). So every later leader holds those entries, also
 when the election in which the position was told fails.
 
-**What a service sees.** A service reads up to its member's commit position in every state.
-So the new leader's own service can now read the last entries of the terms before, up to the
-base, while the election still runs. They are committed. Sessions, timers and replies of the
-new term begin after the election has closed, as before.
+**Who reads further, sooner.** Whoever reads a member's committed log reads up to the
+member's commit position, in every state. By reading the code, these can now reach the end
+of the terms before while the election still runs:
+
+- **The new leader's consensus module,** for its table of sessions. Where it meets an
+  earlier term's entry that asks for a snapshot, it takes that snapshot sooner.
+- **The new leader's service,** which applies those entries sooner.
+- **Not the service of a follower in follower log replication (state 9).** Its member names
+  no live recording until it has joined the log, and a service starts no replay without one.
+
+**What a client sees does not come before the election has closed.** A service answers an
+entry only while its member leads that entry's term, and the new leader leads a later one. It
+accepts connects, sends the new leader event, and appends timer events and the entries that
+ask for a snapshot only with its election closed. The new leader event can follow the close
+sooner, since the read it waits for may be done by then.
 
 **The cluster in memory refuses an append while no other member has joined the log,** as a
 real publication does. Before, it took one, and no test or search in memory could find this
@@ -75,6 +86,11 @@ In memory, on commit fc18ee8a with ADR 0213's change, `tests/shorter_follower.rs
   without this change either, in 30 of 30.
 
 The runs on drivers are on work item 857 and in the pull request.
+
+The change adds no work for a message. It runs once in an election, in leader log
+replication, and sends one commit position more to each other member. A leader whose election
+has closed runs the code it ran before. That is a reading. No bench row covers it, since the
+bench links no `cavalry-raft` (ADR 0052). The allocation tests cover the closed path.
 
 ## Consequences
 
