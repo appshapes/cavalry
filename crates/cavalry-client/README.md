@@ -158,8 +158,12 @@ The client API implementation, re-exported by the `cavalry` crate. Data plane.
   leader. Once a program has read a reply of a term, it reads no reply to an entry
   of an earlier term: where its service answers each message at the message's own
   entry, a message it offered in an earlier term that has no answer yet has none
-  coming, and it sends the message again (ADR 0121). `poll` is the session's duty
-  cycle too: it sends a
+  coming, and it sends the message again (ADR 0121).
+  A missing answer does not say that the message is not in the log. A message
+  offered again can be there twice, and a service then applies it twice. Give each
+  message an id of its own, and have the service keep the ids it has applied in
+  its state and pass over a message it has seen.
+  `poll` is the session's duty cycle too: it sends a
   keepalive when 500 ms have passed since the session last sent anything, turns the
   session to a new leader when the cluster elects one, and closes it when the cluster
   says so, after which `closed()` gives the reason. A session whose leader is lost,

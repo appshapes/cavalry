@@ -11,3 +11,7 @@
   disk](docs/how-to/run-a-cluster.md#free-room-on-a-members-disk): `cavalry record
   --delete` on a member's own log can lose committed entries, and `cavalry doctor` names
   that command.
+- The clients' pages and [the tutorial on a cluster](docs/tutorials/run-a-cluster.md) say
+  what a missing answer means: the message can be in the log all the same, so one that is
+  sent again can be applied twice. A program gives each message an id of its own, and its
+  service passes over one it has applied.

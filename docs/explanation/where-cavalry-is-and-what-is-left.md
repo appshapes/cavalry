@@ -294,17 +294,21 @@ kept up was replaced in every run of the tests.
   that grows with the cut.** It ends by itself: after up to 15.6 s in the cuts of
   about a minute that were tried, and after up to 125 s in those of 10 minutes. This
   was shown in memory, and has not been made on running drivers.
-- **When every member is killed and started again at once, the cluster can commit for
-  about 10 s while no client is answered.** One of the members is elected within about
-  a second. By the code, a service program that ran on beside a killed member notices
-  only when that driver's last sign of life is older than the driver timeout, 10 s. An
-  entry that was committed before the service opened its log again is never answered:
-  nothing is lost, but the client does not learn that its entry was committed. The
-  counts of one run on three members fit this: the cluster committed 1.4 s after the
-  last start, the client had no answer for 11.7 s, 2,037 of its messages were in the
-  log, and 220 were answered. It does not come when the leader alone is stopped and
-  started again at once: in four of four runs the others elected another member, whose
-  service ran, and the client had no answer for 10.4 to 10.8 s.
+- **After every member was killed and started again at once, no client is answered for
+  about 10 s, though the cluster commits.** A service program that ran on beside a
+  killed member notices only when that driver's last sign of life is older than the
+  driver timeout, 10 s. What was committed before the service opened its log again is
+  never answered: nothing is lost, but the client does not learn that its entry was
+  committed. In one run on three members the cluster had a leader after 1.5 s and the
+  client had no answer for 10.1 s; 1,939 of its messages were in the log, and 405 were
+  answered. The build had the mends of work items 853 and 857. A service started after
+  its member avoids the wait. It does not come after a stop with `SIGTERM`, nor when
+  the leader alone is back at once: the others then elect another member, in about 11
+  s.
+- **A cluster does not pass over a message that a client sent twice.** A missing
+  answer does not say that the message is not in the log: in the run above, 1,534
+  messages were in it and had no answer. A program that sends again gives each message
+  an id of its own, and its service passes over one it has applied.
 
 The steps, where there are any, are in
 [Run a cluster of three members](../how-to/run-a-cluster.md#when-it-does-not-work).

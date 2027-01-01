@@ -467,6 +467,20 @@ committed once a quorum, two of three, has it on disk.
   stopped, and the cluster stood still when they were back. By the code the same can
   follow when the followers are cut off from the leader and from each other for longer
   than 10 s.
+- The cluster commits, and no client is answered for about 10 s after every member was
+  killed and started again at once. The service program beside a killed member ran on,
+  or was started before its member: it holds on to the killed driver until the driver
+  timeout, 10 s. Start the service program again **after** its `cavalry run` has
+  started. In one run of each on three members, the client then had no answer for 1.2
+  s, against 10.1 s with the service left running and 9.4 s with the service started
+  first. After a stop of every member with `SIGTERM` it was 0.8 s, with the service
+  left running. In these runs the service connected again by itself when its client
+  closed. By the code, a program that does not stays away until you start it again,
+  after a kill and after `SIGTERM` alike.
+
+  What the cluster committed before the service was back is in the log and is never
+  answered. A client that sends such a message again has it in the log twice
+  ([`crates/cavalry-client/README.md`](../../crates/cavalry-client/README.md)).
 - The cluster commits, and one follower stays behind. `cavalry doctor` on that member
   prints `WARN recording-write-failed`, and does not say that the member is behind:
   run it twice, and in the `note cluster-member` line the append position stays the

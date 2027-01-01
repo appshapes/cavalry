@@ -143,7 +143,14 @@ A reply is no delivery. The terms of the replies a handler is given never fall: 
 reply of a term below one already handed over is stale, is passed over, and is counted
 in `session.staleReplies()` (ADR 0121). A message whose leader was lost before it
 committed is answered by nobody. A program that needs an answer offers again when
-none comes. `session.closed()` is `null` while the session is open, and then the
+none comes.
+
+A missing answer does not say that the message is not in the log. A message offered
+again can be there twice, and a service then applies it twice. Give each message an id
+of its own, and have the service keep the ids it has applied in its state and pass
+over a message it has seen.
+
+`session.closed()` is `null` while the session is open, and then the
 reason: `"TIMEOUT"`, `"NO LEADER"` or the detail of the cluster's closed event.
 `session.leaderMemberId()` and `session.leadershipTermId()` say whom the session
 sends to, and `session.sessionId()` is the id the leader gave it. `session.close()`
