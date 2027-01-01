@@ -206,6 +206,27 @@ in `counters.toml`) with a release store, so that the driver's acquire load of t
 position orders the subscriber's reads before any cleaning. A subscriber whose position
 is at or past the end of stream position has seen everything the publication wrote.
 
+The driver may withdraw a log that a subscriber has not read to its end
+("Closing"; `spec/udp.md`, "The receiver"). The subscriber then decides, before it lets
+the log go, whether it read the whole stream. It may still read the log: removing it
+unlinks the file, which the subscriber has mapped, and the driver stores the end of
+stream position, when it knows one, before it sends `unavailable image`.
+
+1. It passes each padding frame that is committed at its position.
+2. When a data frame, or a frame that fails its check, is committed at its position, the
+   image went `unread`.
+3. Otherwise, when its position is at or past the end of stream position, it read the
+   whole stream, and nothing is reported.
+4. Otherwise, when no end of stream position is stored, the end was not seen:
+   `end-not-seen`. It read everything up to its position, and the publisher may have sent
+   more. A frame that arrived behind a gap is not delivered, and is not looked for.
+5. Otherwise the image went `unread`.
+
+It looks at the frame before it compares the positions, because the driver closes a
+publication whose tail is outside its bound at the consumer position ("The driver",
+"Checks"), which is below what the publisher wrote. What the subscriber reports is in
+`spec/client-protocol.md`, "An image that goes" (ADR 0220).
+
 A read may be bounded by a limit position: it stops, as at a length of 0, before the
 first frame that begins at or past the limit, whether that frame is committed or not. A
 frame that begins below the limit is delivered whole, wherever it ends. A limit at or

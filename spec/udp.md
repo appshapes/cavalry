@@ -498,7 +498,8 @@ subscribing on that address, to another client's closed publication. A destinati
 receiver that had not read the publication's tail gets no retransmission of it: its
 image sees no more frames, and it reports that absence as it does when the publisher's
 driver stops, by the image's liveness timeout and an `unavailable image`, never as a
-stream that ended whole. A cluster member does this when it led and now follows another
+stream that ended whole: a subscriber with no message left at its position is told
+`end-not-seen` (`spec/client-protocol.md`, "An image that goes"; ADR 0220). A cluster member does this when it led and now follows another
 leader on its own `log` endpoint (`spec/cluster.md`, "The log"), and loses nothing by
 it: the tail a follower lacks from the leader that stepped down is the next leader's to
 supply, or is no part of the log the cluster committed. Once
