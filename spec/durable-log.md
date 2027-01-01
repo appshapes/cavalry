@@ -689,7 +689,9 @@ named, whatever its base (`spec/cluster.md`, "Messages during an election"; ADR
 value and checksum, before the vote or request vote that raises it is sent. It writes
 the vote floor in one synced write, the position and its checksum, once for each
 floor, when the member takes a leader with its log empty and before it records a term
-(`spec/cluster.md`, "A member that lost its log"); asked for a position below 0 or not
+(`spec/cluster.md`, "A member that lost its log"), or at a start that finds the last
+recordings of its log missing, before it writes the log recordings file ("A member's
+start" there; ADR 0213); asked for a position below 0 or not
 a multiple of 32, it writes nothing, `floor`, the writer's fault; a floor asked for
 while it holds one is refused the same way. A member that cleared its floor stores a
 new one the same way, when it takes a leader with its log empty again. It clears the
