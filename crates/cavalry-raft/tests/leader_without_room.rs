@@ -153,8 +153,9 @@ fn starting_a_member_again_ends_its_wait() {
         let mut safety = Safety::new(&[0]);
         let mut cluster = Cluster::with_election(&[0], 1).expect("one member");
         safety.run(&mut cluster, 20);
-        cluster.offer(b"before").expect("the leader appends");
+        let before = cluster.offer(b"before").expect("the leader appends");
         safety.run(&mut cluster, 20);
+        assert_eq!(cluster.commit_position(0), Some(before));
         cluster.fill(0);
         cluster.offer(b"no room").expect("the publication takes it");
         let gave_up = |cluster: &Cluster| {
@@ -171,7 +172,7 @@ fn starting_a_member_again_ends_its_wait() {
 
         cluster.free(0);
         if starts_again {
-            cluster.restart(0);
+            safety.restart(&mut cluster, 0);
         }
         let mut waited = 0;
         while cluster.role(0) != Some(Role::Leader) {
@@ -180,6 +181,11 @@ fn starting_a_member_again_ends_its_wait() {
             assert!(waited < 45_000, "it did not lead again");
         }
         println!("started again: {starts_again}; it led after {waited} ms");
+        safety.run(&mut cluster, 20);
+        assert!(
+            cluster.commit_position(0) > Some(before),
+            "it commits again"
+        );
         if starts_again {
             assert!(waited < 1_000, "the start did not end the wait");
         } else {
