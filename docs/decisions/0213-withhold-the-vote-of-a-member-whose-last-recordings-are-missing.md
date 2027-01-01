@@ -164,9 +164,9 @@ counts, and the runs on real members, are in the pull request.
   then leads. A run in memory for this record had nobody lead in 300 s without that step, on
   20 of 20 seeds, and the third voter lead with it, on 20 of 20. The test that is kept,
   `a_voter_shorter_than_the_one_that_withholds_leads_only_once_that_one_starts_anew`, has 5
-  seeds and waits 120 s. That gives up every entry the third voter lacks, and a committed
-  one can be among them. Before this record, the cluster could have gone on without such
-  entries and said nothing.
+  seeds and waits 120 s. The step gives up every entry the third voter lacks, and a
+  committed one can be among them. Before this record, the cluster could have gone on
+  without such entries and said nothing.
 - **A member that runs on after the deletion is not held by this rule.** It remembers the
   end that its log had, votes, and can be elected. In memory it was, on 160 of 160 runs with
   three voters, one of them behind and the leader lost. It told nothing above the last

@@ -953,10 +953,11 @@ committed once a quorum, two of three, has it on disk.
     print this line and has a `cluster.append_position` above 0. Take step 2 of the entry
     before this one. It gives up the same: every entry that the voter which is then
     elected does not hold.
-  - Only when you know that recordings were deleted from the end of every voter's log:
-    every voter prints this line, and nobody leads. Nothing ends that by itself. Start the
-    cluster again as a new cluster, every member on a new log directory, which gives up
-    everything the cluster committed.
+  - Only when you know that recordings were deleted from the end of every voter's log,
+    or of every voter's that is left when the log directories of the others are gone for
+    good: every voter that runs prints this line, and nobody leads. Nothing ends that by
+    itself. Start the cluster again as a new cluster, every member on a new log
+    directory, which gives up everything the cluster committed.
   - The only voter of a cluster leads with the log it has left, and prints this line from
     then on. A cluster of one member commits nothing, with this line or without it.
 
@@ -1217,10 +1218,12 @@ cluster.vote_floor` for it, and the member gives no vote until it has caught up.
   has gone. Leave the leader running: nothing more is to do. If the leader's recordings
   were deleted too, no follower can catch up from it. Do not wait for the line then, go
   on once the member runs, and start the leader again last. When every voter runs, one
-  with its whole log is elected, and the others catch up with it. If nobody is elected
-  within two minutes, every log that is whole can be behind what the others have left.
-  Under `WARN cluster.vote_floor`, above, the entry on recordings that were deleted from
-  the logs of some voters has the step, and what it gives up.
+  whose recordings were not deleted is elected, and the others catch up with it. **An
+  entry that only the members with deleted recordings held is gone, and nothing says
+  so.** If nobody is elected within two minutes, the voters with whole logs can be
+  behind what the others have left. Under `WARN cluster.vote_floor`, above, the entry on
+  recordings that were deleted from the logs of some voters has the step, and what it
+  gives up.
 - **The leader is lost too.** First start the member whose recordings were deleted again,
   on the log directory it has. If it goes on as it is, it can be elected, and the other
   members cannot copy from it what was deleted. Then start the lost leader again on the log
