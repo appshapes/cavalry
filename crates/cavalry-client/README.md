@@ -340,8 +340,7 @@ The client API implementation, re-exported by the `cavalry` crate. Data plane.
   the call is `cavalry_cluster_service_restore` (`spec/c-abi.md`, "A service's
   snapshot and its start"; ADR 0146). Such a program needs its member's whole log:
   the member's `cluster.log_purge_position` rises once the service takes
-  snapshots, and assumes a program that calls `restore`, so beside a program that
-  takes snapshots and never calls it, nothing may be purged. For the entries of
+  snapshots, also beside a program that never calls `restore`. For the entries of
   the term its snapshot was taken in, a service that started from one answers on
   its member's counters alone: a member that says it leads a term is the member
   that term's first entry names (ADR 0132).

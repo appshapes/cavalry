@@ -27,7 +27,9 @@ use cavalry::{
     Cavalry, ClientError, Driver, FOLLOW_LENGTH, IdleStrategy, Idler, Image, NULL_LENGTH,
     NULL_POSITION, Positions, Replay, Subscription, doctor, index,
 };
+use member_log::Cut;
 
+mod member_log;
 mod snapshot;
 
 /// The sections of the book the command's messages name (ADR 0197).
@@ -1070,6 +1072,27 @@ fn record(config: &Config, action: RecordAction) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // A recording of a cluster member's log is the member's to cut: a member that lost a
+    // part of its log by command votes without what it acknowledged (ADR 0213, ADR 0215).
+    let cut = match action {
+        RecordAction::Start { .. } => None,
+        RecordAction::Stop { recording_id } => Some((Cut::Stop, recording_id)),
+        RecordAction::Truncate { recording_id, .. } => Some((Cut::Truncate, recording_id)),
+        RecordAction::Purge { recording_id, .. } => Some((Cut::Purge, recording_id)),
+        RecordAction::Delete { recording_id } => Some((Cut::Delete, recording_id)),
+    };
+    if let Some((cut, recording_id)) = cut
+        && let Err(refusal) = member_log::may_cut(
+            client.counters(),
+            config.log_dir.as_deref(),
+            cut,
+            recording_id,
+        )
+    {
+        eprintln!("cavalry record: {refusal}");
+        let _ = client.close();
+        return ExitCode::FAILURE;
+    }
     let outcome = match action {
         RecordAction::Start { stream_id, channel } => client
             .start_recording(&channel, stream_id)

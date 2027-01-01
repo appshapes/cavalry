@@ -368,7 +368,7 @@ func run(service *cavalry.ClusterService) error {
 The state must be a function of the entries the handler was handed, and of nothing
 else: every member's service gives its own, and a start from any of them must reach
 what the others hold. A program that never calls `Restore` reads the log from
-position 0 at every start, and its member's log can then not be purged.
+position 0 at every start, which takes longer as the log grows.
 
 `Snapshot` and `Restore` wait for the driver under the client's lock ("Threads"): a
 second at the most for each step of a snapshot's own, the response timeout, 10 s, for an

@@ -282,7 +282,7 @@ So ask two things before you stop a voter that runs, whatever the reason:
      deleted whole ones. A job that deletes recordings by age or by size is such
      a program. The last recording can go too: while the member is down, in an election,
      and once its recording stopped on a full disk. So is `cavalry
-     record`, and every program of which
+     record`, where it cannot see that the log is a member's, and every program of which
      you cannot tell what it cut. It is a reason too when only the oldest recordings
      seem to be gone: one of them can have reached past the ones after it, and nothing
      shows that afterwards.
@@ -456,19 +456,9 @@ deleted](#when-a-recording-of-a-members-log-was-deleted) first.
   read`: the last recordings of the member's log are gone, and the log that is left
   ends below the position the member's start would read it from. A truncation
   never cuts that far, so a recording at or above the snapshot's position was
-  removed, as by a `cavalry record --delete` of one recording too many. Delete, with
-  `cavalry record --delete`, only the recordings of a member's log that stopped
-  at or below the position its log is needed from, which the member's gauge `cluster.log_purge_position` holds while
-  it runs: the lower of the positions of its newest snapshot and of its service's.
-  That position assumes a service whose program calls `ClusterService::restore`
-  before its first poll. A service whose program takes snapshots and never calls
-  it reads the member's log from position 0 at every start: beside it, delete
-  nothing, whatever the gauge says. The member cannot tell the two apart. And the
-  position is of the newest snapshots the member lists: delete by it only while
-  this member's `cluster.snapshots_passed_over` and
-  `cluster.service_snapshots_passed_over` are 0, since a start that passed a
-  snapshot over read its log from an older one, or from position 0, and the next
-  start does so again.
+  removed, as by a `purge recording` that a program sent. Cut
+  nothing of a member's log: `cavalry record` refuses it, and a program that calls the
+  client's functions itself is not refused.
   Start the member with the log directory it had, whole. If that directory is
   lost, do as for a directory with no file, above.
 - `cavalry run: member refused (log-short)`: the `catalog` in the member's log
@@ -508,8 +498,7 @@ deleted](#when-a-recording-of-a-members-log-was-deleted) first.
   other two elect a leader and commit the entries they hold. Room on
   the disk alone does not mend it, since the stopped recording does not start again by
   itself. Free space as [Free room on a member's disk](#free-room-on-a-members-disk)
-  says, and by no command that `doctor` names, since one of them can lose committed
-  entries. Wait until `doctor` on another member says `the leader` and `election
+  says. Wait until `doctor` on another member says `the leader` and `election
   closed`, before you start the member again. When `doctor` prints `WARN
   cluster.vote_floor` for another member, do not wait for a leader, since none comes
   while this one is stopped. The reason to wait: a leader that is back as the others
@@ -543,8 +532,7 @@ deleted](#when-a-recording-of-a-members-log-was-deleted) first.
   there is room again. The other two go on committing, and until this member has
   caught up the cluster tolerates no failed member.
 
-  Free space as [Free room on a member's disk](#free-room-on-a-members-disk) says, and
-  by no command that `doctor` names, since one of them can lose committed entries. Read
+  Free space as [Free room on a member's disk](#free-room-on-a-members-disk) says. Read
   [Before you stop a member](#before-you-stop-a-member). Then stop that member with
   `SIGTERM`, and start it again on the log directory it had. It
   then follows the leader and catches up, and nothing committed is lost.
@@ -1232,43 +1220,6 @@ is free. It does not know how fast your log grows: when it writes a tenth of the
 within a day, begin earlier. All the logs of a cluster grow alike, so the other members
 need the same soon.
 
-`doctor` can also print `log-directory-space`, when under a tenth of the file system
-is free, and `recording-over-half`, when one recording takes over half of it, as a
-member's log can on any disk as it grows. They name `cavalry record --stop`, `--purge`
-and `--delete`, ready to run, and the recording they name can be the member's log: its
-own copy of what the cluster committed. **Do not run them for it, and never
-`--truncate` either: committed entries can be lost.** In 0.1.0 `cavalry record` does
-not refuse them for being a member's log. The one exception is `cavalry record
---delete` of a whole recording that stopped at or below the position which `member
-refused (listed-recording)`, above, gives, under every condition there. Never run
-`--purge` for it: the member then reports a log whose bytes are gone.
-
-The same holds for a recording that the member's `snapshots` file names, its own
-snapshots and its service's: cut none of them. This is by the code, and no run has
-tried it. A member that has lost its newest snapshot starts from an older one, or
-reads its log from position 0. Where its log no longer reaches back that far, it
-refuses to start. When that is so on two of three members, the state that the deleted
-part of the log had built can be lost, since the snapshots were the only copies of it
-that those members had.
-
-A member whose last recordings were deleted finds them missing at its next start, and
-gives no vote until it has caught up with a leader ([ADR
-0213](../decisions/0213-withhold-the-vote-of-a-member-whose-last-recordings-are-missing.md)).
-In one run on three members, the recording of a follower's log was deleted, a third
-member was behind, and the leader was then lost. Nobody was elected in 85 s without the
-old leader, and all 817 answered entries were kept. **A start does not see a truncation
-or a purge.** By the code, it takes a log that `--truncate` shortened as it is, unless
-the log then ends below the member's snapshot. It takes a log whose first bytes
-`--purge` removed for a whole one. In both cases the member votes. After `--stop` alone,
-on a follower the member records no more of the log, and on the leader the cluster
-commits nothing. Stop that member and start it again on its log directory, and it
-catches up. `--purge` and `--truncate` have not been tried.
-
-Two parts of the line `WARN recording-write-failed` are not for a member. Leave out
-"then start the recording again": the member does that by itself. Leave out "move the
-log directory", but for the whole copy below: on an empty one the member starts
-without its log and without a vote.
-
 **Give `cavalry doctor` the member's log directory each time,** in this section and its
 parts, for the member that you move and for every other one:
 
@@ -1410,6 +1361,78 @@ when the host loses its power, can cost entries that the member acknowledged.
    two, and keep both: the copy can lack old entries, and the old directory lacks the new
    ones. Do as for a member that lost its log directory, in the entry on a directory with
    no `log-recordings` file, above.
+
+### What cavalry record refuses
+
+**Never cut a member's log: committed entries can be lost, or a member that loses its log
+directory cannot come back.** `cavalry record` refuses a cut when it can see that the
+recording is a member's. What it refuses, it does not send, and it says why:
+
+- `--stop`, `--truncate`, `--purge` and `--delete` are refused for every recording of a
+  member's log. To end the member's recording, stop the member.
+- All four are refused for the newest snapshot of the member and of its service. An older
+  one can go while the member runs, its service has started from a snapshot, and no start
+  passed one over.
+- When the driver hosts a member, the command has to know the member's log directory.
+  Name it with `--log-dir` when it is not the default one.
+- While the member records no live log, every cut on that driver is refused, a recording of
+  another program included, since nothing shows then which directory is the member's. That
+  is so in an election, while the member catches up, and once its recording stopped on a
+  full disk. Wait until `cavalry doctor` says `election closed`. When that does not come
+  within five minutes, read the entry above on what `doctor` prints for the member. When
+  another program recorded stream 100 on this driver before the member did, stop that
+  program, read [Before you stop a member](#before-you-stop-a-member), and start `cavalry
+  run` again. When the disk is full, move the member as above.
+
+**Four ways stay open, and nothing refuses them:**
+
+- **A program that calls the client's functions itself,** such as
+  `Cavalry::purge_recording`, cuts whatever it names. A job that removes old recordings by
+  age or by size does this to a member's log. [Record a stream](record-a-stream.md) has the
+  rule for such a program, in the step that cuts a recording.
+- **Files removed by hand, or an older copy of the log directory put back.** The command
+  has no part in it, and a start does not see every case of it.
+- **A driver that records into a member's log directory and does not run as that
+  member:** it was started without the cluster's settings, or its member is still
+  starting. The command then reads the directory that you name with `--log-dir`, or the
+  default one. When that is another directory than the driver's, the cut goes through.
+  Always name the driver's. Work item 860 is to have the driver say it.
+- **An older log directory of the same member,** left behind when the member was started
+  on a copy or on a new directory. It is often the default one, which the command reads
+  without `--log-dir`. The command nearly always sees that the member does not run on it.
+  It can take it for the right one when the member was killed on it, and the recording of
+  the live log has the same id and comes from the same leader's session in both. Always
+  name the directory that the member runs on.
+
+A member that has lost its newest snapshot starts from an older one, or reads its log
+from position 0. Where its log no longer reaches back that far, it cannot run. After whole
+recordings were deleted, its start is refused. After a purge of a recording's first bytes
+it starts and votes, but cannot read its log: `cavalry run` ends 10 s after the member
+joined a leader's log or was elected. When that is so on two of three members, the state
+that the cut part of the log had built can be lost, since the snapshots were the only
+copies of it that those members had. It can be lost with one such member too, when
+another's log directory is gone for good and the third is behind the cut. This is by the
+code, and no run has tried it.
+
+A member whose last recordings were deleted finds them missing at its next start, and
+gives no vote until it has caught up with a leader ([ADR
+0213](../decisions/0213-withhold-the-vote-of-a-member-whose-last-recordings-are-missing.md)).
+In one run on three members, before the command refused it, the recording of a
+follower's log was deleted, a third member was behind, and the leader was then lost.
+Nobody was elected in 85 s without the old leader, and all 817 answered entries were
+kept. **A start does not see a truncation or a purge.** The command refuses both where
+it can see that the log is a member's, and the ways above stay open. By the code, a
+start takes a log that a truncation shortened as it is, unless the log then ends below
+the member's snapshot. It takes a log whose first bytes a purge removed for a whole one.
+In both cases the member votes. Where the recording was only stopped, a follower records
+no more of the log, and a leader commits nothing. Read [Before you stop a
+member](#before-you-stop-a-member), stop that member and start it again on its log
+directory, and it catches up. Neither a purge nor a truncation has been tried.
+
+Two parts of the line `WARN recording-write-failed` are not for a member. Leave out
+"then start the recording again": the member does that by itself. Leave out "move the
+log directory", but for the whole copy above: on an empty one the member starts
+without its log and without a vote.
 
 ## When a recording of a member's log was deleted
 

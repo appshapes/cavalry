@@ -3140,17 +3140,15 @@ Until then the newest entries are there.
 - A cluster member starts from its newest snapshot. Its start takes its sessions
   from the snapshot and reads its log from the snapshot's position, and no longer
   from position 0, so a start reads the log written since that snapshot: at most
-  the 256 MiB between two snapshots and what was appended after. A member needs
-  its log from that position alone. An operator can purge the recordings of a
-  member's log that end below its newest snapshot while the member is stopped, and
-  a member whose log is in more than 1,024 recordings starts again when its newest
+  the 256 MiB between two snapshots and what was appended after. The start itself
+  needs the log from that position alone. Nothing of the log is to be cut for that:
+  a member that lost its log directory needs another member's from position 0. A
+  member whose log is in more than 1,024 recordings starts again when its newest
   snapshot is at or above where the log it kept begins. A snapshot that a start
   cannot read is passed over for the one listed before it, or for none:
   `cluster.snapshots_passed_over` counts it and `cavalry doctor` reports it, and
   `cluster.snapshot_start_position` says where the member's read began. A service
-  that starts from no snapshot reads its member's log from position 0, so purge
-  nothing above `cluster.log_purge_position`, and nothing at all beside a service
-  whose program does not call `ClusterService::restore`
+  that starts from no snapshot reads its member's log from position 0
   ([ADR 0130](docs/decisions/0130-start-a-member-from-its-newest-snapshot-and-hold-its-log-to-that-position-alone.md);
   [Run a cluster of three members](docs/how-to/run-a-cluster.md#when-it-does-not-work)).
 - A member whose log's last recordings are gone, so that its log ends below the
@@ -3202,12 +3200,11 @@ Until then the newest entries are there.
   doctor`, and the service reads from position 0. A driver that refuses the start
   for anything but the snapshot's recording, a registry at its bound among them,
   makes `restore` return the driver's error, and the program calls it again. The
-  member's counter `cluster.log_purge_position` says from which position its log
-  is needed, the lower of its own snapshot's and its service's: when the service's
-  program calls `restore`, a recording of the member's log that stopped at or below
-  it may be purged while the member is stopped. Beside a service whose program
-  takes snapshots and never calls `restore`, purge nothing: the member cannot tell
-  it apart, and the counter rises all the same
+  member's counter `cluster.log_purge_position` says from which position the next
+  start of this member and its service reads the log, the lower of its own
+  snapshot's and its service's. Nothing is to be purged by it: another member can
+  need the log below it. Beside a service whose program takes snapshots and never
+  calls `restore` the counter rises all the same
   ([ADR 0132](docs/decisions/0132-start-a-service-from-the-snapshot-its-member-names-when-its-program-asks.md);
   [the cluster protocol](docs/reference/cluster.md)).
 - `cavalry-client`: `Restored`, what `restore` found, and

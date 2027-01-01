@@ -3,7 +3,7 @@
 A how-to page: one task, have a cluster's service take a snapshot of its program's
 state and start from it the next time it runs ([glossary](../glossary.md), "service"
 and "snapshot"). Without one, a service reads its member's log from position 0 at
-every start, and no recording of that log can be purged. The page uses the Python
+every start, and that takes longer as the log grows. The page uses the Python
 client; each of the five clients has these calls, in one
 shape ([ADR 0149](../decisions/0149-give-each-clients-service-a-snapshot-and-a-start-from-one-with-the-state-copied-to-the-caller.md)),
 and in Rust they are `ClusterService::restore`, `snapshot_due` and `snapshot`
@@ -147,5 +147,4 @@ and in Rust they are `ClusterService::restore`, `snapshot_due` and `snapshot`
   called after a poll. Call it once, before the first poll, and again only while it
   answers `CAVALRY_CLUSTER_RESTORED_NO_MEMBER`.
 - A service that takes snapshots and never calls `restore` still reads from position
-  0 at every start. Its member's `cluster.log_purge_position` rises all the same, so
-  beside such a service purge nothing: `counters.toml` says so of that counter.
+  0 at every start, though its member's `cluster.log_purge_position` rises all the same.
