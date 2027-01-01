@@ -1058,6 +1058,21 @@ impl Io for MemberIo<'_> {
         if self.world.back_pressured {
             return Ok(false);
         }
+        // A publication with no receiver is not connected and takes nothing: a receiver is
+        // another member's image of it (`spec/udp.md`, "The sender"). A cluster of one
+        // member sends its log to nobody.
+        let publication = self.world.publication_of(self.own);
+        if self.world.disks.len() > 1
+            && !self.world.disks.iter().enumerate().any(|(index, disk)| {
+                index != self.own
+                    && !disk.image_lost
+                    && disk
+                        .image
+                        .is_some_and(|image| Some(image.publication) == publication)
+            })
+        {
+            return Ok(false);
+        }
         let mut bytes = vec![0u8; entry.encoded_length()];
         let Ok(length) = entry.write(&mut bytes) else {
             return Ok(false);
