@@ -5203,7 +5203,7 @@ mod tests {
     #[test]
     fn a_pile_is_a_stopped_recording_the_driver_leaves_alone() {
         use cavalry_log::catalog::CatalogReader;
-        use cavalry_log::dir::Recovery;
+        use cavalry_log::dir::{DirError, Recovery};
         let dir = std::env::temp_dir().join(format!("cavalry-bench-pile-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let pile = build_pile(&dir, 8).expect("the pile");
@@ -5220,9 +5220,19 @@ mod tests {
         }
         drop(reader);
         // The driver's open: recovery leaves the slot as it is, and a recording added
-        // next takes slot 1.
+        // next takes slot 1. Another test of this process may be starting a child just
+        // now, which has a copy of every open file until its exec, `build_pile`'s catalog
+        // with its lock among them. So `locked` is waited out here, for 10 s at most.
         let now = realtime_nanos() as i64;
-        let (mut log, recovery) = LogDir::open(&dir, now).expect("the driver's open");
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let (mut log, recovery) = loop {
+            match LogDir::open(&dir, now) {
+                Err(DirError::Locked { .. }) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                opened => break opened.expect("the driver's open"),
+            }
+        };
         assert_eq!(recovery, Recovery::default());
         assert_eq!(log.catalog().slots(), 1);
         let writer = log
