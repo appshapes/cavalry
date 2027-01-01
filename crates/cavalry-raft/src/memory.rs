@@ -51,7 +51,7 @@ use cavalry_proto::cluster::{LEADER_HEARTBEAT_TIMEOUT_NS, Message, Stream, entry
 
 use crate::consensus::{
     Clock, Consensus, Counts, ElectionState, Io, Log, MembersRefused, Refused, ReplayStopped, Role,
-    base_above, floor_at_start, term_at_or_below, terms_above,
+    base_above, candidate_term_at_start, floor_at_start, term_at_or_below, terms_above,
 };
 
 /// The MTU length the cluster's log positions are computed with: the UDP transport's
@@ -1928,10 +1928,10 @@ impl Cluster {
             disk.recordings_missing = false;
             disk.synced = synced.min(end);
             // The highest term stays known where the record loses it (ADR 0213).
-            if let Some(&(term, base)) = disk.terms.last()
-                && base > end
+            if let Some(term) =
+                candidate_term_at_start(disk.terms.last().copied(), end, disk.candidate_term)
             {
-                disk.candidate_term = disk.candidate_term.max(term);
+                disk.candidate_term = term;
             }
             disk.terms.retain(|&(_, base)| base <= end);
             disk.cut_short = false;

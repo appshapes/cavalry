@@ -62,7 +62,7 @@ use cavalry_shm::counters::generated::{
 
 use crate::consensus::{
     Clock, Consensus, Counts, ElectionState, Io, Log, MembersRefused, Refused, ReplayStopped, Role,
-    base_above, floor_at_start, term_at_or_below, terms_above,
+    base_above, candidate_term_at_start, floor_at_start, term_at_or_below, terms_above,
 };
 use crate::sessions::OpenSession;
 use crate::sessions::{EGRESS_SLOTS, Ingress, Leadership, SessionCounts, SessionIo, Sessions};
@@ -3407,17 +3407,15 @@ impl ConsensusModule {
             write_list(&mut recordings, &kept, [None, None], stopped_at)?;
             list_counts.listed += 1;
         }
-        // A term the member followed and did not vote in stands in its record alone. Where
-        // the record loses it, the candidate term keeps it, stored first: the member could
-        // otherwise follow a leader that the term deposed, and clear its floor behind it
-        // (ADR 0213).
+        // Where the record loses a term, the candidate term keeps it, stored first (ADR
+        // 0213).
         let highest_term = terms.log_leadership_term_id();
-        if highest_term > terms.candidate_term()
-            && terms
-                .terms()
-                .any(|term| term.term_base_log_position > stopped_at)
-        {
-            terms.set_candidate_term(highest_term)?;
+        let last = terms
+            .terms()
+            .last()
+            .map(|term| (term.leadership_term_id, term.term_base_log_position));
+        if let Some(term) = candidate_term_at_start(last, stopped_at, terms.candidate_term()) {
+            terms.set_candidate_term(term)?;
         }
         terms.truncate_above(stopped_at)?;
         if cut_short || terms.log_leadership_term_id() != highest_term {
