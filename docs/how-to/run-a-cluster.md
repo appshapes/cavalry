@@ -125,7 +125,8 @@ committed once a quorum, two of three, has it on disk.
    [candidate term](../glossary.md) stored, and it votes only once it has heard
    every member (work item 476).
    Once every member has followed the first leader and has had its answer, so that
-   `doctor` prints `WARN cluster.vote_floor` for none, a member that stops or starts
+   `doctor` says `election closed` for every member and prints
+   `WARN cluster.vote_floor` for none, a member that stops or starts
    late no longer holds the others back: two of three elect while the third is
    stopped, and the third catches up from the leader when it starts. If the first
    leader stops before that, the others can wait for it: start it again on the log
@@ -422,16 +423,18 @@ committed once a quorum, two of three, has it on disk.
 
   `cavalry run` tries the member's cycle again every 100 ms and stops the member
   after 10 s of failures on end. The other two elect a leader meanwhile.
-- The cluster commits nothing, every member runs, and `cavalry doctor` on the
-  leader's driver directory reports `recording-write-failed`: the leader could not
-  write its log, normally because the file system of its log directory is full. It
-  stays leader, and `cavalry run` prints nothing. Nothing committed is lost. Stop
-  that member with `SIGTERM`: the other two elect a leader and commit the entries they
-  hold. Room on the disk alone does not mend it, since the stopped recording does not
-  start again by itself. Free space, and wait until `doctor` on another member says
-  `the leader` and `election closed`, before you start the member again: a leader that is back as the others begin to vote
-  can leave the cluster without one ("A cluster can go without a leader after its
-  leader restarts", below).
+- The cluster commits nothing, every member runs, and `cavalry doctor` on the leader's
+  driver directory reports `recording-write-failed`: the leader could not write its
+  log, normally because the file system of its log directory is full. It stays leader,
+  and `cavalry run` prints nothing. Nothing committed is lost. Stop that member with
+  `SIGTERM`: the other two elect a leader and commit the entries they hold. Room on
+  the disk alone does not mend it, since the stopped recording does not start again by
+  itself. Free space, and wait until `doctor` on another member says `the leader` and
+  `election closed`, before you start the member again. When `doctor` prints `WARN
+  cluster.vote_floor` for another member, do not wait for a leader, since none comes
+  while this one is stopped. The reason to wait: a leader that is back as the others
+  begin to vote can leave the cluster without one ("A cluster can go without a leader
+  after its leader restarts", below).
 - `cavalry run: member refused (log-forgotten)`: the member's log no longer reaches
   back to where its start reads it from. A member that starts takes its sessions
   from its newest snapshot and reads its log from that snapshot's position, or from
@@ -505,7 +508,7 @@ committed once a quorum, two of three, has it on disk.
   The message says which state its election is in and why it began, from
   `cluster.election_cause`. A leader needs the votes of two of three members. A
   cluster whose members all run and reach each other can stay without a leader too: the
-  three entries after this one have the cases, and what to do. A
+  second and the third entry after this one have the cases, and what to do. A
   member that holds nothing, its log empty and no candidate term stored, as a new
   cluster's members do before their first vote, waits until it has heard every other
   member, for as long as that takes: start the member it has not heard, a first
@@ -536,10 +539,11 @@ committed once a quorum, two of three, has it on disk.
   Start the stopped member on the log directory it kept: the cluster then elects a
   leader. No committed entry is lost.
 
-  When the member on the empty log directory starts at once, the old leader can lead
-  on and commit nothing, and `cavalry doctor` on the member with the empty log
-  directory says to start or restart the members it has not heard, the leader among
-  them. Do not restart the leader: the step is the same, start the stopped member.
+  When the member with the empty log directory was started again at once after its
+  stop, the old leader can lead on and commit nothing, and `cavalry doctor` on the
+  member with the empty log directory says to start or restart the members it has not
+  heard, the leader among them. Do not restart the leader: the step is the same, start
+  the stopped member.
 
   The finding gives the same wrong reason in the two cases below in which every member
   runs and none leads.
@@ -565,13 +569,13 @@ committed once a quorum, two of three, has it on disk.
   consensus code, and was then made on running drivers by losing the first leader's
   answers on the network.
 
-  The same can come later in a cluster's life, when three things meet: a member that
-  was given a new log directory has not caught up yet, another voter lags, and the
-  leader's log directory is lost. Start the lost leader again on the log directory it
-  had, if you still have it: the cluster then elects, and no committed entry is lost.
-  Without that directory 0.1.0 has no step for this. Do not start a new cluster, and
-  keep every log directory. This was shown in memory, and has not been made on running
-  drivers.
+  The same can come in a cluster that has run for longer, when three things meet: a
+  member whose log directory was replaced has caught up but has not yet had the
+  leader's answer, another member has fallen behind, and the leader's log directory is
+  lost. Nobody is elected then, and rightly: a committed entry can be on the replaced
+  member alone. Start the member that led again on the log directory it had. If that
+  directory is gone, do not start a new cluster, and keep every log directory: 0.1.0
+  has no step for that case. This was shown in memory on 0.1.0's own consensus code.
 - **A cluster can go without a leader after its leader restarts.** It needs a leader
   that stops while it holds an entry no other member has, and that is back about 10 s
   later: within about a tenth of a second of the others' first vote, or up to about a
@@ -589,7 +593,9 @@ committed once a quorum, two of three, has it on disk.
 
   If the cluster has no leader because of this, every voter runs. Stop the member that
   had stopped, wait until `cavalry doctor` on another member says `the leader` and
-  `election closed`, and start it again on its log directory.
+  `election closed`, and start it again on its log directory. When `cavalry doctor`
+  prints `WARN cluster.vote_floor` for another member, no leader comes while that one
+  is stopped: do not wait, and start it again at once. No run has tried that case.
 
   In every case tried, the cluster then elected and no committed entry was lost; the
   entry that only that member held, which was never committed, is dropped. This was

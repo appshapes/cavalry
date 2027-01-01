@@ -58,7 +58,10 @@ code. The tests of the fourth were written for it, and ran on that code.
 - **The first limit.** Three `cavalry run` processes: two of three ran, nobody led, and both
   printed that fewer than a quorum run or reach each other. The stopped member was started
   on the log directory it kept, and every election was closed 1.1 s later. In memory, five
-  seeds held that no committed entry is lost (work item 808).
+  seeds held that no committed entry is lost. With the member started at once in place of 20 s
+  after its stop, the old leader led on, and `doctor` on the new member counted it among the
+  members to start or restart: one run of three processes, and five seeds in memory in which
+  it committed nothing it appended until the third member was back (work item 808).
 - **The second.** One `cavalry run` process led for 30 s with its append and commit position
   at 0, and a client was refused after 20 s (work item 847).
 - **The third.** Three seeds of a seeded search in memory, with messages up to 200 ms late. In two,
@@ -73,7 +76,8 @@ code. The tests of the fourth were written for it, and ran on that code.
   then changes nothing (work item 824).
 - **The third, later in a cluster's life, in memory alone.** Three voters that had served: one
   on a new log directory and still holding its vote floor, one that lagged by a committed
-  entry, and then the leader's log directory lost. In 20 of 20 cases no leader was elected.
+  entry, and then the leader's log directory lost. In 20 of 20 cases no leader was elected in
+  240 s. With that floor already ended, 0 of 20 were without a leader.
   The lost leader, started again on the directory it had lost, ended it in 20 of 20, with every
   committed entry on every member.
 - **The fourth, in memory alone,** over 20 seeds, three voters and five, and messages up to
@@ -109,7 +113,8 @@ code. The tests of the fourth were written for it, and ran on that code.
   that every check had passed.
 - The third can also come later in a cluster's life, and then 0.1.0 has one step alone: the
   lost log directory. Without it there is none, since a new cluster would give up all that
-  the cluster committed. The how-to says so.
+  the cluster committed: a committed entry can be on the member with the vote floor alone.
+  The how-to says so.
 - The fourth has not been made on running drivers. Its words say so.
 - The third is work item 824's to mend, and the fourth is work item 850's.
 - Revisit when a later version mends one of them: its page then says which version does.
