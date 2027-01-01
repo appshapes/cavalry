@@ -105,16 +105,17 @@ that removes the older snapshots comes with them, since it takes their numbers f
 `--delete` for a recording of a member's log. The command refuses each of them, sends
 nothing and names the page. Nothing of the log is cut by that.
 
-From the third pull request on, `cavalry doctor` names the recordings that hold a member's
-older snapshots, and takes them from the same list, by the same rule, as the command does.
 Where the disk is nearly full and the member's log is one live recording, `doctor` says
 until then to set the log directory to one with room. On an empty one the member has lost
-its log. From the third pull request on, it names the page instead. So do its other findings
-on a log directory that is full, cannot be written or is in the wrong place, and no text of
-it tells a member's operator to put an older copy back. Beside a driver that hosts a member,
-a directory without a member's list gets no such advice either: `doctor` asks to be run
-again with the directory that the member was started with. One test there brings about each
-of these findings, in all three cases, and reads its text.
+its log. From the third pull request on, `doctor` names the page there instead. So do its
+other findings on a log directory that is full, cannot be written or is in the wrong place,
+and no text of it tells a member's operator to put an older copy back. Beside a driver that
+hosts a member, a directory without a member's list gets no such advice either: `doctor`
+asks to be run again with the directory that the member was started with. One test there
+brings about each of these findings, in all three cases, and reads its text.
+
+From the third pull request on, `doctor` also names the recordings that hold a member's
+older snapshots, and takes them from the same list, by the same rule, as the command does.
 
 A program is told the rule that holds without the command: it cuts only the recordings that
 it started itself, by their ids. The how-to on recordings and the documentation of the Rust
@@ -138,24 +139,24 @@ own start and its service's read the log. Nothing is deleted by it.
 ## Evidence
 
 - The refusal, by test. `a_members_log_is_never_cut` holds the rule.
-  `the_member_is_read_from_its_drivers_counters` holds what the command reads of the
-  member from the counters of its driver, in a counters file with the keys and the labels
-  that the member, its service and the driver write. Each of five wrong reads turns it red.
+  `the_member_is_read_from_its_drivers_counters` holds what the command reads of the member
+  from the counters of its driver, in a counters file with the keys and the labels that the
+  member, its service and the driver write.
   `record_cuts_no_recording_of_a_cluster_members_log` is to hold the rule with the real
   command, and with every condition met under which ADR 0213 let a deletion through. It
   lands with `doctor`'s part, as "Decision" says.
-- On three real members of one Mac, with the real commands, on 2027-01-01, at `527a1cc2`,
-  the tree of the third pull request of work item 852. All four cuts of the log were
-  refused on a follower and on the leader. While a member recorded no live log, one cut was
-  tried, a deletion of another program's recording, and it was refused. The older snapshots
-  went by the numbers that `cavalry doctor` gave at that tree, and the member and its
-  service then started from the newest. The leader was moved to a copy of its log
-  directory, and then a follower, by the page's commands, each with about 150 MiB of log:
-  the follower at once, without the wait that the page asks for between two members. The cluster had no
-  leader for 10.3 s at the leader's move. Every answered number is in all three logs,
-  130,310 of them. A reader held the logs and the answered numbers against the members'
-  files. The rest is from the run's output. The run had no full disk, no loss of power and
-  no copy to a second disk.
+- On three real members of one Mac, with the real commands, on 2027-01-01, at the tree
+  `527a1cc2`, which held the three pull requests of work item 852 as they stood that day.
+  All four cuts of the log were refused on a follower and on the leader. While a member
+  recorded no live log, one cut was tried, a deletion of another program's recording, and it
+  was refused. The older snapshots went by the numbers that `cavalry doctor` gave at that
+  tree, and the member and its service then started from the newest. The leader was moved to
+  a copy of its log directory, and then a follower, by the page's commands, each with about
+  150 MiB of log: the follower at once, without the wait that the page asks for between two
+  members. The cluster had no leader for 10.3 s at the leader's move. Every answered number
+  is in all three logs, 130,310 of them. A reader held the logs and the answered numbers
+  against the members' files. The rest is from the run's output. The run had no full disk,
+  no loss of power and no copy to a second disk.
 - Three earlier runs of this test came that day. The first two moved the leader alone. One
   ended red in its own comparison, which took the padding at the end of a term for a gap,
   and two readers found nothing lost in its files. The next one passed. The third was
