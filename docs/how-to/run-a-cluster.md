@@ -433,9 +433,8 @@ committed once a quorum, two of three, has it on disk.
 
   While the disk is still full, `doctor` may say that this member is the leader again.
   That term has one purpose. This member holds entries that the other members that run
-  lack, and it passes them on. Its election does not close in that term, so the cluster
-  commits nothing and takes nothing new: an offer by the leader's own process is refused
-  with `election`, and a client that connects gets no answer yet. The member gives
+  lack, and it passes them on. The cluster commits nothing new in that term, and a
+  client that connects gets no answer yet. The member gives
   leadership up again once a majority holds its log, and another member leads. Because
   of the wait before that term, 20 s or more, the cluster is without a leader that serves
   for longer than an open session waits, 20 s. Its client then reports the session

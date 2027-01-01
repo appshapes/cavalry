@@ -5645,7 +5645,16 @@ fn a_leader_whose_recording_is_refused_gives_up_and_leads_once_it_can_record() {
         module.do_work().expect("the member's duty cycle");
         assert!(
             gave_up.elapsed() < Duration::from_secs(40),
-            "it did not commit once it could record"
+            "it did not commit once it could record: {:?} {:?} in term {}, append position \
+             {}, commit position {}, gave up {} times, recording {:?}, {:?}",
+            module.role(),
+            module.election_state(),
+            module.leadership_term_id(),
+            module.append_position(),
+            module.commit_position(),
+            module.leader_recordings_stopped(),
+            module.log_recording_id(),
+            module.counts()
         );
     }
     assert!(

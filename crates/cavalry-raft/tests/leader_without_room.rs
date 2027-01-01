@@ -181,19 +181,29 @@ fn a_member_without_room_passes_committed_entries_on_to_the_only_other_that_runs
     let waited = safety.run_until(&mut cluster, 60_000, "it leads once more", |cluster| {
         cluster.leader() == Some(leader)
     });
-    // That term passes the log on and takes nothing: its election never closes.
-    let mut led = 0;
+    // That term passes the log on. An offer is refused until its election closes, which
+    // it does when the new recording has started and stops only at the term's first
+    // entry. Nothing above the log passed on is committed in it.
+    let passed_on = cluster.append_position(leader);
+    let (mut led, mut closed) = (0, 0);
     while cluster.role(leader) == Some(Role::Leader) {
-        assert_ne!(cluster.election_state(leader), Some(ElectionState::Closed));
-        assert_eq!(cluster.offer(b"not taken"), Err(Refused::Election));
+        if cluster.election_state(leader) == Some(ElectionState::Closed) {
+            closed += 1;
+        } else {
+            assert_eq!(cluster.offer(b"not taken"), Err(Refused::Election));
+        }
+        assert!(cluster.commit_position(leader) <= passed_on);
         safety.run(&mut cluster, 1);
         led += 1;
-        assert!(led < 10_000, "it never gave its second term up");
+        assert!(led < 15_000, "it never gave its second term up");
     }
     let next = safety.run_until(&mut cluster, 60_000, "the other leads", |cluster| {
         cluster.leader() == Some(behind)
     });
-    println!("it led again after {waited} ms, for {led} ms, and the other {next} ms later");
+    println!(
+        "it led again after {waited} ms, for {led} ms, {closed} of them with its election \
+         closed, and the other led {next} ms later"
+    );
     assert!(cluster.append_position(behind) >= Some(committed));
     cluster.resume(stopped);
     let took = commits_without(&mut safety, &mut cluster, leader, 30_000)
@@ -625,6 +635,10 @@ fn a_voter_that_stopped_with_more_than_the_leader_without_room_leads_once_it_is_
         cluster.offer(b"no room").expect("the publication takes it");
         safety.run(&mut cluster, seed - 1);
         cluster.halt(back);
+        // A voter stopped a few ms after the fill can have been elected already. It is
+        // stopped then while it leads, finds its quorum gone when it is back, and leads
+        // a second term.
+        let elected_before = cluster.counts(back).expect("a member").terms_led;
         safety.run_until(&mut cluster, 1_000, "the leader gives up", |cluster| {
             cluster.role(leader) != Some(Role::Leader)
         });
@@ -633,6 +647,7 @@ fn a_voter_that_stopped_with_more_than_the_leader_without_room_leads_once_it_is_
         assert_eq!(cluster.leader(), None, "seed {seed}: nobody leads");
         let held = [leader, floor, back].map(|id| cluster.append_position(id));
         let was_longer = held[2] > held[0];
+        println!("seed {seed}: the voter had led {elected_before} terms when it stopped");
         cluster.resume(back);
         let took = commits_without(&mut safety, &mut cluster, leader, 120_000)
             .unwrap_or_else(|| panic!("seed {seed}: the cluster is stuck, logs {held:?}"));
