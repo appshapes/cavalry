@@ -597,9 +597,10 @@ committed once a quorum, two of three, has it on disk.
   If the cluster has no leader because of this, every voter runs. Stop the member that
   had stopped, wait until `cavalry doctor` on another member says `the leader` and
   `election closed`, and start it again on its log directory. When `cavalry doctor`
-  prints `WARN cluster.vote_floor` for another member, no leader comes while the
-  member you stopped is down: do not wait, and start it again at once. No run has
-  tried that case.
+  prints `WARN cluster.vote_floor` for another member, do not take this step: no
+  leader comes while the member you stopped is down. If you have stopped it already,
+  start it again on its log directory. No run has tried that case, and 0.1.0 has no
+  step for it.
 
   In every case tried, the cluster then elected and no committed entry was lost; the
   entry that only that member held, which was never committed, is dropped. This was
@@ -820,9 +821,10 @@ committed once a quorum, two of three, has it on disk.
     a leader before version 3 would wait for an answer that never comes.
 
   If no leader runs, every voter does, and one of them has a `cluster.append_position`
-  above 0, do not start a new cluster, unless you have only now started this one. The
-  last paragraph of "A new cluster can elect no leader", above, has the step. What
-  follows here is for a cluster whose leader runs.
+  above 0, do not start a new cluster, unless you have only now started this one. When
+  the leader's log directory was lost, the last paragraph of "A new cluster can elect
+  no leader", above, has the step. What follows here is for a cluster whose leader
+  runs.
 
   If a leader runs, and the bytes short stay the same while the cluster appends, find
   out why before you change anything:
