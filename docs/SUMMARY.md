@@ -278,3 +278,4 @@ page, before the four, is the book's root, `index.html`, which says what each ki
 - [0209. Reword the decision records before the first tag, and hold what the edit may change](decisions/0209-reword-the-decision-records-before-the-first-tag.md)
 - [0213. Withhold the vote of a member whose last recordings are missing](decisions/0213-withhold-the-vote-of-a-member-whose-last-recordings-are-missing.md)
 - [0214. Raise the leader's commit position once a quorum has recorded its term](decisions/0214-raise-the-leaders-commit-position-once-a-quorum-has-recorded-its-term.md)
+- [0215. Cut nothing of a cluster member's log by command](decisions/0215-cut-nothing-of-a-cluster-members-log-by-command.md)

@@ -7,9 +7,11 @@
   cluster](docs/explanation/where-cavalry-is-and-what-is-left.md#known-limits-of-a-cluster),
   and [Run a cluster of three members](docs/how-to/run-a-cluster.md) has the steps where
   there are any. It also says [how to free room on a member's
-  disk](docs/how-to/run-a-cluster.md#free-room-on-a-members-disk): `cavalry record
-  --delete` on a member's own log can lose committed entries, and `cavalry doctor` names
-  that command.
+  disk](docs/how-to/run-a-cluster.md#free-room-on-a-members-disk): never cut a member's
+  log. `cavalry record` refuses it where it can see that the log is a member's, and the
+  page names the four ways that nothing refuses. Nothing in this version makes a member's
+  log shorter, and it grows until the disk is full: plan the disk for it, and move a member
+  to a larger one in time.
 - The clients' pages and [the tutorial on a cluster](docs/tutorials/run-a-cluster.md) say
   what a missing answer means: the message can be in the log all the same, so one that is
   sent again can be applied twice. A program sends it again with the same id, and its

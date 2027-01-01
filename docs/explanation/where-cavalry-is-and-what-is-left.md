@@ -194,7 +194,7 @@ commit of ADR 0187 it does not yet name them.
 | A standby | Works: marked in the members string, promoted by restarts | Done |
 | An upgrade one member at a time | Works within one major version, gated on the loopback | Done |
 | Commands that show a cluster or ask for a snapshot | `cavalry snapshot` asks the leader for a snapshot and waits until it lists its own (ADR 0147); no command shows a cluster | After the beta |
-| A log deleted below a snapshot | By hand, with `cavalry record --delete`, while the member runs | After the beta |
+| A log made shorter below a snapshot | Absent: every member keeps the whole log ([ADR 0215](../decisions/0215-cut-nothing-of-a-cluster-members-log-by-command.md)) | After the beta |
 | Dynamic membership, authentication, suspend and resume | Absent | Out |
 | Encryption, a metrics export, a console, discovery, Kubernetes, kernel bypass, Windows | Absent | Out |
 | Packages | 0.1.0 is the first version to install, as [Install Cavalry](../how-to/install-cavalry.md) says. The nine crates are publishable, and `just package` dry-runs their publish to crates.io in dependency order (ADR 0192). The Python client's wheel, the .NET client's NuGet package, `AppShapes.Cavalry`, the JVM client's jar, `com.appshapes:cavalry`, and the Node client's npm package, `@appshapes/cavalry`, are built, installed and run in CI by `just package` (ADR 0166, ADR 0178). So is the Go module as a release's tag will hold it, with the static library of each platform in the tag's commit alone, which `just package` makes on `HEAD` and never pushes to origin (ADR 0193). So is the driver's release file for each platform, the `cavalry` binary a release attaches to its GitHub Release for a user without Rust, which `just package` packs and runs unpacked outside the checkout (ADR 0196). One development build of the Python wheel, version 0.0.0, is on PyPI to hold the name `cavalry-client`: it is not to be installed. On npm, version 0.0.0 of `@appshapes/cavalry`, a manifest and a README with no code, holds that name the same way and is not to be installed either | Feature 10 |
@@ -239,6 +239,16 @@ evidence. The first two were known on 2026-12-31, and the others were found on 2
   again.** The cluster goes on with the other two members, and then tolerates no
   failed member. That member catches up once it is stopped and started again with
   room.
+- **Nothing makes a member's log shorter, and it grows until the disk is full.** Every
+  member's disk has to hold the whole log for as long as the cluster lives, and every
+  snapshot taken, unless you delete the older ones. Where no service runs beside a member,
+  or its program takes no snapshots or never calls `ClusterService::restore`, `cavalry
+  record` refuses that too, and every snapshot stays. Plan the disk for the log's growth,
+  watch for `recording-over-half` and `log-directory-space` in `cavalry doctor`, and [move a
+  member to a larger disk in
+  time](../how-to/run-a-cluster.md#free-room-on-a-members-disk). When the disks of a quorum
+  are full, the cluster commits nothing until there is room. Nothing committed is lost.
+  This is by the code, and no run has filled the disks of a quorum.
 - **`cavalry doctor` can give a wrong reason when a cluster elects no leader.** The
   `cluster-no-leader` finding says that fewer than a quorum of the members run or
   reach each other. It says so too when one of three members started on an empty log
@@ -271,9 +281,12 @@ evidence. The first two were known on 2026-12-31, and the others were found on 2
   sign shows such a log reliably while the member runs, so one that nobody knows of can
   cost committed entries later, when another member is stopped. [Before you stop a
   member](../how-to/run-a-cluster.md#before-you-stop-a-member) has what to ask first.
-  Work item 856 is to have the member see it. Never do any of these to a member's log directory. `cavalry record` does the
-  first two with `--truncate` and `--purge`, and nothing refuses them for a member's
-  log: [Free room on a member's
+  Work item 856 is to have the member see it. Never do any of these to a member's log
+  directory. `cavalry record` refuses the first two where it can see that the log is a
+  member's. It does not see it on a driver that records into a member's log directory
+  without running as that member, when the command reads another directory. Seldom, it
+  can take an older log directory of the member for the one it runs on. And nothing
+  refuses a program that calls the client's functions itself. [Free room on a member's
   disk](../how-to/run-a-cluster.md#free-room-on-a-members-disk) has what to do instead.
 - **After a follower stops, a cluster can commit nothing for up to 5 s.** The leader
   waits 5 s from the last sign of life of a follower or a standby, whether it was

@@ -3,7 +3,7 @@
 A how-to page: one task, have a running cluster take a snapshot
 ([glossary](../glossary.md)) now. A leader asks for one by itself each time its log
 has grown by 256 MiB. `cavalry snapshot` asks for one at once: before an upgrade,
-before a purge of the log, or in a test. What the
+or in a test. It frees no room: every member keeps its whole log. What the
 command writes and what the leader does with it are
 [`spec/cluster.md`](../reference/cluster.md), "Snapshots", "The control toggle"; why
 it is a counter that the command owns is

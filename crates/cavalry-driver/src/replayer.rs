@@ -55,7 +55,7 @@ use crate::watch::WakeDue;
 
 const DOC: &str = cavalry_proto::doc_url!("reference/client-protocol", "error-codes");
 /// What to do when a file of a cluster member's log is gone: an older copy put back can
-/// cost committed entries.
+/// cost committed entries (ADR 0215).
 const DOC_MEMBERS_LOG: &str = cavalry_proto::doc_url!(
     "how-to/run-a-cluster",
     "when-a-recording-of-a-members-log-was-deleted"
