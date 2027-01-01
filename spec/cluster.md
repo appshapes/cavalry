@@ -1780,13 +1780,14 @@ nothing below it. The position assumes a service whose program asks it to start
 from its snapshot ("A service's start"). The member cannot tell whether it does,
 and lists the snapshots of a service that never asks all the same; such a service
 reads the log from position 0 at every start. Beside a service whose program asks,
-an operator purges the recordings of a member's log that stopped at or below the
-position, and none above it; beside one whose program takes snapshots and never
-asks, none. Beside a member whose service takes no snapshot the position stays 0,
-and nothing is purged. The position is of the newest snapshots the member lists. A
-start that passed a snapshot over, the member's or the service's, read its log from
-an older snapshot or from position 0, and the next start does so again: an
-operator purges by the position only while `cluster.snapshots_passed_over` and
+an operator deletes the recordings of a member's log that stopped at or below
+the position, the first one first, when the next one begins at or below it too,
+and none above it; beside one whose program takes snapshots and never asks,
+none. Beside a member whose service takes no snapshot the position stays 0, and
+nothing is deleted. The position is of the newest snapshots the member lists. A
+start that passed a snapshot over, the member's or the service's, read its log
+from an older snapshot or from position 0, and the next start does so again: an
+operator deletes by the position only while `cluster.snapshots_passed_over` and
 `cluster.service_snapshots_passed_over` of the member are 0.
 
 A member does not start, and says why and what to do, in each of these cases. Its
@@ -2338,11 +2339,17 @@ is never purged while it is live: the driver refuses that with code 24. One that
 has stopped while its member names it still can be, and for a position that such
 a purge took, at or above the live start position, the service's answer is no log
 yet for as long as the member names that recording; once the member has left its
-log its file lists the recording, and code 23 is the caller's. An operator purges
-a recording of a member's log while the member is stopped, when it names no
-recording (`counters.toml`, `cluster.log_purge_position`): a service whose
-position such a purge took is told so by code 23 once its member names a
-recording again, and one that is ahead of its member's live recording waits.
+log its file lists the recording, and code 23 is the caller's. An operator
+deletes a recording of a member's log while the member runs, since the position
+is a gauge that goes with the member (`counters.toml`,
+`cluster.log_purge_position`), and only below that position, where neither the
+member nor a service that starts from its newest snapshot reads. A service whose
+position a purge took all the same is told so by code 23 once its member names a
+recording again, and one whose recording was deleted by code 21 while the
+member's file still lists that recording, and by code 23 once the member has
+started again, since its file then lists it no more and the replay is asked of
+the live recording. The service reports both to its caller. One that is ahead of
+its member's live recording waits.
 
 It reads session messages, timer events,
 session open and close events, cluster actions and new leadership term events in log
@@ -2825,7 +2832,7 @@ that a reader of a counters file knows which transition it saw.
 | `cluster.service_snapshots_taken` | a snapshot the service beside the member wrote and sent its service ack for; the service adds the counter, with its member's id as the key ("Snapshots") |
 | `cluster.service_snapshots_failed` | a snapshot the service beside the member gave up, for one of the reasons of "A service's snapshot"; the service adds the counter, with its member's id as the key |
 | `cluster.service_snapshot_recording_id` | a gauge: the id, in the catalog of the member's driver, of the recording of the newest snapshot of a service that the member lists, −1 while it lists none; a service that starts from a snapshot reads it ("A service's start"; ADR 0132) |
-| `cluster.log_purge_position` | a gauge: the position the member's log is needed from, the lower of the log positions of the newest snapshot of its consensus module and of the newest snapshot of a service that it lists, 0 while it lists no snapshot of one of the two; a recording of the log that stopped at or below it may be purged when the service's program asks it to start from its snapshot, and none beside a service whose program never asks ("A member's start") |
+| `cluster.log_purge_position` | a gauge: the position the member's log is needed from, the lower of the log positions of the newest snapshot of its consensus module and of the newest snapshot of a service that it lists, 0 while it lists no snapshot of one of the two; a recording of the log that stopped at or below it, and whose next one begins at or below it, can be deleted when the service's program asks it to start from its snapshot, and none beside a service whose program never asks ("A member's start") |
 | `cluster.service_snapshot_start_position` | a gauge: the log position of the snapshot the service beside the member started from, −1 when the member named one and the service passed it over; the service adds the counter, with its member's id as the key, when its program asks it to start from a snapshot and the member names one ("A service's start") |
 | `cluster.service_snapshots_passed_over` | a snapshot that the service beside the member was told of at its start and could not take, so that it reads the log from position 0; a refusal of its replay is one only when it is for the recording, error code 21 or 23, and any other refusal is the start's error and is not counted; the service adds the counter as the one before it ("A service's start") |
 | `cluster.control_toggle` | a gauge that a command on the member's host adds, with the member's id and then the toggle's id as the key, and the command alone writes: 4, snapshot, asks the member for a snapshot, and every other value is no request of this version ("Snapshots", "The control toggle"; ADR 0147) |

@@ -610,8 +610,10 @@ committed once a quorum, two of three, has it on disk.
   the reason: the member on the empty log directory gives no vote until it has heard
   every member, and `cavalry doctor` on that member says so.
 
-  Start the stopped member on the log directory it kept: the cluster then elects a
-  leader. No committed entry is lost.
+  Start the stopped member on the log directory it kept, unless a recording of its log
+  was truncated or purged: the cluster then elects a leader. No committed entry is lost.
+  If one of its recordings was, see [When a recording of a member's log was
+  deleted](#when-a-recording-of-a-members-log-was-deleted) first.
 
   When the member with the empty log directory was started again at once after its
   stop, the old leader can lead on and commit nothing, and `cavalry doctor` on the
@@ -698,9 +700,9 @@ committed once a quorum, two of three, has it on disk.
   was slow alike, or the members were in two regions, a leader came within 1.7 s in
   every case tried.
 
-  Start one of the two stopped members again on the log directory it kept: the cluster
-  then commits again. In the case of the slower link, it also elects once that link is
-  fast again.
+  Start one of the two stopped members again on the log directory it kept, unless a
+  recording of its log was truncated or purged: the cluster then commits again. In the
+  case of the slower link, it also elects once that link is fast again.
 
   This was shown in memory on 0.1.0's own election code, and has not been made on
   running drivers.
