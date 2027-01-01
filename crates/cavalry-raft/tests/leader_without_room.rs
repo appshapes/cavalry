@@ -143,6 +143,51 @@ fn a_member_without_room_whose_log_is_longest_leads_once_to_pass_its_log_on() {
     }
 }
 
+/// The wait runs on when the directory has room again, and starting the member again
+/// ends it: what `cluster-recording-stopped` tells an operator. Held with a cluster's
+/// only voter, which nobody else can lead for, after the second time it gave up, when
+/// the wait is 40 s.
+#[test]
+fn starting_a_member_again_ends_its_wait() {
+    for starts_again in [false, true] {
+        let mut safety = Safety::new(&[0]);
+        let mut cluster = Cluster::with_election(&[0], 1).expect("one member");
+        safety.run(&mut cluster, 20);
+        cluster.offer(b"before").expect("the leader appends");
+        safety.run(&mut cluster, 20);
+        cluster.fill(0);
+        cluster.offer(b"no room").expect("the publication takes it");
+        let gave_up = |cluster: &Cluster| {
+            let member = cluster.member(0).expect("a member");
+            member.leader_recordings_stopped()
+        };
+        let mut ms = 0;
+        while gave_up(&cluster) < 2 {
+            safety.run(&mut cluster, 1);
+            ms += 1;
+            assert!(ms < 25_000, "it did not try again");
+        }
+        assert!(ms > 20_000, "it stood aside for 20 s first");
+
+        cluster.free(0);
+        if starts_again {
+            cluster.restart(0);
+        }
+        let mut waited = 0;
+        while cluster.role(0) != Some(Role::Leader) {
+            safety.run(&mut cluster, 1);
+            waited += 1;
+            assert!(waited < 45_000, "it did not lead again");
+        }
+        println!("started again: {starts_again}; it led after {waited} ms");
+        if starts_again {
+            assert!(waited < 1_000, "the start did not end the wait");
+        } else {
+            assert!(waited > 39_000, "it did not wait 40 s");
+        }
+    }
+}
+
 /// The same with one of the others stopped and the one that runs behind both: it lacks
 /// entries that are committed, so the member with no room votes against it. That
 /// member leads once more and passes them on, and the other then leads with its vote.
