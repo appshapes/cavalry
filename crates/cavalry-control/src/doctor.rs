@@ -63,11 +63,11 @@ use cavalry_shm::counters::generated::{
     CLUSTER_SERVICE_SNAPSHOT_START_POSITION, CLUSTER_SERVICE_SNAPSHOTS_FAILED,
     CLUSTER_SERVICE_SNAPSHOTS_PASSED_OVER, CLUSTER_SERVICE_SNAPSHOTS_TAKEN,
     CLUSTER_SERVICE_TIMER_CANCELS_DROPPED, CLUSTER_SERVICE_TIMER_EVENTS_PASSED_OVER,
-    CLUSTER_SERVICE_TIMERS, CLUSTER_SNAPSHOTS_FAILED, CLUSTER_SNAPSHOTS_PASSED_OVER,
-    CLUSTER_STANDBY, CLUSTER_STANDBY_VOTE_REQUESTS, CLUSTER_TIMERS, CLUSTER_TIMERS_CLEARED,
-    CLUSTER_TRUNCATION_OWED, CLUSTER_TRUNCATIONS_FAULTED, CLUSTER_TRUNCATIONS_REFUSED,
-    CLUSTER_VOTE_FLOOR, CLUSTER_VOTE_FLOORS_CLEARED, CLUSTER_VOTERS, CLUSTER_VOTERS_UNHEARD,
-    CLUSTER_VOTES_WITHHELD,
+    CLUSTER_SERVICE_TIMERS, CLUSTER_SNAPSHOT_POSITION, CLUSTER_SNAPSHOTS_FAILED,
+    CLUSTER_SNAPSHOTS_PASSED_OVER, CLUSTER_STANDBY, CLUSTER_STANDBY_VOTE_REQUESTS, CLUSTER_TIMERS,
+    CLUSTER_TIMERS_CLEARED, CLUSTER_TRUNCATION_OWED, CLUSTER_TRUNCATIONS_FAULTED,
+    CLUSTER_TRUNCATIONS_REFUSED, CLUSTER_VOTE_FLOOR, CLUSTER_VOTE_FLOORS_CLEARED, CLUSTER_VOTERS,
+    CLUSTER_VOTERS_UNHEARD, CLUSTER_VOTES_WITHHELD,
 };
 use cavalry_shm::counters::generated::{
     DRIVER_REGISTRY_FULL, PUBLICATION_ADD_DEFERRED_WAITING, SUBSCRIPTION_ADD_DEFERRED_WAITING,
@@ -1383,6 +1383,9 @@ struct MemberCounters {
     term: Option<i64>,
     append_position: Option<i64>,
     commit_position: Option<i64>,
+    /// `cluster.snapshot_position`: the log position of the newest snapshot its file
+    /// lists, −1 while it lists none (ADR 0129).
+    snapshot_position: Option<i64>,
     elections_failed: i64,
     join_position_mismatches: i64,
     leader_quorum_losses: i64,
@@ -1833,6 +1836,8 @@ fn cluster_checks(
             member.append_position = Some(value);
         } else if type_id == CLUSTER_COMMIT_POSITION.0 {
             member.commit_position = Some(value);
+        } else if type_id == CLUSTER_SNAPSHOT_POSITION.0 {
+            member.snapshot_position = Some(value);
         } else if type_id == CLUSTER_ELECTIONS_FAILED.0 {
             member.elections_failed = value;
         } else if type_id == CLUSTER_JOIN_POSITION_MISMATCHES.0 {
@@ -2264,6 +2269,23 @@ fn joining_message(member: &MemberCounters, state: i64, cluster: Option<&Cluster
     )
 }
 
+/// What `cluster.snapshot_position` says, beside the member's other positions: a request
+/// for a snapshot is answered on a member once this is at or past the position that
+/// `cavalry snapshot` printed (`spec/cluster.md`, "The control toggle"), so it is the one
+/// sign that the member can start again from that snapshot. Nothing for a member of a
+/// build without the gauge, and nothing for 0, which the gauge holds between its
+/// allocation and the member's first store: a snapshot's position is past the entry that
+/// asked for it, so none is at 0.
+fn snapshot_text(position: Option<i64>) -> String {
+    match position {
+        Some(position) if position > 0 => {
+            format!(", newest snapshot at log position {position}")
+        }
+        Some(position) if position < 0 => ", no snapshot".to_string(),
+        _ => String::new(),
+    }
+}
+
 /// The findings of one cluster member's counters.
 fn member_findings(
     member: &MemberCounters,
@@ -2313,12 +2335,14 @@ fn member_findings(
     // The version of the cluster protocol it runs, last: the versions of a cluster
     // are read from the notes of all its members, as its voters are (ADR 0137).
     let version = protocol_version_text(member.protocol_version);
+    let snapshot = snapshot_text(member.snapshot_position);
     findings.push(Finding {
         check: "cluster-member",
         level: Level::Note,
         message: format!(
             "this driver is cluster member {id}, {} in term {term}, election {}: append \
-             position {append}, commit position {commit}{follows}{began}{voters}{version}",
+             position {append}, commit position {commit}{snapshot}{follows}{began}{voters}\
+             {version}",
             if leads {
                 "the leader"
             } else if member.standby == Some(1) {
@@ -8020,6 +8044,52 @@ mod tests {
         let (_, findings) = cluster_findings_in("standby-waits", 0, Some(&cluster), &standby);
         let message = &no_leader(findings);
         assert!(!message.contains("It holds nothing"), "{message}");
+    }
+
+    /// The note of a member gives the position of the newest snapshot it lists, which an
+    /// operator compares with the one `cavalry snapshot` printed before they stop the
+    /// member (work item 825): with none listed it says so, and it says nothing of a
+    /// member whose build has no such gauge or whose gauge holds the 0 of its allocation.
+    #[test]
+    fn a_members_note_gives_the_position_of_its_newest_snapshot() {
+        for (test, position, says) in [
+            (
+                "snapshot-listed",
+                Some(192),
+                "commit position 288, newest snapshot at log position 192; it follows member 1",
+            ),
+            (
+                "snapshot-none",
+                Some(-1),
+                "commit position 288, no snapshot; it follows member 1",
+            ),
+            (
+                "snapshot-not-stored",
+                Some(0),
+                "commit position 288; it follows member 1",
+            ),
+            (
+                "snapshot-no-gauge",
+                None,
+                "commit position 288; it follows member 1",
+            ),
+        ] {
+            let mut values = vec![
+                (CLUSTER_ROLE, 0),
+                (CLUSTER_ELECTION_STATE, 17),
+                (CLUSTER_LEADERSHIP_TERM_ID, 1),
+                (CLUSTER_LEADER_MEMBER_ID, 1),
+                (CLUSTER_APPEND_POSITION, 288),
+                (CLUSTER_COMMIT_POSITION, 288),
+            ];
+            values.extend(position.map(|position| (CLUSTER_SNAPSHOT_POSITION, position)));
+            let (_, findings) = cluster_findings_in(test, 0, None, &values);
+            let note = findings
+                .iter()
+                .find(|finding| finding.check == "cluster-member")
+                .expect("a cluster-member note");
+            assert!(note.message.contains(says), "{test}: {}", note.message);
+        }
     }
 
     /// A member that has no leader is told where its election stands, why it began,

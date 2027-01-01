@@ -136,6 +136,13 @@ const ON_A_NEW_LOG_DIRECTORY: &str = "start the member on a new log directory: i
      cluster has committed. Keep the old log directories, which hold the only copies, and \
      start no member of the new cluster on one of them";
 
+/// What is left where this version cannot go on in a cluster's log: a new cluster, and
+/// what that gives up.
+const ONLY_A_NEW_CLUSTER: &str = "stop every member and start the cluster again as a new cluster, every member on a new \
+     log directory: that gives up everything the cluster has committed. Keep the old log \
+     directories, which hold the only copies, and start no member of the new cluster on one \
+     of them";
+
 /// A poll's answer with an image the driver refused passed over as a poll that read
 /// nothing (ADR 0190). The member does not stop for it: a refused image of the
 /// consensus stream or the log is a peer this member does not hear, and one of the
@@ -598,8 +605,8 @@ impl core::fmt::Display for RaftError {
             RaftError::Poll(fault) => write!(f, "member stopped ({reason}): {fault}"),
             RaftError::Unsupported { what } => write!(
                 f,
-                "member stopped ({reason}): {what} is not in this version; start the cluster \
-                 as a new cluster, every member on a new log directory; see {DOC}"
+                "member stopped ({reason}): {what} is not in this version: {ONLY_A_NEW_CLUSTER}; \
+                 see {DOC}"
             ),
             RaftError::PayloadTooLong { length } => write!(
                 f,
@@ -627,9 +634,7 @@ impl core::fmt::Display for RaftError {
                         f,
                         "the cluster's log is at the largest position its term length \
                          allows, and no leader can append past it. This version takes no \
-                         snapshot to begin a new log from: stop every member, and start \
-                         the cluster again as a new cluster, every member on a new log \
-                         directory"
+                         snapshot to begin a new log from: {ONLY_A_NEW_CLUSTER}"
                     )?,
                     Offer::Closed => write!(
                         f,

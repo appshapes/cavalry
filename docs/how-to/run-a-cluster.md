@@ -141,8 +141,8 @@ committed once a quorum, two of three, has it on disk.
    a line that begins `note cluster-no-service`: no program runs beside it yet, and
    there is nothing to do. One of the three lines says `the
    leader`: `this driver is cluster member 2, the leader in term 0, election closed:
-   append position 96, commit position 96; its last election began because the member
-   started`, when member 2 was elected. The other two say `a follower in term 0,
+   append position 96, commit position 96, no snapshot; its last election began because
+   the member started`, when member 2 was elected. The other two say `a follower in term 0,
    election closed`, with the same two positions once their recorders have synced,
    which each member asks its recorder for as soon as an entry is written, and name
    the leader: `; it follows member 2; its last election began because the member
@@ -168,8 +168,8 @@ committed once a quorum, two of three, has it on disk.
    shows, and the positions below are higher. Stop the leader that `doctor` names.
    The two followers hear nothing from it for 10 s, the leader heartbeat timeout, and
    elect one of them. About 11 s after the stop, `doctor` on one of them says `the
-   leader in term 1, election closed: append position 192, commit position 192; its
-   last election began because its leader said nothing for the leader heartbeat
+   leader in term 1, election closed: append position 192, commit position 192, no
+   snapshot; its last election began because its leader said nothing for the leader heartbeat
    timeout`, and on the other `a follower in term 1`, which `follows` the new leader.
    Both also print `WARN cluster.leader_heartbeat_timeouts`, once, for the leader
    they lost. A member can notice the loss the other way first: it then says `its
@@ -583,20 +583,16 @@ committed once a quorum, two of three, has it on disk.
   rises is a fault that has passed.
 - `WARN cluster.log_recordings_forgotten`: the member's log is in more than 1,024
   recordings, and it has forgotten the oldest. It runs on. Before you stop it, it needs a
-  new snapshot, so that it can start again. Run `cavalry doctor` on this member, and
-  write down the count of `WARN cluster.snapshots_failed`, 0 when the line is absent.
-  Then [ask the cluster for a snapshot](ask-for-a-snapshot.md), and after 5 s run
-  `cavalry doctor` on this member again. Its `note cluster-member` line has to say
-  `election closed`, and its append position and its commit position both have to be at
-  or past the position that the command printed. If the election is open or a position is
-  lower, wait and run `cavalry doctor` again, until one run shows all of this. The member
-  may only now have begun its snapshot. So wait 5 s more, and run `cavalry doctor` once
-  more. Stop the member only when this last run shows all of this again, and the count
-  has not risen. If the count rose, ask for a snapshot again, and begin these runs again.
-  These signs do not prove that a member has the snapshot. Its own read of its log can be
-  further behind, as when it started moments ago, or its disk can be very slow. If it is
-  refused after all, the entry `member refused (log-forgotten)` above says what to do,
-  and the cluster goes on with the other two. The program beside the member needs a
+  new snapshot, so that it can start again. First
+  [ask the cluster for a snapshot](ask-for-a-snapshot.md), and write down the position
+  that the command prints. Then run `cavalry doctor` on this member. Stop the member only
+  once its `note cluster-member` line says `newest snapshot at log position` with that
+  position or a later one: the member then lists the snapshot, and can start from it.
+  Until then, wait a second and run `cavalry doctor` again. If
+  `WARN cluster.snapshots_failed` appears or its count rises, the member gave the
+  snapshot up: ask for one again. If the member is refused after all, the entry
+  `member refused (log-forgotten)` above says what to do, and the cluster goes on with the
+  other two. The program beside the member needs a
   [snapshot of its own](take-a-services-snapshot.md): without one it cannot start again
   beside this log. Two requests fail meanwhile. A member that asks it for the log below
   the oldest recording it kept receives none, and counts
@@ -714,7 +710,9 @@ committed once a quorum, two of three, has it on disk.
     `cluster.append_position` of 0, as a new cluster's followers do whose first leader
     was lost, no voter that runs holds an entry: whatever the cluster committed is on
     the lost leader alone. Start the cluster again as a new cluster, every member on a
-    new log directory, which gives up what that leader held.
+    new log directory, which gives up what that leader held. Keep the old log
+    directories, and what is left of the lost leader's: it can hold the only copy of what
+    the cluster committed. Never start a member of the new cluster on one of them.
   - When the members were upgraded all at once from a build before ADR 0161, each
     holds the floor that build stored and never cleared. With every voter running,
     start again on that build before ADR 0161 the member whose

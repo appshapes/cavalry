@@ -57,6 +57,14 @@ pub const HEADER_LENGTH: usize = 64;
 pub const ENTRY_LENGTH: usize = 32;
 /// The most entries the file holds, the catalog's bound on recordings.
 pub const MAX_ENTRIES: u64 = 1_048_576;
+
+/// What is left once a cluster's record of terms is full: a new cluster, and what that
+/// gives up.
+const ONLY_A_NEW_CLUSTER: &str = "stop every member and start the cluster again as a new cluster, every member on a new \
+     log directory: that gives up everything the cluster has committed. Keep the old log \
+     directories, which hold the only copies, and start no member of the new cluster on one \
+     of them";
+
 /// The entries [`TermsFile::open`] reads at a time, so that its buffer is fixed whatever
 /// the file's length.
 const READ_ENTRIES: usize = 128;
@@ -326,8 +334,8 @@ impl std::fmt::Display for TermsError {
             TermsError::Length { found } => write!(
                 f,
                 "terms file rejected (length): {found} entries, over the {MAX_ENTRIES} the \
-                 file holds. A cluster whose member's record of terms is full is started \
-                 again as a new cluster, every member on a new log directory; see {DOC}"
+                 file holds. A cluster whose member's record of terms is full takes no new \
+                 term: {ONLY_A_NEW_CLUSTER}; see {DOC}"
             ),
             TermsError::State { found } => write!(
                 f,
@@ -372,9 +380,8 @@ impl std::fmt::Display for TermsError {
             ),
             TermsError::Full => write!(
                 f,
-                "terms full: the file holds {MAX_ENTRIES} entries, its bound. Start the \
-                 cluster again as a new cluster, every member on a new log directory; see \
-                 {DOC}"
+                "terms full: the file holds {MAX_ENTRIES} entries, its bound, and the cluster \
+                 takes no new term: {ONLY_A_NEW_CLUSTER}; see {DOC}"
             ),
             TermsError::Refused { check, found, rule } => write!(
                 f,

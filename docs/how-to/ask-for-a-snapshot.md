@@ -55,9 +55,10 @@ it is a counter that the command owns is
   that snapshot up and took a later one, the line names the later position and says
   so.
 - The other members take theirs when their own read of the log reaches the
-  leader's request, some milliseconds later. `ls /tmp/cavalry-member-0-log` lists a
-  file `snapshots` on each member: the list of the snapshots a start may begin
-  from.
+  leader's request, some milliseconds later. Run `cavalry doctor` on a member's host: its
+  `note cluster-member` line says `newest snapshot at log position 192` once that member
+  lists the snapshot. A member that lists it can start again from it. Check this on a
+  member before you stop that member.
 - A service beside a member takes a snapshot of its own state at the same position
   when its program gives the service that state. The command does not wait for it.
 
