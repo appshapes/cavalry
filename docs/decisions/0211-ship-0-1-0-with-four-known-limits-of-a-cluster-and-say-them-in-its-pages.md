@@ -19,7 +19,7 @@ of a cluster were found in that commit's code:
 
 None of them delivers a message wrongly or loses a committed entry, so none of them blocks
 a release by itself (`CLAUDE.md`, invariant 1). One way out of the third, a new cluster, can
-give up committed entries. It is for a member whose log directory is gone for good.
+give up committed entries. It is a way out in the cluster's first moments alone. It is for a member whose log directory is gone for good.
 
 The pages at fc18ee8a said things that these limits make untrue. The README said that a
 leader whose process ends "is replaced in about 11 s". A release's README, book and packages
@@ -114,7 +114,9 @@ code. The tests of the fourth were written for it, and ran on that code.
 - The third can also come later in a cluster's life, and then 0.1.0 has one step alone: the
   lost log directory. Without it there is none, since a new cluster would give up all that
   the cluster committed: a committed entry can be on the member with the vote floor alone.
-  The how-to says so.
+  The how-to says so, and
+  `cavalry doctor` does not: its text for `cluster.vote_floor` names a new cluster, with what
+  that gives up.
 - The fourth has not been made on running drivers. Its words say so.
 - The third is work item 824's to mend, and the fourth is work item 850's.
 - Revisit when a later version mends one of them: its page then says which version does.

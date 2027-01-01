@@ -298,8 +298,9 @@ committed once a quorum, two of three, has it on disk.
   running: this member can catch up if the other one comes to lead. Until then the
   cluster tolerates no failed member.
 
-  When neither of the other two has a log that begins at position 0, this member cannot
-  come back to this cluster in this version. You then have two choices:
+  While a leader runs, when neither of the other two has a log that begins at position
+  0, this member cannot come back to this cluster in this version. You then have two
+  choices:
   - Stop this member, or leave it running: it counts toward no commit. The cluster goes
     on with the two other members, and keeps everything it has committed. It then
     tolerates no failed member: when one of the two stops, the cluster commits nothing
@@ -569,13 +570,15 @@ committed once a quorum, two of three, has it on disk.
   consensus code, and was then made on running drivers by losing the first leader's
   answers on the network.
 
-  The same can come in a cluster that has run for longer, when three things meet: a
-  member whose log directory was replaced has caught up but has not yet had the
-  leader's answer, another member has fallen behind, and the leader's log directory is
-  lost. Nobody is elected then, and rightly: a committed entry can be on the replaced
-  member alone. Start the member that led again on the log directory it had. If that
-  directory is gone, do not start a new cluster, and keep every log directory: 0.1.0
-  has no step for that case. This was shown in memory on 0.1.0's own consensus code.
+  The same can come later in a cluster's life, when three things meet: a member that
+  was given a new log directory still holds its vote floor, so that `cavalry doctor`
+  prints `WARN cluster.vote_floor` for it, another voter lacks an entry that this
+  member holds, and the leader's log directory is lost. Nobody is elected then, and
+  rightly: a committed entry can be on that member alone. Start the lost leader again
+  on the log directory it had, if you still have it: the cluster then elects, and no
+  committed entry is lost. Without that directory 0.1.0 has no step for this. Do not
+  start a new cluster, though the text of that `WARN` line names one, and keep every
+  log directory. This was shown in memory, and has not been made on running drivers.
 - **A cluster can go without a leader after its leader restarts.** It needs a leader
   that stops while it holds an entry no other member has, and that is back about 10 s
   later: within about a tenth of a second of the others' first vote, or up to about a
@@ -795,9 +798,11 @@ committed once a quorum, two of three, has it on disk.
   - When every voter but the lost leader runs and prints this line with a
     `cluster.append_position` of 0, as a new cluster's followers do whose first leader
     was lost, no voter that runs holds an entry: whatever the cluster committed is on
-    the lost leader alone. Start the cluster again as a new cluster, every member on a
-    new log directory, which gives up what that leader held. Keep the old log
-    directories, and never start a member of the new cluster on one of them.
+    the lost leader alone. Start that leader again on the log directory it had, if you
+    still have it. If not, start the cluster again as a new cluster, every member on a
+    new log directory, which gives up what that leader held: everything the cluster
+    committed. Keep the old log directories, and never start a member of the new
+    cluster on one of them.
   - When you have only now started a new cluster, every voter runs, none leads, and the
     first leader lost its log directory: do the step of "A new cluster can elect no
     leader", above.
@@ -812,6 +817,11 @@ committed once a quorum, two of three, has it on disk.
     every member's line has gone, upgrade to version 3 one member at a time
     ([Upgrade a cluster](upgrade-a-cluster.md)). A member of version 3 started beside
     a leader before version 3 would wait for an answer that never comes.
+
+  If no leader runs, every voter does, and one of them has a `cluster.append_position`
+  above 0, do not start a new cluster, unless you have only now started this one. The
+  last paragraph of "A new cluster can elect no leader", above, has the step. What
+  follows here is for a cluster whose leader runs.
 
   If a leader runs, and the bytes short stay the same while the cluster appends, find
   out why before you change anything:
@@ -830,8 +840,8 @@ committed once a quorum, two of three, has it on disk.
     does. Leave all three running: this member can catch up if the other one comes to
     lead. Until then the cluster tolerates no failed member.
 
-  When neither of the other two has a log that reaches back that far, this member cannot
-  catch up in this version. You then have two choices:
+  While a leader runs, when neither of the other two has a log that reaches back that
+  far, this member cannot catch up in this version. You then have two choices:
   - Stop this member, or leave it running: it counts toward no commit. The cluster goes
     on with the two other members, and keeps everything it has committed. It then
     tolerates no failed member: when one of the two stops, the cluster commits nothing

@@ -243,9 +243,9 @@ The first was known on 2026-12-31, and the other four were found on 2027-01-01.
   the cluster's first moments.** With that directory the cluster elects again. Without
   it the one step is a new cluster, which gives up the entries of those first moments,
   and some or all of them can be committed. The same can come later in a cluster's
-  life, while a member whose log directory was replaced has not yet had the leader's
-  answer. Then only the lost directory helps, and a new cluster would give up
-  everything committed.
+  life, while `cavalry doctor` still prints `WARN cluster.vote_floor` for a member that
+  was given a new log directory. Then only the lost directory helps, and a new
+  cluster would give up everything committed.
 - **A cluster can go without a leader after its leader restarts.** It needs a leader
   that stops while it holds an entry no other member has, and that is back about 10 s
   later, as the others begin to vote. With three voters the cluster can then be
