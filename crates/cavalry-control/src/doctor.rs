@@ -10345,8 +10345,8 @@ mod tests {
             no_leader.contains(
                 "for every voter to report, and moves to nominate at once when all have; one \
                  that holds nothing, its log empty and no candidate term stored, waits for \
-                 every voter, with no bound. If this member stays without a leader, fewer \
-                 than a quorum of the voters run or reach each other"
+                 every voter, with no bound. If this member stays without a leader, a voter \
+                 is stopped or out of reach, or one that runs cannot vote or stand."
             ),
             "{no_leader}"
         );

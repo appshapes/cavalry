@@ -258,9 +258,10 @@ example, and a test of `cavalry-raft` runs it.
   marked `standby`, so no member can lead. Take `,standby` off the members that
   vote.
 - `WARN cluster-no-leader` on every member after step 5, for longer than a minute:
-  fewer than a quorum of the new string's voters run or reach each other. The line
-  names the quorum, such as `3 of 4`. A cluster of four voters needs three. Start the
-  members that are stopped, with the new string.
+  a voter of the new string is stopped or out of reach. The line names each voter that
+  the member has not heard for 10 s, and the quorum, such as `3 of 4`. A cluster of four
+  voters needs three, and more where a voter lost its log. Start the members that are
+  stopped, with the new string, each on the log directory it kept.
 - A member that was away during the change starts with the string it had. Give it
   the new string before you start it. On the log directory it kept, it then
   follows the leader and replicates what it missed. Do not start a voter alone

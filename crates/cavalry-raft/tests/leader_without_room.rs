@@ -539,9 +539,8 @@ fn a_voter_that_stopped_with_more_than_the_leader_without_room_leads_once_it_is_
         let leader = cluster.leader().expect("a leader");
         let [floor, back] = others(leader);
         cluster.lose_floor_answers_to(floor, true);
-        safety.run_until(&mut cluster, 10_000, "both follow", |cluster| {
-            [floor, back]
-                .iter()
+        safety.run_until(&mut cluster, 10_000, "each election closes", |cluster| {
+            ids.iter()
                 .all(|&id| cluster.election_state(id) == Some(ElectionState::Closed))
         });
         cluster
