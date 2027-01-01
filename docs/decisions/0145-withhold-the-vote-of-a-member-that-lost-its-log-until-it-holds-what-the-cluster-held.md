@@ -39,14 +39,6 @@ not know what it had acknowledged. The standby (ADR 0134) gives a member that fo
 with no vote, but only when an operator marks it in the members string, and a mark
 stays until an operator changes it.
 
-Aeron's answer, read on 2026-11-22: its open-source `Election` has no check on a
-member whose node state file and recording log are empty, and votes on the term and
-the log compared alone. Its documentation rebuilds a lost member from a Cluster
-Backup, an operator's procedure that reuses the member's entry in the cluster's
-members (aeron.io, "Cluster Backup", "Rebuilding a Cluster Member"). Cluster
-Standby is a premium component. So Aeron holds this fault by an operator's hand, as
-ADR 0104 did, and there is no name of Aeron's to keep for what follows.
-
 ## Decision
 
 **A member withholds.** It does in two cases: while its log is empty, log leadership
@@ -454,6 +446,3 @@ catch up and withholds until a start from a peer's snapshot is built (work item
   the standby.
 - [ADR 0144](0144-keep-a-recordings-synced-position-in-its-time-index-and-cut-a-recording-a-crash-left-live-to-it.md),
   a member after a power loss.
-- Aeron's `Election`:
-  <https://github.com/aeron-io/aeron/blob/master/aeron-cluster/src/main/java/io/aeron/cluster/Election.java>;
-  Aeron's Cluster Backup: <https://aeron.io/docs/aeron-cluster/cluster-backup/>.

@@ -115,13 +115,11 @@ and `cluster.leadership_terms_ignored` is defined as a term ignored for its term
 Counting every such message, of every template, is a reason for "What a reader
 rejects", and that change is the page's.
 
-**The canvass deadline.** A member that elects takes the startup canvass timeout
-after the state began as its deadline until its first election since it started has
-closed, and the leader heartbeat timeout after the last word of a leader from then
-on, as Aeron's election takes its extended canvass at a node's start and no later.
-The page's row for state 1 says "when the member started with no term"; a member
-that starts on a log it kept comes with a later step, which decides what its start
-is.
+**The canvass deadline.** A member that elects takes the startup canvass timeout after
+the state began as its deadline until its first election since it started has closed,
+and the leader heartbeat timeout after the last word of a leader from then on. The
+page's row for state 1 says "when the member started with no term"; a member that starts
+on a log it kept comes with a later step, which decides what its start is.
 
 **What this step leaves as it was.** Leader ready keeps the appointed leader's rule
 on both paths, every member heard or a quorum at the leader heartbeat timeout and
@@ -205,7 +203,6 @@ cannot join without it. A leader reads no new leadership term and holds no elect
   the core, the module and the appointed leader.
 - [ADR 0067](0067-register-the-elections-state-machine-with-its-core-and-count-each-step.md),
   the election's state machine in `counters.toml`.
-- [ADR 0058](0058-specify-the-cluster-protocol.md), the protocol
-  and its departures from Aeron.
+- [ADR 0058](0058-specify-the-cluster-protocol.md), the protocol.
 - Pull request 210, the module's refusal of a second term while it holds the first's
   log publication.

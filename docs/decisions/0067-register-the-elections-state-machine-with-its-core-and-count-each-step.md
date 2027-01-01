@@ -71,11 +71,10 @@ is under way. The two rows `spec/cluster.md`, "Counters", gains are:
   twice, and an operator would learn from it only that the election moved, which the
   `cluster.election_state` gauge already shows. A count of closed elections answers a
   question the gauge cannot: how many elections ended well.
-- **One counter for each of the nine transitions.** Lost. Nine names for moves the
-  gauge already locates, none with a separate action for an operator. The lint allows
-  one counter for several transitions, as `counters.allocations` serves two of
-  `counters_record`'s. Aeron counts none of these moves; it has the election state and
-  an election count.
+- **One counter for each of the nine transitions.** Lost. Nine names for moves the gauge
+  already locates, none with a separate action for an operator. The lint allows one
+  counter for several transitions, as `counters.allocations` serves two of
+  `counters_record`'s.
 - **Define the counter ids in `cavalry-raft` instead of depending on `cavalry-shm`.**
   Lost. Two places would hold one id, and nothing would check that they agree. The
   lint's `moved` check names the generated constant so that the code that counts and

@@ -15,27 +15,21 @@
 
 Card 228 is the fifth slice's fourth feature (ADR 0052): a leader elected in under a
 second after the heartbeat timeout, by vote, and fault-injection tests in which the
-leader is killed and a member is partitioned, each asserting that nothing committed
-is lost and that the cluster is available while a quorum remains. `spec/cluster.md`,
-"Roles and the election", already specifies the whole election, Aeron's eighteen
-states with the departures ADR 0058 records, and `spec/vectors/cluster.json` pins its
-arithmetic. Card 227 built the path an appointed leader takes through those states
-(ADR 0063), and the page's paragraph "The appointed leader" says what that leaves
-out. Reading the card against the page and the code found five things that the page
-does not settle, or settles in a way the card cannot meet.
+leader is killed and a member is partitioned, each asserting that nothing committed is
+lost and that the cluster is available while a quorum remains. `spec/cluster.md`, "Roles
+and the election", already specifies the whole election, eighteen states, and
+`spec/vectors/cluster.json` pins its arithmetic. Card 227 built the path an appointed
+leader takes through those states (ADR 0063), and the page's paragraph "The appointed
+leader" says what that leaves out. Reading the card against the page and the code found
+five things that the page does not settle, or settles in a way the card cannot meet.
 
 **A ballot cannot close in under a second when the leader is dead.** State 3 says a
-candidate leads when every member has voted for it, or when the election timeout,
-1 s, has passed and a quorum has, no member having voted against. That is Aeron's
-`Election.candidateBallot`: `ClusterMember.isUnanimousLeader`, else
-`isQuorumLeader` once `electionTimeoutNs` has elapsed. A leader that was killed casts
-no vote, so the vote is never unanimous and the ballot lasts the whole second. With
-the canvass before it, up to one election status interval of 100 ms, and the random
+candidate leads when every member has voted for it, or when the election timeout, 1 s,
+has passed and a quorum has, no member having voted against. A leader that was killed
+casts no vote, so the vote is never unanimous and the ballot lasts the whole second.
+With the canvass before it, up to one election status interval of 100 ms, and the random
 delay of nominate, up to 500 ms, the new leader leads 1.0 s to 1.6 s after the
-followers' heartbeat timeout. Aeron's election takes that long too. Aeron leaves one
-member out of the unanimous count, the leader that closed gracefully
-(`gracefulClosedLeaderId` in `isUnanimousCandidate` and `isUnanimousLeader`); a
-leader that is killed says nothing as it goes.
+followers' heartbeat timeout.
 
 **The member that loses the vote is behind the new term's base.** The commit
 position is the quorum-th highest append position. With three members, a leader at
@@ -70,25 +64,24 @@ either fact. The card's "Done when" asks for both from counters alone.
 The election is built as `spec/cluster.md` gives it, with one rule changed and four
 things added.
 
-**A ballot closes on the members heard.** A candidate leads its candidate term at
-once when the votes for that term, its own among them, make a quorum and every
-member it has heard in this election has cast one of them. It leads at the election
-timeout as before: a quorum of votes for the term and none against. A member is
-heard once the candidate has read any consensus message from it since the candidate's
-election began at init. A member that has said nothing since then is not waited for:
-a leader that was killed, or one that every member of the quorum has lost. A member
-that is heard keeps Aeron's hold on the ballot: the candidate waits for its vote,
-and a vote against sends the candidate back to canvass at the election timeout.
-Leading still takes a quorum of votes for the term, each cast by a member whose log
-the candidate's is at least, so the rule that keeps a committed entry is unchanged.
-`cavalry_proto::ballot` takes the members heard, the `ballot` vectors carry them, and
-state 3 and the election timeout's row of "Values" say so. The page gains a
-paragraph, "How long an election takes": after the heartbeat timeout of the members
-that remain, the canvass positions cross within one election status interval,
-100 ms, nominate waits at most 500 ms, and the ballot is the candidate's stored
-term, one request vote, the voter's stored term and one vote. So a member leads the
-next term less than a second after the last of those timeouts wherever the two
-synced writes and the round trip take under 400 ms together. Two things make it
+**A ballot closes on the members heard.** A candidate leads its candidate term at once
+when the votes for that term, its own among them, make a quorum and every member it has
+heard in this election has cast one of them. It leads at the election timeout as before:
+a quorum of votes for the term and none against. A member is heard once the candidate
+has read any consensus message from it since the candidate's election began at init. A
+member that has said nothing since then is not waited for: a leader that was killed, or
+one that every member of the quorum has lost. A member that is heard keeps its hold on
+the ballot: the candidate waits for its vote, and a vote against sends the candidate
+back to canvass at the election timeout. Leading still takes a quorum of votes for the
+term, each cast by a member whose log the candidate's is at least, so the rule that
+keeps a committed entry is unchanged. `cavalry_proto::ballot` takes the members heard,
+the `ballot` vectors carry them, and state 3 and the election timeout's row of "Values"
+say so. The page gains a paragraph, "How long an election takes": after the heartbeat
+timeout of the members that remain, the canvass positions cross within one election
+status interval, 100 ms, nominate waits at most 500 ms, and the ballot is the
+candidate's stored term, one request vote, the voter's stored term and one vote. So a
+member leads the next term less than a second after the last of those timeouts wherever
+the two synced writes and the round trip take under 400 ms together. Two things make it
 longer, each by the election timeout: two candidates whose delays end within a round
 trip of each other each vote for themselves, and a member that is heard and does not
 vote is waited for.
@@ -146,9 +139,9 @@ split vote, one election in some hundreds, takes longer by design.
 
 ## Alternatives considered
 
-- **Keep Aeron's ballot and promise a second and a half.** Lost. ADR 0052 carried
-  "elected in under a second" from the README, and the wait buys nothing against a
-  member that will never vote. What decides safety is a quorum of votes for the term,
+- **Keep the ballot as the page had it and promise a second and a half.** Lost. ADR 0052
+  carried "elected in under a second" from the README, and the wait buys nothing against
+  a member that will never vote. What decides safety is a quorum of votes for the term,
   which the rule here still requires.
 - **Lead as soon as a quorum has voted for, Raft's rule.** Lost. It drops the hold a
   member that is present has on the ballot. With members at 900, 500 and 500 and the
@@ -158,12 +151,12 @@ split vote, one election in some hundreds, takes longer by design.
   reads its vote against, and goes back to canvass, and the longer log leads. The
   tail is uncommitted either way; the rule chosen loses less of it.
 - **Shorten the election timeout to 400 ms.** Lost. It is a constant chosen to make a
-  sentence true. It halves the time a slow network has to carry a vote, for every
-  ballot and not only the one with a dead member, and it leaves Aeron's default for no
-  reason an operator could be told.
-- **Leave out only a leader that closed gracefully, as Aeron does.** Lost. It needs a
-  message a closing leader sends, and the card's case is a leader that is killed and
-  sends nothing.
+  sentence true. It halves the time a slow network has to carry a vote, for every ballot
+  and not only the one with a dead member, and it changes the default for no reason an
+  operator could be told.
+- **Leave out of the unanimous count only a leader that closed gracefully.** Lost. It
+  needs a message a closing leader sends, and the card's case is a leader that is killed
+  and sends nothing.
 - **Leave state 9 and the restart with card 230, as ADR 0052 and ADR 0067 had it.**
   Lost. The card's first test fails without state 9 whenever the two followers are
   at different positions when the leader dies, which under load is always. The
@@ -175,10 +168,9 @@ split vote, one election in some hundreds, takes longer by design.
   rest.
 - **Kill the leader only when the followers are level.** Lost. A test written to
   avoid the case that fails is not a test of invariant 1.
-- **Record the member a vote went to.** Lost. The candidate term stored before the
-  vote already keeps a member from voting twice in a term, and a member that restarts
-  after voting for itself canvasses again and proposes the next term. Aeron's node
-  state file holds the candidate term alone.
+- **Record the member a vote went to.** Lost. The candidate term stored before the vote
+  already keeps a member from voting twice in a term, and a member that restarts after
+  voting for itself canvasses again and proposes the next term.
 - **Draw the delay through `Io`.** Lost. The trait is the member's I/O, each method a
   thing the module does over its driver. A delay is arithmetic on a seed. A seed at
   construction also makes every election of a test repeatable without a second fake.
@@ -188,14 +180,6 @@ split vote, one election in some hundreds, takes longer by design.
 
 ## Evidence
 
-- Aeron, `aeron-cluster/src/main/java/io/aeron/cluster/Election.java` at its `master`
-  on 2026-11-11: `canvass` moves to nominate on `isUnanimousCandidate`, or on
-  `isQuorumCandidate` once `timeOfLastLeaderUpdateNs + leaderHeartbeatTimeoutNs` has
-  passed, with `delayNs = random.nextDouble() * (electionTimeoutNs >> 1)`;
-  `candidateBallot` leads on `isUnanimousLeader`, and otherwise only once
-  `electionTimeoutNs` has elapsed since the state began, on `isQuorumLeader`.
-  `ClusterMember.isUnanimousLeader` returns false for any member, other than
-  `gracefulClosedLeaderId`, whose vote for the candidate term is not true.
 - The arithmetic, from `spec/cluster.md`, "Values": election status interval 100 ms,
   election timeout 1 s, a nomination delay of up to half of it. By the page's rule
   with a dead leader: up to 100 ms, up to 500 ms, then 1 s. By this rule: up to
@@ -212,8 +196,8 @@ split vote, one election in some hundreds, takes longer by design.
 
 ## Consequences
 
-- The election is faster than Aeron's by the ballot's second whenever a member is
-  dead, and identical to it whenever every member answers.
+- The election is faster than under the page's earlier rule by the ballot's second
+  whenever a member is dead, and the same whenever every member answers.
 - A member that is alive and silent through a candidate's canvass, one whose
   messages a lossy network dropped, is not waited for, and may find a leader of a
   term it did not vote in. It follows that leader as any member does, and truncates
@@ -237,8 +221,7 @@ split vote, one election in some hundreds, takes longer by design.
 
 - `spec/cluster.md`, "Roles and the election", state 3 and "Values"; `spec/vectors/cluster.json`, the `ballot` vectors.
 - [ADR 0052](0052-build-raft-on-the-durable-log-fifth.md), the slice's features.
-- [ADR 0058](0058-specify-the-cluster-protocol.md), the election
-  and its departures from Aeron.
+- [ADR 0058](0058-specify-the-cluster-protocol.md), the election.
 - [ADR 0059](0059-create-a-publication-at-a-position-and-arm-a-recording.md), a
   publication at a position.
 - [ADR 0060](0060-replicate-the-log-with-an-appointed-leader.md), the `terms` file.
@@ -246,6 +229,4 @@ split vote, one election in some hundreds, takes longer by design.
   the core, the module and the appointed leader.
 - [ADR 0067](0067-register-the-elections-state-machine-with-its-core-and-count-each-step.md),
   the election's state machine in `counters.toml`.
-- Aeron: `Election.java` and `ClusterMember.java` under
-  `aeron-cluster/src/main/java/io/aeron/cluster/` at github.com/aeron-io/aeron.
 - Card 228, and the note on it from card 227 about the in-memory safety check.

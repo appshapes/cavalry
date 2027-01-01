@@ -44,12 +44,10 @@ one log directory through one driver. Each reads `terms` and `log-recordings` in
 memory at its start, and each then writes the files from its own copy. One module's
 vote can overwrite the other's, and a member can vote twice in a term (invariant 1).
 
-Aeron's consensus module keeps a mark file, `cluster-mark.dat`, in its cluster
-directory. The module writes an activity timestamp into it, and a module that starts
-refuses while the timestamp is younger than a timeout. A module whose process was
-killed leaves a fresh timestamp, so the next start on that directory waits for the
-timeout. Cavalry's driver told a live driver by a heartbeat in the same way until ADR
-0079, which replaced it with a lock of the operating system for that reason.
+Cavalry's driver told a live driver by a heartbeat until ADR 0079. A driver whose
+process was killed left a fresh heartbeat, so the next start on its directory waited
+for the timeout. ADR 0079 replaced the heartbeat with a lock of the operating system
+for that reason.
 
 ## Decision
 
@@ -166,9 +164,9 @@ where it does not start.
   change to `spec/client-protocol.md`, and a release when the driver sees the client
   gone. A killed module would then hold its claim until its client timed out, which is
   the stale claim this decision exists to avoid.
-- **A mark file with a heartbeat, as Aeron has.** A killed module's mark would refuse
-  the next start until the timeout passed. ADR 0079 left this design for the same
-  reason.
+- **A file with a heartbeat in the log directory.** A killed module's heartbeat would
+  refuse the next start until the timeout passed. ADR 0079 left this design for the
+  same reason.
 - **Have `doctor` try the lock to tell whether it is held.** A shared or an exclusive
   try, however short, refuses a module that starts at that moment.
 

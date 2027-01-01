@@ -81,9 +81,8 @@ list are no truncation, and `cluster.truncations_finished` does not count them.
   costs a start, 0.1 s to 0.3 s on a loaded laptop, is about the read of 64 MiB of
   log, a quarter of the snapshot interval (Evidence).
 - **A stream of its own for the snapshot's replay.** Lost. The log replay stream is
-  the module's own, no replay runs on it before the start's read of the log
-  begins, and the module's read takes its own replay's session alone. Aeron loads
-  a snapshot on its replay stream as well.
+  the module's own, no replay runs on it before the start's read of the log begins,
+  and the module's read takes its own replay's session alone.
 - **Keep the rule that a log begins at 0, and purge nothing.** Lost. It is the rule
   that makes a log directory last 1,024 recordings and a log grow for ever, which
   is what the snapshot is for.

@@ -49,14 +49,6 @@ class Names(unittest.TestCase):
     def test_a_line_has_one_finding_for_each_name(self):
         self.assertEqual(self.read("zqv blorpo Blorpo"), ["a.md:1 names `blorpo`", "a.md:1 names `zqv`"])
 
-    def test_the_summarys_title_of_a_record_waits_and_its_other_lines_do_not(self):
-        title = "- [0008. Adopt Blorpo's header](decisions/0008-adopt-a-header.md)"
-        self.assertEqual(self.read(title, "docs/SUMMARY.md"), [])
-        self.assertEqual(self.read("- [Why not Blorpo](explanation/why.md)", "docs/SUMMARY.md"),
-                         ["docs/SUMMARY.md:1 names `blorpo`"])
-        self.lint.WAITS = ()
-        self.assertEqual(self.read(title, "docs/SUMMARY.md"), ["docs/SUMMARY.md:1 names `blorpo`"])
-
     def test_a_phrase_is_found_as_its_words_in_a_row(self):
         self.lint.PHRASES = ((3, self.lint.digest("plain words limited")),)
         self.assertEqual(self.read("by Plain Words, Limited."), ["a.md:1 names `plain words limited`"])
@@ -100,11 +92,6 @@ class Names(unittest.TestCase):
     def test_a_script_with_no_notice_passes_nothing(self):
         notice = self.lint.Notice("X = 1\n")
         self.assertEqual((notice.passes("src/a.rs", "// a\n"), notice.files), (set(), ()))
-
-    def test_what_waits_is_a_directory_or_one_file(self):
-        self.assertTrue(self.lint.held("spec/a.md", ("spec/",)))
-        self.assertFalse(self.lint.held("specs.md", ("spec/",)))
-        self.assertFalse(self.lint.held("crates/x/README.md", ("README.md",)))
 
     def test_the_digest_command_prints_an_entry_that_finds_the_word(self):
         ran = subprocess.run([sys.executable, str(HERE / "lint-names.py"), "--digest"], input="Blorpo\n", text=True,

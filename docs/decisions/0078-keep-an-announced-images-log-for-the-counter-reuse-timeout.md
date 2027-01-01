@@ -88,18 +88,15 @@ The fault is the existing `Fault::Image`, so the C ABI's codes do not change: 12
 
 ## Alternatives considered
 
-- **Aeron's rule as the card first read it: linger a closed publication's log the
-  whole publication linger, 5 s, drained or not.** Lost twice. It is not Aeron's
-  rule: at commit 54a40fae47 an IPC publication whose subscribers are drained is
-  removed on the next time event, with no linger. And it would hold every ended
-  replay's publication for 5 s, against a bound of 128, where 1 s is the time the
-  protocol already names for "a client's conductor has acted".
-- **The client's side alone, which is Aeron's answer:** a log that cannot be mapped
-  is an error handed to the application, and the conductor goes on. Lost as the
-  whole answer: every publication added and removed with nothing published would
-  then report a fault to its subscribers, a report of absence where nothing was
-  absent, one time in eight on a laptop. Kept as the second half, for the client
-  that is late.
+- **The rule as the card first had it: linger a closed publication's log the whole
+  publication linger, 5 s, drained or not.** Lost. It would hold every ended replay's
+  publication for 5 s, against a bound of 128, where 1 s is the time the protocol
+  already names for "a client's conductor has acted".
+- **The client's side alone:** a log that cannot be mapped is an error handed to the
+  application, and the conductor goes on. Lost as the whole answer: every publication
+  added and removed with nothing published would then report a fault to its subscribers,
+  a report of absence where nothing was absent, one time in eight on a laptop. Kept as
+  the second half, for the client that is late.
 - **The driver's side alone.** Lost: a client whose conductor is stopped for more
   than 1 s and less than the client liveness timeout, 10 s, would still close as
   `corrupt` on the first image that came and went meanwhile, with a name that sends
@@ -233,6 +230,4 @@ gains a code for another reason.
   `image_available`; `crates/cavalry-client/tests/image_announced.rs`.
 - ADR 0021 (the subscription's image queue), ADR 0036 (the replay publications'
   bound), ADR 0068 (an image being retired), ADR 0010 (a reader's checks).
-- Aeron at commit 54a40fae47: `IpcPublication.onTimeEvent`,
-  `DriverConductor.transitionToLinger`, `ClientConductor.onAvailableImage`.
 - Card 241, with card 227's three reports.

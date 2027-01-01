@@ -37,8 +37,8 @@ each. Work item 562 carries the rulings in the owner's own words:
 3. The cluster's high availability: "Ship without both". Feature 4, a leader replaced
    however it stops, and feature 5, redundancy restored while the cluster runs,
    follow the beta.
-4. What a user from Aeron meets first: "None: ship without them". The rest of feature
-   6, feature 7 and a term length on `cavalry:ipc` follow the beta.
+4. What a user from another product meets first: "None: ship without them". The rest
+   of feature 6, feature 7 and a term length on `cavalry:ipc` follow the beta.
 5. The proof: "The gates, and read the old soak". The beta is released on the gates
    at its commit and on one read of the soak that has run on `kip` since 2026-10-31.
 
@@ -50,16 +50,16 @@ were cut.
 ## Decision
 
 The finish line stays version 0.1.0, published as a beta, for ADR 0138's beta user: a
-team that would otherwise run Aeron, on a network it trusts, in a place where a fault
-costs time and not money. The beta ships the cluster's failover that is on `master`: a
-leader whose process or host is lost is replaced in about 11 s, a heartbeat timeout of
-10 s and then an election of under 1 s. It does not ship the rest of ADR 0138's second
-milestone, nor the tools that a user from Aeron reaches for first. The README's status
-paragraph names each thing the beta does not have, and the README and the cluster's
-pages give each limit's workaround where there is one: for a container whose
-`/dev/shm` cannot hold a `cavalry:ipc` log of 192 MiB, a larger `/dev/shm` or another
-`--dir` (work item 370). The beta is proved by the gates at its commit, the heavy
-tests on `kip` and `just pre-release` on a Mac
+team that would otherwise run another product, on a network it trusts, in a place
+where a fault costs time and not money. The beta ships the cluster's failover that is
+on `master`: a leader whose process or host is lost is replaced in about 11 s, a
+heartbeat timeout of 10 s and then an election of under 1 s. It does not ship the rest
+of ADR 0138's second milestone, nor the tools that a user from that product reaches
+for first. The README's status paragraph names each thing the beta does not have, and
+the README and the cluster's pages give each limit's workaround where there is one:
+for a container whose `/dev/shm` cannot hold a `cavalry:ipc` log of 192 MiB, a larger
+`/dev/shm` or another `--dir` (work item 370). The beta is proved by the gates at its
+commit, the heavy tests on `kip` and `just pre-release` on a Mac
 (`docs/how-to/check-a-commit-before-a-release.md`), and by one read of the old soak.
 No release candidate is published: work item 491's dry run, which builds every
 artefact and stops before the publish, is the rehearsal.
@@ -69,10 +69,10 @@ artefact and stops before the publish, is the rehearsal.
 | Condition of ADR 0138 | What 0.1.0 holds |
 | --- | --- |
 | 1. Installed, not cloned | **As written, but for where its proof runs.** Every package and binary of ADR 0138's condition 1 ships, the macOS ones included, and the book is at a URL with every error's and `doctor` finding's anchor there. The proof runs on CI's Linux runner at the release's commit, in `just pre-release` on a Mac (ADRs 0182 and 0183), and in the release workflow's own builds, and not on both hosted runners. |
-| 2. What an Aeron user reaches for first is there, or is named as absent | **Not held by 0.1.0.** There: a service's timers and its snapshot in each of the six languages. Absent, and named so in the README's status paragraph by 0.1.0, which work item 370 writes: a whole message handed to a subscriber that was sent in fragments, a list and a description of recordings, `cavalry counters`, more than 10 sessions, a session message longer than one frame, a term length on `cavalry:ipc`, and the page for the reader who comes from Aeron with its generated reference of channel parameters. |
+| 2. What a user who comes from another product reaches for first is there, or is named as absent | **Not held by 0.1.0.** There: a service's timers and its snapshot in each of the six languages. Absent, and named so in the README's status paragraph by 0.1.0, which work item 370 writes: a whole message handed to a subscriber that was sent in fragments, a list and a description of recordings, `cavalry counters`, more than 10 sessions, a session message longer than one frame, a term length on `cavalry:ipc`, and the page for the reader who comes from that product with its generated reference of channel parameters. |
 | 3. Nothing known lies about delivery | **In a smaller form.** No open work item or issue is an invariant-1 defect. Issues 17, 14 and 16 are closed, and work items 506, 509 and 496 are in Done (work item 368, its scope of 2026-12-13). Issue 238 is closed (work item 492), and so is issue 245, the hang that work item 338 closed (ADRs 0171, 0176 and 0177). Not held: issues 252 and 274, each a failure seen once, stay open and are not the release's; work items 279, 283, 285 and 334 follow the beta. |
 | 4. The frozen surfaces are named, and an upgrade across them has run | **In a smaller form.** The release ADR names the version of every `spec/` page and freezes the C ABI's (work item 490), and a client meets a driver it cannot work with as an error (work item 487). In place of a run from a candidate to 0.1.0, the upgrade gates run at the release's commit as they run on every pull request: a cluster upgraded one member at a time from the last tree of the cluster protocol's version before, and the log directories that Brigade's servers' trees wrote opened in place. A client against a driver of the other version follows the beta. |
-| 5. Honest and explainable to a stranger | **In a smaller form.** The README's status paragraph, `SECURITY.md` and the how-to for reporting a problem ship. The generated page of the release's own latency numbers follows the beta; the status paragraph says that 0.1.0 makes no claim against Aeron's numbers. |
+| 5. Honest and explainable to a stranger | **In a smaller form.** The README's status paragraph, `SECURITY.md` and the how-to for reporting a problem ship. The generated page of the release's own latency numbers follows the beta; the status paragraph says that 0.1.0 makes no claim against another product's numbers. |
 | 6. No fault is left to an operator's rule where a check can hold it | **In a smaller form.** A power loss, a lost log directory, a truncation that faulted midway and a second consensus module on one log directory are each held by a test and named by `doctor` (feature 3; ADRs 0143, 0144, 0145, 0148, 0152). Members started with different members strings (ADR 0134), and one member id run on two hosts with different logs (work item 470), stay an operator's rule, and their checks follow the beta. The members string's rules are stated in `spec/cluster.md`, "Changing a standby's mark", with `docs/how-to/promote-a-standby.md` as the procedure that keeps them, and in step 1 of `docs/how-to/run-a-cluster.md`: every member is given the same string. The member id's rule is stated in the prerequisites of `docs/how-to/run-a-cluster.md`, written with this decision: each member id runs on one host at a time, and a member that has run on another host is not started again on the log directory of the host before. Before 0.1.0, as feature 3's part that is left, work item 470 states the same rule in `spec/cluster.md`, "A member's start", with its ADR, 0173. It also adds a line to `docs/how-to/promote-a-standby.md`, "Replace a lost voter with a standby", beside that section's rule that the lost member does not run. |
 | 7. A leader that stops, in any way, is replaced within a stated bound | **Not held by 0.1.0.** A leader whose process ends or whose host is lost is replaced in about 11 s, and its sessions follow the next leader in each of the six languages. A leader stopped on purpose, one whose consensus module is silent while its driver runs, one whose service is gone and one whose recorder cannot sync have no bound that `spec/cluster.md` states and no test that holds one. The fault suite over `cavalry run` processes, and what a client is told about a message in flight, follow the beta. |
 | 8. Redundancy is restored while the cluster runs, and the cluster runs for days | **Not held by 0.1.0.** A standby is promoted by restarts (ADR 0134), and `cavalry snapshot` asks the leader for a snapshot (ADR 0147). A start from a peer's snapshot, a lost member replaced on a new host, a purge while a member runs, a command that shows a cluster, the job across three hosts and the candidate's soak are not. What a run of weeks shows is the old soak's: one driver recording on `kip` since 2026-10-31, read once and ended cleanly (work item 525). |
@@ -88,11 +88,11 @@ artefact and stops before the publish, is the rehearsal.
 | 4 | Replace a leader however it stops | 364 | Follows the beta, with work items 280, 343 and 355 |
 | 5 | Restore a cluster's redundancy while it runs | 365 | Follows the beta |
 | 6 | Finish the service and the session in every language | 366 | Ten of its fifteen parts are in Done. Work item 325's fault, a Python handler's integer that does not fit 32 bits, is closed on `master`: since work item 460 the Python client's trampoline holds the action a service's handler returned to an int32 and treats one outside it as no action (ADR 0162). The rest follows the beta: more than 10 sessions, a session message longer than one frame, work item 322, a session's refusal of a message that is too long, which still gives a Rust caller the frame's lengths and not the message's, and the cluster round of `just conformance` that ends the leader |
-| 7 | Give an Aeron user what they reach for first | 367 | Follows the beta, with work item 478 |
+| 7 | Give a user who comes from another product what they reach for first | 367 | Follows the beta, with work item 478 |
 | 8 | Clear the debts a beta user would meet | 368 | Stays as its scope of 2026-12-13 names it: issues 17, 14 and 16, work items 506, 509 and 496 |
 | 9 | Prove the cluster under faults, on one host and across three | 232 | Follows the beta |
 | 10 | Freeze the surfaces and package the release | 369 | Stays whole. Its release ADR, work item 490, waits for no feature of the C ABI |
-| 11 | Write for the stranger who comes from Aeron | 370 | Stays in part: the install page, the book at a URL with its anchors, `SECURITY.md`, the how-to for reporting a problem, the README's status paragraph and `cavalry-control`'s description |
+| 11 | Write for the stranger who comes from another product | 370 | Stays in part: the install page, the book at a URL with its anchors, `SECURITY.md`, the how-to for reporting a problem, the README's status paragraph and `cavalry-control`'s description |
 | 12 | Cut the candidate, soak it, and release 0.1.0 | 371 | Stays in part: the changelog's fold, the version's heading, the tag, `just quickstart` from the published artefacts, one build of Brigade's server from the published crates, the release's commit checked as `docs/how-to/check-a-commit-before-a-release.md` says, Brigade's server suite green at it, and the notice to the owner of which conditions hold. Work item 525, one read of the old soak, stands in for the candidate's soak |
 
 The order is short. Feature 3 is first in the order of work, since a defect of
@@ -137,14 +137,14 @@ release team's cut moved after the line. A later slice's ADR takes them up.
   what a client is told about a message that was in flight (ADR 0138, feature 6 and
   condition 7).
 - A whole message handed to a subscriber, a list and a description of recordings,
-  `cavalry counters`, an `alias` on any channel and a refusal of each Aeron key that
-  names its page (ADR 0138, feature 7).
+  `cavalry counters`, an `alias` on any channel and a refusal of each channel key of
+  another product that names its page (ADR 0138, feature 7).
 - A term length on `cavalry:ipc` (ADR 0168, which placed it next).
 - The fault suite over `cavalry run` processes, and the job `cluster (hosts)` across
   three hosts (ADR 0138, feature 9).
-- The page for the reader who comes from Aeron, the generated reference pages for the
-  channel parameters and the command line, the generated latency page, and the how-to
-  for a container (ADR 0138, feature 11).
+- The page for the reader who comes from another product, the generated reference
+  pages for the channel parameters and the command line, the generated latency page,
+  and the how-to for a container (ADR 0138, feature 11).
 - A soak of the candidate, three members for seven days with a fault each day, and the
   server of AppShapes' own team on the candidate (ADR 0138, feature 12 and condition
   9).
@@ -160,7 +160,8 @@ release team's cut moved after the line. A later slice's ADR takes them up.
   run for every pull request again (ADR 0183, Consequences).
 
 ADR 0138's list of what is out stays out, and its recommended order after the line
-stands: the slice that measures Cavalry against Aeron, then wire encryption.
+stands: the slice that measures Cavalry against another product, then wire
+encryption.
 
 ## Alternatives considered
 
@@ -242,10 +243,10 @@ features 6 and 7.
 Harder: a beta user's cluster replaces a lost leader in about 11 s, and nothing more.
 A leader stopped on purpose costs the same 11 s, a member lost after its peers purged
 their logs cannot be replaced, and no test has crossed hosts or run a cluster for
-days. A team that comes from Aeron meets a handler of fragments, ten sessions and no
-list of recordings in its first hour. The README must say so, and work item 370 owns
-that paragraph. Brigade's server waits for its second node until conditions 7 and 8
-hold.
+days. A team that starts with the beta meets a handler of fragments, ten sessions and
+no list of recordings in its first hour. The README must say so, and work item 370
+owns that paragraph. Brigade's server waits for its second node until conditions 7
+and 8 hold.
 
 Revisit: when 0.1.0 is published, for ADR 0138's Revisit and the slice after the line,
 which takes up "Left for after the beta"; when a beta user's report shows that a part

@@ -39,11 +39,6 @@ reviewed whole, and the two halves together are more than a review holds
 (`docs/how-to/implement-a-feature.md`, step 3.8). Nothing is released (ADR 0003), so
 the version number is free to move twice.
 
-Aeron has no C client for its cluster: `aeron-cluster` is Java, and its client,
-`AeronCluster`, is a class of that module. So there are no C names to take. Aeron's
-names for the things are `AeronCluster.connect`, `offer`, `pollEgress`,
-`clusterSessionId`, `leadershipTermId`, `leaderMemberId` and `close`.
-
 ## Decision
 
 Version 4 of the page adds the cluster session and nothing else.
@@ -146,12 +141,12 @@ polls is written by hand.
 - **The session and the service in one version.** Lost on size: the service's
   functions, its reply codes and its rules from inside the handler are as much
   again as the session's. Each half passes the gates alone.
-- **An offer allowed from inside the session's own handler.** Aeron's client allows
-  it, and a program that answers a reply with its next request would use it. Lost
-  for this version: the Rust poll borrows the whole session, so the ABI could
-  allow it only by holding two references to one thing. It needs the Rust session
-  to split into what offers and what polls, which is a change to `cavalry-client`
-  with its own evidence. The Revisit clause names it.
+- **An offer allowed from inside the session's own handler.** A program that
+  answers a reply with its next request would use it. Lost for this version: the
+  Rust poll borrows the whole session, so the ABI could allow it only by holding
+  two references to one thing. It needs the Rust session to split into what offers
+  and what polls, which is a change to `cavalry-client` with its own evidence. The
+  Revisit clause names it.
 - **The egress and ingress stream ids as defines,** beside
   `CAVALRY_SERVICE_LOG_STREAM_ID`. Lost: the Rust client exports neither, and a
   program beside a session has no reason to avoid them on its own channels, since
@@ -198,9 +193,6 @@ polls is written by hand.
   and no reallocation in any thread of the process.
 - ADR 0070's evidence for the one handler: the five runners read a committed log
   through the trampoline they read a subscription through.
-- Aeron, read on 2026-11-14 at `master`, version 1.55.0-SNAPSHOT:
-  `aeron-cluster/src/main` holds `java` and `resources` and no C source, and
-  `AeronCluster.java` has the names above.
 
 ## Consequences
 
@@ -231,6 +223,3 @@ ADR 0051).
 - ADR 0003, ADR 0046, ADR 0051, ADR 0052, ADR 0070, ADR 0080, ADR 0114, ADR 0117,
   ADR 0118, ADR 0121
 - Work item 229 of the Brigade Board
-- Aeron, read 2026-11-14 at `master` (1.55.0-SNAPSHOT):
-  `aeron-cluster/src/main/java/io/aeron/cluster/client/AeronCluster.java`
-  (<https://github.com/aeron-io/aeron/tree/master/aeron-cluster>)

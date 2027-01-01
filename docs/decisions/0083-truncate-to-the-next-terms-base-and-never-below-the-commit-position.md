@@ -103,12 +103,12 @@ election.
 **The core sets its append position down in that one place.** Everywhere else it
 still takes the greater of what it has and what `Io` reports.
 
-**A canvass position keeps a member active.** The page now says what the core does
-and what Aeron's member table does: the position a member last reported, in an
-append position or in a canvass position, is what the leader keeps, and either
-keeps the member active. A leader in leader log replication has only canvass
-positions from the members that voted for it. If those did not count, it would have
-no active member but itself, and would fail its election on its first cycle.
+**A canvass position keeps a member active.** The page now says what the core does: the
+position a member last reported, in an append position or in a canvass position, is what
+the leader keeps, and either keeps the member active. A leader in leader log replication
+has only canvass positions from the members that voted for it. If those did not count,
+it would have no active member but itself, and would fail its election on its first
+cycle.
 
 **The dead line goes.** `lead()` no longer clears a log: an appointed leader leads
 once and holds none before.
@@ -214,7 +214,3 @@ status interval, counted. The section "What the election does not do yet" of
   and the next fields of new leadership term.
 - Pull request 218, the next term from the leader's record; pull request 221 and
   its review, the quorum's watch and what keeps a member active.
-- Aeron's `Election.onCanvassPosition` and
-  `ConsensusModuleAgent.updateMemberLogPosition`, which sets a member's
-  `timeOfLastAppendPositionNs` from a canvass position, read on 2026-11-11:
-  <https://github.com/aeron-io/aeron/tree/master/aeron-cluster/src/main/java/io/aeron/cluster>.
