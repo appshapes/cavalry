@@ -824,8 +824,7 @@ fn the_recordings_kept_are_the_last_1024() {
 /// does not start again on that directory: the refusal names that floor
 /// (`docs/how-to/run-a-cluster.md`, `WARN cluster.log_recordings_forgotten`; work item
 /// 825). The first recording and the last two are of terms it led on a real driver, and
-/// the table is filled by hand between them: 1,026 real ones took 121 s on a laptop, with
-/// the same end. The start from a snapshot above such a floor is `tests/snapshot.rs`'s,
+/// the table is filled by hand between them. The start from a snapshot above such a floor is `tests/snapshot.rs`'s,
 /// on a log purged below it.
 #[test]
 fn a_member_that_forgot_a_recording_runs_on_and_needs_a_snapshot_to_start_again() {
@@ -849,6 +848,26 @@ fn a_member_that_forgot_a_recording_runs_on_and_needs_a_snapshot_to_start_again(
     // It runs on: it leads one more term, whose recording is the first that the record
     // is written for after the oldest was forgotten.
     begin_a_term(&mut leader, 2, end);
+    a_start_needs_a_snapshot_above(leader, first_end);
+}
+
+/// The test above with every recording real: 1,026 terms led on a real driver.
+#[test]
+#[ignore = "121 s on a laptop, run by hand: the test above fills the table by hand"]
+fn a_member_that_led_1026_terms_runs_on_and_needs_a_snapshot_to_start_again() {
+    let mut leader = leader("forgets-real");
+    let terms = i64::try_from(KEPT_RECORDINGS).expect("a count") + 1;
+    let first_end = lead_a_term(&mut leader, 0, 0);
+    let end = (1..terms).fold(first_end, |end, term| lead_a_term(&mut leader, term, end));
+    assert_eq!(leader.module.io.kept.len(), KEPT_RECORDINGS);
+    assert_eq!(leader.module.io.list_counts.forgotten, 1);
+    begin_a_term(&mut leader, terms, end);
+    a_start_needs_a_snapshot_above(leader, first_end);
+}
+
+/// Closes the member. Its record of its log's recordings then begins at `floor`, and a
+/// start on its directory, which holds no snapshot, is refused and names that position.
+fn a_start_needs_a_snapshot_above(leader: Leader, floor: i64) {
     let Leader {
         module,
         log: _log,
@@ -860,8 +879,8 @@ fn a_member_that_forgot_a_recording_runs_on_and_needs_a_snapshot_to_start_again(
     } = leader;
     module.close().expect("the member closes");
     let (driver_dir, log_dir) = (_dir.0.join("driver"), _dir.0.join("log"));
-    let (floor, _, _) = record_in(&log_dir, 0);
-    assert_eq!(floor, first_end, "the oldest recording left begins there");
+    let (recorded, _, _) = record_in(&log_dir, 0);
+    assert_eq!(recorded, floor, "the oldest recording left begins there");
 
     let refused = ConsensusModule::start(&driver_dir, &log_dir, &members, 0)
         .expect_err("a log that no longer begins at 0, and no snapshot");
