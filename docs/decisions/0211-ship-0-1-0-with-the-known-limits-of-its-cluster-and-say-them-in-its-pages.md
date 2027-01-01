@@ -72,8 +72,9 @@ the third limit.
 The search then ran on fc18ee8a's own consensus code, in memory, 1,000 seeds without full
 disks: 997 were green, and three were red, 466, 639 and 700, all by the third limit. No
 check of safety failed. That counts the faults the search draws, and not what 0.1.0 does
-under every fault. It deletes no recording, and its model of an append refuses only under
-back-pressure, so it could not have found the loss of entries below.
+under every fault. It deletes no recording, its model of an append refuses only under
+back-pressure, and it does not run the code by which a member reads its log back at a start.
+So it could not have found the loss of entries below.
 
 - **The first limit.** Three `cavalry run` processes: two of three ran, nobody led, and both
   printed that fewer than a quorum run or reach each other. The stopped member was started
@@ -122,6 +123,8 @@ back-pressure, so it could not have found the loss of entries below.
   and warned of connections alone. By the code, a start takes a member's missing last
   recordings for a truncation that its stop cut short (`spec/cluster.md`, "A member's
   start"), so the log does not count as lost and the vote is not withheld (work item 853).
+  By the same reading `--truncate` shortens the log with no sign at all, unless the log then
+  ends below the member's snapshot.
 - **The same with member 1's whole log directory removed,** one run: the member withheld its
   vote, and no entry was lost. Nobody was elected for 85 s without the old leader. When it
   came back it was elected, but the election did not close within 90 s, and the cluster

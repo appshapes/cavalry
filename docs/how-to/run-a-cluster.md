@@ -467,9 +467,12 @@ committed once a quorum, two of three, has it on disk.
   is free, and `recording-over-half`, when one recording takes over half of it, as a
   member's log can on any disk as it grows. They name `cavalry record --stop`,
   `--purge` and `--delete`, ready to run, and the recording they name can be the
-  member's log: its own copy of what the cluster committed. **Do not run them for it:
-  committed entries can be lost.** The one exception is the purge that `member refused
-  (listed-recording)`, above, allows.
+  member's log: its own copy of what the cluster committed. **Do not run them for it,
+  and never `--truncate` either: committed entries can be lost.** The one exception is
+  `cavalry record --delete` of a whole recording that stopped at or below the position
+  which `member refused (listed-recording)`, above, gives, under every condition
+  there. Never run `--purge` for it: the member then reports a log whose bytes are
+  gone.
 
   This was shown in two runs of three `cavalry run` members. One member was stopped
   and behind. The recording of another member's log was stopped and deleted, and
@@ -479,15 +482,35 @@ committed once a quorum, two of three, has it on disk.
   whose log was deleted named no loss. `--stop` alone is not refused either: on a
   follower the member records no more of the log, and on the leader the cluster
   commits nothing. Stop that member and start it again on its log directory, and it
-  catches up. `--purge` has not been tried.
+  catches up. `--purge` and `--truncate` have not been tried. By the code, a start
+  takes a log that `--truncate` shortened as it is, unless the log then ends below the
+  member's snapshot, and the member votes.
 
-  If the recording of a member's log was deleted, do not start that member on that log
-  directory again. While the other members run and one of them leads, stop it, and
-  start it on a new, empty log directory, as for a directory that is lost. Keep the
-  others running until it has caught up: until then the cluster tolerates no failed
-  member. On an empty directory the member gives no vote until it has heard every
-  member, and a run has shown that it withholds the vote. No run has tried this step
-  after a delete.
+  If a recording of a member's log was deleted or truncated, other than by that
+  exception, keep every log directory of the cluster. What to do depends on the other
+  members. No run has tried any of these steps after a delete:
+
+  - **One follower, and both others run and one leads.** Wait until the commit
+    position on the leader has moved past the position at which that recording
+    stopped: the other follower then holds all of the log. Stop the member, and start
+    it on a new, empty log directory, as `member refused` for a directory with no
+    `log-recordings` file says, above, with the case in which it cannot catch up. Keep
+    the others running until it has caught up.
+  - **The leader, and both others run.** It commits nothing more. Stop it, wait until
+    another member leads and commits, and then start it on a new, empty log directory.
+  - **The member was started again on the old directory already.** If `doctor` shows
+    its append position level with the leader's commit position, it has the log again:
+    leave it. If not, do as for a follower.
+  - **It was done on more than one member.** Stop nothing. 0.1.0 has no step for this:
+    a member on an empty directory would follow a log that can lack committed entries.
+  - **The leader is lost too.** Do not start the member whose recording was deleted,
+    neither on its directory nor on an empty one. The lost leader's directory can be
+    the only one that holds the last committed entries. Copy it before anything starts
+    on it. Then start that leader again on the directory it had, beside the third
+    member. By the rules of the election nothing committed is lost that way, but the
+    cluster may not answer clients again: in one run with the member's whole directory
+    removed, it answered nobody in the 90 s watched after the leader was back. Without
+    the lost leader's directory 0.1.0 has no step.
 - `cavalry run: member refused (log-forgotten)`: the member's log no longer reaches
   back to where its start reads it from. A member that starts takes its sessions
   from its newest snapshot and reads its log from that snapshot's position, or from

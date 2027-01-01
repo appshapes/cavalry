@@ -96,6 +96,10 @@ delete it. What the files hold is
    on a host with no default log directory. A replay of the recording now ends at the
    new stop.
 
+   Do not truncate, purge or delete a recording of a cluster member's log: committed
+   entries can be lost. [Run a cluster of three
+   members](run-a-cluster.md#when-it-does-not-work) has the one exception.
+
 5. Purge the segment files before a point, when the disk is wanted back:
 
    ```sh
