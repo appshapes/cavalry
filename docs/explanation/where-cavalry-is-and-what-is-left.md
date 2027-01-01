@@ -346,10 +346,15 @@ evidence. The first two were known on 2026-12-31, and the others were found on 2
   `cavalry doctor` prints `WARN cluster.images_beyond_bound` for it. A cluster has at
   most 10 sessions, but each program that is trying to connect holds one publication to
   every member. So a few hundred programs that connect at one moment pass the bound too.
-  By the code, one that is not read fails its connect after 20 s, and it can connect
-  again once fewer are there. Do not have hundreds of programs connect at one moment,
-  and let only the cluster's own programs reach the ingress ports. While 256 publications
-  that nobody closes hold the endpoint, no new client reaches that member.
+  Do not have that many connect at one moment, and let only the cluster's own programs
+  reach the ingress ports. While 256 publications that nobody closes hold the endpoint,
+  no new client reaches that member. Three more things are by the code, and no run shows
+  them. A program whose publication the leader does not read fails its connect after 20
+  s, and can connect again once fewer are there. A session that was opened in the crowd
+  can have a publication that a follower never reads: if that follower leads later, the
+  session is closed after 10 s, and the program connects again. And a burst of more than
+  64 publications that comes while the member is held up, by a slow disk or a throttled
+  CPU, still closes the member's client, and `cavalry run` gives the member up.
 
 The steps, where there are any, are in
 [Run a cluster of three members](../how-to/run-a-cluster.md#when-it-does-not-work).

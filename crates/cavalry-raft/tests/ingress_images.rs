@@ -1,6 +1,6 @@
 //! A member's ingress endpoint under more publications than one subscription holds
 //! images (work item 887). Any program that reaches the endpoint can add one: no session
-//! is asked for. The member is to go on, and to serve a client that it already hears.
+//! is asked for. The member is to go on, and to read the publications that were there first.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -184,11 +184,17 @@ fn a_leader_with_publications_beyond_its_images(test: &str, beyond: usize) {
     println!("{test}: {beyond} more were added in {:?}", begun.elapsed());
     // Longer than the 10 s after which the member would be given up.
     let until = Instant::now() + Duration::from_secs(25);
-    // A publisher beyond the bound offers until it is refused: nobody reads it.
-    let last = publications.last_mut().expect("a publication");
+    // A publisher beyond the bound offers until it is refused, since nobody reads it. The
+    // first publisher of all is read on: more of its messages are taken than its window
+    // of 1,024 holds. What they hold is no message of the cluster, and the member rejects
+    // each after it has read it.
+    let (first, later) = publications.split_first_mut().expect("a publication");
+    let last = later.last_mut().expect("a publication");
     let mut taken = 0;
     let mut refused = None;
+    let mut read = 0;
     while Instant::now() < until {
+        read += usize::from(first.offer(&[0u8; 32]).is_ok());
         match last.offer(&[0u8; 32]) {
             Ok(_) => taken += 1,
             Err(refusal) => refused = Some(refusal),
@@ -208,7 +214,7 @@ fn a_leader_with_publications_beyond_its_images(test: &str, beyond: usize) {
     });
     println!(
         "{test}: cluster.images_beyond_bound {beyond_bound:?}; the last publication offered \
-         {taken} messages that were taken, then {refused:?}"
+         {taken} messages that were taken, then {refused:?}; the first {read}"
     );
     let leaders = (0..3).filter(|&id| leads(id)).collect::<Vec<_>>();
     stop.store(true, Ordering::Release);
@@ -231,6 +237,7 @@ fn a_leader_with_publications_beyond_its_images(test: &str, beyond: usize) {
         first, MAX_IMAGES,
         "the ones that were there first stay connected"
     );
+    assert!(read > 2 * 1_024, "the first is read on: {read} taken");
     assert_eq!(beyond_bound, Some(beyond as i64), "each one is counted");
 
     drop(publications);

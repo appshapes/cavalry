@@ -328,9 +328,10 @@ pub enum RaftError {
     /// The driver refused a command, or the client is closed.
     Client(ClientError),
     /// A poll of the consensus stream or of the log stopped: an image that failed a
-    /// check, or a client that is closed. An image the driver refused,
-    /// [`Fault::ImageRefused`], is not one: the module passes it over and goes on
-    /// (ADR 0190).
+    /// check, or a client that is closed. What says only that one
+    /// image is not read, or went, is not one, and the module goes on: an image the
+    /// driver refused (ADR 0190), one that went before its end (ADR 0220), one beyond
+    /// the 256 and one that was gone (ADR 0223).
     Poll(Fault),
     /// A step this version does not take.
     Unsupported {

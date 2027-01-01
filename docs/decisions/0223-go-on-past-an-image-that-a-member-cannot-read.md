@@ -55,16 +55,16 @@ later either, when fewer are there: its publisher closes it and adds it again.
 
 Runs of 2027-01-01 on a Mac: three members on real drivers, each driven by the rule of
 `cavalry run`, and 256 publications to the leader's ingress endpoint. Two runs without the
-decision and two with it, which agree. In all but the first run without it, the cluster was
-watched for 25 s after the last publication was added.
+decision, and RUNS with it. The first run without it looked at the cluster as the member was
+given up, and found no other leader yet. Every other run watched for 25 s.
 
 | | Before | With the decision |
 | --- | --- | --- |
 | The 256 alone | no fault | no fault |
 | One more | one failed cycle, and the leader led on | no fault, the same leader, the count 1 |
-| 150 more at once | the member's client closed, the member was given up after about 10 s, and another member led | no fault, the same leader, the count 150 |
+| 150 more at once | the member's client closed, the member was given up after about 10 s. In the run that watched for 25 s, another member led by then | no fault, the same leader, the count 150 |
 
-With the decision the 256 stayed connected. The publication that was added last said that it
+With the decision the 256 stayed connected, and READ. The publication that was added last said that it
 was connected too: between 961 and 1,024 of its messages of 32 bytes were taken, and then an
 offer was refused as back-pressured.
 
@@ -73,12 +73,22 @@ needs.
 
 ## Consequences
 
-- A burst of publications costs a member one poll for each and no failed cycle.
+- A publication beyond the 256 costs a member one poll and no failed cycle.
+- **A burst can still close the member's client,** and the member is then given up. Its queue
+  holds 64 images, and a full one closes the client for good (ADR 0021). In the runs 150
+  publications came in 126 to 740 ms. At the fastest, 64 come in about 54 ms. So a duty
+  cycle that takes longer than that during such a burst, for a slow sync or a throttled CPU,
+  fills the queue, and that holds below 256 images too. This is by reading, and no run shows
+  it.
+- **A session can have a publication that a follower never reads,** when the follower was full
+  as the session opened. If that follower leads later, the session's messages go there
+  unread, and the session timeout closes it after 10 s. The program connects again. This is
+  by reading too.
 - While 256 publications that nobody closes hold the endpoint, no new client reaches that
   member. Only the operator can end that, and `doctor` says how.
 - Two counters, each a compare and a store for a cycle. Nothing for a message.
 
 ## References
 
-Work items 887 and 886. `spec/cluster.md`, "Values" and "Counters"; `spec/client-protocol.md`,
-"Sizes".
+Work items 887 and 886. ADR 0021, the queue of images and its bound. `spec/cluster.md`, "Values" and
+"Counters"; `spec/c-abi.md`, "Constants", the 256 images of a subscription.

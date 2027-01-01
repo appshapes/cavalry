@@ -2455,7 +2455,7 @@ pub const COUNTERS: &[CounterDef] = &[
         scope: Scope::Client,
         doc: "Images one cluster member was announced on a subscription that held 256 images, the most one holds, nearly always that on its ingress endpoint: the publication is not read, and the member goes on with those it holds (spec/cluster.md, Values, and Counters; ADR 0223); key: member id (i32), little-endian; label text: the member id in decimal.",
         doctor: concat!(
-            "More than 256 publications reached one of this member's endpoints at one time, nearly always its ingress endpoint. Each beyond the 256 says that it is connected and is never read: a client behind it gets no answer, and a connect times out. A cluster has at most 10 sessions, so look for a program that adds publications without closing them, or for a few hundred programs that connect at one moment, each of which holds one until it is answered, and let only the cluster's own programs reach the ingress ports. Once fewer than 256 are there, close such a publication and add it again. The count does not fall until the member starts again: see ",
+            "More than 256 publications reached one of this member's endpoints at one time, nearly always its ingress endpoint. Each beyond the 256 says that it is connected and is never read: a client behind it gets no answer, and a connect times out. A cluster has at most 10 sessions, so look for a program that adds publications without closing them, or for a few hundred programs that connect at one moment, each of which holds one to every member, and let only the cluster's own programs reach the ingress ports. Once fewer than 256 are there, close such a publication and add it again. The count does not fall until the member starts again: see ",
             cavalry_proto::doc_url!("how-to/run-a-cluster"),
             ", When it does not work."
         ),
@@ -2467,7 +2467,7 @@ pub const COUNTERS: &[CounterDef] = &[
         scope: Scope::Client,
         doc: "Images one cluster member was announced and could not read, since the driver had removed the image's log before the member's client opened it: the publisher left, and the client was held up for more than 1 s (spec/cluster.md, Counters; ADR 0223); key: member id (i32), little-endian; label text: the member id in decimal.",
         doctor: concat!(
-            "This member's process was held up for more than 1 s while a peer or a cluster client left. Nothing committed is lost. A client whose connect was in that image tries again. Look for what holds the process up, as `cavalry doctor` does for CPU throttling on this host. The count does not fall until the member starts again: see ",
+            "This member's process was held up for more than 1 s while a peer or a cluster client left. Nothing committed is lost. A client whose connect was in that image has to connect again. Look for what holds the process up, as `cavalry doctor` does for CPU throttling on this host. The count does not fall until the member starts again: see ",
             cavalry_proto::doc_url!("how-to/run-a-cluster"),
             ", When it does not work."
         ),
