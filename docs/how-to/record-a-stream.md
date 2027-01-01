@@ -218,10 +218,11 @@ a program that polls `synced_position()` in a loop of its own
   tells no client of it and replays none of it. The catalog then lists the recording
   as live until the driver's next start, which rebuilds its stop from the files, at
   or above that position. Free space, or move the log directory, start the driver
-  again, and start the recording again. For a cluster member's log the steps are others:
-  [Run a cluster of three members](run-a-cluster.md#free-room-on-a-members-disk)
+  again, and start the recording again
   ([ADR 0064](../decisions/0064-announce-a-failed-stop-at-the-position-last-synced.md),
   [ADR 0065](../decisions/0065-give-up-a-recording-whose-sync-failed-without-a-stop.md)).
+  For a cluster member's log the steps are others:
+  [Run a cluster of three members](run-a-cluster.md#free-room-on-a-members-disk).
 - `driver failed (log-dir): log directory locked`: another driver holds the directory;
   stop it, or give this one its own with `--log-dir`.
 - `error 24 (recording busy)`: the recording is live, read by a replay, or under
