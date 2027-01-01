@@ -278,6 +278,11 @@ struct Disk {
     /// A truncation of its log faulted and none has finished since: its log is cut
     /// short of the end it reports (ADR 0148).
     cut_short: bool,
+    /// The last recordings that the list of its log's recordings names are gone from
+    /// its driver's catalog: deleted ([`Cluster::delete_recordings_from`]), or purged
+    /// by a truncation that stopped before it wrote the list. Its next start finds it
+    /// (ADR 0213).
+    recordings_missing: bool,
     /// It added a log, joined one or subscribed for a replay while `cut_short`, which
     /// ADR 0148 says a member never does: what a test of it reads.
     took_a_log_cut_short: bool,
@@ -315,6 +320,7 @@ impl Disk {
             catchup_image: None,
             truncation_fault: None,
             cut_short: false,
+            recordings_missing: false,
             took_a_log_cut_short: false,
         }
     }
@@ -2119,6 +2125,33 @@ impl Cluster {
             if end > 0 && !disk.recording_ends.contains(&end) {
                 disk.recording_ends.push(end);
             }
+        }
+    }
+
+    /// Deletes the member's recordings of the log that begin at or above `position`, as
+    /// an operator's `purge recording` of each does while the member is stopped: its
+    /// log ends where the ones that are left end, and its record of terms and its
+    /// candidate term are as they were. The list of its recordings still names them,
+    /// which is what its next start, [`Cluster::restart`], finds (ADR 0213). A
+    /// recording begins at 0, at each term's base and at each end
+    /// [`Cluster::end_recording`] marked; a `position` at which none does is taken as
+    /// the next one that does, and with none above it nothing is deleted.
+    pub fn delete_recordings_from(&mut self, member: i32, position: i64) {
+        let Some(disk) = self.disk_mut(member) else {
+            return;
+        };
+        let first = disk
+            .terms
+            .iter()
+            .map(|&(_, base)| base)
+            .chain(disk.recording_ends.iter().copied())
+            .chain([0])
+            .filter(|&start| start >= position && start < disk.received)
+            .min();
+        if let Some(first) = first {
+            disk.log.retain(|entry| entry.position < first);
+            disk.recording_ends.retain(|&end| end < first);
+            disk.recordings_missing = true;
         }
     }
 
