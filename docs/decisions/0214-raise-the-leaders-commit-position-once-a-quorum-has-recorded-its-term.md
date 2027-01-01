@@ -9,7 +9,8 @@
 
 On 2027-01-01 a cluster on three drivers lost its leader under load and never committed
 again. Two members were left, and the log of one was shorter. A start of all three members
-did the same.
+did the same. So did a cluster whose leader never stopped, once both its followers had been
+away for 15 s.
 
 Two waits held each other:
 
@@ -54,11 +55,11 @@ of the terms before while the election still runs:
 - **Not the service of a follower in follower log replication (state 9).** Its member names
   no live recording until it has joined the log, and a service starts no replay without one.
 
-**What a client sees does not come before the election has closed,** by reading. A service answers an
-entry only while its member leads that entry's term, and the new leader leads a later one. It
-accepts connects, sends the new leader event, and appends timer events and the entries that
-ask for a snapshot only with its election closed. The new leader event can follow the close
-sooner, since the read it waits for may be done by then.
+**What a client sees does not come before the election has closed,** by reading. A service
+answers an entry only while its member leads that entry's term, and the new leader leads a
+later one. It accepts connects, sends the new leader event, and appends timer events and
+the entries that ask for a snapshot only with its election closed. The new leader event
+can follow the close sooner, since the read it waits for may be done by then.
 
 **The cluster in memory refuses an append while no other member has joined the log,** as a
 real publication does. Before, it took one, and no test or search in memory could find this
@@ -77,17 +78,25 @@ fault.
 
 ## Evidence
 
-In memory, on commit fc18ee8a with ADR 0213's change, `tests/shorter_follower.rs`:
+In memory, with ADR 0213's change, on 2027-01-01. `tests/shorter_follower.rs`, each case with
+1, 2 and 50 entries of difference and ten seeds of each:
 
-- With one entry of difference, and the new leader not told that it is committed: no commit
-  within 90 s without this change, the logs of both members at 288 and the commit position
-  at 192. The same test was green with the in-memory append as it was before.
-- With this change it commits in 30 of 30 runs: 1, 2 and 50 entries of difference, ten seeds
-  each.
-- When the new leader already knew its whole log as committed, it did not stand still
-  without this change either, in 30 of 30.
+| Case | Without this change | With it |
+| --- | --- | --- |
+| The leader lost, a follower's log shorter: three voters, and five of which three run | no election closes within 90 s, at the first seed | commits, 60 of 60 |
+| Every member started again, one log longer: three voters and five | the same | commits, 60 of 60 |
+| The leader stops after it told the position, and its election fails | the follower is never told | every entry below the position stays, 30 of 30 |
 
-The runs on drivers are on work item 857 and in the pull request.
+**The position is told after the quorum has recorded the term, and not once it holds the
+base.** A test of its own holds that: it is red when the leader tells the base as soon as a
+quorum holds it. It shows the early telling, and not a loss by it. No search reaches that form.
+
+`tests/election_search.rs` searches three and five voters, with both records' changes taken
+out one at a time. Its counts are in the pull request.
+
+On three drivers, one run of each of the three cases above under Context: all three stood
+still without this change. With it all three went on, 0.98 s, 0.99 s and 10.5 s after the last
+start. The 10.5 s are the 10 s for a silent leader.
 
 The change adds no work for a message. It runs once in an election, in leader log
 replication, and sends one commit position more to each other member. A leader whose election
