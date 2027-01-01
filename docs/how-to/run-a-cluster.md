@@ -1574,15 +1574,18 @@ that no other voter prints `WARN cluster.vote_floor`, as below.
   of the member that led before can hold the only copy. Copy it before that member
   starts, since its log is then cut back to the new leader's. If it has started
   already, keep what there is. 0.1.0 has no step that puts the entries back.
-- **No member leads, and every voter runs.** First see whether one of the other two
-  prints `WARN cluster.vote_floor`. When one does, stop nothing, and wait five minutes:
-  with every voter running a leader can still be elected, and then the case for that
-  leader is yours. When none is, keep every log directory: 0.1.0 has no step for this.
-  What is left is a new cluster, every member on
-  a new log directory, which gives up everything that this one committed. When neither
-  does, stop the member whose log was cut, and keep its directory. The other two elect a
-  leader. Then go on as for a follower. That is by the rules of the election, and no run
-  has tried it.
+- **No member leads, and every voter runs.** First look at each of the other two
+  members with `cavalry doctor` and that member's `--log-dir`, and see whether it prints
+  `WARN cluster.vote_floor`. Then take the one step for what you saw:
+  - **Neither of the other two prints it.** Stop the member whose log was cut, and keep
+    its directory. The other two elect a leader. Then go on as for a follower. That is
+    by the rules of the election, and no run has tried it.
+  - **One of the other two prints it, or both do.** Stop nothing, and wait five
+    minutes. With every voter running, a leader can still be elected, and then the case
+    for that leader is yours. When no leader is elected within those five minutes, keep
+    every log directory: 0.1.0 has no step for this. What is left is a new cluster,
+    every member on a new log directory, which gives up everything that this one
+    committed.
 - **Another voter is gone for good.** Stop nothing. 0.1.0 has no step for this: a member
   on an empty directory takes no leader before it has heard every other voter. Two ways
   are left. The cluster runs on as it is, and then no member may fail. Or you start a
