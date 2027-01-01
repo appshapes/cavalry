@@ -353,15 +353,15 @@ committed once a quorum, two of three, has it on disk.
   ended, holds nothing, so a killed member starts again at once.
 - `member refused (log-directory-lock)`: the member's log directory could not be
   opened, or its filesystem refused the lock by which a member holds it. Nothing was
-  written, and the member does not start without the lock, as a driver does not
-  start without its own. A network filesystem refuses it: on NFS an exclusive lock
-  of `flock(2)` needs a descriptor open for writing, which a directory never is, so
-  a member that ran on NFS before ADR 0152 meets this at its first start under it.
+  written, and the member does not start without the lock, as a driver does not start
+  without its own. A network filesystem refuses it: on NFS an exclusive lock of
+  `flock(2)` needs a descriptor open for writing, which a directory never is, so a
+  member that ran on NFS before ADR 0152 meets this at its first start under it.
   `cavalry doctor --log-dir <path>` warns of such a directory in
   `log-directory-backing`. Give the member a log directory on a disk of this host:
-  stop its driver, copy the whole directory there, and start the driver and the
-  member on the copy. In an upgrade one member at a time, do this for each member
-  before you upgrade it.
+  stop its driver, copy the whole directory there, and start the driver and the member
+  on the copy, and never on the old directory again. In an upgrade one member at a
+  time, do this for each member before you upgrade it.
 - `cavalry run: member refused (listed-recording)`: the `catalog` in the member's
   log directory does not hold the recordings that its `log-recordings` file names.
   The message names the recording and what the catalog holds in its place. The
@@ -431,12 +431,13 @@ committed once a quorum, two of three, has it on disk.
   `SIGTERM`: the other two elect a leader and commit the entries they hold. Room on
   the disk alone does not mend it, since the stopped recording does not start again by
   itself. Free space by removing files that are not the member's, and by no command
-  that `doctor` names: the next entry says why. Wait until `doctor` on another member
-  says `the leader` and `election closed`, before you start the member again. When
-  `doctor` prints `WARN cluster.vote_floor` for another member, do not wait for a
-  leader, since none comes while this one is stopped. The reason to wait: a leader
-  that is back as the others begin to vote can leave the cluster without one ("A
-  cluster can go without a leader after its leader restarts", below).
+  that `doctor` names: the next entry says why, and what it says of the `WARN` line
+  holds here too. Wait until `doctor` on another member says `the leader` and
+  `election closed`, before you start the member again. When `doctor` prints `WARN
+  cluster.vote_floor` for another member, do not wait for a leader, since none comes
+  while this one is stopped. The reason to wait: a leader that is back as the others
+  begin to vote can leave the cluster without one ("A cluster can go without a leader
+  after its leader restarts", below).
 - The cluster commits, and one follower stays behind. `cavalry doctor` on that member
   prints `WARN recording-write-failed`, and does not say that the member is behind:
   run it twice, and in the `note cluster-member` line the append position stays the
@@ -447,14 +448,20 @@ committed once a quorum, two of three, has it on disk.
 
   Free space by removing files that are not the member's. Stop that member with
   `SIGTERM`, and start it again on the log directory it had. It then follows the
-  leader and catches up, and nothing committed is lost. If you cannot free space, stop
-  the member, copy its whole log directory to a disk with room, and start it on the
-  copy.
+  leader and catches up, and nothing committed is lost.
+
+  If you cannot free space, stop the member and make sure that its process has ended.
+  Copy its whole log directory to a disk of this host with room, and check that the
+  copy ended without an error. Start the member on the copy, with `--log-dir` or
+  `CAVALRY_LOG_DIR`, and from then on only there. Never start it on the old directory
+  again, also not once there is room: that one lacks what the member acknowledged
+  since, and the cluster could lose a committed entry. No run has tried this step for
+  a member without room.
 
   Two parts of the `WARN` line are not for a member. Leave out "then start the
   recording again": the member does that by itself. Leave out "move the log
-  directory", unless you copy the whole directory: on an empty one the member starts
-  without its log and without a vote.
+  directory", but for the whole copy above: on an empty one the member starts without
+  its log and without a vote.
 
   `doctor` can also print `log-directory-space`, when under a tenth of the file system
   is free, and `recording-over-half`, when one recording takes over half of it, as a
@@ -647,7 +654,7 @@ committed once a quorum, two of three, has it on disk.
   every case tried.
 
   Start one of the two stopped members again on the log directory it kept: the cluster
-  then elects. It also elects once that link is fast again.
+  then elects. In the second case it also elects once that link is fast again.
 
   The case of the slower link was shown in memory on 0.1.0's own election code, and
   has not been made on running drivers.
