@@ -455,8 +455,8 @@ committed once a quorum, two of three, has it on disk.
   copy ended without an error. Start the member on the copy, with `--log-dir` or
   `CAVALRY_LOG_DIR`, and from then on only there. Never start it on the old directory
   again, also not once there is room: that one lacks what the member acknowledged
-  since, and the cluster could lose a committed entry. No run has tried this step for
-  a member without room.
+  since, and the cluster could lose a committed entry. This worked in one run for a
+  member without room, with a log under 1 MiB.
 
   Two parts of the `WARN` line are not for a member. Leave out "then start the
   recording again": the member does that by itself. Leave out "move the log
@@ -474,18 +474,20 @@ committed once a quorum, two of three, has it on disk.
   This was shown in one run of three `cavalry run` members. One member was stopped and
   behind. The recording of another member's log was stopped and deleted, and neither
   command was refused. That member was stopped, the leader was killed, and the other
-  two were started. They elected a leader, and 734 entries that had been answered to a
-  client were in no member's log at the end. `doctor` on the member whose log was
-  deleted named no loss. `--stop` alone is not refused either: on a follower the
-  member records no more of the log, and on the leader the cluster commits nothing.
-  Stop that member and start it again on its log directory, and it catches up.
-  `--purge` has not been tried.
+  two were started. They elected a leader, and hundreds of entries that had been
+  answered to a client were in no member's log at the end. `doctor` on the member
+  whose log was deleted named no loss. `--stop` alone is not refused either: on a
+  follower the member records no more of the log, and on the leader the cluster
+  commits nothing. Stop that member and start it again on its log directory, and it
+  catches up. `--purge` has not been tried.
 
   If the recording of a member's log was deleted, do not start that member on that log
-  directory again. Stop it, and start it on a new, empty log directory, as for a
-  directory that is lost: it then gives no vote until it has heard every member. In
-  one run with the whole log directory removed in place of the recording, no entry was
-  lost.
+  directory again. While the other members run and one of them leads, stop it, and
+  start it on a new, empty log directory, as for a directory that is lost. Keep the
+  others running until it has caught up: until then the cluster tolerates no failed
+  member. On an empty directory the member gives no vote until it has heard every
+  member, and a run has shown that it withholds the vote. No run has tried this step
+  after a delete.
 - `cavalry run: member refused (log-forgotten)`: the member's log no longer reaches
   back to where its start reads it from. A member that starts takes its sessions
   from its newest snapshot and reads its log from that snapshot's position, or from

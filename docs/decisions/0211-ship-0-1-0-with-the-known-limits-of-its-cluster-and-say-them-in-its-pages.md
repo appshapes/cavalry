@@ -120,9 +120,14 @@ back-pressure, so it could not have found the loss of entries below.
   counts of the logs. `cavalry doctor` on member 1 exited 0 and warned of connections alone.
   By the code, a start takes a member's missing last recordings for a truncation that its
   stop cut short (`spec/cluster.md`, "A member's start"), so the log does not count as lost
-  and the vote is not withheld (work item 852).
-- **The same with member 1's whole log directory removed:** one run, no entry lost, and the
-  vote was withheld.
+  and the vote is not withheld (work item 853).
+- **The same with member 1's whole log directory removed,** one run: the member withheld its
+  vote, and no entry was lost. Nobody was elected for 85 s without the old leader. When it
+  came back it was elected, but the election did not close within 90 s, and the cluster
+  answered nobody. That stall is not explained yet.
+- **A follower without room, moved to a copy of its log directory,** one run: stopped,
+  copied whole to a disk with room, and started on the copy, it came level, and its service
+  read all 3,396 entries.
 - **The fourth, in memory alone,** over 20 seeds, three voters and five, and messages up to
   1, 20 and 200 ms late:
   - A leader back 0.1 s to 9.5 s after it stopped: 0 of 840 cases had no leader within 5 s.
@@ -197,7 +202,7 @@ back-pressure, so it could not have found the loss of entries below.
 
 ## References
 
-- Work items 371, 528, 807, 808, 824, 847, 850, 851 and 852.
+- Work items 371, 528, 807, 808, 824, 847, 850, 851, 852 and 853.
 - [ADR 0195](0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md),
   "What 0.1.0 does not hold".
 - [ADR 0161](0161-hold-a-members-vote-floor-until-it-has-joined-the-live-log-and-then-clear-it.md),
