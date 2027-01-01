@@ -8,8 +8,11 @@ why it works so is
 
 A publication sends a message longer than `publication.max_payload_length()`, 1,376 bytes
 by default, as several fragments, each in a frame of its own. `Subscription::poll` calls
-its handler once for each fragment. The other five languages have that call alone in this
-version.
+its handler once for each fragment.
+
+**Python, Node, Go, Java and .NET:** the assembler of this page is in the Rust client
+alone, from 0.1.1. It comes to the five other clients with 0.2.0. Until then their `poll`
+calls the handler once for each fragment.
 
 ## Prerequisites
 
