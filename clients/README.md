@@ -45,6 +45,12 @@ imports), Go (`go/`, by `generate_go.py`), the JVM (`jvm/`, by `generate_jvm.py`
 - `conformance/<language>/run.sh` runs the client README's example as written against
   the runner's driver, and fails unless it prints the line the README says the reader
   will see (`conformance/python/readme.py` is the shape).
+- `just lint` runs `scripts/lint-api.py`, which compares the public declarations of each
+  client with those of the last release of the same minor version, by its tag. One that
+  is gone or reads otherwise fails it, because a patch release breaks no client's public
+  API (ADR 0195). A new one passes, except in an interface or in a Go struct whose fields
+  are all exported, where it breaks a program. `python3 scripts/lint-api.py --print go`
+  prints what the script reads of a client.
 - `just lint` runs `clients/lint.py` over the generated per-message functions, the
   wrapper of each of the ABI's eighteen, in every client (`crates/cavalry-ffi/README.md`: the
   claim, the reserved value, the commit and abort, the offer, the poll and the

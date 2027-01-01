@@ -70,6 +70,14 @@ approval.
   `clients/python/pyproject.toml`, `clients/node/package.json`,
   `clients/dotnet/Cavalry.csproj` and `clients/jvm/pom.xml`. The workflow's first job
   refuses a tag whose version is not all of these.
+- For a patch release, one whose last number is not 0: `just lint-api` exits 0 at the
+  commit to release. It compares the commit with the newest release of the same minor
+  version, by that release's tag. A patch release moves the version of no page of `spec/`
+  and breaks no public API of a client
+  ([ADR 0195](../decisions/0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md),
+  "What 0.1.x promises"). `just lint` runs it, so CI runs it for every pull request. When
+  it fails, it names each change. Then the release is not a patch: it takes the next minor
+  version, or the change is taken out first.
 - The GitHub environment `release`, set up once by the owner: it admits tags `v*` alone,
   it asks for the owner's approval, and it holds Maven Central's token and signing key
   as secrets and the NuGet account's name as the variable `NUGET_USER`. Each registry trusts the
