@@ -102,7 +102,7 @@ struct Seen {
 
 /// Each member's state, term, positions, vote floor, counts and a hash of its log, and
 /// the time of the cluster's clock.
-fn end(cluster: &Cluster, ids: &[i32]) -> String {
+fn where_each_ends(cluster: &Cluster, ids: &[i32]) -> String {
     let mut text = format!("at {} ms", cluster.time_ms());
     for &id in ids {
         let member = cluster.member(id).expect("a member");
@@ -319,7 +319,7 @@ fn search(seed: u64, length_ms: u64, wide: bool) -> Seen {
             {
                 seen.settled_ms = ms;
                 seen.entries = entry;
-                seen.end = end(&cluster, ids);
+                seen.end = where_each_ends(&cluster, ids);
                 return seen;
             }
         }
