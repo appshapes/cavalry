@@ -159,18 +159,26 @@ The client API implementation, re-exported by the `cavalry` crate. Data plane.
   of an earlier term: where its service answers each message at the message's own
   entry, a message it offered in an earlier term that has no answer yet has none
   coming, and it sends the message again (ADR 0121).
+
   A missing answer does not say that the message is not in the log. A message sent
   again can be there twice, and a service then applies it twice. Give each message
-  an id that no other message of any client has, and send it again with the same
-  id. Have the service keep the ids it has applied, each with its answer, in its
+  an id, and send it again with the same id. The id is part of the message's own
+  bytes, and of the answer's: no call takes one. Make it of a name that no other
+  client has and a number that rises with each message. The name is the program's
+  own and not the session's id, since a program that connects again has another
+  session. The number goes on rising when the program starts again.
+
+  Have the service keep the ids it has applied, each with its answer, in its
   state, its snapshot included. When an id comes again, the service gives the
-  answer again and does not apply the message again. Keep a fixed number of ids.
-  Make the id so that the service can see which of two messages of one client is
-  the older, a client's name and a rising number for example, and have the service
-  answer that it cannot tell, and not apply the message, when it is older than the
-  ids it keeps. The name is the program's own and not the session's id: a program that connects
-  again has another session. To keep only the highest number of each client is not
-  enough: an earlier message can be lost and a later one committed.
+  answer again and does not apply the message again. Keep a fixed number of ids
+  for each client, and for each client the highest number it has let go. A message
+  whose id is not kept is new when its number is above that one, also when a
+  higher number was applied before it: an earlier message can be lost and a later
+  one committed. When its number is not above it, the service answers that it
+  cannot tell, and does not apply the message. Keep a fixed number of clients as
+  well, and have the service refuse a name beyond them. To forget a client is to
+  apply its repeated message twice.
+
   `poll` is the session's duty cycle too: it sends a
   keepalive when 500 ms have passed since the session last sent anything, turns the
   session to a new leader when the cluster elects one, and closes it when the cluster
@@ -253,7 +261,7 @@ The client API implementation, re-exported by the `cavalry` crate. Data plane.
   it does at an `Entry::Other`, and one that matches every entry by name gives
   `Entry::Snapshot` an arm that does nothing, as
   `crates/cavalry/examples/adder-service.rs` does. A service written through the C
-  ABI takes none yet (ADR 0131).
+  ABI takes and restores its snapshots too (ADRs 0146 and 0149).
 - Gives a service's program timers (`spec/cluster.md`, "The service", "Timers";
   ADR 0151). While it handles an entry the program calls
   `Replies::schedule_timer(correlation_id, deadline)`, with any id it chooses and a

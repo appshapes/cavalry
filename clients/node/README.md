@@ -165,8 +165,9 @@ none comes.
 
 A missing answer does not say that the message is not in the log. A message sent again
 can be there twice, and a service then applies it twice. Give each message an id that
-no other message of any client has, and send it again with the same id. When an id
-comes again, the service gives its answer again and does not apply the message again.
+no other message of any client has, and send it again with the same id. The id is part
+of the message's own bytes, and of the answer's: no call takes one. When an id comes
+again, the service gives its answer again and does not apply the message again.
 [`crates/cavalry-client/README.md`](../../crates/cavalry-client/README.md) says which
 ids a service keeps.
 
@@ -220,7 +221,8 @@ handler of the same service among them.
 `service.reply(sessionId, message)` answers a session from inside the handler and
 returns what became of the reply: `CAVALRY_CLUSTER_REPLY_SENT`;
 `CAVALRY_CLUSTER_REPLY_NOT_ANSWERING`, from a service whose member did not lead the
-entry's term, which has nothing to do; `CAVALRY_CLUSTER_REPLY_RETRY`, when the
+entry's term, which sends nothing and
+changes its state all the same; `CAVALRY_CLUSTER_REPLY_RETRY`, when the
 session's response channel did not take the reply now, for which the handler returns
 `cavalry.ABORT`; `CAVALRY_CLUSTER_REPLY_DROPPED`; `CAVALRY_CLUSTER_REPLY_NO_SESSION`;
 or `CAVALRY_CLUSTER_REPLY_TOO_LONG`. Every member's service makes the same calls for
