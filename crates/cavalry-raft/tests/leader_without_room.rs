@@ -384,3 +384,58 @@ fn a_leader_without_room_names_each_member_whose_log_directory_is_to_be_replaced
         assert_eq!(waits_on(&cluster), None, "seed {seed}");
     }
 }
+
+/// The same state with the other voter stopped and behind: the leader names nobody. The
+/// log that the member ahead holds is the only other copy of what the two committed, and
+/// were it replaced and the leader's disk lost then, the voter that was stopped could be
+/// elected without those entries. Starting that voter ends the wait, with no log
+/// directory replaced (ADR 0201).
+#[test]
+fn a_leader_without_room_names_no_member_while_a_voter_is_stopped_and_behind() {
+    for seed in 1..=3 {
+        let ids = [0, 1, 2];
+        let mut safety = Safety::new(&ids);
+        let mut cluster = Cluster::with_election(&ids, seed).expect("three members");
+        safety.run_until(&mut cluster, 5_000, "a leader", |cluster| {
+            cluster.leader().is_some()
+        });
+        let leader = cluster.leader().expect("a leader");
+        let [ahead, behind] = others(leader);
+        cluster.lose_floor_answers_to(ahead, true);
+        safety.run_until(&mut cluster, 10_000, "both follow", |cluster| {
+            [ahead, behind]
+                .iter()
+                .all(|&id| cluster.election_state(id) == Some(ElectionState::Closed))
+        });
+        safety.run(&mut cluster, 100);
+        cluster.halt(behind);
+        let committed = cluster.offer(b"by two").expect("the publication takes it");
+        // Past the leader heartbeat timeout: until then the leader counts the voter it
+        // heard last, which holds no floor, and gives up at once.
+        safety.run(&mut cluster, 11_000);
+        assert!(cluster.commit_position(leader) >= Some(committed));
+        assert!(cluster.append_position(behind) < Some(committed));
+        cluster.fill(leader);
+        cluster.offer(b"no room").expect("the publication takes it");
+        safety.run(&mut cluster, 50);
+        assert!(cluster.append_position(ahead) > cluster.append_position(leader));
+        cluster.lose_image(ahead);
+        cluster.offer(b"past it").expect("the publication takes it");
+        safety.run(&mut cluster, 5);
+        cluster.lose_floor_answers_to(ahead, false);
+        for ms in 0..30_000 {
+            safety.run(&mut cluster, 1);
+            let member = cluster.member(leader).expect("a member");
+            assert_eq!(
+                member.leader_waits_on_member(),
+                None,
+                "seed {seed}, {ms} ms"
+            );
+            assert_eq!(member.role(), Role::Leader, "seed {seed}, {ms} ms");
+        }
+        cluster.resume(behind);
+        let took = commits_without(&mut safety, &mut cluster, leader, 120_000)
+            .unwrap_or_else(|| panic!("seed {seed}: the cluster is stuck"));
+        println!("seed {seed}: committed again {took} ms after the voter came back");
+    }
+}

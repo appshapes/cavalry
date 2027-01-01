@@ -976,7 +976,7 @@ joins (state 15).
 
 **A leader that can no longer write its log.** A leader's commit position never passes
 its own append position, so a leader whose recording of the log has stopped commits
-nothing more, whatever the others record. The recording stops at a write or a sync that
+nothing above where that recording ended, whatever the others record. The recording stops at a write or a sync that
 failed, on a full disk for one, or by anyone's `stop recording`
 (`spec/client-protocol.md`, "Commands"), and a recording that stopped does not start
 again. A recording that the driver refused to start for want of room, error codes 10
@@ -1019,7 +1019,9 @@ that the leader had when such a report arrived or an answer to one was sent, and
 catch-up has to be over. A catch-up is unfinished from the member's catch-up position
 until its append position with the catch-up flag, or until it canvasses. A later append
 position with the floor flag takes back what the voter showed, and so does a canvass
-position of a log that holds no byte. A voter that has shown nothing counts as one that
+position of a log that holds no byte. One case shows it wrongly: a floor that an
+earlier leader with a longer log gave, above every position this leader had. No message
+tells the height of a floor (ADR 0201). A voter that has shown nothing counts as one that
 holds a floor: one that took this leader and failed to join its log canvasses with a
 floor of which no message has told.
 
@@ -1027,14 +1029,17 @@ While it leads with its recording stopped, the gauge `cluster.leader_waits_for_v
 is 1. The wait has no time limit. It can last while a voter is stopped or out of reach,
 and it does last while a voter that may hold a floor is off the live log and ahead of
 the longest log among the rest: that voter does not stand, and votes for nobody else.
-The gauge `cluster.leader_waits_on_member` names it then, the lowest id where there are
-more, and the next once that one is replaced. An operator replaces its log directory
-with an empty one. That loses nothing committed, since what it holds past this
-leader's log was never committed.
+From leader ready on, the gauge `cluster.leader_waits_on_member` names such a voter, the
+lowest id where there are more, while every other voter is active and a quorum without it
+holds a log at least this leader's own. An operator replaces its log directory with an
+empty one. That loses nothing committed: what it holds past this leader's log was never
+committed, and the quorum holds the rest. The next such voter is named once the first
+holds that much again. The gauge names nobody once the member no longer leads.
 
 After 1 or 2 the member stands aside: it canvasses and votes as any member does, and
 does not go to nominate, and a cluster's only voter waits in init, until the stand-aside
-time has passed ("Values"). A member that can write is so the candidate. It does not
+time has passed ("Values"). A member that can write, and holds no vote floor, is so the
+candidate. It does not
 stand aside for ever, because it can hold the longest log among the members that run. It
 votes against each candidate behind it, and a ballot with a vote against makes no
 leader. When it leads again it passes its log on before it gives up, with its disk still

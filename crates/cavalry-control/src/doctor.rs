@@ -2408,28 +2408,46 @@ fn member_findings(
             check: "cluster-leader-cannot-write",
             level: Level::Warn,
             message: match member.leader_waits_on_member {
+                _ if member.election_state == Some(5) => format!(
+                    "the leader, member {id}, cannot write its log, because its recording \
+                     of it has stopped, and it has not passed the log it holds on to a \
+                     majority yet, itself among them, so the cluster commits nothing. Run \
+                     doctor again. If this stays for longer than 20 s, start every stopped \
+                     voter in {} on the log directory it kept, and check that each \
+                     reaches this member's consensus endpoint. If every voter runs and \
+                     this still stays, this member's driver may refuse to replay the \
+                     recording it could not close: free space in its log directory, stop \
+                     this member and start it again on the same log directory",
+                    MEMBERS_KEY.env
+                ),
                 Some(waits_on @ 0..) => format!(
                     "the leader, member {id}, cannot write its log, because its recording \
-                     of it has stopped, and the cluster commits nothing. No other leader \
-                     can be elected while member {waits_on} holds the log it has: it may \
-                     hold a vote floor, and its log goes past this leader's. Run doctor \
-                     again. If this stays for longer than 20 s, stop member {waits_on}, \
-                     move its log directory away and start it on an empty one. What that \
-                     log holds past this leader's was never committed. Then run doctor \
-                     again: if it names another member, that one is in the same state, and \
-                     the step is the same for it. Replace the log directory of no member \
-                     that doctor has not named here, and do not stop this one first"
+                     of it has stopped, and the cluster commits nothing past that. No \
+                     other leader can be elected while member {waits_on} holds the log it \
+                     has: it may hold a vote floor, and its log goes past this leader's. \
+                     Run doctor again. If this stays for longer than 20 s, stop member \
+                     {waits_on}, move its log directory away and start it on an empty one. \
+                     What that log holds past this leader's was never committed, and a \
+                     majority of the voters holds the rest. Then run doctor again, and act \
+                     on what it says then: if it names another member here, that one is in \
+                     the same state, and the step is the same for it. Replace the log \
+                     directory of no member that doctor does not name here at that moment, \
+                     and do not stop this one first"
                 ),
                 _ => format!(
                     "the leader, member {id}, cannot write its log, because its recording \
-                     of it has stopped, and the cluster commits nothing. It leads on \
-                     because it has not seen that the other voters could elect a leader: \
-                     one is stopped or out of reach, or holds a vote floor that only a \
-                     leader clears, which takes well under a second in a new cluster. Run \
-                     doctor again. If this stays for longer than 20 s, start every stopped \
-                     voter in {} on the log directory it kept, and check that each reaches \
-                     this member's consensus endpoint: this member then gives up \
-                     leadership by itself. Do not stop this member first",
+                     of it has stopped, and the cluster commits nothing past that. It \
+                     leads on because it has not seen that the other voters could elect a \
+                     leader: one is stopped or out of reach, or cannot write its own log, \
+                     or holds a vote floor that only a leader clears, which takes well \
+                     under a second in a new cluster. Run doctor again. If this stays for \
+                     longer than 20 s, start every stopped voter in {} on the log \
+                     directory it kept, check that each reaches this member's consensus \
+                     endpoint, and run doctor on each of them and do what it says there: \
+                     this member then gives up leadership by itself, or names a member \
+                     here. Replace no log directory now: with a voter stopped or behind, \
+                     it can hold the only other copy of a committed entry. Do not stop \
+                     this member first",
                     MEMBERS_KEY.env
                 ),
             },
@@ -2445,7 +2463,7 @@ fn member_findings(
             message: format!(
                 "member {id} led and gave up leadership {} time(s) because its recording of \
                  the log had stopped, so that it could write nothing more. Another member \
-                 leads if a quorum runs, and nothing committed is lost. This member goes on \
+                 leads if a majority runs and can write, and nothing committed is lost. This member goes on \
                  running, and it may not mend by itself. If `recording-write-failed` \
                  stands beside this, the log directory's filesystem is full, read-only or \
                  failing: free space there or mend the device, then stop this member and \
@@ -8408,6 +8426,7 @@ mod tests {
                 for said in [
                     "start every stopped voter in CAVALRY_CLUSTER_MEMBERS on the log \
                      directory it kept",
+                    "Replace no log directory now",
                     "Do not stop this member first",
                 ] {
                     assert!(
@@ -8418,6 +8437,36 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A leader that cannot write its log and has not passed it on, in leader log
+    /// replication, is told to start the stopped voters first, and then to start this
+    /// member again: the one state in which that is the way out (ADR 0201).
+    #[test]
+    fn a_leader_that_cannot_write_nor_pass_its_log_on_is_told_to_start_again() {
+        let counters = [
+            (CLUSTER_ROLE, 2),
+            (CLUSTER_ELECTION_STATE, 5),
+            (CLUSTER_LEADERSHIP_TERM_ID, 6),
+            (CLUSTER_LEADER_MEMBER_ID, 2),
+            (CLUSTER_LEADER_WAITS_FOR_VOTERS, 1),
+            (CLUSTER_LEADER_WAITS_ON_MEMBER, -1),
+        ];
+        let (_, findings) = cluster_findings_in("passes-nothing-on", 2, None, &counters);
+        let finding = findings
+            .iter()
+            .find(|finding| finding.check == "cluster-leader-cannot-write")
+            .expect("the finding");
+        let first = finding.message.find("start every stopped voter");
+        let then = finding
+            .message
+            .find("start it again on the same log directory");
+        assert!(first.is_some() && first < then, "{}", finding.message);
+        assert!(
+            !finding.message.contains("Do not stop"),
+            "{}",
+            finding.message
+        );
     }
 
     /// A leader that names a member whose log directory has to be replaced: the finding
@@ -8441,7 +8490,8 @@ mod tests {
         for said in [
             "stop member 0, move its log directory away and start it on an empty one",
             "was never committed",
-            "if it names another member, that one is in the same state",
+            "a majority of the voters holds the rest",
+            "if it names another member here, that one is in the same state",
             "do not stop this one first",
         ] {
             assert!(

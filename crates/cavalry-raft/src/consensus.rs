@@ -1113,6 +1113,8 @@ pub struct Consensus {
     /// Whether this member's recording of its log had stopped at its last duty cycle as
     /// leader, and it led on (ADR 0201).
     waits_for_voters: bool,
+    /// [`Consensus::leader_waits_on_member`] while it does.
+    waits_on: Option<i32>,
     /// Since when, as a leader whose recording has stopped, it has found on every cycle
     /// that an election in which every voter reports could make a leader, and `None`
     /// when it did not find so on the last (ADR 0201).
@@ -1304,6 +1306,7 @@ impl Consensus {
             aside_until_ns: 0,
             recordings_stopped: 0,
             waits_for_voters: false,
+            waits_on: None,
             could_elect_since_ns: None,
             log_asked: false,
             began_recording_stopped: false,
@@ -1428,23 +1431,47 @@ impl Consensus {
         self.role == Role::Leader && self.waits_for_voters
     }
 
-    /// While [`Consensus::leader_waits_for_voters`], the lowest id of a voter that no
-    /// election gets past until an operator replaces its log directory, and `None` when
-    /// there is none: it may hold a vote floor, it is off this leader's live log, and it
-    /// is ahead of the longest log among the rest. It does not stand, and it votes for
-    /// nobody else. With more than one, the next is named once the first is replaced: what the `cluster.leader_waits_on_member` gauge holds
-    /// (`spec/cluster.md`, "The commit position"; ADR 0201).
+    /// While [`Consensus::leader_waits_for_voters`], the lowest id of a voter whose log
+    /// directory an operator has to replace, and `None` when there is none: what the
+    /// `cluster.leader_waits_on_member` gauge holds (`spec/cluster.md`, "The commit
+    /// position"; ADR 0201). No election gets past such a voter, and a quorum without it
+    /// holds all that this leader's recording does, so that nothing committed is lost
+    /// with its log even when another member fails then. With more than one, the next is
+    /// named once the first is replaced and holds that much again.
     pub fn leader_waits_on_member(&self) -> Option<i32> {
-        if !self.leader_waits_for_voters() {
+        self.waits_on.filter(|_| self.leader_waits_for_voters())
+    }
+
+    /// The value of [`Consensus::leader_waits_on_member`] on this cycle. The voter may
+    /// hold a vote floor, it is off this leader's live log, and it is ahead of the
+    /// longest log among the rest: it does not stand, and it votes for nobody else.
+    /// None is named while a voter is stopped or out of reach: a member on an empty log
+    /// directory takes no leader until every voter has reported, and the voter that is
+    /// missing may end the wait with nothing replaced.
+    fn blocks_every_election(&self, clock: Clock) -> Option<i32> {
+        let heard = |peer: &Peer| {
+            peer.reported && clock.now_ns.saturating_sub(peer.at_ns) < LEADER_HEARTBEAT_TIMEOUT_NS
+        };
+        if !self.other_voters().all(heard) {
             return None;
         }
+        let own = self.own_report();
         let (term, position) = self.longest_floorless();
         self.other_voters()
             .filter(|peer| {
-                peer.reported
-                    && !peer.floorless
+                !peer.floorless
                     && peer.off_the_live_log()
                     && !log_at_least(term, position, peer.term, peer.position)
+            })
+            .filter(|named| {
+                let hold = self
+                    .other_voters()
+                    .filter(|peer| {
+                        peer.id != named.id
+                            && log_at_least(peer.term, peer.position, own.term, own.position)
+                    })
+                    .count();
+                hold.saturating_add(1) >= quorum(self.count)
             })
             .map(|peer| peer.id)
             .min()
@@ -1765,9 +1792,11 @@ impl Consensus {
                             || !peer.catching && log_position >= peer.floor_until)
                     {
                         // It never asked, so it held no floor, for one that holds a
-                        // floor asks until it is answered; or its log has
-                        // reached it on the live log, where its duty cycle cleared the
-                        // floor before it sent this report (ADR 0201).
+                        // floor asks until it is answered; or its log has reached it on
+                        // the live log, where its duty cycle cleared the floor before
+                        // it sent this report. One exception is known: a floor that an
+                        // earlier leader with a longer log gave, above all this leader
+                        // has, which no message tells (ADR 0201).
                         peer.floorless = true;
                     }
                 }
@@ -3383,6 +3412,11 @@ impl Consensus {
                     clock.now_ns.saturating_sub(since) >= LEADER_HEARTBEAT_TIMEOUT_NS
                 }));
         self.waits_for_voters = stopped && !leaves;
+        self.waits_on = if self.waits_for_voters {
+            self.blocks_every_election(clock)
+        } else {
+            None
+        };
         if leaves {
             count(&mut self.recordings_stopped);
             self.aside_until_ns = clock
@@ -3571,6 +3605,7 @@ impl Consensus {
         // A recording that has stopped, or never began, ends nothing here: the member
         // may hold the longest log, and it passes that on before it gives up (ADR 0201).
         self.waits_for_voters = io.log_recording_stopped();
+        self.waits_on = None;
         if self.log.is_none() {
             self.log_asked = true;
             self.log = io.add_log(self.term, self.term_base)?;

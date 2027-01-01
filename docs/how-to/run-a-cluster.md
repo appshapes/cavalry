@@ -392,27 +392,36 @@ committed once a quorum, two of three, has it on disk.
   `cavalry run` tries the member's cycle again every 100 ms and stops the member
   after 10 s of failures on end. The other two elect a leader meanwhile.
 - `WARN cluster-leader-cannot-write` in `doctor`: this member leads and can no longer
-  write its log, so the cluster commits nothing. It leads on because it has not seen that
-  the other members could elect a leader without it. In a new cluster that takes well
-  under a second, and it can take 10 s: run `cavalry doctor` again after 20 s. If the
-  finding stays, do what its message says, and do not stop this member first:
+  write its log, so the cluster commits nothing past where that log ends. It leads on
+  because it has not seen that the other members could elect a leader without it. In a
+  new cluster that takes well under a second, and it can take 10 s: run `cavalry doctor`
+  again after 20 s. If the finding stays, do what its message says:
   - It names a member whose log directory is to be replaced. Stop that member with
     `SIGTERM`, move its log directory to another place, and start it with the same
     command. It begins on an empty log directory. What the old one held past this
-    leader's log was never committed, so nothing committed is lost. Run `cavalry doctor`
-    on this leader again after 20 s. If it names another member, that member is in the
-    same state, and the first step did not fail: do the same for it. Replace the log
-    directory of no member that it has not named.
-  - It names none. Start every stopped member on the log directory it kept, and check
-    that each reaches the others' consensus endpoints.
+    leader's log was never committed, and a majority of the members holds the rest, so
+    nothing committed is lost. Keep the old directory until the cluster commits again.
+    Then run `cavalry doctor` on this leader again after 20 s. If it names another
+    member, that member is in the same state, and the first step did not fail: do the
+    same for it. Replace the log directory of no member that the finding does not name
+    at that moment.
+  - It names none. Replace no log directory then: with a member stopped or behind, it can
+    hold the only other copy of a committed entry. Start every stopped member on the log
+    directory it kept. Check that each reaches the others' consensus endpoints. Then run
+    `cavalry doctor` on each: one that cannot write its own log has to be started again
+    once it has room.
+  - It says that this member has not passed its log on, and every member runs. Free space
+    on the file system of its log directory, stop this member with `SIGTERM`, and start
+    it again with the same directories. This is the only case in which you stop this
+    member first.
 
-  This member then gives up leadership by itself, and the next finding stands in this
-  one's place.
+  In the first two cases this member gives up leadership by itself, and the next finding
+  stands in this one's place.
 - `WARN cluster-recording-stopped` in `doctor`: this member led and could no longer
   write its log, so it gave up leadership, as many times as the message says. The usual
   cause is a log directory whose file system is full, and `recording-write-failed`
   stands beside it then. The other two elect a leader and go on committing by
-  themselves, and nothing committed is lost. The member goes on running, and
+  themselves when both run and can write, and nothing committed is lost. The member goes on running, and
   `cavalry run` prints nothing. Room on the disk alone may not mend it, since a
   recording that stopped does not start again. Free space on the file system of its log
   directory, stop the member with `SIGTERM`, and start it again with the same
