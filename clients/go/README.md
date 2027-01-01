@@ -39,6 +39,27 @@ every client of it and start them from one build, the driver first.
 `conformance/go/version` shows the refusal for a driver of an older build and for one
 of a newer build.
 
+### When an image goes
+
+A subscription has one image for each publisher that it reads. When an image goes before
+its stream was read to its end, a `subscription.Poll` returns a count of −1, and `subscription.Fault()` gives the code, the
+image's session and the position that was read to. It is a report and no end: the
+subscription's other images go on, and so does the program, which polls again.
+
+| Code | What happened |
+| --- | --- |
+| `cavalry.ErrFaultImageUnread`, 124 | messages from the position on were not read: the publication closed, or its publisher went silent, while the program was behind |
+| `cavalry.ErrFaultImageEndNotSeen`, 125 | everything up to the position was read, and the end of the stream was not seen, so the publisher may have sent more: its host, its driver or the network went away, it removed this host from its destinations, or it closed and its end did not arrive |
+
+The error that `Poll` returns is `nil` then, so a program that does not look at the count is not told. Each poll
+returns one fault, so an image that went with neither code was read to its end once a poll has returned 0 or more
+(`spec/client-protocol.md`, "An image that goes"; ADR 0220).
+
+Of the two, a cluster session's `session.Poll` gives only `cavalry.ErrFaultImageUnread`:
+a leader, or the service beside it, closed its stream or went, and the program had not
+read its replies. They are not handed over. The session stays open: poll on, and send
+again what has no answer.
+
 ### The committed log
 
 A service is a program beside a cluster member that applies the entries the cluster

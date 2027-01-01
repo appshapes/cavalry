@@ -922,12 +922,13 @@ function freeUdpPort(callback) {
   });
 }
 
-/** The four faults a poll stops on, as spec/vectors/c-abi.json gives their codes: the
+/** The faults a poll stops on, as spec/vectors/c-abi.json gives their codes: the
  * package maps each, 123, an image the driver could not make, among them (ADR 0190). */
 function faultCodes() {
   const defines = JSON.parse(fs.readFileSync(path.join(ROOT, "spec", "vectors", "c-abi.json"), "utf8")).defines;
   const names = ["CAVALRY_ERR_FAULT_IMAGE", "CAVALRY_ERR_FAULT_IMAGES_FULL", "CAVALRY_ERR_FAULT_CLOSED",
-                 "CAVALRY_ERR_FAULT_IMAGE_REFUSED"];
+                 "CAVALRY_ERR_FAULT_IMAGE_REFUSED", "CAVALRY_ERR_FAULT_IMAGE_UNREAD",
+                 "CAVALRY_ERR_FAULT_IMAGE_END_NOT_SEEN"];
   for (const name of names) {
     if (constants[name] !== defines[name]) {
       fail(`${name} is ${constants[name]} in the package and ${defines[name]} in spec/vectors/c-abi.json`);

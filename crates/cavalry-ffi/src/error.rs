@@ -230,9 +230,19 @@ pub(crate) fn set_cluster(error: &ClusterError) {
     set(code, format_args!("{error}"));
 }
 
-/// A fault's code, with nothing set.
-pub(crate) const fn fault_code(fault: &Fault) -> c_int {
+/// A fault's code, with nothing set. An image's has three, by its reason: the two of an
+/// image that went before its stream was known to be read to its end (ADR 0220), and
+/// `CAVALRY_ERR_FAULT_IMAGE` for a check that failed and for an image that was gone.
+pub(crate) fn fault_code(fault: &Fault) -> c_int {
     match fault {
+        Fault::Image {
+            reason: Fault::UNREAD,
+            ..
+        } => CAVALRY_ERR_FAULT_IMAGE_UNREAD,
+        Fault::Image {
+            reason: Fault::END_NOT_SEEN,
+            ..
+        } => CAVALRY_ERR_FAULT_IMAGE_END_NOT_SEEN,
         Fault::Image { .. } => CAVALRY_ERR_FAULT_IMAGE,
         Fault::ImagesFull { .. } => CAVALRY_ERR_FAULT_IMAGES_FULL,
         Fault::ImageRefused { .. } => CAVALRY_ERR_FAULT_IMAGE_REFUSED,
@@ -501,6 +511,37 @@ mod tests {
             )),
             "{text}"
         );
+    }
+
+    /// An image's fault has three codes, by its reason, and each reason that the client
+    /// names has the code that the page gives it (`spec/c-abi.md`, "Error codes"; ADR
+    /// 0220).
+    #[test]
+    fn an_images_fault_has_its_code_by_its_reason() {
+        for (reason, code) in [
+            (Fault::UNREAD, CAVALRY_ERR_FAULT_IMAGE_UNREAD),
+            (Fault::END_NOT_SEEN, CAVALRY_ERR_FAULT_IMAGE_END_NOT_SEEN),
+            (Fault::GONE, CAVALRY_ERR_FAULT_IMAGE),
+            ("version", CAVALRY_ERR_FAULT_IMAGE),
+        ] {
+            let fault = Fault::Image {
+                session_id: i32::MIN,
+                position: i64::MAX,
+                reason,
+            };
+            assert_eq!(fault_code(&fault), code, "{reason}");
+            assert_eq!(set_fault(&fault), code, "{reason}");
+            // The two of ADR 0220 are whole in the buffer, with the longest session and
+            // position too. The older `gone` is longer than it and keeps its head and its
+            // anchor.
+            if code != CAVALRY_ERR_FAULT_IMAGE {
+                assert_eq!(
+                    String::from_utf8(message()).expect("UTF-8"),
+                    fault.to_string(),
+                    "{reason}"
+                );
+            }
+        }
     }
 
     /// The four kinds of a service's snapshot and its start on 147 to 150
