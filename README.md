@@ -47,7 +47,7 @@ and 0.1.0 does not keep all of it:
 - **A cluster is not highly available in every way.** A leader whose process ends or
   whose host is lost is replaced in about 11 s when both followers hold all of its log.
   When one does not, the cluster can elect a new leader and then commit
-  nothing, with no end to it that is known. When the old leader is back about 10 s
+  nothing until you start a follower again. When the old leader is back about 10 s
   after it stopped, as the others begin to vote, the cluster can go without a leader
   for a minute or longer. A leader stopped any other way, on purpose among them, has
   no stated bound. A cluster of one member commits nothing: run

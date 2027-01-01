@@ -219,8 +219,10 @@ Then the two changes:
    voters are level, as step 5 says. If more than 10 s pass, the leader stops leading,
    and the two voters elect a leader when both run again. Nothing committed is lost.
    By the code, if the leader took entries meanwhile that the other voter lacks, it is
-   elected again and then commits nothing. In step 5 the same holds for the leader you
-   stop: no member leads until it runs again.
+   elected again and then commits nothing, until the other voter is started again once
+   it is level ([Run a cluster of three
+   members](run-a-cluster.md#when-it-does-not-work)). In step 5 the same holds for the
+   leader you stop: no member leads until it runs again.
 2. Promote the standby: take `,standby` off its entry. The cluster then has three
    voters and needs two, so the change is complete when at least 2 of the 3 run and
    follow one leader. The string before this change has two voters, so here too the
