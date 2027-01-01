@@ -28,6 +28,12 @@ pub struct Safety {
     ids: Vec<i32>,
     committed: Vec<u8>,
     last_commit: Vec<i64>,
+    /// The leader, its run, its commit position and the length of [`Safety::committed`]
+    /// when the leader's log was last compared with it.
+    compared_leader: (i32, i64, i64, usize),
+    /// For each member, its run, the commit position it knew, how much of the log below
+    /// that it held, and the same length, when it was last compared.
+    compared: Vec<(i64, i64, i64, usize)>,
     /// For each member, what it had appended when it was last wiped: an append
     /// position it sent before it lost its log can still reach the leader and count
     /// toward a commit, as a datagram sent before a host's loss can, so the quorum
@@ -40,6 +46,30 @@ pub struct Safety {
     votes: HashMap<(i32, i64), (i32, i64)>,
     /// How many of [`Cluster::votes_cast`] this check has read.
     votes_read: usize,
+    /// What the members' services have applied, when the test asks for that check.
+    applied: Option<Applied>,
+}
+
+/// What the services beside the members can have applied. A service reads its member's log
+/// up to the commit position the member knows, in every state of an election, and what it
+/// has applied it cannot take back (`spec/cluster.md`, "The service"; ADR 0214).
+struct Applied {
+    /// The longest log any of them has applied.
+    log: Vec<u8>,
+    /// The highest term in which a member brought one of them further.
+    term: i64,
+    /// How far each member's own has read.
+    to: Vec<i64>,
+    /// For each member, what its service was last compared at: the member's run, how far
+    /// the service had read and how long [`Applied::log`] was.
+    compared: Vec<(i64, i64, usize)>,
+    /// For each member, the term it led and how long [`Applied::log`] was when its log was
+    /// last compared as a leader's: a leader only appends within its term.
+    led: Vec<(i64, i64, usize)>,
+    /// The leader that is in leader ready (state 8), its term and for how many steps.
+    ready: (i32, i64, u64),
+    /// The most steps one leader of one term stayed there.
+    longest_ready: u64,
 }
 
 impl Safety {
@@ -48,10 +78,120 @@ impl Safety {
             ids: ids.to_vec(),
             committed: Vec::new(),
             last_commit: vec![0; ids.len()],
+            compared_leader: (-1, -1, -1, 0),
+            compared: vec![(-1, -1, -1, 0); ids.len()],
             appended_before_wipe: vec![0; ids.len()],
             leaders: HashMap::new(),
             votes: HashMap::new(),
             votes_read: 0,
+            applied: None,
+        }
+    }
+
+    /// The same, and at every step what the services have applied: no two of them ever
+    /// applied logs that differ, whichever leader told them, one that an election then
+    /// deposed included; no member's log ends below what its own has applied, a start on
+    /// the log it kept included; and every leader of that term or a later one holds all of
+    /// it from its first step as leader, before it commits anything.
+    pub fn with_services(ids: &[i32]) -> Self {
+        let mut safety = Self::new(ids);
+        safety.applied = Some(Applied {
+            log: Vec::new(),
+            term: -1,
+            to: vec![0; ids.len()],
+            compared: vec![(-1, -1, 0); ids.len()],
+            led: vec![(-1, -1, 0); ids.len()],
+            ready: (-1, -1, 0),
+            longest_ready: 0,
+        });
+        safety
+    }
+
+    /// The most steps that one leader of one term stayed in leader ready, state 8, which
+    /// it leaves once a member has joined its log. Steps at which it was halted or stalled
+    /// are left out.
+    pub fn longest_ready(&self) -> u64 {
+        self.applied.as_ref().map_or(0, |it| it.longest_ready)
+    }
+
+    /// Whether `member`'s log holds all that a service beside any member has applied.
+    pub fn holds_all_applied(&self, cluster: &Cluster, member: i32) -> bool {
+        self.applied
+            .as_ref()
+            .is_some_and(|it| cluster.log(member).starts_with(&it.log))
+    }
+
+    fn check_applied(&mut self, cluster: &Cluster) {
+        let Some(applied) = self.applied.as_mut() else {
+            return;
+        };
+        for (index, (&id, to)) in self.ids.iter().zip(&mut applied.to).enumerate() {
+            let member = cluster.member(id).expect("a member");
+            let end = cluster.append_position(id).expect("a member");
+            assert!(
+                end >= *to,
+                "member {id}'s log ends at {end}, below {to}, which its service has applied"
+            );
+            *to = cluster
+                .commit_position(id)
+                .expect("a member")
+                .min(end)
+                .max(*to);
+            // Compared again only when something of it changed: a log shorter than what
+            // its service applied is caught above.
+            let run = cluster.run(id).expect("a member");
+            if applied.compared[index] == (run, *to, applied.log.len()) {
+                continue;
+            }
+            let log = cluster.log_to(id, *to);
+            assert!(
+                applied.log.starts_with(&log) || log.starts_with(&applied.log),
+                "member {id}'s service has applied a log that differs from another's"
+            );
+            if log.len() > applied.log.len() {
+                applied.log = log;
+                applied.term = applied.term.max(member.leadership_term_id());
+            }
+            applied.compared[index] = (run, *to, applied.log.len());
+        }
+        // Steps that a leader stood still for neither count nor begin its count again.
+        let mut ready = applied.ready;
+        for (index, &id) in self.ids.iter().enumerate() {
+            let member = cluster.member(id).expect("a member");
+            let term = member.leadership_term_id();
+            if member.role() != Role::Leader {
+                continue;
+            }
+            // The leader that runs: a halted or a stalled one stands in a state and waits for
+            // nothing.
+            if member.election_state() == ElectionState::LeaderReady && cluster.leader() == Some(id)
+            {
+                let steps = if (applied.ready.0, applied.ready.1) == (id, term) {
+                    applied.ready.2
+                } else {
+                    0
+                };
+                ready = (id, term, steps + 1);
+            }
+            let now = (cluster.run(id).expect("a member"), term, applied.log.len());
+            if term < applied.term || applied.led[index] == now {
+                continue;
+            }
+            assert!(
+                cluster.log(id).starts_with(&applied.log),
+                "member {id} leads term {term} and lacks what a service has applied in term {}",
+                applied.term
+            );
+            applied.led[index] = now;
+        }
+        applied.ready = ready;
+        applied.longest_ready = applied.longest_ready.max(ready.2);
+    }
+
+    /// A member that lost its log, or the end of it, has a service that starts anew.
+    fn forget_applied(&mut self, index: usize) {
+        if let Some(to) = self.applied.as_mut().and_then(|it| it.to.get_mut(index)) {
+            *to = 0;
         }
     }
 
@@ -121,6 +261,7 @@ impl Safety {
 
     pub fn check(&mut self, cluster: &Cluster) {
         self.check_terms(cluster);
+        self.check_applied(cluster);
         let mut led: Vec<i64> = self
             .ids
             .iter()
@@ -167,13 +308,20 @@ impl Safety {
                 "member {leader} leads and commits {commit}, above what a quorum has \
                  synced, {durable_on_a_quorum}"
             );
-            let committed = cluster.log_to(leader, commit);
-            assert!(
-                committed.starts_with(&self.committed) || self.committed.starts_with(&committed),
-                "member {leader} leads with a log that differs from what was committed"
-            );
-            if committed.len() > self.committed.len() {
-                self.committed = committed;
+            // A log is compared again when the run, the position or what was committed
+            // changed since: each comparison reads the whole log, and a step is 1 ms.
+            let run = cluster.run(leader).expect("the leader");
+            if self.compared_leader != (leader, run, commit, self.committed.len()) {
+                let committed = cluster.log_to(leader, commit);
+                assert!(
+                    committed.starts_with(&self.committed)
+                        || self.committed.starts_with(&committed),
+                    "member {leader} leads with a log that differs from what was committed"
+                );
+                if committed.len() > self.committed.len() {
+                    self.committed = committed;
+                }
+                self.compared_leader = (leader, run, commit, self.committed.len());
             }
         }
         for (index, &id) in self.ids.iter().enumerate() {
@@ -183,6 +331,13 @@ impl Safety {
                 "member {id}'s commit position fell"
             );
             self.last_commit[index] = known;
+            let run = cluster.run(id).expect("a member");
+            let end = cluster.append_position(id).expect("a member").min(known);
+            let now = (run, known, end, self.committed.len());
+            if self.compared[index] == now {
+                continue;
+            }
+            self.compared[index] = now;
             let held = cluster.log_to(id, known);
             assert!(
                 self.committed.starts_with(&held) || held.starts_with(&self.committed),
@@ -235,6 +390,7 @@ impl Safety {
             // A second wipe before the member holds as much again keeps the larger: an
             // append position sent before the first can still be on its way.
             self.appended_before_wipe[index] = self.appended_before_wipe[index].max(appended);
+            self.forget_applied(index);
         }
     }
 
@@ -248,6 +404,7 @@ impl Safety {
         self.restart(cluster, member);
         if let Some(index) = self.ids.iter().position(|&id| id == member) {
             self.appended_before_wipe[index] = self.appended_before_wipe[index].max(appended);
+            self.forget_applied(index);
         }
     }
 
