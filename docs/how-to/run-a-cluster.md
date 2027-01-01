@@ -306,7 +306,8 @@ So ask two things before you stop a voter that runs, whatever the reason:
      no voter, stop that member, the leader too, and start it again on the log directory
      it has, before you stop any other. When you cannot tell whether more was done to
      it, take the log for one that was cut.
-   - A program cut recordings that it had started itself.
+   - Older snapshots were deleted as this page says, or a program cut recordings that it
+     had started itself.
    - The front of a recording of the log was purged, by `cavalry record --purge` or
      `Cavalry::purge_segments`, and nothing else. The position where the log ends stays
      as it was, and an election compares that one alone in two logs of one term.
@@ -648,9 +649,8 @@ deleted](#when-a-recording-of-a-members-log-was-deleted) first.
 
   When the member with the empty log directory was started again at once after its
   stop, the old leader can lead on and commit nothing, and `cavalry doctor` on the
-  member with the empty log directory says to start or restart the members it has not
-  heard, the leader among them. Do not restart the leader: the step is the same, start
-  the stopped member.
+  member with the empty log directory counts the members it has not heard, the leader
+  among them. Do not stop the leader: the step is the same, start the stopped member.
 
   The finding gives the same wrong reason in the cases below in which a quorum of the
   members runs, and reaches each other, and none leads.
@@ -1189,6 +1189,10 @@ deleted](#when-a-recording-of-a-members-log-was-deleted) first.
   refused it for another reason, made `ClusterService::restore` return the
   driver's error: the service did not start, and the program calls `restore`
   again.
+- `note log-directory-snapshots`: the numbers of the recordings that hold older snapshots
+  of this member or of its service. Nothing is wrong. They can be deleted to free room,
+  and nothing else of a member can: [Delete a member's older
+  snapshots](#delete-a-members-older-snapshots).
 - `WARN cluster.service_acks_rejected`: a service beside this member said that it
   took a snapshot, and the member listed nothing for it. Nothing committed is
   lost. A count that rises with every snapshot has one of two causes. More than
@@ -1209,16 +1213,22 @@ deleted](#when-a-recording-of-a-members-log-was-deleted) first.
 
 ## Free room on a member's disk
 
-A member whose log directory is full, or nearly so, needs room, and its log must stay
-whole. Free space by removing files that are not the member's. If the member could not
-write its log already, it has to be stopped and started again too: the entries on
-`recording-write-failed`, above, say when.
+**In 0.1.0 nothing makes a member's log shorter, and it grows until the disk is full.**
+Every member's disk has to hold the whole log for as long as the cluster lives ([ADR
+0215](../decisions/0215-cut-nothing-of-a-cluster-members-log-by-command.md)). It also holds
+every snapshot taken, unless you delete the older ones. So plan the disk for the log's
+growth, delete the older snapshots, and move a member to a larger disk in time. Work item
+873 is for a log that can be made shorter.
 
 **Begin at the first warning.** `cavalry doctor` prints `recording-over-half` when one
 recording takes over half of its file system, and `log-directory-space` when under a tenth
 is free. It does not know how fast your log grows: when it writes a tenth of the disk
 within a day, begin earlier. All the logs of a cluster grow alike, so the other members
 need the same soon.
+
+If there are files on the disk that are not in the member's log directory, removing them
+frees room too. If the member could not write its log already, it then has to be stopped
+and started again: the entries on `recording-write-failed`, above, say when.
 
 **Give `cavalry doctor` the member's log directory each time,** in this section and its
 parts, for the member that you move and for every other one:
@@ -1230,6 +1240,51 @@ target/release/cavalry doctor --dir <driver directory> --log-dir <the member's l
 Without `--log-dir` it reads the default directory. When the member does not run on that one
 and is stopped, nothing there tells `doctor` that a member is concerned. It can then say to
 use another log directory, or to purge a recording. Do neither for a member.
+
+### Delete a member's older snapshots
+
+A member and the service beside it each write a snapshot for every 256 MiB of log, and for
+each one you ask for. Nothing removes them by itself. With a large state they can take more
+room than the log. While the log is whole, a start needs the newest of each alone, and
+deleting the older ones loses nothing.
+
+**Do it before the disk is full.** Once the member could not write its log, `cavalry record`
+refuses this too, and a move to a larger disk is what is left.
+
+**Delete none when the member's log may no longer begin at 0.** That is so when `cavalry
+doctor` prints `WARN cluster.log_recordings_forgotten` for the member, or has printed it
+before, when a program deleted the log's first recordings, and when one removed the first
+bytes of a recording, as `cavalry record --purge` and the client's `purge_segments` do. When
+you cannot tell, delete none. An older snapshot can be the member's only way to start then.
+
+1. Run `cavalry doctor` with the member's log directory. Where there are older snapshots, it
+   prints a `note log-directory-snapshots` line with their numbers:
+
+   ```text
+   target/release/cavalry doctor --dir <driver directory> --log-dir <log directory>
+   ```
+
+2. Delete each of those numbers, and no other one, while the member runs:
+
+   ```text
+   target/release/cavalry record --delete <number> --dir <driver directory> --log-dir <log directory>
+   ```
+
+3. When that is refused with `a start can need it`, a start passed the newest snapshot over,
+   or the service has not started from one yet. Stop the service beside the member and start
+   it again, and give the command again. Do this on a follower where you have the choice:
+   the service beside the leader is the one that answers the clients, and what the cluster
+   commits before it is back is never answered. When the command is still refused, leave the
+   snapshots, and read the entry on `cluster.snapshots_passed_over` or
+   `cluster.service_snapshots_passed_over`, above.
+
+**Beside some services no snapshot can be deleted at all,** the member's own ones included:
+when no service runs beside the member, when its program takes no snapshots, or when the
+program never calls `ClusterService::restore`. The command then refuses every one with the
+same words, and `doctor` names them all the same. Plan the disk for them too.
+
+A member lists its newest 64 snapshots. `doctor` does not name one that it no longer lists,
+so delete the older ones before that. Work item 874 is to change it.
 
 ### Move a member to a larger disk
 
@@ -1429,10 +1484,10 @@ no more of the log, and a leader commits nothing. Read [Before you stop a
 member](#before-you-stop-a-member), stop that member and start it again on its log
 directory, and it catches up. Neither a purge nor a truncation has been tried.
 
-Two parts of the line `WARN recording-write-failed` are not for a member. Leave out
-"then start the recording again": the member does that by itself. Leave out "move the
-log directory", but for the whole copy above: on an empty one the member starts
-without its log and without a vote.
+`WARN recording-write-failed` on a driver that hosts a member says to give the file
+system room and to start `cavalry run` again on the same log directory. Never start it on
+an empty directory in its place: the member then starts without its log and without a
+vote.
 
 ## When a recording of a member's log was deleted
 
