@@ -261,11 +261,12 @@ The first two were known on 2026-12-31, and the others were found on 2027-01-01.
   without a leader for about a minute or longer, and with five voters it can stay
   without one. A leader that runs again within about 5 s avoids it. This was shown in
   memory, and has not been made on running drivers.
-- **A cluster of five can elect no leader while two members are stopped and a third
-  has an empty log directory.** It can when the two were stopped before the third
-  started, and also where one link is about 100 ms slower than the others. A stopped
-  member that starts again ends it. The second was shown in memory, and has not been
-  made on running drivers.
+- **A cluster of five can elect no leader, or commit nothing, while two members are
+  stopped and a third has an empty log directory.** It is so when the two were stopped
+  before the third started, and also where one link is about 100 ms slower than the
+  others. In the first case a leader that runs on can still lead while nothing is
+  committed. A stopped member that starts again ends it. This was shown in memory, and
+  has not been made on running drivers.
 - **After a network cut, a cluster of three can be without a settled leader for a time
   that grows with the cut.** It ends by itself: after up to 15.6 s in the cuts of
   about a minute that were tried, and after up to 125 s in those of 10 minutes. This

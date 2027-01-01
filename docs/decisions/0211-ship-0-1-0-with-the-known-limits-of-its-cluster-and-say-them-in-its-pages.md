@@ -16,9 +16,9 @@ limits of a cluster were found in that commit's code:
    cluster's first moments.
 4. A cluster can go without a leader for a minute or longer when its leader stops and is
    back about 10 s later, as the others begin to vote.
-5. A cluster of five can elect no leader while two members are stopped and a third has an empty
-   log directory: when the two were stopped before the third started, and also where one link is
-   about 100 ms slower than the others.
+5. A cluster of five can elect no leader, or commit nothing, while two members are stopped and a
+   third has an empty log directory: when the two were stopped before the third started, and
+   also where one link is about 100 ms slower than the others.
 6. After a network cut, a cluster of three can be without a settled leader for a time that grows
    with the cut.
 
@@ -98,7 +98,7 @@ without room are the other exception, as they say below.
   printed `WARN recording-write-failed`, did not say that it was behind, and printed
   `recording-over-half` with the commands that stop and delete a recording, for the member's
   own log. By the code, `log-directory-space` names `--purge` and `--delete` in the same
-  way. That it stays behind for longer than 12 s is by reading (work item 528).
+  way (work item 852). That it stays behind for longer than 12 s is by reading (work item 528).
 - **The fourth, in memory alone,** over 20 seeds, three voters and five, and messages up to
   1, 20 and 200 ms late:
   - A leader back 0.1 s to 9.5 s after it stopped: 0 of 840 cases had no leader within 5 s.
@@ -128,9 +128,12 @@ without room are the other exception, as they say below.
   - The same member with its log kept: a leader in all 80, within 1.9 s.
   - One of the two stopped voters started again, and the messages fast again: each ended 40 of
     40 within 2.5 s.
-  - When the two were stopped before the third started, no leader can come on any link: by the
-    rule that a member with an empty log votes only once it has heard every voter
-    (`spec/cluster.md`), and not by a run.
+  - The two stopped before the third started, every link 1 to 2 ms, 60 s watched. With the leader
+    started again too: no leader in 20 of 20. With the leader running on: it led and committed
+    nothing in 20 of 20. With the third member's log kept: 0 of 40. One of the two started again
+    ended it in 40 of 40, within 2.4 s. The member with the empty log is right to give no vote,
+    since a stopped voter can hold a committed entry that the others lack (`spec/cluster.md`, "A
+    member that lost its log").
   - Every link late by 110, 150 and 200 ms, or the members in two regions, in four ways: a leader
     in every one of 300 cases, within 1.7 s. So it needs one link slower than the others. The
     delays were fixed for each link. One that changes from message to message was not run.
@@ -170,7 +173,7 @@ without room are the other exception, as they say below.
 
 ## References
 
-- Work items 371, 528, 807, 808, 824, 847, 850 and 851.
+- Work items 371, 528, 807, 808, 824, 847, 850, 851 and 852.
 - [ADR 0195](0195-freeze-0-1-0s-surfaces-state-what-0-1-x-promises-and-carry-the-linked-crates-notices.md),
   "What 0.1.0 does not hold".
 - [ADR 0161](0161-hold-a-members-vote-floor-until-it-has-joined-the-live-log-and-then-clear-it.md),

@@ -640,11 +640,14 @@ committed once a quorum, two of three, has it on disk.
   entry that only that member held, which was never committed, is dropped. This was
   found by a seeded search and shown by tests of 0.1.0's own consensus code, both in
   memory. It has not been made on running drivers.
-- **A cluster of five can elect no leader while two members are stopped and a third
-  has an empty log directory.** When the two were stopped before the third started, no
-  leader comes, whatever the network: a member with an empty log directory gives no
-  vote until it has heard every member. That is by the rules of the election, and not
-  by a run.
+- **A cluster of five can elect no leader, or commit nothing, while two members are
+  stopped and a third has an empty log directory.** When the two were stopped before
+  the third started on it, the network does not matter: a member with an empty log
+  directory gives no vote until it has heard every member, since a stopped one can
+  hold a committed entry that the others lack. If the leader was started again too,
+  none is elected. If the leader ran on, it leads on and still takes what clients
+  offer, and nothing is committed. Each was so in 20 of 20 cases, for the 60 s
+  watched.
 
   When the two stopped after the third had heard them, it needs one link that is
   slower than the others: where a candidate's messages to that third member took 110
@@ -654,10 +657,11 @@ committed once a quorum, two of three, has it on disk.
   every case tried.
 
   Start one of the two stopped members again on the log directory it kept: the cluster
-  then elects. In the second case it also elects once that link is fast again.
+  then commits again. In the case of the slower link, it also elects once that link is
+  fast again.
 
-  The case of the slower link was shown in memory on 0.1.0's own election code, and
-  has not been made on running drivers.
+  This was shown in memory on 0.1.0's own election code, and has not been made on
+  running drivers.
 - **After a network cut, a cluster of three can be without a settled leader for a time
   that grows with the cut.** It needs a member with a shorter log that is cut off at
   the moment it is about to stand for leader, and that stands alone for as long as the
