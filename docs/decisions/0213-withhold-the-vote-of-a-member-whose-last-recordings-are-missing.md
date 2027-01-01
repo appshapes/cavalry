@@ -81,6 +81,7 @@ below the position.
 | The last recordings, or the only one, deleted | withholds (this record) |
 | A truncation that the member's stop cut short | withholds too: nothing tells the two apart |
 | A recording missing in the middle | refused (ADR 0108) |
+| The first recordings missing, and the next one begins at or below the member's snapshot | starts and votes: taken for a purge below the snapshot (ADR 0130), by reading |
 | A log that ends below the newest snapshot | refused (ADR 0130) |
 | `terms` or `log-recordings` gone | refused (ADR 0108) |
 | The whole directory gone | withholds once it hears a log (ADR 0145) |
@@ -93,6 +94,12 @@ below the position.
 Work item 856 has every open row but the last. A purge can be seen with what the disk holds
 now: the catalog has the position where a recording's bytes begin, and the start does not
 read it. The other three need a field on disk. No record on a disk can show the last row.
+
+The row on a missing start of the log is not an open one. What is missing lies below a
+snapshot, and a snapshot is of a committed position. Where a missing recording reached past
+the end of the ones after it, it is the open row on a first recording. The start reads the
+member's own snapshot and not its service's, so a service whose snapshot is older cannot
+read the missing part.
 
 Open beside the command:
 
