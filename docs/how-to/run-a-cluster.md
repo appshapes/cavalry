@@ -450,9 +450,11 @@ committed once a quorum, two of three, has it on disk.
   This was shown on three `cavalry run` members, one run each, for the 90 s watched:
   after the leader was killed and a follower that had been far behind was started
   again, and after all three were started again when the followers had been killed 2 s
-  before the leader. By the code it does not end by itself. No run has shown a step
-  that ends it. Keep every log directory, and do not start a new cluster: that gives
-  up everything the cluster has committed.
+  before the leader. By the code it does not end by itself. By the code, too, it does
+  not need a lost leader: any loss of the quorum for longer than 10 s while clients
+  send can end there, as when both followers are stopped at the same time. That has
+  not been run. No run has shown a step that ends it. Keep every log directory, and do
+  not start a new cluster: that gives up everything the cluster has committed.
 - The cluster commits, and one follower stays behind. `cavalry doctor` on that member
   prints `WARN recording-write-failed`, and does not say that the member is behind:
   run it twice, and in the `note cluster-member` line the append position stays the
@@ -1082,16 +1084,16 @@ not refuse them for being a member's log. The one exception is `cavalry record
 refused (listed-recording)`, above, gives, under every condition there. Never run
 `--purge` for it: the member then reports a log whose bytes are gone.
 
-This was shown in two runs of three `cavalry run` members. One member was stopped and
-behind. The recording of another member's log was stopped and deleted. That member was
-stopped, the leader was killed, and the other two were started. They elected a leader,
-and hundreds of entries that had been answered to a client were in no member's log at
-the end. `doctor` on the member whose log was deleted named no loss. After `--stop`
-alone, on a follower the member records no more of the log, and on the leader the
-cluster commits nothing. Stop that member and start it again on its log directory, and
-it catches up. `--purge` and `--truncate` have not been tried. By the code, a start
-takes a log that `--truncate` shortened as it is, unless the log then ends below the
-member's snapshot, and the member votes.
+The loss was shown in two runs of three `cavalry run` members. One member was stopped
+and behind. The recording of another member's log was stopped and deleted. That member
+was stopped, the leader was killed, and the other two were started. They elected a
+leader, and hundreds of entries that had been answered to a client were in no member's
+log at the end. `doctor` on the member whose log was deleted named no loss. After
+`--stop` alone, on a follower the member records no more of the log, and on the leader
+the cluster commits nothing. Stop that member and start it again on its log directory,
+and it catches up. `--purge` and `--truncate` have not been tried. By the code, a
+start takes a log that `--truncate` shortened as it is, unless the log then ends below
+the member's snapshot, and the member votes.
 
 Two parts of the line `WARN recording-write-failed` are not for a member. Leave out
 "then start the recording again": the member does that by itself. Leave out "move the
@@ -1112,8 +1114,11 @@ s watched after that leader was back.
   `log-recordings` file says, above, with the case in which it cannot catch up. Keep
   the others running until it has caught up. If the other follower is stopped, start
   that one first, on the log directory it kept.
-- **The leader, and both others run.** It commits nothing more. Stop it, wait until
-  another member leads and commits, and then start it on a new, empty log directory.
+- **The leader, and both others run.** It commits nothing more, and its own append
+  position stands still. Have the clients stop sending, and wait until the two
+  followers name the same append position as each other, twice in a row. Then stop the
+  leader, wait until another member leads and commits, and then start the one you
+  stopped on a new, empty log directory.
 - **The member was started again on the old directory already, and the same leader
   has led all the time.** If `doctor` shows its append position level with the
   leader's commit position, it has the log again: leave it. If not, do as for a

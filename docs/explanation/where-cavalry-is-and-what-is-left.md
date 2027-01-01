@@ -228,10 +228,10 @@ are the main ones found by 2027-01-01, and the list is not complete. Most of the
 thing: the elections of 0.1.0 are not yet robust under faults. After some losses, restarts
 and cuts, a cluster can stay without a leader for a minute or longer, or until an operator
 acts, and in some cases no step is known. None of them delivers a message wrongly, and in no
-case tried of these limits did the cluster itself lose a committed entry. 0.1.0 ships with
-them
-([ADR 0211](../decisions/0211-ship-0-1-0-with-the-known-limits-of-its-cluster-and-say-them-in-its-pages.md)).
-The first two were known on 2026-12-31, and the others were found on 2027-01-01.
+case tried of these limits did the cluster itself lose a committed entry. They were found in
+the code of 0.1.0 before its release, and work items 807, 824, 847, 850, 851, 853 and 857
+have the evidence. The first two were known on 2026-12-31, and the others were found on
+2027-01-01.
 
 Two faults are worse than these limits. The first loses committed entries: **`cavalry
 record --delete` on the recording of a cluster member's own log.** `cavalry doctor`

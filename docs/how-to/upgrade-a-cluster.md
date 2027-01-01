@@ -1,13 +1,13 @@
 # Upgrade a cluster one member at a time
 
-Move a running cluster of three members to a newer build of Cavalry without
-stopping the cluster: one member at a time, each on the directories it has. The
-cluster commits while its followers are upgraded. For its leader, last, you stop the
-clients, and the others take about 11 s to elect the next. Step 6 says why, and when it
-can be longer. The rule this page follows is in
-[`spec/cluster.md`, "Roles and the election"](../reference/cluster.md#roles-and-the-election),
-under "Versions and the upgrade", and
-[ADR 0136](../decisions/0136-run-the-versions-of-one-major-as-one-cluster-and-upgrade-from-the-last-tree-of-the-version-before.md)
+Move a running cluster of three members to a newer build of Cavalry without stopping
+the cluster: one member at a time, each on the directories it has. The cluster commits
+while its followers are upgraded. For its leader, last, the clients stop sending, and
+the others take about 11 s to elect the next. Step 6 says why, and when it can be
+longer. The rule this page follows is in [`spec/cluster.md`, "Roles and the
+election"](../reference/cluster.md#roles-and-the-election), under "Versions and the
+upgrade", and [ADR
+0136](../decisions/0136-run-the-versions-of-one-major-as-one-cluster-and-upgrade-from-the-last-tree-of-the-version-before.md)
 has why.
 
 ## Prerequisites
@@ -74,11 +74,13 @@ has why.
 
 5. Do steps 2 to 4 for the other follower.
 
-6. The leader is last. First stop the clients that send to the cluster. Run `doctor`
-   on every member until all name the same append position and the same commit
-   position, twice in a row. By the code, a leader that stops while a follower lacks
-   one of its entries can leave a cluster that elects a leader and then commits
-   nothing, and to start it again at once does not help ([Known limits of a cluster in
+6. The leader is last. First have the clients stop sending. They can stay connected.
+   Run `doctor` on every member until all name the same append position and the same
+   commit position, twice in a row and at least 10 s apart. An application that
+   schedules timers goes on appending as they fire: choose a moment when none is due.
+   By the code, a leader that stops while a follower lacks one of its entries can
+   leave a cluster that elects a leader and then commits nothing, and to start it
+   again at once does not help ([Known limits of a cluster in
    0.1.0](../explanation/where-cavalry-is-and-what-is-left.md#known-limits-of-a-cluster-in-010)).
 
    Then do steps 2 to 4 for it, and start it again at once, so that it runs again
