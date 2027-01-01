@@ -929,6 +929,10 @@ struct Peer {
     /// The log leadership term id the report carried, −1 for none.
     term: i64,
     at_ns: u64,
+    /// When this member last read a new leadership term from the peer, 0 for never: a
+    /// leader tells a member that takes no leader yet that it runs by this message
+    /// alone, and never reports to it.
+    announced_ns: u64,
     /// Whether the last report was an append position, which a member sends once it
     /// has joined its leader's log, and not a canvass position.
     appended: bool,
@@ -1268,6 +1272,7 @@ impl Consensus {
             position: 0,
             term: -1,
             at_ns: 0,
+            announced_ns: 0,
             appended: false,
             answered_ns: None,
             floor_until: -1,
@@ -1433,11 +1438,10 @@ impl Consensus {
         }
         let since = *self.leaderless_since_ns.get_or_insert(clock.now_ns);
         self.voters_silent = self.voters_where(|index| {
+            let peer = self.peer(index);
+            let heard_ns = peer.at_ns.max(peer.announced_ns).max(since);
             index != self.own
-                && clock
-                    .now_ns
-                    .saturating_sub(self.peer(index).at_ns.max(since))
-                    >= LEADER_HEARTBEAT_TIMEOUT_NS
+                && clock.now_ns.saturating_sub(heard_ns) >= LEADER_HEARTBEAT_TIMEOUT_NS
         });
     }
 
@@ -1872,6 +1876,9 @@ impl Consensus {
                     return Ok(());
                 }
                 self.name_term(leader_index, leadership_term_id);
+                if let Some(peer) = self.peers.get_mut(leader_index) {
+                    peer.announced_ns = clock.now_ns;
+                }
                 let voting = matches!(
                     self.state,
                     ElectionState::Canvass
@@ -2261,6 +2268,7 @@ impl Consensus {
             position: 0,
             term: -1,
             at_ns: 0,
+            announced_ns: 0,
             appended: false,
             answered_ns: None,
             floor_until: -1,

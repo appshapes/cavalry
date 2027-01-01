@@ -519,6 +519,11 @@ committed once a quorum, two of three, has it on disk.
     Member 1 takes the log from it and clears its vote floor, member 0 gives up again,
     and member 1 leads.
 
+  A second case is a member that starts on a new log directory while another member is
+  stopped. It takes no leader and gives no vote until it has heard every member, so the
+  cluster commits nothing, whether the third member still leads or not. Start the stopped
+  member on the log directory it kept.
+
   When the message names no voter, run `doctor` on each member and do what it says there
   of a vote floor or of a member that cannot write its log. A
   member that holds nothing, its log empty and no candidate term stored, as a new

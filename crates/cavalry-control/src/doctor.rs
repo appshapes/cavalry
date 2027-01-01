@@ -2198,7 +2198,8 @@ fn no_leader_message(member: &MemberCounters, state: i64, cluster: Option<&Clust
              leaves a member, and it has not heard {unheard} of the other {who}s in this \
              election: such a member neither stands nor votes until it has heard every \
              {who}, so a new cluster elects no leader until each of its members has \
-             started. Start or restart the {who}s it has not heard."
+             started. Start each of them that is stopped. One that leads already sends \
+             such a member no report: it is counted here, and needs no restart."
         ),
         _ => String::new(),
     };
@@ -8202,7 +8203,7 @@ mod tests {
 
     /// A member of a new cluster that holds nothing, its log empty and no candidate term
     /// stored, and that has not heard every voter, is told it neither stands nor votes
-    /// until it has, and to start or restart the voter it has not heard (work item 476).
+    /// until it has, and to start the voter that is stopped (work item 476).
     /// The core counts the voters it waits for only for such a member: one whose gauge
     /// reads 0, as a member that holds a log reads, is told nothing of it, and nor is a
     /// standby, which casts no vote.
@@ -8242,7 +8243,7 @@ mod tests {
             "{message}"
         );
         assert!(
-            message.contains("Start or restart the members it has not heard."),
+            message.contains("Start each of them that is stopped. One that leads already"),
             "{message}"
         );
         let (_, findings) =
