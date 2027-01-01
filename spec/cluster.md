@@ -1412,8 +1412,10 @@ the member has not heard, from `cluster.voters_unheard`, and to start them). An 
 with a quorum alone, once the startup canvass timeout passes, rests on a member's state
 being kept, so this page keeps that timeout for a member whose log is not empty.
 
-The **vote floor** is the mark a member that took a leader with its log empty holds
-until it has caught up. A member whose log is empty that takes a leader on a new
+The **vote floor** is the mark a member that took a leader with its log empty, or whose
+start found the last recordings of its log missing, holds until it has caught up. The
+second stores a floor of 0 at its start, before it reads a message ("A member's start";
+ADR 0213), and a floor it held already stays as it is. A member whose log is empty that takes a leader on a new
 leadership term, going to follower replay or to follower log replication, stores that
 message's log position, the leader's append position, as its vote floor before it
 records a term, written and synced in its record of terms (`spec/durable-log.md`,
@@ -1659,10 +1661,15 @@ last recording's end when that recording ends inside one before it. The catalog 
 lack the last recordings the file names, and no others but the first ones, purged
 below a snapshot (below): a truncation purges a
 member's recordings from the last one back, before it cuts any, and writes the file
-after them ("Messages during an election"), so those are a truncation the member's
-stop cut short, and the log ends at the furthest end of the recordings that are
+after them ("Messages during an election"), so those are taken for a truncation the
+member's stop cut short, and the log ends at the furthest end of the recordings that are
 left, when that end is at or above the position the member's read of its log
-begins at (below). The member then writes the file with the recordings it took, when they are not
+begins at (below). Recordings that an operator deleted look the same, and a log they
+held may be one a quorum counted. So a member that finds the file's last recordings
+missing from the catalog, and holds no vote floor, stores a vote floor of 0 in its
+record of terms before it writes the file ("A member that lost its log"; ADR 0213): a
+start after that write finds nothing missing, and the floor is what it still has. The
+member then writes the file with the recordings it took, when they are not
 the ones it read, one being gone or holding nothing, and deletes from its record of
 terms each term whose base is above the end of its log, as that truncation would
 have; a start that found the file's last recordings gone or deleted a term is

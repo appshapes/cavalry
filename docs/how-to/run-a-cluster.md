@@ -685,8 +685,8 @@ committed once a quorum, two of three, has it on disk.
   member whose line differs with the cluster's string. A member whose host holds
   an older string prints no `WARN cluster-voters`. The count stays until this
   member starts again: [Promote a standby to a voter](promote-a-standby.md).
-- `WARN cluster.vote_floor`: this member took a leader with its log empty, and since
-  it started it has not caught up past its vote floor and its leader's answer to its
+- `WARN cluster.vote_floor`: this member took a leader with its log empty, or its start
+  found the last recordings of its log missing, and since it started it has not caught up past its vote floor and its leader's answer to its
   present run, and joined its leader's live log. The line says one of five things:
   - how many bytes its `cluster.append_position` is short of its vote floor;
   - that it runs a build before ADR 0161, which never clears its floor: start it on
@@ -701,7 +701,16 @@ committed once a quorum, two of three, has it on disk.
   - or that it has not yet joined the live log.
 
   It lost its log directory, it joined a new cluster after the first term began,
-  or it is a new cluster's follower that has not been answered yet. Until its floor
+  or it is a new cluster's follower that has not been answered yet. Or recordings at the
+  end of its log are missing from its driver's catalog: they were deleted, or the member
+  stopped while it cut entries that were never committed. It cannot tell which, so it
+  takes the log it has left for one that may lack a committed entry
+  ([ADR 0213](../decisions/0213-withhold-the-vote-of-a-member-whose-last-recordings-are-missing.md)).
+  When recordings are gone from the end of every voter's log, no voter stands, and the
+  cluster elects nobody: put back a log directory that is whole, from the time the
+  members stopped, or start all members on new log directories, which gives up the log.
+  The only voter of a cluster leads with the log it has left, and prints this line from
+  then on. Until its floor
   clears, it withholds its vote and seeks no leadership, so the cluster elects a
   leader only while both other members run. A member at or past its floor withholds still
   after a start that came before it joined: it waits for the live log too, not for

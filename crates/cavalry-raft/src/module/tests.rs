@@ -4,7 +4,7 @@
 //! wait for none: they drive the module's [`Io`] itself, over a driver, each call
 //! where the test puts it (ADR 0091).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use cavalry_driver::Driver;
 use cavalry_log::catalog::CatalogReader;
@@ -4308,6 +4308,22 @@ fn stopped_inside_a_truncation(test: &str, record_written: bool) {
             .collect::<Vec<_>>(),
         vec![(0, 0), (1, two)]
     );
+    // A recording missing from the catalog can be one an operator deleted, so the
+    // member withholds its vote, and goes on doing so at a later start, which finds
+    // nothing missing (ADR 0213). The truncation that had written the record of its
+    // recordings had cut what the record of terms allows it to, and takes none.
+    let floor = (!record_written).then_some(0);
+    let held = |dir: &Path| {
+        TermsFile::open(dir)
+            .expect("the record of terms opens")
+            .vote_floor()
+    };
+    assert_eq!(held(&member_log_dir), floor);
+    member.close().expect("the member closes");
+    let member = ConsensusModule::start(&member_driver_dir, &member_log_dir, &members, 1)
+        .expect("the member starts a second time");
+    assert_eq!(member.io.list_counts.truncations_finished, 0);
+    assert_eq!(held(&member_log_dir), floor);
 }
 
 /// A log directory whose record of terms holds a term and that holds no record of

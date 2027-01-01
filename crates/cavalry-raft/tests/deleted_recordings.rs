@@ -124,3 +124,98 @@ fn a_member_that_kept_its_recordings_votes_at_once() {
         assert!(holds(&cluster.log(with), BY_TWO));
     }
 }
+
+/// Every member of a cluster of `voters` holds two recordings and both entries, and the
+/// first `lost` of them have lost the last one when all start again. Steps until a
+/// leader's election has closed, or for `limit_ms`, and returns the cluster and whether
+/// one did.
+///
+/// With every voter's recording gone a committed entry is gone with them, so this steps
+/// with no check of [`Safety`] once the members start again.
+fn all_start_again(voters: i32, lost: i32, seed: u64, limit_ms: u64) -> (Cluster, bool) {
+    let ids: Vec<i32> = (0..voters).collect();
+    let mut safety = Safety::new(&ids);
+    let mut cluster = Cluster::with_election(&ids, seed).expect("the members");
+    safety.run_until(&mut cluster, 90_000, "a leader", |cluster| {
+        ids.iter()
+            .all(|&id| cluster.election_state(id) == Some(ElectionState::Closed))
+    });
+    let mut ends = [0; 2];
+    for (end, entry) in ends.iter_mut().zip([BY_ALL, BY_TWO]) {
+        *end = cluster.offer(entry).expect("the leader appends");
+        safety.run_until(&mut cluster, 5_000, "all commit", |cluster| {
+            ids.iter()
+                .all(|&id| cluster.commit_position(id) >= Some(*end))
+        });
+        for &id in &ids {
+            cluster.end_recording(id);
+        }
+    }
+    for &id in &ids {
+        if id < lost {
+            cluster.delete_recordings_from(id, ends[0]);
+        }
+        cluster.restart(id);
+        assert_eq!(
+            cluster.append_position(id),
+            Some(if id < lost { ends[0] } else { ends[1] })
+        );
+    }
+    for _ in 0..limit_ms {
+        cluster.step();
+        if cluster
+            .leader()
+            .is_some_and(|id| cluster.election_state(id) == Some(ElectionState::Closed))
+        {
+            return (cluster, true);
+        }
+    }
+    (cluster, false)
+}
+
+/// One voter that kept its log is enough: it is elected, by the votes of members that
+/// withhold theirs from everybody else, and the others catch up with it and clear their
+/// floors.
+#[test]
+fn the_one_voter_that_kept_its_log_leads_the_ones_that_lost_recordings() {
+    for voters in [2, 3, 5] {
+        for lost in 1..voters {
+            for seed in 1..=5 {
+                let (mut cluster, leads) = all_start_again(voters, lost, seed, 90_000);
+                assert!(leads, "seed {seed}, {lost} of {voters}: nobody leads");
+                let leader = cluster.leader().expect("a leader");
+                assert!(leader >= lost, "member {leader} leads without its log");
+                let caught_up = (0..90_000).any(|_| {
+                    cluster.step();
+                    (0..voters).all(|id| {
+                        holds(&cluster.log(id), BY_TWO)
+                            && cluster.member(id).expect("a member").vote_floor() == -1
+                    })
+                });
+                assert!(
+                    caught_up,
+                    "seed {seed}, {lost} of {voters}: a floor is held"
+                );
+            }
+        }
+    }
+}
+
+/// With recordings gone from every voter nobody is elected: each withholds, and none can
+/// say that the log it has left is all that was committed. An operator starts such a
+/// cluster on new log directories (`docs/how-to/run-a-cluster.md`). A cluster of one
+/// voter asks nobody, and leads with what is left.
+#[test]
+fn voters_that_all_lost_recordings_elect_nobody_and_an_only_voter_leads() {
+    for seed in 1..=5 {
+        for voters in [2, 3, 5] {
+            let (cluster, leads) = all_start_again(voters, voters, seed, 120_000);
+            assert!(!leads, "seed {seed}, {voters} voters: one leads");
+            for id in 0..voters {
+                assert_eq!(cluster.member(id).expect("a member").vote_floor(), 0);
+            }
+        }
+        let (_, leads) = all_start_again(1, 1, seed, 10_000);
+        assert!(leads, "seed {seed}: the only voter leads");
+    }
+}
