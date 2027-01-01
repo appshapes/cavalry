@@ -54,6 +54,12 @@ use crate::spec;
 use crate::watch::WakeDue;
 
 const DOC: &str = cavalry_proto::doc_url!("reference/client-protocol", "error-codes");
+/// What to do when a file of a cluster member's log is gone: an older copy put back can
+/// cost committed entries.
+const DOC_MEMBERS_LOG: &str = cavalry_proto::doc_url!(
+    "how-to/run-a-cluster",
+    "when-a-recording-of-a-members-log-was-deleted"
+);
 
 /// How many replies the replayer holds back when the reply queue is full: one per live
 /// replay, which may end on its own, and one per request handled in a cycle. At this
@@ -746,7 +752,9 @@ impl Replayer {
                 Err(error) => {
                     self.pending.push_back(fail(StartFailure::Files(format!(
                         "cannot open the segment file {} of recording {} at position {position}: \
-                         {error}; the log directory lost a file, restore it from a backup; see {DOC}",
+                         {error}; the log directory lost a file, restore it from a backup, but \
+                         restore nothing of a cluster member's log and read {DOC_MEMBERS_LOG}; \
+                         see {DOC}",
                         segment_path.display(),
                         start.recording_id
                     ))));

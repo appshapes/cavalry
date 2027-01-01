@@ -16,7 +16,7 @@ use cavalry_client::{
 };
 use cavalry_driver::Driver;
 use cavalry_driver::spec::{MAX_PUBLICATIONS, MAX_REPLAYS};
-use cavalry_log::recordings::RecordingsFile;
+use cavalry_log::recordings::{Listing, RecordingsFile};
 use cavalry_log::snapshots::{CONSENSUS_MODULE, ListedSnapshot, SnapshotsFile};
 use cavalry_proto::client_protocol::ErrorCode;
 use cavalry_proto::cluster::{
@@ -3062,10 +3062,29 @@ fn a_service_that_starts_again_takes_its_state_from_its_snapshot_and_reads_what_
     }
 }
 
-#[test]
-fn a_member_and_its_service_start_from_their_snapshots_on_a_log_purged_below_them() {
-    let dir = TestDir::new("service-purged");
-    let (members_string, mut members, clients, end) = led_with_two_sessions(&dir);
+/// Three members and a service beside each, one of them started again on a log that no
+/// longer begins at 0 ([`purged_below_its_snapshot`]).
+struct Purged {
+    members_string: String,
+    members: Vec<Member>,
+    services: Vec<Service>,
+    clients: Vec<Client>,
+    /// The member whose first recording was purged.
+    id: i32,
+    /// The first leader, which was stopped and started again, and follows.
+    old_leader: i32,
+    /// The term it led.
+    first_term: i64,
+    /// The position of the snapshot that the purge is below.
+    position: i64,
+    /// Where the log ends, with entries 0 to 5 in it.
+    end: i64,
+}
+
+/// A cluster that committed six entries in two terms. The follower of both, and its
+/// service, stop, its recordings below their snapshots are purged, and both start again.
+fn purged_below_its_snapshot(dir: &TestDir) -> Purged {
+    let (members_string, mut members, clients, end) = led_with_two_sessions(dir);
     offer_entries(&mut members, 0, 2);
     let end = run_until_settled(&mut members, end + 2 * FRAME);
     // The leader stops: the two others elect one of them, and the first term's log
@@ -3136,6 +3155,31 @@ fn a_member_and_its_service_start_from_their_snapshots_on_a_log_purged_below_the
     assert_eq!(restored, Restored::State(entries(4)));
     assert_eq!(service.service.position(), position);
     services.push(service);
+    Purged {
+        members_string,
+        members,
+        services,
+        clients,
+        id,
+        old_leader,
+        first_term,
+        position,
+        end,
+    }
+}
+
+#[test]
+fn a_member_and_its_service_start_from_their_snapshots_on_a_log_purged_below_them() {
+    let dir = TestDir::new("service-purged");
+    let Purged {
+        mut members,
+        mut services,
+        clients,
+        first_term,
+        position,
+        end,
+        ..
+    } = purged_below_its_snapshot(&dir);
     // Nothing committed is lost: every service holds the six entries, and the next
     // snapshot's bytes are the same beside the three members.
     read_to(&mut members, &mut services, end);
@@ -3156,6 +3200,126 @@ fn a_member_and_its_service_start_from_their_snapshots_on_a_log_purged_below_the
     for member in &members {
         assert_eq!(member.module.log_purge_position(), second);
     }
+    for service in services {
+        service.close();
+    }
+    for client in clients {
+        client.close();
+    }
+    for member in members {
+        stop(member);
+    }
+}
+
+/// Takes member `id` and the service beside it out of the cluster and stops them.
+fn stop_with_its_service(members: &mut Vec<Member>, services: &mut Vec<Service>, id: i32) {
+    let beside = services
+        .iter()
+        .position(|service| service.id == id)
+        .expect("the member's service");
+    services.remove(beside).close();
+    let at = members
+        .iter()
+        .position(|member| member.module.member_id() == id)
+        .expect("the member");
+    let member = members.remove(at);
+    meanwhile(members, || stop(member));
+}
+
+/// Starts member `id` on the log it kept.
+fn start_again(dir: &TestDir, members_string: &str, members: &mut Vec<Member>, id: i32) {
+    let started = meanwhile(members, || start_member(dir.path(), members_string, id));
+    members.push(started);
+}
+
+/// Starts the service beside member `id` from its snapshot, and reads on.
+fn start_its_service(members: &mut [Member], services: &mut Vec<Service>, id: i32) {
+    let beside = members
+        .iter()
+        .position(|member| member.module.member_id() == id)
+        .expect("the member");
+    let (service, restored) = Service::restored_beside(members, beside);
+    assert_eq!(restored, Restored::State(entries(4)), "member {id}");
+    services.push(service);
+}
+
+/// A member whose log no longer begins at 0 is elected, and nothing committed is lost
+/// (`spec/cluster.md`, "Logs compared": the last terms and the ends decide, and nothing
+/// looks at where a log begins). Two entries are committed by it and the leader alone. The
+/// leader stops, and the third member, which lacks the two, is back: it must not be
+/// elected, and it takes them from a leader whose log begins above 0.
+#[test]
+fn a_member_whose_log_begins_above_0_is_elected_and_keeps_every_committed_entry() {
+    let dir = TestDir::new("purged-leads");
+    let Purged {
+        members_string,
+        mut members,
+        mut services,
+        clients,
+        id,
+        old_leader: behind,
+        first_term,
+        end,
+        ..
+    } = purged_below_its_snapshot(&dir);
+    read_to(&mut members, &mut services, end);
+    run_until_led(&mut members, first_term);
+    let term = members[0].module.leadership_term_id();
+    let leader = members[0].module.member_id();
+    assert_ne!(leader, id, "the purged member follows");
+    assert_ne!(leader, behind, "the first leader follows");
+
+    // The leader and the purged member commit two entries without the third.
+    stop_with_its_service(&mut members, &mut services, behind);
+    offer_entries(&mut members, 6, 2);
+    let committed = run_until_settled(&mut members, end + 2 * FRAME);
+    read_to(&mut members, &mut services, committed);
+    for service in &services {
+        assert_eq!(service.state, entries(8), "beside member {}", service.id);
+    }
+
+    // The leader stops, and the one that lacks them is back.
+    stop_with_its_service(&mut members, &mut services, leader);
+    start_again(&dir, &members_string, &mut members, behind);
+    run_until_led(&mut members, term);
+    assert_eq!(
+        members[0].module.member_id(),
+        id,
+        "the member that holds every committed entry leads: {}",
+        describe(&members)
+    );
+    let log = Listing::read(&members[0].log_dir)
+        .expect("the leader's record of its log")
+        .expect("a record");
+    let begins = log.entries.first().expect("a recording").start_position;
+    assert!(
+        begins > 0,
+        "the leader's log begins at 0, so this test shows nothing"
+    );
+
+    // It commits more, and the one that was behind has each entry once.
+    offer_entries(&mut members, 8, 2);
+    let end = run_until_settled(&mut members, committed + 2 * FRAME);
+    start_its_service(&mut members, &mut services, behind);
+    read_to(&mut members, &mut services, end);
+    for service in &services {
+        assert_eq!(service.state, entries(10), "beside member {}", service.id);
+    }
+
+    // The leader that stopped follows it, and the three hold the same.
+    start_again(&dir, &members_string, &mut members, leader);
+    let end = run_until_settled(&mut members, end);
+    run_until_led(&mut members, term);
+    assert_eq!(members[0].module.member_id(), id, "it leads on");
+    start_its_service(&mut members, &mut services, leader);
+    read_to(&mut members, &mut services, end);
+    for service in &services {
+        assert_eq!(service.state, entries(10), "beside member {}", service.id);
+    }
+    snapshot_with_services(&mut members, &mut services);
+    let written = replayed_each(&mut members, service_recording);
+    assert_eq!(written[0], written[1]);
+    assert_eq!(written[0], written[2]);
     for service in services {
         service.close();
     }

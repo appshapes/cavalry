@@ -119,6 +119,9 @@ const DOC_LOG_RECORDINGS: &str =
     cavalry_proto::doc_url!("reference/cluster", "the-logs-recordings");
 const DOC_KEPT_LOG: &str = cavalry_proto::doc_url!("reference/durable-log", "log-recordings");
 const DOC_HOLD: &str = cavalry_proto::doc_url!("reference/durable-log", "the-driver");
+/// How a member's log directory is copied to another disk, so that the copy is on it.
+const DOC_COPY: &str =
+    cavalry_proto::doc_url!("how-to/run-a-cluster", "copy-a-members-log-directory");
 /// What an operator does with a member whose log directory is lost (`spec/cluster.md`,
 /// "A member that lost its log"; ADR 0145), the words of each refusal that leaves a
 /// member out of the cluster for want of the log directory it had.
@@ -680,8 +683,9 @@ impl core::fmt::Display for RaftError {
                  lock on the catalog. Nothing was written. A network filesystem refuses \
                  it: on NFS an exclusive lock of flock(2) needs a descriptor open for \
                  writing, which a directory never is. Give the member a log directory on \
-                 a disk of this host: stop its driver, copy the whole directory there, \
-                 and start the driver and the member on the copy. `cavalry doctor \
+                 a disk of this host: stop its driver, copy the whole directory there by \
+                 the steps of {DOC_COPY}, and start the driver and the member on the copy, \
+                 never on the old one again. `cavalry doctor \
                  --log-dir {dir}` says what the directory is on; see {DOC_HOLD}",
                 dir = log_dir.display()
             ),

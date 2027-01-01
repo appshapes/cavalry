@@ -58,7 +58,9 @@ committed once a quorum, two of three, has it on disk.
   start"](../reference/cluster.md#roles-and-the-election) states the rule: which
   forms of endpoint let two hosts run one member id, and how the entry is lost
   ([ADR 0173](../decisions/0173-state-that-a-member-id-runs-on-one-host-and-one-log-directory-at-a-time.md)).
-  To move a member to another host, end its process on the first host, and make sure
+  To move a member to another host, first read [Before you stop a
+  member](#before-you-stop-a-member). Then end its process on the first host, and make
+  sure
   that it has ended, before you start the member on the second host, on the log
   directory it had or on a new one, as the bullet before says. Once it has run on the
   second host, do not start it on the first host's log directory again, nor on an
@@ -263,7 +265,76 @@ committed once a quorum, two of three, has it on disk.
 - To have the cluster take a snapshot now, and not at the next 256 MiB of its log:
   [Ask a cluster for a snapshot](ask-for-a-snapshot.md).
 
+## Before you stop a member
+
+**A member whose log was cut at its end runs, follows and votes like any other, and no sign
+shows it reliably.** Another member's log can then be the only one left with a committed
+entry. When you stop that other member, the cut one can help to elect a leader that lacks
+the entry, and the entry is lost. The stop of a leader is the worst case.
+
+So ask two things before you stop a voter that runs, whatever the reason:
+
+1. **Do you know that a voter's log was cut at its end, or do you have a reason to suspect
+   it?** Ask it of every voter, the one you want to stop among them. Each of these is a
+   reason:
+
+   - A program other than the member truncated a recording of the member's log, or
+     deleted whole ones. A job that deletes recordings by age or by size is such
+     a program. The last recording can go too: while the member is down, in an election,
+     and once its recording stopped on a full disk. So is `cavalry
+     record`, and every program of which
+     you cannot tell what it cut. It is a reason too when only the oldest recordings
+     seem to be gone: one of them can have reached past the ones after it, and nothing
+     shows that afterwards.
+   - Somebody removed or replaced files in a member's log directory by hand.
+   - The member was started on an older copy of its log directory. That is one from a backup,
+     or one that the member had left, as after a move, or when a service manager started it
+     on the default directory.
+   - The disk or the virtual machine of a member's host was restored to an earlier state.
+   - `cavalry run` ended with `its slot is deleted`, or the append position of a leader
+     stands still while clients send and `cavalry doctor` prints no `WARN
+     recording-write-failed` for it. With that line the member could not write its log,
+     as on a full disk, and that is no reason.
+
+   These are no reason:
+
+   - You do not know. When you took the cluster over, look for a job that removes old files
+     or recordings, for a disk that was restored, and at the log directory that each member
+     runs on. If you find nothing, go on with question 2.
+   - A recording of the log was stopped, and nothing else was done to it. The log is
+     whole up to there, but the member records no more of it. When you have a reason for
+     no voter, stop that member, the leader too, and start it again on the log directory
+     it has, before you stop any other. When you cannot tell whether more was done to
+     it, take the log for one that was cut.
+   - A program cut recordings that it had started itself.
+   - The front of a recording of the log was purged, by `cavalry record --purge` or
+     `Cavalry::purge_segments`, and nothing else. The position where the log ends stays
+     as it was, and an election compares that one alone in two logs of one term.
+     `Cavalry::purge_recording` is another command: it deletes the whole recording. What
+     a purge does cost is in the section that the next sentence names.
+
+   When you have a reason, also when you are not sure, do not stop the member yet. [When a
+   recording of a member's log was
+   deleted](#when-a-recording-of-a-members-log-was-deleted) says what to do in each case, and
+   when you can go on.
+2. **Does every other voter run, and does it keep up?** `cavalry doctor` on each of them says
+   `election closed`, and prints no `WARN cluster.vote_floor` and no `WARN
+   recording-write-failed`. Its append position is level with the leader's, or moves with it.
+   If not, see to that voter first, unless the step that sent you here says otherwise.
+
+   When that voter cannot come back or cannot catch up, you can stop this member all the
+   same. A cluster of three then stands still until this member runs again with its whole
+   log. Nothing committed is lost, by the rules of the election. No run has tried it.
+
+Work item 856 is to have a member see at its start that its log was cut.
+
 ## When it does not work
+
+**Every step below that starts a member on the log directory it kept is for a log that
+nobody cut.** When a recording of a member's log was deleted, truncated or purged, or
+may have been, read
+[When a recording of a member's log was
+deleted](#when-a-recording-of-a-members-log-was-deleted) first.
 
 - `cavalry run: CAVALRY_CLUSTER_MEMBERS is set and CAVALRY_CLUSTER_MEMBER_ID is not`,
   or the other way round: a member needs both. Set the one that is missing. Nothing
@@ -287,8 +358,8 @@ committed once a quorum, two of three, has it on disk.
   `cluster.vote_floors_cleared` reads 1. While one of the other two is stopped it takes
   no leader, and `cluster.leaders_withheld` on its host rises: start the stopped member
   on the log directory it kept. It catches up only while the leader's log begins at
-  position 0. A member's log no longer does once you purged or deleted recordings of it
-  (`cavalry record --purge` or `--delete`), or once `cluster.log_recordings_forgotten` on
+  position 0. A member's log no longer does once recordings of it were
+  deleted or purged, or once `cluster.log_recordings_forgotten` on
   that member was above 0. That count begins again at 0 when the member starts, so 0
   proves nothing. When the log of one of the other two does begin there, this member can
   catch up once that one leads. Do not stop the leader to bring that about: while it is
@@ -358,10 +429,12 @@ committed once a quorum, two of three, has it on disk.
   `flock(2)` needs a descriptor open for writing, which a directory never is, so a
   member that ran on NFS before ADR 0152 meets this at its first start under it.
   `cavalry doctor --log-dir <path>` warns of such a directory in
-  `log-directory-backing`. Give the member a log directory on a disk of this host:
-  stop its driver, copy the whole directory there, and start the driver and the member
-  on the copy, and never on the old directory again. In an upgrade one member at a
-  time, do this for each member before you upgrade it.
+  `log-directory-backing`. Give the member a log directory on a disk of this host: stop
+  its driver, copy the whole directory there as [Copy a member's log
+  directory](#copy-a-members-log-directory) says, and start the driver and the member on
+  the copy, and never on the old directory again. In an upgrade one member at a time,
+  do this for each member before you upgrade it, and read [Before you stop a
+  member](#before-you-stop-a-member) first.
 - `cavalry run: member refused (listed-recording)`: the `catalog` in the member's
   log directory does not hold the recordings that its `log-recordings` file names.
   The message names the recording and what the catalog holds in its place. The
@@ -430,8 +503,9 @@ committed once a quorum, two of three, has it on disk.
 - The cluster commits nothing, every member runs, and `cavalry doctor` on the leader's
   driver directory reports `recording-write-failed`: the leader could not write its
   log, normally because the file system of its log directory is full. It stays leader,
-  and `cavalry run` prints nothing. Nothing committed is lost. Stop that member with
-  `SIGTERM`: the other two elect a leader and commit the entries they hold. Room on
+  and `cavalry run` prints nothing. Nothing committed is lost. First read [Before you
+  stop a member](#before-you-stop-a-member). Then stop that member with `SIGTERM`: the
+  other two elect a leader and commit the entries they hold. Room on
   the disk alone does not mend it, since the stopped recording does not start again by
   itself. Free space as [Free room on a member's disk](#free-room-on-a-members-disk)
   says, and by no command that `doctor` names, since one of them can lose committed
@@ -470,8 +544,9 @@ committed once a quorum, two of three, has it on disk.
   caught up the cluster tolerates no failed member.
 
   Free space as [Free room on a member's disk](#free-room-on-a-members-disk) says, and
-  by no command that `doctor` names, since one of them can lose committed entries.
-  Stop that member with `SIGTERM`, and start it again on the log directory it had. It
+  by no command that `doctor` names, since one of them can lose committed entries. Read
+  [Before you stop a member](#before-you-stop-a-member). Then stop that member with
+  `SIGTERM`, and start it again on the log directory it had. It
   then follows the leader and catches up, and nothing committed is lost.
 - `cavalry run: member refused (log-forgotten)`: the member's log no longer reaches
   back to where its start reads it from. A member that starts takes its sessions
@@ -480,8 +555,8 @@ committed once a quorum, two of three, has it on disk.
   begins and which position the start would read from. A log begins above 0 for
   two reasons. A member makes one recording each time it joins a log, catches up or
   leads a term, and it keeps 1,024 of them; past that it forgets the oldest, which
-  `cluster.log_recordings_forgotten` counts while it runs. Or the recordings were
-  purged. A leader asks for a snapshot every 256 MiB of log, so the refusal means
+  `cluster.log_recordings_forgotten` counts while it runs. Or recordings were deleted. A
+  leader asks for a snapshot every 256 MiB of log, so the refusal means
   that this member's snapshots are gone or older than its log: the cluster goes on
   while the other two run. When the refusal says that the start passed snapshots
   over, start the member once more first: a snapshot that the driver did not play
@@ -520,8 +595,8 @@ committed once a quorum, two of three, has it on disk.
   message, which the process printed before that line. Correct what the line names, then
   start `cavalry run` again with the same directories. The other two members elect a
   leader meanwhile. When the line says `its slot is deleted`, a recording of the
-  member's log was deleted. Then, and when you know that one was truncated or purged, do
-  not start it yet: [When a recording of a member's log was
+  member's log was deleted. Then, and when the log was cut at its end in another way, or
+  may have been, do not start it yet: [When a recording of a member's log was
   deleted](#when-a-recording-of-a-members-log-was-deleted) has the order of the steps.
   The line `cavalry run: the cluster member's thread panicked as the member stopped` is
   the same fault, met while `cavalry run` was already stopping the member: for a signal,
@@ -577,9 +652,10 @@ committed once a quorum, two of three, has it on disk.
   the reason: the member on the empty log directory gives no vote until it has heard
   every member, and `cavalry doctor` on that member says so.
 
-  Start the stopped member on the log directory it kept, unless a recording of its log
-  was truncated or purged: the cluster then elects a leader. No committed entry is lost.
-  If one of its recordings was, see [When a recording of a member's log was
+  Start the stopped member on the log directory it kept, unless its log was cut at its
+  end, or may have been: the cluster then elects a leader. No committed entry is lost.
+  If it was or may have been cut, see
+  [When a recording of a member's log was
   deleted](#when-a-recording-of-a-members-log-was-deleted) first.
 
   When the member with the empty log directory was started again at once after its
@@ -639,8 +715,10 @@ committed once a quorum, two of three, has it on disk.
   doctor` prints `WARN cluster.vote_floor`. Where the others are no quorum, none of
   them can lead without the stopped member: do not wait, and start it.
 
-  If the cluster has no leader because of this, every voter runs. Stop the member that
-  had stopped, wait until `cavalry doctor` on another member says `the leader` and
+  If the cluster has no leader because of this, every voter runs. Read [Before you stop
+  a member](#before-you-stop-a-member): its second question has its answer here, since
+  no election is closed. Then stop the member that had stopped, wait until `cavalry
+  doctor` on another member says `the leader` and
   `election closed`, and start it again on its log directory. When `cavalry doctor`
   prints `WARN cluster.vote_floor` for another member, do not take this step: no
   leader comes while the member you stopped is down. If you have stopped it already,
@@ -667,8 +745,8 @@ committed once a quorum, two of three, has it on disk.
   was slow alike, or the members were in two regions, a leader came within 1.7 s in
   every case tried.
 
-  Start one of the two stopped members again on the log directory it kept, unless a
-  recording of its log was truncated or purged: the cluster then commits again. In the
+  Start one of the two stopped members again on the log directory it kept, unless its
+  log was cut at its end, or may have been: the cluster then commits again. In the
   case of the slower link, it also elects once that link is fast again.
 
   This was shown in memory on 0.1.0's own election code, and has not been made on
@@ -746,8 +824,9 @@ committed once a quorum, two of three, has it on disk.
   same log directory once the directory can be written. A count that no longer
   rises is a fault that has passed.
 - `WARN cluster.log_recordings_forgotten`: the member's log is in more than 1,024
-  recordings, and it has forgotten the oldest. It runs on. Before you stop it, it needs a
-  new snapshot, so that it can start again. Run `cavalry doctor` on this member, and
+  recordings, and it has forgotten the oldest. It runs on. Before you stop it, read
+  [Before you stop a member](#before-you-stop-a-member). It also needs a new snapshot,
+  so that it can start again. Run `cavalry doctor` on this member, and
   write down the count of `WARN cluster.snapshots_failed`, 0 when the line is absent.
   Then [ask the cluster for a snapshot](ask-for-a-snapshot.md), and after 5 s run
   `cavalry doctor` on this member again. Its `note cluster-member` line has to say
@@ -837,16 +916,18 @@ committed once a quorum, two of three, has it on disk.
   change under way, one of the two strings is older. Read the voters in
   the other members' `note cluster-member` lines: with no change under way they
   are one set, those of the cluster's newest string. If the variable on this host
-  is the older, correct the variable and start nothing. If the member runs the
-  older, start the member again with the newest. Never start a member with the
+  is the older, correct the variable and start nothing. If the member runs the older,
+  read [Before you stop a member](#before-you-stop-a-member), and start the member again
+  with the newest. Never start a member with the
   older one. Do not leave it: two members whose strings differ by more than one
   member's `standby` mark can elect a leader that lacks an entry the cluster
   committed.
 - `WARN cluster.standby_vote_requests`: this member is a standby, and a member
   whose string gives it a vote asked it for one. It gave none. The two ran with
   strings that differ. Read the voters in every member's `note
-  cluster-member` line, which are one set where the strings agree, and start the
-  member whose line differs with the cluster's string. A member whose host holds
+  cluster-member` line, which are one set where the strings agree. Read [Before you stop
+  a member](#before-you-stop-a-member), and start the member whose line differs with the
+  cluster's string. A member whose host holds
   an older string prints no `WARN cluster-voters`. The count stays until this
   member starts again: [Promote a standby to a voter](promote-a-standby.md).
 - `WARN cluster.vote_floor`: this member took a leader with its log empty, or its start
@@ -880,7 +961,7 @@ committed once a quorum, two of three, has it on disk.
   good before it joins, no member that prints this line can stand in the election that
   follows. First start every stopped voter on the log directory it kept: a quorum of
   voters that hold the log elects without this member. Do not do that with one whose log
-  was truncated or purged: [When a recording of a member's log was
+  was cut at its end, or may have been: [When a recording of a member's log was
   deleted](#when-a-recording-of-a-members-log-was-deleted) has what to do with it. Then:
   - When every voter but the lost leader runs and prints this line with a
     `cluster.append_position` of 0, as a new cluster's followers do whose first leader
@@ -908,7 +989,8 @@ committed once a quorum, two of three, has it on disk.
     is your case. Every voter but the lost one runs, or its start was refused with
     `listed-recording` after a deletion. At least one that runs does not print this
     line, has a `cluster.append_position` above 0, and no recording of its log was
-    truncated or purged. Otherwise this is not your case. If the log directory can come
+    truncated, purged or deleted. Otherwise this is not your case. If the log directory
+    can come
     back, take no step: that member, started on the directory it had, ends the wait and
     gives up nothing. If it cannot, take these steps in this order:
     1. Start the lost voter on a new log directory, at its address in the members
@@ -919,11 +1001,16 @@ committed once a quorum, two of three, has it on disk.
        margin, but it is not a bound: it was tried in memory with three voters, and not
        with five or over a slow network. If a leader is elected, the others catch up
        with it, and there is nothing more to do.
-    2. If none is, stop each voter that prints this line and has a
-       `cluster.append_position` above 0. Keep its log directory, and start it on a new one
+    2. If none is, and no voter without this line has a log of which a recording was
+       truncated, purged or deleted, stop each voter that prints this line and has a
+       `cluster.append_position` above 0.
+       Keep its log directory, and start it on a new one
        too. A voter without the line is then elected. **This gives up every entry that it
-       does not hold, and committed ones can be among them.** A new cluster would give up
-       all.
+       does not hold, and committed ones can be among them.** A new cluster would give
+       up all. When a voter without this line has such a log, stop nothing, and keep
+       every log directory: this version has no step for it. What is left is a new
+       cluster, every member on a new log directory, which gives up everything that this
+       one committed.
 
     Do not choose between the two steps by the positions. Two logs are compared by their
     last term first, and `cavalry doctor` cannot show that term for a member that has no
@@ -960,8 +1047,8 @@ committed once a quorum, two of three, has it on disk.
   - The leader's host may not reach this member. Check this member's `log` and `catchup`
     endpoints, as `note cluster-joining` above says.
   - The leader's log may no longer reach back to this member's `cluster.append_position`,
-    which is 0 when this member's log is empty. That can be so once you purged or deleted
-    recordings of it (`cavalry record --purge` or `--delete`), or once
+    which is 0 when this member's log is empty. That can be so once recordings of
+    it were deleted or purged, or once
     `cluster.log_recordings_forgotten` on the leader was above 0. That count begins again
     at 0 when the leader starts, so 0 proves nothing. This member then cannot catch up
     while that member leads. When the log of the other member does reach back that far,
@@ -1004,7 +1091,8 @@ committed once a quorum, two of three, has it on disk.
   with its acknowledgement before it lost its log, or the last recordings of it. An
   election succeeds without it while a quorum of the other members votes. If no leader
   is elected while the count rises, start every stopped voter on the log directory it
-  kept, but none whose log was truncated or purged. The count stays until this member
+  kept, but none whose log was cut at its end, or may have been. The count stays until
+  this member
   starts again. When this member's `note cluster-member` line says `election closed` and
   `cavalry doctor` prints no `WARN cluster.vote_floor` for it, the count is history: the
   member has caught up and votes again.
@@ -1014,8 +1102,9 @@ committed once a quorum, two of three, has it on disk.
   since only a voter it has not heard could show that a later term was elected without
   that leader. Run `cavalry doctor` on each other member's host: the member whose driver
   is stopped, or whose host cannot reach this one, is the one it waits for. Start that
-  member on the log directory it kept, unless a recording of its log was truncated or
-  purged, or mend the path between the two, and this member takes its leader within 100
+  member on the log directory it kept, unless its log was cut at its end or may have
+  been, or mend the
+  path between the two, and this member takes its leader within 100
   ms. A member of a build before ADR 0145 does not answer it until that member canvasses
   in an election or is upgraded. `cavalry doctor` prints the line only while this
   member's log is empty and it has no leader. The count stays until this member starts
@@ -1101,7 +1190,12 @@ committed once a quorum, two of three, has it on disk.
   it is passed over again, the snapshot's recording is gone from the log
   directory, or the driver found it damaged, which `recording.invalidated` on this
   member's driver counts: check the log directory's device. The service takes its
-  next snapshot by itself, and its next start reads that one. Only a refusal for
+  next snapshot by itself, and its next start reads that one. Where the service's own
+  error says that its replay was refused, and this member's log no longer begins at 0,
+  the service does not run and takes none. Nothing on this host brings it back then: do
+  as `member refused (log-forgotten)`, above, says for a member that is refused again, with
+  its conditions, and read [Before you stop a member](#before-you-stop-a-member) first. Only
+  a refusal for
   the recording itself, error code 21 or 23, is counted here. A driver that had no
   room for the replay, error code 10, which `driver.registry_full` counts, or that
   refused it for another reason, made `ClusterService::restore` return the
@@ -1132,13 +1226,11 @@ whole. Free space by removing files that are not the member's. If the member cou
 write its log already, it has to be stopped and started again too: the entries on
 `recording-write-failed`, above, say when.
 
-If you cannot free space, stop the member and make sure that its process has ended.
-Copy its whole log directory to a disk of this host with room, and check that the copy
-ended without an error. Start the member on the copy, with `--log-dir` or
-`CAVALRY_LOG_DIR`, and from then on only there. Never start it on the old directory
-again, also not once there is room: that one lacks what the member acknowledged since,
-and the cluster could lose a committed entry. This worked in one run for a member
-without room, with a log under 1 MiB.
+**Begin at the first warning.** `cavalry doctor` prints `recording-over-half` when one
+recording takes over half of its file system, and `log-directory-space` when under a tenth
+is free. It does not know how fast your log grows: when it writes a tenth of the disk
+within a day, begin earlier. All the logs of a cluster grow alike, so the other members
+need the same soon.
 
 `doctor` can also print `log-directory-space`, when under a tenth of the file system
 is free, and `recording-over-half`, when one recording takes over half of it, as a
@@ -1174,15 +1266,199 @@ catches up. `--purge` and `--truncate` have not been tried.
 
 Two parts of the line `WARN recording-write-failed` are not for a member. Leave out
 "then start the recording again": the member does that by itself. Leave out "move the
-log directory", but for the whole copy above: on an empty one the member starts
+log directory", but for the whole copy below: on an empty one the member starts
 without its log and without a vote.
+
+**Give `cavalry doctor` the member's log directory each time,** in this section and its
+parts, for the member that you move and for every other one:
+
+```text
+target/release/cavalry doctor --dir <driver directory> --log-dir <the member's log directory>
+```
+
+Without `--log-dir` it reads the default directory. When the member does not run on that one
+and is stopped, nothing there tells `doctor` that a member is concerned. It can then say to
+use another log directory, or to purge a recording. Do neither for a member.
+
+### Move a member to a larger disk
+
+The cluster is without the member while it is stopped and until it has caught up, and a
+cluster of three then tolerates no failed member. So do it for one member at a time, and
+where you have the choice, move a follower. When the leader is stopped, the others notice
+it after 10 s, and until they have elected a new one the cluster answers nothing. Messages
+that clients had sent and that were not answered yet can be lost then: a client sends them
+again when no answer comes.
+
+1. Ask the two questions of [Before you stop a member](#before-you-stop-a-member). When the
+   first one gives you a reason, for this member or for another, do not stop this member, and
+   do first what that section says. Step 2 has two exceptions to its second question.
+2. Look at every other member too, with `cavalry doctor` and that member's `--log-dir`. In
+   the `note cluster-member` line its append position is level with the leader's, or moves
+   with it, and there is no `WARN recording-write-failed`. Otherwise see to that one first,
+   with these exceptions:
+
+   - **Its disk is full as well.** Then the cluster may commit nothing already. When the
+     leader's disk is one of the full ones, move the leader first: a leader that cannot
+     write its log stays leader and commits nothing, whatever the others have. When the
+     leader's is not, move the one with the highest append position first, since it has the
+     least to catch up. That is by the code, and no run has tried it.
+   - **It cannot come back.** You can still move this member, and nothing committed is lost
+     by it. In a cluster of three the cluster then stands still from step 4 until this
+     member runs again.
+
+3. Run `doctor` with the `--log-dir` of the member to move, while it runs. When it prints
+   `WARN cluster.log_recordings_forgotten`, the member needs a new snapshot before it is
+   stopped, or its start can be refused. That entry, above, says how to ask for one and how to see that the member has it. A member that could not
+   write its log, on a full disk, takes none: it has the snapshots it has, and when its
+   start is refused with `log-forgotten`, that entry, above, says what to do.
+4. Stop the member. Where a service manager starts it, first take the member out of its
+   hands, or it is started on the old directory again. Stop the member with `SIGTERM`, and
+   the service beside it. Make sure that the member's process has ended. Everything that
+   another program recorded through this driver ends here too, and has to be started again
+   after step 7.
+5. Copy the log directory to the larger disk of this host, as [Copy a member's log
+   directory](#copy-a-members-log-directory) says, with all its steps.
+6. When the member led, wait until `cavalry doctor` on another member, with that member's
+   `--log-dir`, says `the leader` and `election closed`. When none does within a minute, do
+   not wait longer.
+7. Start the member on the copy, with `--log-dir` or `CAVALRY_LOG_DIR`, also where a service
+   manager starts it, and then its service. When the start is refused, read the refusal. As
+   long as the member never ran on the copy, the old directory is the whole log: keep it,
+   and make a new copy in another new directory. When you cannot tell, take it that the
+   member ran. Once the member has run on the copy, start it only there. **Never start it on
+   the old directory again,** also not once there is room: that one lacks what the member
+   acknowledged since, and the cluster could lose a committed entry.
+8. Wait until `cavalry doctor`, given the new directory with `--log-dir`, says `election
+   closed` for the member, prints no `WARN cluster.vote_floor`, and shows its append
+   position level with the leader's, or moving with it. Run `doctor` on the leader too, with
+   the leader's `--log-dir`. When it prints `WARN recording-write-failed` there, the leader's own disk is full and the
+   member cannot catch up: move the leader next. When neither comes within five minutes,
+   leave the other members running, and read the entry above on what `doctor` prints.
+9. Keep the old directory until then, and until the copy is known to be on the disk: the
+   copy's last step says when that is. Then remove it, so that nobody starts a member on it
+   and no command reads it. It is often the default one, which `cavalry record` and `cavalry
+   doctor` read without `--log-dir`.
+10. **Move the next member only once this one's copy is known to be on its disk.** When two
+    members run on copies that are not, one loss of power on both hosts can leave too few
+    members that may start again.
+
+On 2027-01-01 two of three members on one Mac were moved, first the leader and then a
+follower, with the copy, the look and the `sync` that this page has for macOS. Each log had
+about 150 MiB. At the leader's move the cluster had no leader for 10.3 s. Step 8 held for
+each member within 4 s of its start, and no answered message was missing. The follower was
+moved at once, without the wait of step 10, which a real move needs. The copies stayed on
+the same disk, so the run says nothing of the time that a copy to another disk takes. The
+exceptions of step 2, a member with a full disk and a loss of power were not part of it. On
+Linux the commands of the copy alone were typed that day, with a made-up log directory and
+no member.
+
+When there is no larger disk and nothing to remove, leave the member stopped until there
+is room, and keep its directory. Nothing committed is lost, and the others go on while a
+quorum of them runs. When the disks of a quorum are full, the cluster commits nothing until
+there is room on enough of them.
+
+### Copy a member's log directory
+
+Only while the member is stopped, and as the user that the member runs as, who has to be
+allowed to write there. A copy that lacks a part of the log, or that is not on the disk yet
+when the host loses its power, can cost entries that the member acknowledged.
+
+1. **Copy.** The new directory must not exist yet. On a disk that is mounted for it, give a
+   new name below the mount point:
+
+   ```text
+   mkdir <new log directory> && cp -a <log directory>/. <new log directory>
+   ```
+
+   When `mkdir` says that the directory exists, nothing was copied: take another name. Any
+   other error means that the copy is not whole: never start the member on it, and begin
+   again with another name. You can remove the one that failed. Give its name in full, and
+   see first that it is not the old directory.
+2. **See that the log is there,** directly in the new directory and not one deeper:
+
+   ```text
+   ls <new log directory>/log-recordings <new log directory>/terms <new log directory>/catalog
+   ```
+
+   It has to print the three names and no error. Otherwise do not start the member: on a
+   directory without its log it starts as one that has lost it.
+3. **Sync.** `cp` ends before its bytes are on the disk. What shows that they are depends on
+   the host:
+
+   - **Linux 5.8 and later,** by `uname -r`. Run this, and go on when it has ended without an
+     error:
+
+     ```text
+     sync -f <new log directory>
+     ```
+
+     The copy is on the disk then. By the manual page `sync(2)`, Linux waits for the writes,
+     and "Since Linux 5.8, syncfs() will also report an error if one or more inodes failed to
+     be written back since the last syncfs() call." **So when the command prints an error, do
+     not run it again:** it reports the failure once, and a second run can end without an
+     error. The copy is not whole. Look at the disk, and begin again with another name. `sync`
+     without `-f` never reports a failure.
+   - **Linux before 5.8.** Run the same command. It does not report a write that failed, so it
+     does not prove that the copy is on the disk. Keep the old directory as on macOS.
+   - **macOS.** Run `sync`. That does not prove it either: the manual page `sync(2)` says that
+     the call may return before everything is written. Keep the old directory after the move
+     until the host has been shut down or restarted in the ordinary way, by its menu or with
+     `shutdown`. That writes out what is left, by the manual page `reboot(8)`.
+4. **When the host loses its power or stops dead before the copy is known to be on the
+   disk,** look first whether the member had been started on the copy. When it had not, the
+   old directory is whole: make a new copy. When it had, start the member on neither of the
+   two, and keep both: the copy can lack old entries, and the old directory lacks the new
+   ones. Do as for a member that lost its log directory, in the entry on a directory with
+   no `log-recordings` file, above.
 
 ## When a recording of a member's log was deleted
 
-Keep every log directory of the cluster, and first find out which of the two below it
-was. If you cannot tell which it was, take the second. If both were done on one member,
-take the second too. If they were done on different members, take "More than one
-member", below. Neither is about the one exception in the section before.
+First end the job or the program that cuts the log, on every member's host, or it goes
+on while you read. Do not stop a member for that. Keep every log directory of the
+cluster, and find out what was done. When you know that none of the reasons under
+[Before you stop a member](#before-you-stop-a-member), question 1, holds for any member,
+and no log was purged, this section is not yours: go back to where you came from, and
+take nothing from below. When only the front of a recording was purged, read the next two
+paragraphs.
+Otherwise the log was **cut at its end**, or has to be taken for one that was, and one of
+the two cases after them is yours. When you cannot tell which, or when both were done on
+one member, take the second. When they were done on different members, take "More than
+one member", below.
+
+**Only the front of a recording was purged,** by `cavalry record --purge` or
+`Cavalry::purge_segments`. `Cavalry::purge_recording` is another command: it deletes the
+whole recording, and one of the two cases is yours then. After a purge the position
+where the log ends stays as it was. An election compares the last terms of two logs and
+then their ends, and nothing else of them. So this member still votes, and helps to
+elect no leader whose log is behind. Do not stop the member for it. You can stop another
+member when every voter that runs on has a log that reaches the cut: one that is behind
+it cannot catch up while this member leads, and the cluster then stands still until the
+one you stopped runs again. That is by [the
+rules](../reference/cluster.md#roles-and-the-election) and the code, and no run has
+tried a purge. Tests start a member whose first recordings were deleted below its
+snapshot, and none of them reached past the ones after it. It follows a leader, and in
+one test it is elected: the member that was behind took from it the two committed
+entries that it lacked, and no entry was lost.
+
+It costs four things:
+
+- What is gone is on one member fewer. Where no snapshot covers it and a third member is
+  behind, the loss of one more member can take the last copy of an entry.
+- No member can copy the part that is gone from this one. A member on a new, empty log
+  directory needs a leader whose log begins at position 0, and a follower whose log ends
+  below the cut needs another leader too. So never start a member on a new, empty log
+  directory then, unless a member whose log begins at position 0 leads.
+- A service beside this member that has to read from below the cut, as one without a
+  snapshot does, is refused its replay. When this member leads, no client is answered
+  then.
+- Where the cut went past the member's newest snapshot, the member cannot run on after
+  its next start. It starts, its reads of the log are refused with error code 23, and
+  after 10 s `cavalry run` ends with `the cluster member stopped, so the driver stops`.
+  A service manager starts it again, and the same follows. Until each end it votes, and
+  it can be elected and
+  serve no client. When whole recordings are gone as well, the start itself is refused,
+  with `listed-recording` for the one that is missing, or with `log-forgotten`. In each
+  of the three do as for `member refused (log-forgotten)`, above.
 
 **The last recordings of the log were deleted.** Until the member is started again, it
 votes and can be elected as if it still had them. `cavalry run` mostly ends by itself
@@ -1196,12 +1472,12 @@ do its steps in their order. The member finds its recordings missing at that sta
 `cavalry doctor` then prints `WARN cluster.vote_floor` for it, and the member gives no
 vote until it has caught up.
 
-If that start is refused with `listed-recording`, the member has recorded more of the
-log since the deletion: it was elected, or it joined a leader's log again. Keep its log
-directory. While another member leads, or once every other voter runs on the log
-directory it kept and no recording of its log was cut, start it on a new, empty one.
-Until then leave it stopped, unless a step below says to start it at once, and go on
-with the steps below.
+If that start is refused with `listed-recording` after the last recordings were deleted,
+the member has recorded more of the log since the deletion: it was elected, or it joined
+a leader's log again. Keep its log directory. While another member leads, or once every
+other voter runs on the log directory it kept and no recording of its log was cut, start
+it on a new, empty one. Until then leave it stopped, unless a step below says to start
+it at once, and go on with the steps below.
 
 - **A follower, and a leader runs.** Stop the member, and start it again on the log
   directory it has. Wait until the line has gone. When it cannot catch up, the entry on
@@ -1215,16 +1491,17 @@ with the steps below.
   the log directory it kept, that no recording of its log was cut, and that it does not
   print `WARN cluster.vote_floor`. Then those voters hold every committed entry between
   them, and the rules of the election choose one that has them all. If a voter does not
-  run, and no recording of its log was truncated or purged, start it first, on the log
+  run, and its log was not cut at its end and cannot have been, start it first, on the
+  log
   directory it kept, and check again. If the check fails, go to the case below that
   fits. If it holds and the leader still runs, stop the leader. Then wait until `cavalry
   doctor` on another member says `the leader` and `election closed`, and start the one
   you stopped again on the log directory it has. If none leads within a minute, do not
   wait longer, and start it. Until every other member has caught up, do not stop the new
   leader: it can hold the only whole copy.
-- **More than one member, and every voter can run.** If a member's recording was
-  truncated or purged, look at the leader first. When the leader's own recordings are
-  whole, see to that follower before the others, by the second part, below. When they
+- **More than one member, and every voter can run.** If the second case is that of a
+  member, look at the leader first. When the leader's own recordings are
+  whole, see to that follower before the others, by the second case, below. When they
   are not, stop nothing and start nothing, and keep every log directory: a cut log can
   be the best copy left, and this page has no step for that. Start the followers among
   them again first, one at a time, each on the log directory it has. If the leader's own
@@ -1256,11 +1533,24 @@ with the steps below.
   every voter's log, the entry on `WARN cluster.vote_floor` has the step, and what it
   gives up.
 
-**A recording was truncated or purged, files were removed by hand, a first recording was
-deleted that reached past the ones after it, or an older copy of the directory was put
-back.** The member does not see this at its start, and votes. Do not start it on that
-directory. What to do depends on the other members. No run has tried these steps after a
-truncation.
+**A recording was truncated, files were removed by hand, a first recording was deleted,
+or an older copy of the directory was put back.** The member does not see this at its
+start, and votes. A first recording counts because it can have reached past the ones
+after it, and nothing shows that afterwards. Work item 856 is to have the member see it.
+Do not start the member on that directory. What to do depends on the other members. No
+run has tried these steps after a truncation.
+
+**When one member alone was cut, every other voter has its log, no other leader was
+elected since, and a step below needs what you do not have or do not know, such as a
+leader whose log begins at position 0:** stop that member, keep its log directory, and
+leave it stopped. Where a service manager starts it, take it out of its hands first, or
+a restart of the host starts it again. While it is stopped it helps to elect nobody, and
+the other voters hold every committed entry between them. So you can then stop another
+member too, for an upgrade or a move. A cluster of three stands still until that other
+member, the one with the whole log, runs again. **Do not start the cut one meanwhile, or
+a committed entry can be lost.** Without it nothing committed is lost. That is by the
+rules of the election, and no run has tried it. When the cut member leads, first see
+that no other voter prints `WARN cluster.vote_floor`, as below.
 
 - **One follower, and both others run and one leads.** Stop the member, and start it
   on a new, empty log directory, as `member refused` for a directory with no
@@ -1268,19 +1558,72 @@ truncation.
   the others running until it has caught up. If the other follower is stopped, start
   that one first, on the log directory it kept.
 - **The leader, and both others run.** If its newest recording was cut, it commits
-  nothing more, and its own append position stands still. Stop it, wait until another
+  nothing more, and its own append position stands still. First see that neither of the
+  others prints `WARN cluster.vote_floor`: one that does gives no vote, and nobody is
+  elected while the leader is stopped. Wait until the line has gone. When it does not
+  go, leave the leader running: this version has no step for that. Without such a line,
+  stop the leader, wait until another
   member leads and commits, and then start it on a new, empty log directory.
-- **The member was started again on the old directory already, and the same leader
-  has led all the time.** If `doctor` shows its append position level with the
-  leader's commit position, it has the log again: leave it. If not, do as for a
-  follower.
+- **The member was started again on the old directory or on an older copy already, and
+  the same leader has led all the time.** It has the log again when all of these hold: a
+  program or a command truncated or deleted recordings, or an older copy was put back,
+  and no file was removed, by hand or by a job; nothing was cut since the member's last
+  start; and `doctor` shows its append position level with the leader's commit position.
+  Then leave it, and take it for one that was not cut at its end. Where files were
+  removed, the position still counts what is gone. When one of these does not hold, or
+  you cannot tell, do as for a follower. That is by the rules, and no run has tried it.
 - **The member was started again already, and another member was elected since.**
   Committed entries may be lost, also when every member is level. The log directory
   of the member that led before can hold the only copy. Copy it before that member
   starts, since its log is then cut back to the new leader's. If it has started
   already, keep what there is. 0.1.0 has no step that puts the entries back.
-- **It was done on more than one member.** Stop nothing. 0.1.0 has no step for this:
-  a member on an empty directory would follow a log that can lack committed entries.
+- **One member alone was cut and it runs, no member leads, and every other voter runs.**
+  When more than one was cut, stop nothing, and take "It was done on more than one
+  member", below. When none was, this section is not yours: take `WARN
+  cluster-no-leader`, above. Otherwise look at each of the other two members with
+  `cavalry doctor` and that member's `--log-dir`, and see whether it prints `WARN
+  cluster.vote_floor`. Then take the one step for what you saw:
+  - **Neither of the other two prints it.** Stop the member whose log was cut, and keep
+    its directory. The other two elect a leader. While a voter is stopped that can take
+    minutes, and nothing bounds it: in another run of three members it took 120 s. When
+    they have elected no leader after five minutes, 0.1.0 has no other step: leave the
+    cut one stopped and the other two running, start no new cluster, and keep every log
+    directory. Once one leads, go on as for a follower. That is by the rules of the
+    election, and no run has tried it.
+  - **One of the other two prints it, or both do.** Stop nothing, and wait five
+    minutes. With every voter running, a leader can still be elected, and then the case
+    for that leader is yours. When no leader is elected within those five minutes, keep
+    every log directory. When the cut member prints the line too, and a member without it
+    has its whole log, take the entry on recordings that were deleted from the logs of
+    some voters, under `WARN cluster.vote_floor`, above. That is by the rules, and no
+    test begins there. Otherwise 0.1.0 has no step for this. Start nothing and stop
+    nothing. Do not start a new cluster as a way out: that gives up everything that this
+    one committed.
+- **One member alone was cut and it is stopped, no member leads, and every other voter
+  runs.** Leave it stopped, and keep its directory. Where a service manager starts it,
+  take it out of its hands. Look at each of the other two as in the case before this one:
+  - **Neither of them prints `WARN cluster.vote_floor`.** They elect a leader without the
+    cut one, as in that case, and what it says of them holds here.
+  - **One of them prints it, or both do.** A member that prints this line gives no vote
+    until every voter runs, so the two elect nobody, and 0.1.0 has no step for this.
+    Start nothing, stop nothing, and keep every log directory. Never start the cut member
+    on its directory again: a committed entry can be lost that way. Do not start a new
+    cluster as a way out: that gives up everything that this one committed.
+- **Another voter is gone for good.** Stop nothing. 0.1.0 has no step for this: a member
+  on an empty directory takes no leader before it has heard every other voter. Two ways
+  are left. The cluster runs on as it is, and then no member may fail. Or you start a
+  new cluster, every member on a new log directory, which gives up everything that this
+  one committed. Keep the old directories in both.
+- **It was done on more than one member.** First take each of them by itself through the
+  case "The member was started again on the old directory", above, and count only those
+  that it does not clear. When one is left, its case is yours. When more are left, stop
+  nothing. 0.1.0 has no step for this: a member on an empty directory would follow a log
+  that can lack committed entries. The two ways of the case before this one are left. A
+  job that ran on every host mostly ends here, since it cut while the members ran, and
+  ending the job does not lead out of it. Do not start the members again to have them
+  cleared: one whose log no longer reaches back to its snapshot is refused, and then no
+  member may have a log from position 0 for it to copy. A later version is to have the
+  step: work item 856.
 - **The leader is lost too.** If the member whose recording was cut runs, stop it. Do
   not start it, neither on its directory nor on an empty one. The lost leader's
   directory can be the only one that holds the last committed entries. Copy it before
