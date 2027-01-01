@@ -126,6 +126,38 @@ fn a_leader_whose_log_no_running_follower_holds_commits() {
     }
 }
 
+/// The leader is never stopped. Both its followers are away for 15 s, in which it gives up the
+/// lead, and come back without the end of its log.
+#[test]
+fn a_leader_that_never_stopped_commits_once_its_followers_are_back() {
+    for lacked in LACKED {
+        for seed in 1..=10 {
+            let ids = [0, 1, 2];
+            let mut safety = Safety::with_services(&ids);
+            let (mut cluster, leader, behind, end) = uneven(3, 2, lacked, seed, &mut safety);
+            safety.run(&mut cluster, 15_000);
+            assert_eq!(
+                cluster.leader(),
+                None,
+                "seed {seed}: it leads without a quorum"
+            );
+            for &id in &behind {
+                safety.restart(&mut cluster, id);
+                assert!(cluster.append_position(id) < Some(end));
+            }
+            safety.run_until(&mut cluster, 90_000, "they close", |cluster| {
+                closed(cluster, &ids)
+            });
+            assert_eq!(
+                cluster.leader(),
+                Some(leader),
+                "seed {seed}: the longest log"
+            );
+            commits(&mut cluster, &ids, &mut safety);
+        }
+    }
+}
+
 /// Every member starts again on the log it kept, one of them with more than the others, and
 /// none with a commit position it was told.
 #[test]

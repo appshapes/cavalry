@@ -84,6 +84,7 @@ In memory, with ADR 0213's change, on 2027-01-01. `tests/shorter_follower.rs`, e
 | Case | Without this change | With it |
 | --- | --- | --- |
 | The leader lost, a follower's log shorter: three voters, and five of which three run | no election closes within 90 s, at the first seed | commits, 60 of 60 |
+| The leader never stopped, both followers away for 15 s: three voters | the same | commits, 30 of 30 |
 | Every member started again, one log longer: three voters and five | the same | commits, 60 of 60 |
 | The leader stops after it told the position, and its election fails | the follower is never told | every entry below the position stays, 30 of 30 |
 
