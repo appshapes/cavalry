@@ -19,7 +19,8 @@ of a cluster were found in that commit's code:
 
 None of them delivers a message wrongly or loses a committed entry, so none of them blocks
 a release by itself (`CLAUDE.md`, invariant 1). One way out of the third, a new cluster, can
-give up committed entries. It is a way out in the cluster's first moments alone. It is for a member whose log directory is gone for good.
+give up committed entries. It is a way out in the cluster's first moments alone, and for a
+member whose log directory is gone for good.
 
 The pages at fc18ee8a said things that these limits make untrue. The README said that a
 leader whose process ends "is replaced in about 11 s". A release's README, book and packages
