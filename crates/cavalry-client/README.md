@@ -180,13 +180,20 @@ The client API implementation, re-exported by the `cavalry` crate. Data plane.
   number goes on rising when the program starts again. Otherwise a new message is
   taken for an old one: it gets the old answer and is not applied.
 
+  A program that sends a message again after it has started again has stored the
+  message and its number before it first sent it. A message sent under a second
+  number is a new message, and can be applied twice: after the answer that the
+  service cannot tell, too.
+
   The service keeps, for each client, a fixed number of ids, each with its answer,
   and the highest number it has let go. It lets go of the lowest number first. A
   message whose id is not kept is new when its number is above the highest let go,
   also when a higher number was applied before it: an earlier message can be lost
   and a later one committed. When its number is not above it, the service cannot
   tell. The number of clients is fixed as well, and the service refuses a name
-  beyond it: to forget a client is to apply its repeated message twice.
+  beyond it: to forget a client is to apply its repeated message twice. Both fixed
+  numbers are the same beside every member. Otherwise one member's service applies
+  a message that another's cannot tell, and their states differ.
 
   The client sees to it that the numbers from its lowest unanswered one to its
   newest are no more than the ids the service keeps for it. With 8 kept and number
