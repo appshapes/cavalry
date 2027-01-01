@@ -1137,6 +1137,42 @@ last frame and the end of stream position is stored, so the position a client re
 the event is where the replay's images end. Every event goes to every client; a client acts on the ones
 whose correlation id, registration id or client id is its own and ignores the rest.
 
+### An image that goes
+
+A client that reads `unavailable image` for an image of its own hands it to the
+subscription, whose next poll decides whether the image's stream was read to its end
+(`spec/log-buffer.md`, "Reading"). When it was, the image goes and nothing is reported.
+When it was not, a poll returns a fault with the image's session id, the subscriber's
+position and one of two reasons (ADR 0220):
+
+| Reason | What happened | What the program does |
+| --- | --- | --- |
+| `unread` | messages from the position on were in the image, or its publisher is known to have written them, and they were not read. The publisher may have sent more than arrived | the publication closed, or its publisher went silent, while the subscriber was behind: read faster, or close a publication once its subscribers have answered; a recording of the stream, if there is one, has the rest from the position |
+| `end-not-seen` | everything up to the position was read, no message stands there, and no end of the stream was seen, so the publisher may have sent more. Over UDP a message that arrived behind a gap is not delivered | the publisher's host, its driver or the network went away; the publisher removed this host from its destinations; the publication closed with messages unsent; or it closed whole and its end did not arrive in time, and then nothing is missing. `cavalry doctor` on both hosts |
+
+Each image is reported once. The subscription, its other images and its client go on,
+and the program polls on. A subscription's own close reports nothing of its images. Once
+the client has closed, for whatever reason, every poll returns that it is closed, and the
+faults that still waited are not returned: the close is the report.
+
+One poll applies every event that waits for the subscription and returns the oldest
+fault; the polls after it return the others, before they read. Images that the driver
+could not make (below) come first and alone: the poll that returns them applies no event,
+and the next poll does.
+
+An image is out of the subscription from the poll that applied its going, and its fault
+may still wait then. A program may take an image that is gone, and that it got no fault
+for, as read to its end only after a poll that returned no fault.
+
+A subscription holds 256 faults that wait. At that bound a poll leaves the next event in
+the client's queue of 64, and a client whose queue is full closes, as it does for a
+subscription that is not polled.
+
+The client's own readers of an image report it in their own words: a committed log by
+where it was withdrawn, a replay by the end that `replay stopped` names, and a cluster
+session reports `unread` and passes `end-not-seen` over, because it learns of a leader
+that went by the image going.
+
 ### An image the driver could not make
 
 No command asks for an image. The driver makes one for every pair of a subscription
