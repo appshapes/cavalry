@@ -277,18 +277,23 @@ evidence. The first two were known on 2026-12-31, and the others were found on 2
   disk](../how-to/run-a-cluster.md#free-room-on-a-members-disk) has what to do instead.
 - **After a follower stops, a cluster can commit nothing for up to 5 s.** The leader
   waits 5 s from the last sign of life of a follower or a standby, whether it was
-  stopped or failed, and also when it is back sooner. Until then no member is sent more
-  than 128 KiB of the log past the place that the stopped one had reached. At more than
-  about 26 KB of log a second that is used up before the 5 s are over, and what clients
-  send after it is answered late. The cluster goes on by itself, and nothing committed is
-  lost. In two runs on three members it was about 3.3 s, worked out from the members'
-  files. Work item 880 is to measure it, and to decide whether a follower's stop may hold
-  the cluster back.
+  stopped or failed, and also when it is back sooner. Until then the leader's log
+  publication sends no member more than 128 KiB of the live log past the place that the
+  stopped one had reached, because its `min` flow control counts every destination. At
+  more than about 26 KB of log a second that is used up before the 5 s are over, and what
+  clients send after it is answered late. A member that catches up is also sent the
+  leader's [catch-up](../glossary.md) replay, which is a publication of its own, and this
+  bound does not cover it (`spec/cluster.md`, "Roles and the election"). The cluster goes
+  on by itself, and nothing committed is lost. In two runs on three members it was about
+  3.3 s, worked out from the members' files. Work item 880 is to measure it, and to
+  decide whether a follower's stop may hold the cluster back.
 - **A member whose disk hangs without an error can hold a cluster of three still for as
   long as it hangs.** A follower does it by the flow control: it runs and takes no more of
-  the log, and no member is sent more than 128 KiB past it. A leader does it as one whose
-  log directory has no room does. A full disk is not this state, since a write to it fails.
-  The commit position stands still while clients send. `cavalry doctor` on the leader can
+  the log, and the leader's log publication sends no member more than 128 KiB of the live
+  log past it. A catch-up replay to a member is a publication of its own, and that bound
+  does not cover it. A leader does it as one whose log directory has no room does. A full
+  disk is not this state, since a write to it fails. The commit position stands still
+  while clients send. `cavalry doctor` on the leader can
   say `note cluster-commit-waits`, or `WARN recording-stalled` when the disk is its own.
   For a follower no member's `doctor` names the cause, and `doctor` on the host with that
   disk may not end. This is by the code, and no run has made it. 0.1.0 has no tried step
