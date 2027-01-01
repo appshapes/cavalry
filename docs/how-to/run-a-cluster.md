@@ -537,9 +537,9 @@ committed once a quorum, two of three, has it on disk.
   leader. No committed entry is lost.
 
   When the member on the empty log directory starts at once, the old leader can lead
-  on and commit nothing, and `cavalry doctor` on that member says to start or restart
-  the members it has not heard, the leader among them. Do not restart the leader: the
-  step is the same, start the stopped member.
+  on and commit nothing, and `cavalry doctor` on the member with the empty log
+  directory says to start or restart the members it has not heard, the leader among
+  them. Do not restart the leader: the step is the same, start the stopped member.
 
   The finding gives the same wrong reason in the two cases below in which every member
   runs and none leads.
