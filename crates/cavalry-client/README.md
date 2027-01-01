@@ -167,8 +167,8 @@ The client API implementation, re-exported by the `cavalry` crate. Data plane.
   answer again and does not apply the message again. Keep a fixed number of ids.
   Make the id so that the service can see which of two messages of one client is
   the older, a client's name and a rising number for example, and have the service
-  answer that it cannot tell when a message is older than the ids it keeps. The
-  name is the program's own and not the session's id: a program that connects
+  answer that it cannot tell, and not apply the message, when it is older than the
+  ids it keeps. The name is the program's own and not the session's id: a program that connects
   again has another session. To keep only the highest number of each client is not
   enough: an earlier message can be lost and a later one committed.
   `poll` is the session's duty cycle too: it sends a
