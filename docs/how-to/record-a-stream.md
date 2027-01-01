@@ -83,8 +83,8 @@ delete it. What the files hold is
 
 4. Cut it, when the end of the recording is not wanted:
 
-   Do not truncate, purge or delete a recording of a cluster member's log: committed
-   entries can be lost. [Run a cluster of three
+   Do not truncate, purge or delete a recording of a cluster member's log or of its
+   snapshots: committed entries can be lost. [Run a cluster of three
    members](run-a-cluster.md#free-room-on-a-members-disk) has the one exception.
 
    ```sh

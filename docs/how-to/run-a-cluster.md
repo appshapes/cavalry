@@ -1093,16 +1093,24 @@ not refuse them for being a member's log. The one exception is `cavalry record
 refused (listed-recording)`, above, gives, under every condition there. Never run
 `--purge` for it: the member then reports a log whose bytes are gone.
 
-The loss was shown in two runs of three `cavalry run` members. One member was stopped
-and behind. The recording of another member's log was stopped and deleted. That member
-was stopped, the leader was killed, and the other two were started. They elected a
-leader, and hundreds of entries that had been answered to a client were in no member's
-log at the end. `doctor` on the member whose log was deleted named no loss. After
-`--stop` alone, on a follower the member records no more of the log, and on the leader
-the cluster commits nothing. Stop that member and start it again on its log directory,
-and it catches up. `--purge` and `--truncate` have not been tried. By the code, a
-start takes a log that `--truncate` shortened as it is, unless the log then ends below
-the member's snapshot, and the member votes.
+The same holds for a recording that the member's `snapshots` file names, its own
+snapshots and its service's: cut none of them. This is by the code, and no run has
+tried it. A member that has lost its newest snapshot starts from an older one, or
+reads its log from position 0. Where its log no longer reaches back that far, it
+refuses to start. When that is so on two of three members, the state that the deleted
+part of the log had built can be lost, since the snapshots were the only copies of it
+that those members had.
+
+The loss after a cut of the log itself was shown in two runs of three `cavalry run`
+members. One member was stopped and behind. The recording of another member's log was
+stopped and deleted. That member was stopped, the leader was killed, and the other two
+were started. They elected a leader, and hundreds of entries that had been answered to
+a client were in no member's log at the end. `doctor` on the member whose log was
+deleted named no loss. After `--stop` alone, on a follower the member records no more
+of the log, and on the leader the cluster commits nothing. Stop that member and start
+it again on its log directory, and it catches up. `--purge` and `--truncate` have not
+been tried. By the code, a start takes a log that `--truncate` shortened as it is,
+unless the log then ends below the member's snapshot, and the member votes.
 
 Two parts of the line `WARN recording-write-failed` are not for a member. Leave out
 "then start the recording again": the member does that by itself. Leave out "move the
