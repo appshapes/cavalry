@@ -3285,8 +3285,9 @@ impl Consensus {
     }
 
     /// State 5. The log publication at the term's base, then the heartbeat, until the
-    /// quorum position has reached the append position. The leader fails its election
-    /// when its active members fall below a quorum.
+    /// quorum position has reached the append position, which the commit position then
+    /// becomes ("The commit position"; ADR 0214). The leader fails its election when its
+    /// active members fall below a quorum.
     fn leader_log_replication<I: Io>(
         &mut self,
         clock: Clock,
@@ -3301,15 +3302,21 @@ impl Consensus {
             return Ok(1);
         }
         let work = self.announce(clock, io);
-        let quorum_position = commit_position(
+        let counted = commit_position(
             self.positions(clock).get(..self.count).unwrap_or(&[]),
             self.append_position,
             self.term,
             self.term_base,
             LEADER_HEARTBEAT_TIMEOUT_NS,
-        )
-        .quorum_position;
-        if quorum_position >= self.append_position {
+        );
+        if counted.quorum_position >= self.append_position {
+            // A quorum has recorded the leader's term, so the commit position becomes the
+            // term's base, which this leader's log ends at until its election closes. Told
+            // here and with every heartbeat of states 5 to 8: a follower that replicated to
+            // the base waits for it in state 9 before it joins the log, and the leader
+            // appends its term's first entry only once one has joined (ADR 0214).
+            self.commit_position = self.commit_position.max(counted.commit_position);
+            self.send_commit_position(io);
             return Ok(self.step(ElectionState::LeaderReplay, clock));
         }
         Ok(work)
