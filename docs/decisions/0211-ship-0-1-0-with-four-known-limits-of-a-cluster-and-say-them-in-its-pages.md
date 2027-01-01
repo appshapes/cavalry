@@ -71,7 +71,7 @@ All of it is at fc18ee8a, on one Mac, on 2027-01-01.
   - A leader back 0.1 s to 9.5 s after it stopped: 0 of 840 cases had no leader within 5 s.
   - A leader back 100 ms to 2 s before the others' first vote: 1 of 840, with five voters and
     messages up to 200 ms late. It was back 9.9 s after its stop and 200 ms before the vote,
-    and another leader came after 64.6 s.
+    and a leader came after 64.6 s.
   - A leader back after the others' first vote: 80 of 240 with five voters and messages up to
     200 ms late, up to a second after it, and 0 of 1,200 in every other setting.
   - A leader back once another member leads: 0 of 720.
