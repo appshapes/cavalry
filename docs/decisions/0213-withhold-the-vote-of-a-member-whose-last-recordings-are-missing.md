@@ -127,8 +127,10 @@ Open beside the command:
   more rows of the table. It changes the on-disk format, with a version and an upgrade
   test, and this loss needed a mend that does not. It is work item 856.
 - **Mark a truncation before it begins,** so that a start can tell it from a deleted
-  recording. It is a format change too, and it saves only the wait of a member that stopped
-  in the middle of a truncation.
+  recording. It is a format change too. It saves a member that stopped in the middle of a
+  truncation its wait. And where another voter is gone for good and the third voter's log
+  is shorter than what this member has left, it saves the step that gives up this member's
+  log, from which the truncation took nothing committed.
 - **Refuse the start.** A truncation that a stop cut short is ordinary, and its member would
   need an operator each time. A member that withholds catches up by itself.
 - **Withhold at every start.** Two of three members could then never elect after a stop of
