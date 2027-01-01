@@ -71,9 +71,10 @@ that was added last said that it was connected too. Nobody reads it: it had betw
 1,024 taken, and then an offer was refused as back-pressured.
 
 **An image that was gone.** A member ran in a process of its own, its driver outside it.
-That process was stopped for 2.5 s, while a publication came to its consensus endpoint and
-went. Without the decision the member's next duty cycles met one fault, `gone`. With it
-they met none, the count was 1, and the member ran on. One run of each.
+That process was stopped for about 1 s, while a publication came to its consensus endpoint
+and went, until the driver had freed the image's position counter. Without the decision the
+member's next duty cycles met one fault, `gone`. With it they met none, the count was 1,
+and the member ran on. Two runs of each, the first two with a stop of 2.5 s.
 
 The same fault was met by chance, without the decision, in a run of the whole test suite on
 that Mac on the same day. Under a load average of about 30, the members of one test stood
