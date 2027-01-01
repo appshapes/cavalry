@@ -84,8 +84,8 @@ In memory, with ADR 0213's change, on 2027-01-01. `tests/shorter_follower.rs`, e
 | Case | Without this change | With it |
 | --- | --- | --- |
 | The leader lost, a follower's log shorter: three voters, and five of which three run | no election closes within 90 s, at the first seed | commits, 60 of 60 |
-| The leader never stopped, both followers away for 15 s: three voters | the same | commits, 30 of 30 |
-| Every member started again, one log longer: three voters and five | the same | commits, 60 of 60 |
+| The leader never stopped, every follower away for 15 s: two voters and three | the same | commits, 60 of 60 |
+| Every member started again, one log longer: two voters, three and five | the same | commits, 90 of 90 |
 | The leader stops after it told the position, and its election fails | the follower is never told | every entry below the position stays, 30 of 30 |
 
 **The position is told after the quorum has recorded the term, and not once it holds the
@@ -99,6 +99,11 @@ On three drivers, one run of each of the three cases above under Context: withou
 and ADR 0213's, all three stood still for the 30 s they were watched. With both, all three
 went on, 0.98 s, 0.99 s and 10.5 s after the last start. The 10.5 s are the 10 s for a silent
 leader.
+
+With ADR 0213's change in its first form and without this one, the cluster stood still in both
+tests of a lost log as well, one run of each. The elected member was in state 8 and a follower
+in state 9, with every log at the same position, for the 20 s it was watched. Each time the
+restart of a follower ended it.
 
 The change adds no work for a message. It runs once in an election, in leader log
 replication, and sends one commit position more to each other member. A leader whose election

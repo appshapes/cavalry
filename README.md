@@ -45,20 +45,19 @@ and 0.1.0 does not keep all of it:
   directory is in the user's own `$TMPDIR`, which only that user can read. Run 0.1.0
   on a network and hosts you trust.
 - **A cluster is not highly available in every way.** A leader whose process ends or
-  whose host is lost is replaced in about 11 s when both followers hold all of its log.
-  When one does not, the cluster can elect a new leader and then commit
-  nothing until you stop one follower and start it again. When the old leader is back
-  about 10 s after it stopped, as the others begin to vote, the cluster can go
-  without a leader for a minute or longer. A leader stopped any other way, on purpose among them, has
-  no stated bound. A cluster of one member commits nothing: run
-  three. [Known limits of a cluster](docs/explanation/where-cavalry-is-and-what-is-left.md#known-limits-of-a-cluster)
-  has these cases and more, and a link to what to do. A leader whose log directory has no room
-  stays leader, and the cluster commits nothing until you stop that member; nothing
-  committed is lost, and `cavalry doctor` on that member reports
-  `recording-write-failed`. A lost voter is replaced only by a standby
-  that already runs, when the members are started again with a new members string, and
-  not by a new member on a new host
-  ([ADR 0187](docs/decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md),
+  whose host is lost is replaced in about 11 s, and later when a follower that the
+  quorum needs still has to catch up. When the old leader is back about 10 s after it
+  stopped, as the others begin to vote, the cluster can go without a leader for a minute
+  or longer. A leader stopped any other way, on purpose among them, has no stated bound.
+  A cluster of one member commits nothing: run three. [Known limits of a
+  cluster](docs/explanation/where-cavalry-is-and-what-is-left.md#known-limits-of-a-cluster)
+  has these cases and more, and a link to what to do. A leader whose log directory has
+  no room stays leader, and the cluster commits nothing until you stop that member;
+  nothing committed is lost, and `cavalry doctor` on that member reports
+  `recording-write-failed`. A lost voter is replaced only by a standby that already
+  runs, when the members are started again with a new members string, and not by a new
+  member on a new host ([ADR
+  0187](docs/decisions/0187-redraw-the-betas-finish-line-at-what-the-first-release-must-have.md),
   conditions 7 and 8, and its "Left for after the beta").
 - **No latency comparison.** 0.1.0 publishes no measurement of its latency beside
   another transport's. The nightly gate measures Cavalry against its own baseline

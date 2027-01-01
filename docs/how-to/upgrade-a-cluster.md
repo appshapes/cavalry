@@ -1,10 +1,10 @@
 # Upgrade a cluster one member at a time
 
-Move a running cluster of three members to a newer build of Cavalry without stopping
-the cluster: one member at a time, each on the directories it has. The cluster commits
-while its followers are upgraded. For its leader, last, the clients stop sending, and
-the others take about 11 s to elect the next. Step 6 says why, and when it can be
-longer. The rule this page follows is in [`spec/cluster.md`, "Roles and the
+Move a running cluster of three members to a newer build of Cavalry without stopping the
+cluster: one member at a time, each on the directories it has. The cluster commits
+throughout, but for about 11 s when its leader is stopped, last, which is how long the
+others take to elect the next. Step 6 says when it can be longer. The rule this page
+follows is in [`spec/cluster.md`, "Roles and the
 election"](../reference/cluster.md#roles-and-the-election), under "Versions and the
 upgrade", and [ADR
 0136](../decisions/0136-run-the-versions-of-one-major-as-one-cluster-and-upgrade-from-the-last-tree-of-the-version-before.md)
@@ -74,16 +74,8 @@ has why.
 
 5. Do steps 2 to 4 for the other follower.
 
-6. The leader is last. First have the clients stop sending. They can stay connected.
-   Run `doctor` on every member until all name the same append position and the same
-   commit position, twice in a row and at least 10 s apart. An application that
-   schedules timers goes on appending as they fire: choose a moment when none is due.
-   By the code, a leader that stops while a follower lacks one of its entries can
-   leave a cluster that elects a leader and then commits nothing, and to start it
-   again at once does not help ([Known limits of a cluster](../explanation/where-cavalry-is-and-what-is-left.md#known-limits-of-a-cluster)).
-
-   Then do steps 2 to 4 for it, and start it again at once, so that it runs again
-   within about 5 s. A leader that is back about 10 s after it stopped, as the others
+6. The leader is last. Do steps 2 to 4 for it, and start it again at once, so that it runs
+   again within about 5 s. A leader that is back about 10 s after it stopped, as the others
    begin to vote, can leave the cluster without a leader for a minute or longer
    ([Known limits of a cluster](../explanation/where-cavalry-is-and-what-is-left.md#known-limits-of-a-cluster)).
    If you cannot start it at once, wait until `doctor` on one of the others says `the
@@ -95,7 +87,7 @@ has why.
    committed in those seconds. A client's session moves to the new leader by itself.
    The member you stopped follows that leader. When it was back at once, the
    election's rules let it be elected again too: in step 4 its line then says `the
-   leader in term` in place of `a follower in term`. Then let the clients send again.
+   leader in term` in place of `a follower in term`.
 
    Upgrading the leader last costs the cluster one election. In any other order it
    can cost up to three: each stop of a member that leads at that moment holds
@@ -153,8 +145,10 @@ compute another state from the same log (`spec/cluster.md`, "Versions and the up
 - A member's line stays `note cluster-joining` and never says `election closed`.
   It is catching up. The same page says how long that may take and what its
   counters show. When the append positions are the same on every member and nothing
-  changes, it is not catching up: "A new leader is elected and the cluster commits
-  nothing" on that page has the step.
+  changes, the leader runs a build of `master` from before
+  [ADR 0214](../decisions/0214-raise-the-leaders-commit-position-once-a-quorum-has-recorded-its-term.md):
+  by the code, such a leader can wait for its follower for good. Stop one follower, and
+  start it again at once on its own log directory. No release has such a build.
 - After the leader's stop, no member says `the leader in term`, and `doctor`
   prints `WARN cluster-no-leader`. Fewer than two members run: check that the
   member of the step before came back, as step 4 asks, and start it. When all three

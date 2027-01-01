@@ -126,34 +126,38 @@ fn a_leader_whose_log_no_running_follower_holds_commits() {
     }
 }
 
-/// The leader is never stopped. Both its followers are away for 15 s, in which it gives up the
-/// lead, and come back without the end of its log.
+/// The leader is never stopped. Every follower is away for 15 s, in which it gives up the lead,
+/// and comes back without the end of its log. With two voters that is how a voter is replaced
+/// (`docs/how-to/promote-a-standby.md`).
 #[test]
 fn a_leader_that_never_stopped_commits_once_its_followers_are_back() {
-    for lacked in LACKED {
-        for seed in 1..=10 {
-            let ids = [0, 1, 2];
-            let mut safety = Safety::with_services(&ids);
-            let (mut cluster, leader, behind, end) = uneven(3, 2, lacked, seed, &mut safety);
-            safety.run(&mut cluster, 15_000);
-            assert_eq!(
-                cluster.leader(),
-                None,
-                "seed {seed}: it leads without a quorum"
-            );
-            for &id in &behind {
-                safety.restart(&mut cluster, id);
-                assert!(cluster.append_position(id) < Some(end));
+    for voters in [2, 3] {
+        for lacked in LACKED {
+            for seed in 1..=10 {
+                let ids: Vec<i32> = (0..voters).collect();
+                let mut safety = Safety::with_services(&ids);
+                let (mut cluster, leader, behind, end) =
+                    uneven(voters, ids.len() - 1, lacked, seed, &mut safety);
+                safety.run(&mut cluster, 15_000);
+                assert_eq!(
+                    cluster.leader(),
+                    None,
+                    "seed {seed}: it leads without a quorum"
+                );
+                for &id in &behind {
+                    safety.restart(&mut cluster, id);
+                    assert!(cluster.append_position(id) < Some(end));
+                }
+                safety.run_until(&mut cluster, 90_000, "they close", |cluster| {
+                    closed(cluster, &ids)
+                });
+                assert_eq!(
+                    cluster.leader(),
+                    Some(leader),
+                    "seed {seed}: the longest log"
+                );
+                commits(&mut cluster, &ids, &mut safety);
             }
-            safety.run_until(&mut cluster, 90_000, "they close", |cluster| {
-                closed(cluster, &ids)
-            });
-            assert_eq!(
-                cluster.leader(),
-                Some(leader),
-                "seed {seed}: the longest log"
-            );
-            commits(&mut cluster, &ids, &mut safety);
         }
     }
 }
@@ -162,7 +166,7 @@ fn a_leader_that_never_stopped_commits_once_its_followers_are_back() {
 /// none with a commit position it was told.
 #[test]
 fn members_that_all_start_again_on_uneven_logs_commit() {
-    for (voters, behind) in [(3, 2), (5, 4)] {
+    for (voters, behind) in [(2, 1), (3, 2), (5, 4)] {
         for lacked in LACKED {
             for seed in 1..=10 {
                 let ids: Vec<i32> = (0..voters).collect();

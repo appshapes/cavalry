@@ -203,7 +203,7 @@ commit of ADR 0187 it does not yet name them.
 
 | Fault | Today | The line asks | Lands |
 | --- | --- | --- | --- |
-| The leader's process ends, or its host is lost | Replaced in about 11 s: a timeout of 10 s, then an election of under 1 s. Tests over three drivers on the loopback. Where a follower is behind, the new leader can commit nothing, and a leader that is back about 10 s after it stopped, as the others begin to vote, can leave the cluster without a leader for a minute or longer ([Known limits](#known-limits-of-a-cluster)) | The bound stated, and held with processes ended | The beta ships this; the rest after it |
+| The leader's process ends, or its host is lost | Replaced in about 11 s: a timeout of 10 s, then an election of under 1 s. Tests over three drivers on the loopback. A leader that is back about 10 s after it stopped, as the others begin to vote, can leave the cluster without a leader for a minute or longer ([Known limits](#known-limits-of-a-cluster)) | The bound stated, and held with processes ended | The beta ships this; the rest after it |
 | The leader is stopped on purpose | The same 11 s, and the same exception | It hands the lead over at once | After the beta |
 | The leader's consensus module is silent while its driver runs | Replaced after 10.3 s to 52.2 s in 17 runs (work item 280) | Within the bound | After the beta |
 | The leader's service is gone, or its recorder cannot sync | Nothing detects a service that is gone (ADR 0118), and no test holds what a member does whose recorder cannot sync. Seen on 2026-12-31 (work item 808): a leader whose log directory has no room stays leader, and the cluster commits nothing until that member is stopped. Nothing committed was lost, and `cavalry doctor` on that member reports `recording-write-failed` | It gives the lead up | After the beta |
@@ -230,20 +230,8 @@ and cuts, a cluster can stay without a leader for a minute or longer, or until a
 acts, and in some cases no step is known. None of them delivers a message wrongly, and in no
 case tried of these limits did the cluster itself lose a committed entry. One of them names
 the cuts of a member's log, made by hand, after which it can. They were found in the code of
-0.1.0 before its release, and work items 807, 808, 824, 847, 850, 851, 857 and 862 have the
+0.1.0 before its release, and work items 807, 808, 824, 847, 850, 851 and 862 have the
 evidence. The first two were known on 2026-12-31, and the others were found on 2027-01-01.
-
-One fault is worse than these limits. It stops the cluster: **a new leader can commit
-nothing when no running follower holds all of its log.** The leader and the follower
-that it has to bring level wait for each other. In memory, one entry was enough that
-the new leader had not been told is committed, as is usual while clients send. Shown
-on three real members, one run each, for the 90 s watched: after the leader was lost
-and a follower that had been far behind was started again, and after all three were
-started again when the leader had been ahead. In one more run, watched for 30 s, both
-followers had been away for 15 s and the leader was never stopped. By the code it does
-not end by itself. To stop one follower and start it again ended it within 3 s, in one
-run of each of the first two cases, and every answered entry was kept. A leader lost
-while both followers kept up was replaced in every run of the tests.
 
 - **A leader whose log directory has no room stays leader, and the cluster commits
   nothing until you stop that member.**
@@ -302,10 +290,9 @@ while both followers kept up was replaced in every run of the tests.
   never answered: nothing is lost, but the client does not learn that its entry was
   committed. In one run on three members the cluster had a leader after 1.5 s and the
   client had no answer for 10.1 s; 1,939 of its messages were in the log, and 405 were
-  answered. The build had the mends of work items 853 and 857. A service started after
-  its member avoids the wait. It does not come after a stop with `SIGTERM`, nor when
-  the leader alone is back at once: the others then elect another member, in about 11
-  s.
+  answered. A service started after its member avoids the wait. It does not come after a
+  stop with `SIGTERM`, nor when the leader alone is back at once: the others then elect
+  another member, in about 11 s.
 - **A cluster does not pass over a message that a client sent twice.** A missing
   answer does not say that the message is not in the log: in the run above, 1,534
   messages were in it and had no answer. A program that sends a message again sends it
