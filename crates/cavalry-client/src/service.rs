@@ -975,8 +975,17 @@ fn read_snapshot(client: &mut Cavalry, recording_id: i64) -> Result<Option<Snaps
         // want of a subscriber, or else by its own timeout below, 5 s with no message,
         // which stops the replay. Another subscription on the stream can hold an image
         // of the replay, and the driver then does not end it.
+        //
+        // An image that went before it was read to its end is passed over when it was
+        // another service's replay. When it was this one's, the rest of the snapshot
+        // never comes, and the load ends with nothing read (ADR 0220).
         let polled = match polled {
             Err(Fault::ImageRefused { .. }) => Ok(0),
+            Err(Fault::Image {
+                session_id,
+                reason: Fault::UNREAD | Fault::END_NOT_SEEN,
+                ..
+            }) if session_id != session => Ok(0),
             polled => polled,
         };
         if polled.is_err() || reader.reading == Reading::Failed {

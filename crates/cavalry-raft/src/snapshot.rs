@@ -910,10 +910,23 @@ fn read_recording(client: &mut Cavalry, recording_id: i64) -> Option<Vec<Vec<u8>
         // deadline: the driver plays it to nobody otherwise, for as long as the
         // module's client lives. An image the driver refused is not a failure of
         // the read: it names no session, and may be another replay's on the stream
-        // (ADR 0190).
-        let Ok(read) = crate::module::passed_over(polled) else {
-            let _ = replay.stop(client);
-            return None;
+        // (ADR 0190). An image that went before it was read to its end is one only when
+        // it was this replay's: the rest of the snapshot then never comes, and what was
+        // read of it is no snapshot (ADR 0220).
+        let went = matches!(
+            polled,
+            Err(Fault::Image {
+                session_id,
+                reason: Fault::UNREAD | Fault::END_NOT_SEEN,
+                ..
+            }) if session_id == session
+        );
+        let read = match crate::module::passed_over(polled) {
+            Ok(read) if !went => read,
+            _ => {
+                let _ = replay.stop(client);
+                return None;
+            }
         };
         if let Some(image) = subscription
             .images()
