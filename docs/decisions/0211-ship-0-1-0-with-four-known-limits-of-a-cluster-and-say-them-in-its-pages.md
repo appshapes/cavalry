@@ -104,6 +104,7 @@ code. The tests of the fourth were written for it, and ran on that code.
 
 ## Consequences
 
+- The list is what was known on 2027-01-01, and is not known to be complete. The book says so.
 - A reader of 0.1.0's packages finds the limits without a network.
 - An operator has a rule to keep: start a stopped leader again at once, or wait until
   another member leads. No check holds it. A service manager that waits about 10 s before
