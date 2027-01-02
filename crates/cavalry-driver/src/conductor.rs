@@ -1084,9 +1084,8 @@ impl Publication {
         let pad_to = if nobody {
             Some(claimed_to)
         } else if self.exclusive {
-            // The tail was loaded before the place: a claim that ends below it is one
-            // that the publisher has left, as a program does that forgets one.
-            look.claim_end.filter(|&end| end < claimed_to)
+            // That one frame: what stands behind it has its own proof to give.
+            look.left
         } else if look.holders == 0 && !unslotted {
             Some(look.lowest.min(claimed_to))
         } else if self.claim_looks.holders == 0 && !self.claim_looks.unslotted {

@@ -837,38 +837,33 @@ mod loom_tests {
         });
     }
 
-    /// An exclusive publisher in two claims, the first of which it may forget, and a
-    /// driver that pads the first when it finds it open and the tail past its end
-    /// (`spec/log-buffer.md`, "The driver", "Unblocking"; ADR 0233). The tail of the
-    /// second claim is stored after the last store in the first, so a tail past the
-    /// first's end, loaded before the place, shows all that its publisher did there.
-    /// Red when the place is loaded before the tail.
+    /// An exclusive publisher in a message of two fragments, and a driver that pads the
+    /// first when it finds it open, the second's header behind it, and the first still
+    /// open after that (`spec/log-buffer.md`, "The driver", "Unblocking"; ADR 0233). Red
+    /// when the place is not loaded again after what stands behind it, and when the
+    /// header behind it is there before the first is committed.
     #[test]
-    fn an_exclusive_claim_that_ends_below_the_tail_is_left() {
+    fn an_exclusive_fragment_is_left_once_the_next_one_is_there() {
         loom::model(|| {
-            let tail = Arc::new(TailCells::zeroed());
-            tail.store(Tail::pack(-5, 0));
-            let place = Arc::new(FrameCells::zeroed());
+            let places = Arc::new([FrameCells::zeroed(), FrameCells::zeroed()]);
             let publisher = {
-                let (tail, place) = (Arc::clone(&tail), Arc::clone(&place));
+                let places = Arc::clone(&places);
                 thread::spawn(move || {
                     let default = fields().default_frame_header();
-                    tail.store(Tail::pack(-5, 64));
-                    let claimed = layout::claim_header(&default, 0, 40, -5, 0);
-                    place.claim(&claimed);
-                    place.publish(layout::frame_word(&layout::committed_header(&claimed)));
-                    tail.store(Tail::pack(-5, 128));
+                    for (index, place) in places.iter().enumerate() {
+                        let claimed = layout::claim_header(&default, index as u32 * 64, 40, -5, 0);
+                        place.claim(&claimed);
+                        place.publish(layout::frame_word(&layout::committed_header(&claimed)));
+                    }
                 })
             };
-            let claimed_to = tail.load().raw_term_offset();
-            let length = layout::frame_word_length(place.word());
-            if length < 0 {
-                let end = layout::aligned_length(length.unsigned_abs());
-                assert!(
-                    end >= claimed_to,
-                    "the driver would pad a claim that is in use"
-                );
-            }
+            let word = places[0].word();
+            let behind = places[1].word();
+            let again = places[0].word();
+            assert!(
+                layout::frame_word_length(word) >= 0 || behind == 0 || again != word,
+                "the driver would pad a fragment that is in use"
+            );
             publisher.join().unwrap();
         });
     }

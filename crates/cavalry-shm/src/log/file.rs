@@ -838,20 +838,47 @@ impl LogBuffers {
                 holders |= 1 << publisher.index;
             }
         }
-        let offset = positions.term_offset_of(place);
-        let length = layout::frame_word_length(
-            self.mapped
-                .frame(positions.partition_of(place), offset)
-                .word(),
+        let frame = self.mapped.frame(
+            positions.partition_of(place),
+            positions.term_offset_of(place),
         );
-        let magnitude = length.unsigned_abs();
-        let known = (FRAME_HEADER..=positions.term_length() - offset).contains(&magnitude);
+        let word = frame.word();
+        let length = layout::frame_word_length(word);
+        // The place is loaded once more after the proof: its publisher may have committed
+        // and gone on between the two.
+        let left = (length < 0 && self.mapped.fields.log_type() == LogType::Exclusive)
+            .then(|| self.end_with_a_store_behind(place, length.unsigned_abs()))
+            .flatten()
+            .filter(|_| frame.word() == word);
         Ok(Look {
             open: claimed_to > place && length <= 0,
-            claim_end: known.then(|| place + i64::from(aligned_length(magnitude))),
+            left,
             holders,
             lowest,
         })
+    }
+
+    /// The end of the frame of `length` bytes at `place`, when its publisher has written
+    /// behind it: the word at exactly its end is not 0, which it is until then, as each
+    /// reader that comes there relies on. Or the log has turned to a later term, when the
+    /// frame ends with its own.
+    fn end_with_a_store_behind(&self, place: i64, length: u32) -> Option<i64> {
+        let positions = self.mapped.positions;
+        let left = positions.term_length() - positions.term_offset_of(place);
+        if !(FRAME_HEADER..=left).contains(&length) {
+            return None;
+        }
+        let end = place + i64::from(aligned_length(length));
+        let written = if aligned_length(length) < left {
+            self.mapped
+                .frame(positions.partition_of(end), positions.term_offset_of(end))
+                .word()
+                != 0
+        } else {
+            let count = positions.term_count_of(place) as i32;
+            self.active_term_count().wrapping_sub(count) > 0
+        };
+        written.then_some(end)
     }
 
     /// The offset in `place`'s term at which `to` stands, or the term's end.
@@ -1072,10 +1099,12 @@ pub struct PublisherSlot {
 pub struct Look {
     /// The place is claimed and not committed.
     pub open: bool,
-    /// Where the frame at the place ends, when its header says so. **In an exclusive log
-    /// a claim that ends below `claimed_to` is one that its publisher has left:** it
-    /// stores the tail of its next claim only after its last store in this one.
-    pub claim_end: Option<i64>,
+    /// In an exclusive log, where the open frame at the place ends, when its publisher has
+    /// left it for good, as a program does that forgets a claim. **Only what stands behind
+    /// the frame proves that:** the publisher writes strictly in order, so its first store
+    /// there comes after its last one in the frame. Its tail proves nothing, since a
+    /// message in fragments moves it once, before the first of them is written.
+    pub left: Option<i64>,
     /// The slots, a bit for each by its index, whose publishers may still write at the
     /// place: their word is at or below it.
     pub holders: u32,
@@ -2584,7 +2613,39 @@ mod a_live_claim_behind_a_dead_one {
         log.mapped.frame(0, 0).publish(0);
         let look = log.look(0, log.producer_position().unwrap()).unwrap();
         assert!(look.open);
-        assert_eq!(look.claim_end, None);
+        assert_eq!(look.left, None);
+    }
+
+    /// An exclusive publisher in a message of two fragments, whose tail is past both. It
+    /// has left the first when the second's header is there, and not before: a first one
+    /// that is open then was forgotten.
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn an_exclusive_publisher_has_left_a_fragment_once_it_wrote_behind_it() {
+        let dir = Dir::new("fragments");
+        let fields =
+            HeaderFields::new(LogType::Exclusive, 42, -5, T, 1408, T / 2, 1, 1001).unwrap();
+        let log = LogBuffers::create(&dir.0, &fields).unwrap();
+        log.set_connected(true).unwrap();
+        let mut held = log.appender_of(LIVE).unwrap();
+        let (_, term_id, _, after) = held.place(2 * FRAME, i64::MAX).unwrap();
+        assert_eq!(log.producer_position().unwrap(), after);
+        let header = |at| layout::claim_header(&held.default_header, at, 40, term_id, 0);
+        let look = |place: u32| {
+            let look = log.look(i64::from(place), after).unwrap();
+            (look.open, look.left)
+        };
+        log.mapped.frame(0, 0).claim(&header(0));
+        assert_eq!(look(0), (true, None), "it writes the first");
+        let committed = layout::frame_word(&layout::committed_header(&header(0)));
+        log.mapped.frame(0, 0).publish(committed);
+        log.mapped.frame(0, FRAME).claim(&header(FRAME));
+        assert_eq!(look(0), (false, None));
+        assert_eq!(look(FRAME), (true, None), "it writes the second");
+        log.mapped
+            .frame(0, 0)
+            .publish(layout::frame_word(&header(0)));
+        assert_eq!(look(0), (true, Some(i64::from(FRAME))), "forgotten");
     }
 
     /// The control: the same three places with nobody dead.
