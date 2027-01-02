@@ -85,7 +85,7 @@ id = 8
 name = "log_buffer.rejected_frame"
 kind = "counter"
 scope = "static"
-doc = "Frames that a reader of the driver's own, the sender, a recording or a replay, found in a log or a recording and rejected by a check of spec/frame.md; nothing from such a frame on is sent, recorded or replayed. A frame that a subscriber rejects is counted by its client, in client.rejected_frames (ADR 0232)."
+doc = "Frames that a reader of the driver's own, the sender, a recording or a replay, found in a log or a recording and rejected by a check of spec/frame.md; nothing from such a frame on is sent, recorded or replayed. And frames whose length the driver's cleaning found impossible; the publication is closed (ADR 0237). A frame that a subscriber rejects is counted by its client, in client.rejected_frames (ADR 0232)."
 doctor = "A publisher wrote a corrupt frame, or a term was overwritten: check publication.unblocked and the driver's log for the publication."
 
 [[counter]]
@@ -2081,6 +2081,14 @@ kind = "counter"
 scope = "client"
 doc = "Reads of one client's subscriptions that failed, each of which ended its image with a fault to the program: a frame that a check of spec/frame.md rejected, or a log that was cleaned or written again while the handler ran (spec/log-buffer.md, A reader the driver no longer counts; ADR 0232). The client's conductor adds this counter at the first such read and not before, so most clients have none, and stores the count with a release store; key: client id (i64), little-endian. The driver frees the counter when the client closes or is timed out, and a client that was timed out can add none: client.timed_out is the count of those."
 doctor = "A subscriber of this client met a frame that it must not deliver, and ended that image with a fault, which names the session, the position and the reason: look for it in that client's program. Nothing from that position on was delivered, except with the reason overwritten, where what the same poll had delivered is in doubt. With version or type, the publisher runs another Cavalry release: start the driver and its clients from one release. With length, or with term from a client that was never stopped, a program wrote into the log what the page forbids, a faulty binding most likely: find the publisher by the session, and stop it. With term or overwritten from a client that was stopped for a while, the log went on without it: connect again; see docs/reference/log-buffer.md#what-a-reader-rejects."
+
+[[counter]]
+id = 229
+name = "publication.cleaning_held"
+kind = "counter"
+scope = "static"
+doc = "Open claims at which the driver's cleaning of a publication's log stood for a second: a publisher claimed and has not committed, and every subscriber and recording that is left joined the stream past the claim. Each claim counts once. The publisher limit stays within a window of the claim until the publisher commits, or until the unblock timeout, when the claim becomes a padding frame and is counted in publication.unblocked as well (spec/log-buffer.md, The driver; ADR 0237)."
+doctor = "Publishers of a stream can be told back pressured although its subscribers keep up: another publisher of the same stream stood between claim and commit, as a paused container or a thread held in a debugger does, while a subscriber was restarted. If publication.unblocked rose as well, it stood for 15 s. Find that publisher and keep claim and commit on one thread with nothing blocking between them."
 
 [[state_machine]]
 name = "cluster_role"
