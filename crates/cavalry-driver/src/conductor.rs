@@ -2969,15 +2969,35 @@ impl Conductor {
     /// once when it takes it: the answer is what is wanted, and the file's close drops
     /// the lock.
     fn try_client_lock(&self, path: &Path) -> LockTry {
-        match File::open(path) {
+        let begun = now_nanos();
+        let mut why = String::new();
+        let answer = match File::open(path) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => LockTry::NoFile,
-            Err(_) => LockTry::Unknown,
+            Err(error) => {
+                why = format!("the open failed: {error}");
+                LockTry::Unknown
+            }
             Ok(file) => match file.try_lock() {
                 Ok(()) => LockTry::Taken,
                 Err(TryLockError::WouldBlock) => LockTry::Held,
-                Err(TryLockError::Error(_)) => LockTry::Unknown,
+                Err(TryLockError::Error(error)) => {
+                    why = format!("the lock failed: {error}");
+                    LockTry::Unknown
+                }
             },
+        };
+        let said = match answer {
+            LockTry::Taken => "taken",
+            LockTry::Held => "held",
+            LockTry::NoFile => "no file",
+            LockTry::Unknown => "unknown",
+        };
+        // Evidence only: what each try answered.
+        #[allow(clippy::print_stderr)]
+        {
+            eprintln!("TRY {said} {why} {} at {begun}", path.display());
         }
+        answer
     }
 
     /// Frees record `record` and holds it for client `client_id`, whose thread may

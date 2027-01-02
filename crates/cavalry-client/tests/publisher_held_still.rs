@@ -1169,6 +1169,7 @@ fn play(scene: &Scene) -> Result<Outcome, String> {
     y.publish(5);
     said.push(format!("Y was refused: {:?}", y.refused));
     if let Some(watched) = watched {
+        said.push(format!("its directory: {}", dir.0.display()));
         said.push(watched.end());
     }
     told.extend(y.told.iter().copied());
