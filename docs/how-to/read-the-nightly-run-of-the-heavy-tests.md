@@ -175,26 +175,39 @@ Decision 7).
 
 `kip` is not a new machine for each run, and a test is code. Two kinds of branch are
 told apart
-([ADR 0228](../decisions/0228-run-a-sessions-branch-on-kip-before-a-person-has-read-it.md)):
+([ADR 0228](../decisions/0228-run-a-sessions-branch-on-kip-before-a-person-has-read-it.md)).
+A team member there is a person with write access to this repository.
 
 - **A session's branch:** every commit of it that is not on `master` has a team member's
-  name as its author. It may run before a person has read its diff. Start it with the
-  second command and never over `ssh`. Look first that no run is in progress or waiting,
-  `gh run list --workflow heavy.yml --limit 5`: a second run that waits cancels the one
-  that waited before it. Start none from 05:00 UTC until the night's run has ended, and
-  none before that which could still be going at 05:37 UTC.
-- **Every other branch,** one with a commit in it under any name that is not a team
-  member's, the agent on GitHub's (`claude[bot]`) and `dependabot[bot]` among them: a
-  person reads those commits first. The same holds for the agent's work that a session
+  account on GitHub as its author. It may run before a person has read its diff. Start
+  it with the second command and never over `ssh`. Look first that no run is in progress
+  or waiting, `gh run list --workflow heavy.yml --limit 5`: a second run that waits
+  cancels the one that waited before it. Start none from 05:00 UTC until the night's run
+  has ended, and none before that which could still be going at 05:37 UTC.
+- **Every other branch,** one with a commit in it whose account is not a team member's:
+  a person reads those commits first. The same holds for the agent's work that a session
   copied into a commit of its own.
 
-This prints the authors:
+This tells the two apart:
 
 ```sh
-# ignore: needs the branch on origin
-git fetch origin
-git log --format=%an origin/master..origin/<branch> | sort -u
+# ignore: needs gh signed in, with write access, and the branch pushed to this repository
+gh api --paginate repos/appshapes/cavalry/collaborators \
+  --jq '.[] | select(.permissions.push) | .login' | sort -u
+gh api --paginate "repos/appshapes/cavalry/compare/master...<branch>" \
+  --jq '.commits[] | .author.login // "(no account)"' | sort -u
 ```
+
+The first command prints the team members, one account on GitHub a line. The second
+prints the account of each commit of the branch that is not on `master`, once each. The
+branch is a session's when every line that the second prints is also a line of the
+first. Any other line makes it the other kind:
+
+- `github-actions[bot]`: the agent on GitHub. Its commits carry the name `claude[bot]`,
+  and GitHub links them to this account.
+- `dependabot[bot]`: Dependabot.
+- `(no account)`: a commit whose email GitHub links to no account. When it is your own
+  commit, add that email to your account on GitHub, and run the command again.
 
 ## How to verify it worked
 

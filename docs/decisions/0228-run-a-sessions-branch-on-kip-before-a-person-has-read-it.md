@@ -55,26 +55,44 @@ there itself. That agent works from an issue's text, and on a public repository 
 can write an issue. The owner's decision was on a session's branch and does not name
 this kind.
 
+**Who a team member is:** a person with write access to this repository. Write access
+is what lets anybody push a branch here and start `heavy.yml` at all (ADR 0183, Decision
+7), and GitHub keeps the list of who has it. No app is in that list, so neither the agent
+on GitHub nor Dependabot is a team member.
+
 **How the two are told apart:** a branch is a session's when every commit of it that is
-not on `master` has a team member's name as its author.
+not on `master` has a team member's account on GitHub as its author. GitHub finds a
+commit's account from the email that the commit's author wrote in it.
 
 ```sh
-# ignore: needs the branch on origin
-git fetch origin
-git log --format=%an origin/master..origin/<branch> | sort -u
+# ignore: needs gh signed in, with write access, and the branch pushed to this repository
+gh api --paginate repos/appshapes/cavalry/collaborators \
+  --jq '.[] | select(.permissions.push) | .login' | sort -u
+gh api --paginate "repos/appshapes/cavalry/compare/master...<branch>" \
+  --jq '.commits[] | .author.login // "(no account)"' | sort -u
 ```
 
-Any other name in that list, `claude[bot]` or `dependabot[bot]`, makes it the other
-kind until a person has read those commits. So a session's own branch becomes the other
-kind when the agent pushes a fix to it after a review, and a branch of the agent's stays
-so when a session builds on it.
+The first command prints the team members, one account a line. The second prints the
+account of each commit of the branch that is not on `master`, once each. The branch is a
+session's when every line that the second prints is also a line of the first. Any other
+line makes it the other kind until a person has read those commits:
 
-The name on a commit is the sign and not the rule: what the agent wrote stays the
+- `github-actions[bot]`: the agent on GitHub. Its commits carry the name `claude[bot]`,
+  and GitHub links them to this account by the number in their email.
+- `dependabot[bot]`: Dependabot.
+- `(no account)`: a commit whose email GitHub links to no account. When it is a team
+  member's own commit, they add that email to their account on GitHub, and the commit
+  then prints their account.
+
+So a session's own branch becomes the other kind when the agent pushes a fix to it after
+a review, and a branch of the agent's stays so when a session builds on it.
+
+The account on a commit is the sign and not the rule: what the agent wrote stays the
 agent's when a session carries it over. Two things pass the command that should not.
 Work of the agent's that a session squashes, or copies as a patch, into a commit of its
-own carries the session's name: a person reads such work first, whatever name the commit
-has. And a name is what the committing program wrote and can be forged: the rule guards
-against a mistake, and not against that.
+own carries the session's account: a person reads such work first, whatever account the
+commit has. And the email that finds the account is what the committing program wrote,
+and can be forged: the rule guards against a mistake, and not against that.
 
 The workflow holds none of these terms by itself, and the alternatives below say why.
 
@@ -89,6 +107,13 @@ The workflow holds none of these terms by itself, and the alternatives below say
 - **Tell the kinds apart by who opened the branch or the pull request.** Lost: the
   agent pushes its fixes to branches that sessions opened, so the first name on a
   branch says nothing of its last commit.
+- **Tell a team member's commit by the name on it.** Lost: a name is free text that the
+  repository lists nowhere, so a reader with nobody to ask could not tell which names
+  count. An account can be looked up in GitHub's list of who has write access.
+- **Count the team's roster on the Brigade Board as the team.** Lost: reading it needs
+  `brigade` and a checkout of the team's, which the repository alone does not give, and
+  its labels are not the accounts that GitHub links commits to. A person on it without
+  write access could push no branch here either.
 - **Have the workflow refuse a branch's run near the night's hour.** Lost: it would not
   protect the night. GitHub holds one run that waits for each concurrency group, and a
   run that is started takes that place before any job of it runs. So a second run by
@@ -116,6 +141,13 @@ The workflow holds none of these terms by itself, and the alternatives below say
 - The commits of the 40 pull requests merged last before this ADR, #440 to #481: 743
   have a person's name as their author, 45 `claude[bot]`, 2 `dependabot[bot]`, and none
   another.
+- On 2027-01-02, the commits of the 45 pull requests #440 to #484 that were merged or
+  open: GitHub linked every commit named `claude[bot]` to `github-actions[bot]`, every
+  one named `dependabot[bot]` to `dependabot[bot]`, and every other one to an account
+  with write access. The list of accounts with write access held one, a person's. The
+  commands above printed `github-actions[bot]` for the agent's branch
+  `claude/pr-78-20261031-1307`, and for this ADR's branch, before the agent's fix of its
+  review, the one account with write access alone.
 
 ## Consequences
 
@@ -139,8 +171,8 @@ The terms are held by whoever starts a run, and no gate checks them.
 
 Revisit when: a run of a branch leaves something on `kip` that changes a later run; a
 branch's run delays or cancels a night; `kip` becomes a machine that is made new for
-each run, which would end the reason for reading the other branches; or the agent's
-commits no longer carry its own name.
+each run, which would end the reason for reading the other branches; or GitHub links
+the agent's commits, or Dependabot's, to an account with write access.
 
 ## References
 
