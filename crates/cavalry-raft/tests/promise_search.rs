@@ -119,6 +119,9 @@ struct Faults {
 struct Ran {
     /// The untrue words that were acted on: which, and when.
     untrue: Vec<(Word, i64, String)>,
+    /// How many runs led a term.
+    led: usize,
+    committed: usize,
     broke_at: i64,
     moves: Vec<String>,
     broken: Option<(Kind, String)>,
@@ -1048,6 +1051,8 @@ fn hunt(seed: u64, faults: Faults) -> Ran {
         untrue: untrue
             .map(|it| (it.word, it.at_ms, it.text.clone()))
             .collect(),
+        led: hunt.led.len(),
+        committed: hunt.p.committed(),
         broke_at: hunt.p.broken().map_or(-1, |it| it.at_ms),
         broken: hunt
             .p
@@ -1082,7 +1087,14 @@ const NONE: Faults = Faults {
 /// true.
 #[test]
 fn nothing_is_untrue_where_no_log_is_lost_and_nothing_comes_late() {
-    search("no fault", NONE);
+    search("no log lost or cut", NONE);
+}
+
+/// The same where messages come late, and every log is kept.
+#[test]
+fn nothing_is_untrue_where_every_log_is_kept_and_messages_come_late() {
+    let late = true;
+    search("no log lost or cut, late messages", Faults { late, ..NONE });
 }
 
 #[test]
@@ -1189,6 +1201,24 @@ fn search(name: &str, faults: Faults) {
         "#### {name}: {count} seeds from {from}: {at_stake} had something to lose, \
          {losses} logs lost, {planned} planned episodes, {lates} late messages read, {:.1} s",
         started.elapsed().as_secs_f32()
+    );
+    let moves = |what: &str| -> usize {
+        let all = ran.iter().flat_map(|it| &it.1.moves);
+        all.filter(|it| it.contains(what)).count()
+    };
+    println!(
+        "  made: {} cut off, {} cut one way, {} cut from one another, {} healed, {} started again, \
+         {} held still, {} senders held; {} leaderships, at most {} in a run; {} committed entries",
+        moves("is cut off"),
+        moves("one way"),
+        moves("are cut from each other"),
+        moves("healed") + moves("all is right"),
+        moves("starts again"),
+        moves("stands still"),
+        moves("is held: true"),
+        ran.iter().map(|it| it.1.led).sum::<usize>(),
+        ran.iter().map(|it| it.1.led).max().unwrap_or(0),
+        ran.iter().map(|it| it.1.committed).sum::<usize>(),
     );
     sooner.sort_unstable();
     let counts = |all: &BTreeMap<Word, Vec<u64>>| -> Vec<String> {
