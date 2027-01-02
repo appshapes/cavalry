@@ -1450,7 +1450,7 @@ pub const COUNTERS: &[CounterDef] = &[
         kind: Kind::Counter,
         scope: Scope::Static,
         doc: "Images retired because no accepted datagram or heartbeat arrived for the image liveness timeout, 10 s (spec/udp.md, The receiver, step 5).",
-        doctor: "The sender stopped, its host went away, or the link dropped everything for 10 s: the subscribers got unavailable image; a sender that comes back creates a new image after the cool-down.",
+        doctor: "The sender stopped, its host went away, the link dropped everything for 10 s, the publisher removed this host from its destinations, or the publication was closed and its linger, at most 5 s, ended before the end of the stream had reached this host. The subscribers got unavailable image, and the last messages can be missing. A sender that comes back creates a new image after the cool-down. A publisher whose whole stream matters is to close only once each subscriber has answered that it has the last message.",
     },
     CounterDef {
         id: IMAGE_UNSUBSCRIBED,
