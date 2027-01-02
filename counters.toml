@@ -584,7 +584,7 @@ id = 48
 name = "sender.heartbeats_sent"
 kind = "counter"
 scope = "static"
-doc = "Heartbeats sent: one after each heartbeat interval without a data frame, once a publication has its first status message (spec/udp.md, Heartbeat)."
+doc = "Heartbeats sent: one after each heartbeat interval without a data frame, once a publication has its first status message, and one at once when a closed publication has sent everything (spec/udp.md, Heartbeat)."
 doctor = ""
 
 [[counter]]
