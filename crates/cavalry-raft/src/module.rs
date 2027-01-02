@@ -114,6 +114,13 @@ const NO_SYNC_ASKED: i64 = -1;
 /// (`spec/cluster.md`, "Values"; ADR 0129).
 pub const SNAPSHOT_INTERVAL: i64 = 256 << 20;
 
+/// What to do about a member whose log was cut at its end: no message has such a member
+/// started again on that log.
+const DOC_CUT_LOG: &str = cavalry_proto::doc_url!(
+    "how-to/run-a-cluster",
+    "when-a-recording-of-a-members-log-was-deleted"
+);
+
 const DOC: &str = cavalry_proto::doc_url!("reference/cluster", "roles-and-the-election");
 const DOC_MEMBERS: &str = cavalry_proto::doc_url!("reference/cluster", "members-and-streams");
 const DOC_LOG: &str = cavalry_proto::doc_url!("reference/cluster", "the-log");
@@ -721,7 +728,8 @@ impl core::fmt::Display for RaftError {
                         "the member's client is closed, because its driver stopped \
                          answering it or was closed. Run `cavalry doctor` on the member's \
                          driver directory to see whether the driver runs, and start the \
-                         member again: it starts on the log directory it kept, and the \
+                         member again, unless its log was cut at its end, or may have been \
+                         ({DOC_CUT_LOG}): it starts on the log directory it kept, and the \
                          other members elect a leader meanwhile"
                     )?,
                     Offer::TooLong { found, limit } => write!(

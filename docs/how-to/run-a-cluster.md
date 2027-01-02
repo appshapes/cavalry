@@ -500,8 +500,9 @@ directories](#after-a-quorum-has-lost-its-log-directories) first.
   message names the reason and says what to do:
   - `closed`: the member's client is closed, because its driver stopped answering it
     or was closed. Run `cavalry doctor --dir <the member's driver directory>` to see
-    whether the driver runs, and start the member again with its command of step 3.
-    It starts on the log directory it had.
+    whether the driver runs, and start the member again with its command of step 3,
+    unless its log was cut at its end, or may have been. It starts on the log directory
+    it had.
   - `max-position-exceeded`: the cluster's log is at the largest position its term
     length allows, and no leader can append past it. Stop every member and start a new
     cluster: use the commands of step 3, each with a new directory after `--log-dir`.
@@ -1652,9 +1653,12 @@ steps. When you do not know one of the three, take it as not so, and go on here:
 
 1. Start each voter that kept its log and does not run, on that log, but none whose log was
    cut at its end, or may have been.
-2. When `cavalry doctor` shows that these run, start each other voter that does not run, on
-   the directory it has now, or on a new, empty one if it has none. A voter with an empty log
-   can wait for every other voter, so all of them have to run.
+2. When `cavalry doctor` shows that these run, start each voter that does not run and that
+   lost its directory, on the directory it has now, or on a new, empty one if it has none. A
+   voter with an empty log can wait for every other voter, so all of them have to run. A
+   voter whose log was cut, or may have been, is not one of these: [When a recording of a
+   member's log was deleted](#when-a-recording-of-a-members-log-was-deleted) has what to do
+   with it.
 
 **3. Give each standby that kept its log a new directory.** When `cavalry doctor` on one
 voter says `the leader`, and `election closed` on every voter, take each such standby: stop
@@ -1822,13 +1826,15 @@ run has tried the others after a truncation.
 
 **The cases below count three voters:** "the other two" and "both others" are the two
 others of three. **With five voters** take from them only the two that begin "The member
-was started again", and this one. When one member alone was cut, no other leader was
+was started again", and this one. Where the first of them says "as for a follower", it
+means this paragraph for you. When one member alone was cut, no other leader was
 elected since, the four others run and none of them prints `WARN cluster.vote_floor`,
 stop the cut one, also when it leads, and keep its directory. Where a service manager
 starts it, take it out of its hands. The four others hold every committed entry between
 them, and elect a leader that has them all, or follow the one they have. Once one leads
 and commits, start the member that you stopped on a new, empty log directory. That was
-run in memory. In every other state with five voters 0.1.0 has no step: stop nothing,
+run in memory, with the cut one stopped before its log was cut and never started on it.
+In every other state with five voters 0.1.0 has no step: stop nothing,
 start nothing, and keep every log directory.
 
 **When one member alone was cut, every other voter has its log, no other leader was
@@ -1864,8 +1870,9 @@ that no other voter prints `WARN cluster.vote_floor`, as below.
   removed, the position still counts what is gone. When one of these does not hold, or
   you cannot tell, do as for a follower. That is by the rules, and no run has tried it.
 - **The member was started again already, and another member was elected since.**
-  Committed entries may be lost, also when every member is level, and no counter and no
-  finding of `doctor` says so. The log directory of the member that led before can hold
+  Committed entries may be lost, also when every member is level. Nothing shows it
+  reliably: a `cluster.committed_bytes_given_up` above 0 says that entries are gone, and
+  0 does not say that none are. The log directory of the member that led before can hold
   the only copy. **Copy it before that member starts,** since its log is then cut back
   to the new leader's. In memory, in every case tried, the stopped leader's log held the
   last committed entry, the two others did not, and once the leader had been started the
@@ -1884,13 +1891,15 @@ that no other voter prints `WARN cluster.vote_floor`, as below.
     no new cluster, and keep every log directory. Once one leads, go on as for a
     follower. That is by the rules of the election, and no run has tried it.
   - **One of the other two prints it, or both do.** Stop nothing, and wait five minutes.
-    With every voter running, a leader can still be elected. Where one of the two prints
-    no line and has its whole log, that is what to expect: it and the cut member both
-    vote, and in memory one of them led within a second of their start in every case
-    tried. **Committed entries can be gone then, and no counter and no finding of
-    `doctor` says so:** the members are level, and the cluster goes on. In memory the
-    last committed entry was on none of the three in every case where the whole one had
-    been behind. Then the case for that leader is yours. A member whose log was cut, or
+    With every voter running, a leader can still be elected. Where the cut member prints
+    no line, and one of the other two prints none, has its whole log and a
+    `cluster.append_position` above 0, that is what to expect: these two both vote, and in
+    memory one of them led within a second of their start in every case tried.
+    **Committed entries can be gone then, and nothing shows it reliably:** the members are
+    level, and the cluster goes on. A `cluster.committed_bytes_given_up` above 0 says that
+    entries are gone, and 0 does not say that none are. In memory the last committed entry
+    was on none of the three in every case where the whole one had been behind, and no
+    counter of theirs said so. Then the case for that leader is yours. A member whose log was cut, or
     may have been, is not started again on that log once it is stopped. When no leader
     is elected within those five minutes, keep every log directory. **First check that
     each member's host reaches the `consensus` endpoint of both others,** as `WARN
@@ -1937,6 +1946,13 @@ that no other voter prints `WARN cluster.vote_floor`, as below.
     nothing, stop nothing, and keep every log directory. Never start the cut member on
     its directory again: a committed entry can be lost that way. Do not start a new
     cluster as a way out: that gives up everything that this one committed.
+- **One member alone was cut, no member leads, and another voter is stopped.** Do not
+  start that other voter yet: with the cut one running, the two can elect a leader that
+  lacks a committed entry. If the cut one runs, stop it, keep its directory, and take it
+  out of the hands of a service manager that starts it. Then start the other voter on the
+  log directory it has, and take the case before this one. That is by the rules of the
+  election, and no run has tried it. If that voter cannot be started again, the next case
+  is yours.
 - **Another voter is gone for good.** Stop nothing. 0.1.0 has no step for this: a member
   on an empty directory takes no leader before it has heard every other voter. Two ways
   are left. The cluster runs on as it is, and then no member may fail. Or you start a

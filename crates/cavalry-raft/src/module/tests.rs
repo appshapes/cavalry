@@ -5574,3 +5574,21 @@ fn the_step_to_a_new_log_directory_starts_no_member_whose_log_was_cut() {
         "{sentence}"
     );
 }
+
+/// A member whose driver went is started again, and the message that says so has the same
+/// exception (work item 950; CLAUDE.md, invariant 1).
+#[test]
+fn a_member_whose_client_was_closed_starts_again_unless_its_log_was_cut() {
+    let said = RaftError::Append {
+        refusal: Offer::Closed,
+    }
+    .to_string();
+    let (_, step) = said
+        .split_once("start the member again")
+        .expect("the step that starts the member");
+    assert!(
+        step.contains("unless its log was cut at its end, or may have been")
+            && step.contains("when-a-recording-of-a-members-log-was-deleted"),
+        "{said}"
+    );
+}

@@ -27,6 +27,13 @@ use cavalry_shm::counters::{CounterId, CountersReader};
 /// Where the command and what it reports are explained.
 const DOC: &str = cavalry_proto::doc_url!("how-to/ask-for-a-snapshot", "when-it-does-not-work");
 
+/// What to do about a member whose log was cut at its end: no message has such a member
+/// started again on that log.
+const DOC_CUT_LOG: &str = cavalry_proto::doc_url!(
+    "how-to/run-a-cluster",
+    "when-a-recording-of-a-members-log-was-deleted"
+);
+
 /// `cluster.role` of a member that leads, and `cluster.election_state` of one whose
 /// election has closed (`spec/cluster.md`, "Counters").
 const LEADER: i64 = 2;
@@ -102,8 +109,9 @@ fn load(counters: &CountersReader, id: i32, counter: u32, type_id: CounterId) ->
 fn gone(id: i32, when: When) -> String {
     format!(
         "member {id} went while the command read its counters{}. Run `cavalry doctor` on \
-         this host, start the member again if it stopped, and run `cavalry snapshot` on \
-         the host of the member that leads; see {DOC}",
+         this host, and start the member again if it stopped, unless its log was cut at its \
+         end, or may have been ({DOC_CUT_LOG}). Run `cavalry snapshot` on the host of the \
+         member that leads; see {DOC}",
         match when {
             When::Before => ", so nothing was asked",
             When::Waiting => ", and the request was removed",
@@ -466,6 +474,24 @@ mod tests {
     use cavalry_proto::cluster::control_toggle_id;
 
     use super::*;
+
+    /// A member that went is started again, unless its log was cut at its end: such a one
+    /// votes without entries that it has acknowledged (work item 950; CLAUDE.md, invariant
+    /// 1).
+    #[test]
+    fn a_member_that_went_starts_again_unless_its_log_was_cut() {
+        for when in [When::Before, When::Waiting] {
+            let said = gone(1, when);
+            let (_, step) = said
+                .split_once("start the member again if it stopped")
+                .expect("the step that starts the member");
+            assert!(
+                step.contains("unless its log was cut at its end, or may have been")
+                    && step.contains("when-a-recording-of-a-members-log-was-deleted"),
+                "{said}"
+            );
+        }
+    }
 
     /// A driver in this process, and a client that stands in for a cluster member:
     /// it adds the member's counters and stores what a test gives it. No consensus
