@@ -42,7 +42,9 @@ has why.
   step 3, unchanged: the same `CAVALRY_CLUSTER_MEMBERS`, the same
   `CAVALRY_CLUSTER_MEMBER_ID`, the same `--dir` and the same `--log-dir`. A member
   is started on the log directory it had. A member started on a new one has lost
-  its log.
+  its log. So the log directory has to outlive the program and its container: keep it
+  on a volume, and not in the container's own file system. An upgrade that gives each
+  member an empty log directory in turn is not supported.
 
 ## Steps
 
