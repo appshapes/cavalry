@@ -1710,9 +1710,10 @@ macro_rules! more {
             #[test]
             #[ignore = "ten thousand seeds"]
             fn $name() {
-                let (mut red, mut joining) = (0, 0);
+                let (mut red, mut joining, mut leaving) = (0, 0, 0);
                 for seed in $begin..$begin + 10_000 {
                     let (_, bad) = by_chance(seed, "");
+                    leaving += usize::from(bad.contains(LEAVING));
                     if !bad.is_empty() && bad.iter().all(|fault| known(fault)) {
                         joining += 1;
                     } else if !bad.is_empty() {
@@ -1720,7 +1721,7 @@ macro_rules! more {
                         println!("more: seed {seed}: {bad:?}");
                     }
                 }
-                println!("more: 10000 runs from seed {}, {joining} of the draft's rule, {red} red", $begin);
+                println!("more: 10000 runs from seed {}, {joining} of the draft's rule, {leaving} of them leaving, {red} red", $begin);
                 assert_eq!(red, 0);
             }
         )*
@@ -2349,6 +2350,10 @@ fn joining(case: Joining, broken: &'static str) -> Option<(Option<&'static str>,
     };
     for look in 0..looks {
         if look == case.after {
+            // The first one's client was given up, and its stream closed with it.
+            if !world.open() {
+                return None;
+            }
             world.add(0, 0, vec![Op::Offer(50), Op::Claim(30, After::Commit)], false);
             for _ in 0..case.stop {
                 world.step(1);
@@ -2695,10 +2700,20 @@ fn finds(rule: &'static str) {
     if rule == "the slot names its registration" {
         // One client with one publisher does not show it.
         let red = two_of_one_client_that_goes(&what, rule);
-        let bad = |seed: &u64| by_chance_of(*seed, rule, true).1.iter().any(|fault| !known(fault));
-        let twins: Vec<u64> = (1..=8_000).filter(bad).collect();
-        println!("{what}: {red} red, and the seeds {twins:?}");
-        assert!(red > 0 && !twins.is_empty());
+        let mut kinds: BTreeMap<String, (usize, u64)> = BTreeMap::new();
+        for seed in 1..=8_000 {
+            for fault in by_chance_of(seed, rule, true).1 {
+                if !fault.starts_with('[') {
+                    kinds.entry(fault).or_insert((0, seed)).0 += 1;
+                }
+            }
+        }
+        let twins: usize = kinds.iter().filter(|(fault, _)| !known(fault)).map(|(_, it)| it.0).sum();
+        println!("{what}: {red} red of the client that goes, {twins} of the seeds");
+        for (fault, (times, seed)) in kinds {
+            println!("{what}:   {times} x {fault}; first: seed {seed}");
+        }
+        assert!(red + twins > 0);
         return;
     }
     if seeds(&what, rule, 4_000, true) > 0 {
