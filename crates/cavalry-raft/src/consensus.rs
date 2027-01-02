@@ -1097,8 +1097,7 @@ pub struct Consensus {
     nomination_deadline_ns: u64,
     /// When a voter whose log is ahead of this member's voted against its candidacy, in
     /// this election: the member does not stand again until an election timeout after it,
-    /// so that the voters that wait for it canvass and that voter hears them (work item
-    /// 943).
+    /// so that the voters that wait for it canvass and that voter hears them (ADR 0238).
     outvoted_at_ns: Option<u64>,
     role: Role,
     state: ElectionState,
@@ -3046,7 +3045,7 @@ impl Consensus {
         // that voted for it have stopped waiting for it. They send no canvass position
         // while they wait, and a request vote begins their wait again: a member that
         // stood again at once would keep them from the one voter that can win, for good
-        // (work item 943).
+        // (ADR 0238).
         if self
             .outvoted_at_ns
             .is_some_and(|at| clock.now_ns.saturating_sub(at) < ELECTION_TIMEOUT_NS)

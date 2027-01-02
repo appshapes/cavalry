@@ -1,0 +1,126 @@
+# 0238. Have a candidate that a longer log voted against wait before it stands again
+
+- **Status:** Accepted
+- **Date:** 2027-01-02
+- **Invariants affected:** 3, 6
+- **Supersedes:** none. Amends ADR 0105 in one rule: when a candidate that lost its
+  ballot may stand again. Changes `spec/cluster.md`: the rows of states 1 and 3 in
+  "Roles and the election", "How long an election takes", and the row of the election
+  timeout. No message changes, no vector changes, and the page stays at version 3.
+
+## Context
+
+**A cluster of five could elect no leader for good, with every member running and no log
+lost.** A leader is cut off while it holds entries that no other voter holds. About 10 s
+later, as the others begin to elect, it is heard again. Call it L, and the first of the
+others that stands A.
+
+1. L's log is ahead of A's, so L votes against A. A vote against ends the ballot at once
+   (ADR 0105). A canvasses, and stands again within half the election timeout, 500 ms, on
+   the reports that it still holds (ADR 0106).
+2. The three that voted for A are in follower ballot. They wait the election timeout,
+   1 s, for A, and they send no canvass position while they wait. A's next request
+   arrives before that second is over, they vote for it, and their wait begins again.
+3. L began its election after the three had stopped canvassing. It has heard A alone. L
+   and A are two of five, which is no quorum, so L may not stand ("Logs compared").
+
+A can never win, L can never stand, and nothing ends it. In a cluster of three, L and A
+are a quorum, and L stands. A cluster of two does not have the case.
+
+The search of work item 913 found it, in a seed in which the cluster still had no leader
+13 minutes after every fault was gone, more than 800 terms later. Any start of one member
+other than L ended it, and a start of L did not. An operator cannot be asked to know that.
+
+**What has to hold,** as work item 943 states it: where every member runs and hears every
+other, and a quorum of the voters holds a log and no vote floor, every member follows one
+leader within 30 s, or within 90 s where a member was started in the minute before.
+
+## Decision
+
+**A candidate that a voter with a log ahead of its own voted against does not move to
+nominate until the election timeout, 1 s, has passed since it read that vote.** The vote
+message carries the voter's log, so the candidate can tell. The voters that voted for it
+began their wait before it read the vote against, or a message's way later, so they
+canvass before it asks them again. L then hears them and stands, and no voter's log is
+ahead of it.
+
+The wait is one election's: a member that begins again at init does not have it. In the
+wait the member canvasses, votes and follows a leader as any member in canvass does.
+
+**Nothing else changes.** Who may win, the one vote a member casts in a term, and what is
+stored before it is sent are as they were. Two candidates whose logs are the same, which
+is the split vote that ADR 0105 is for, stand again at once as before.
+
+**A cluster of mixed versions** works, and has the rule for each candidate that runs this
+build. A candidate of an older build stands again at once, so the case can still come
+while one runs. No message and no version number changes.
+
+## Alternatives considered
+
+- **Have a member in follower ballot canvass too.** Lost. L would hear the three at once.
+  It adds a message to each other member to every election, and a candidate that has won
+  meanwhile reads them as leader and would answer each with a new leadership term.
+- **Keep the voters' wait running when they vote for a second request.** Lost. They would
+  canvass after 1 s whatever the candidate does. A voter would then leave a candidate that
+  has just asked and may win, and a healthy election after a split vote would lose votes.
+- **Have every beaten candidate wait.** Lost. It is the second that ADR 0105 took out of
+  the split vote, which is not rare.
+- **Have a candidate that has heard a longer log never stand.** Lost. The member with the
+  longer log may stop, or owe a truncation, and then nobody would stand. The wait ends by
+  itself.
+- **Let a quorum lead over a vote against.** Lost in ADR 0105, for its reason: a vote
+  against can come from a log that is ahead.
+- **Tell the operator which member to start again.** Lost. It is an outage that does not
+  end by itself, and the one member a person would think of first, L, is the one whose
+  start does not end it.
+
+## Evidence
+
+Every number is of 2027-01-02. The runs in memory are on GitHub's Linux and macOS runners,
+with the same counts on both; the runs over drivers are on one Mac.
+
+- **The case alone, in memory,** `crates/cavalry-raft/tests/outvoted_candidate.rs`, 300
+  seeds each, the leader heard again 9.8 to 10.1 s after it was cut off:
+
+  | Voters | Entries at the leader alone | No leader, before | No leader, with this rule | The longest, with this rule |
+  | --- | --- | --- | --- | --- |
+  | 5 | 3 | 40 of 300, after 300 s | 0 of 300 | 1,736 ms |
+  | 5 | none | 0 | 0 of 300 | 477 ms |
+  | 3 | 3 | 0 | 0 of 300 | 785 ms |
+
+- **Over five drivers,** `crates/cavalry-raft/tests/outvoted_drivers.rs`, which runs each
+  member's duty cycles in the order that makes the case. Before: no leader in 90 s. With
+  this rule: the member with the longer log led DRIVERS.
+- **The search of work item 913,** seeds 1 to 23,000, each run without late messages and
+  with them. It ends each seed by taking every fault away. Without this rule 5 of the
+  46,000 runs had no leader at the end for this reason, and with it none.
+- **The promises of delivery** are broken no more often. The search knows of schedules that
+  break one, which work items 908 and 913 are for. In seeds 3,001 to 23,000 without late
+  messages, 57 were broken only without this rule and 65 only with it; with late messages,
+  64 and 67. The same kinds were broken in both. A seed's run differs from the first ballot
+  that the rule changes, so some seeds move in each direction.
+- **Not shown:** how often a real network makes the case. It needs the leader to be heard
+  again within the fraction of a second in which the others elect.
+
+## Consequences
+
+An election in which a longer log that had not been heard votes against the first
+candidate takes up to about a second longer, and ends. A cluster of five no longer needs a
+person for it.
+
+The wait and the voters' wait are both the election timeout. Whoever makes one of them
+shorter or longer has to keep the candidate's at least the voters': the test in memory is
+red otherwise.
+
+**Revisit** when the election timeout is made a configuration key, or when a cluster is
+seen whose candidates lose ballots for longer than the bound above while every member runs
+and hears every other.
+
+## References
+
+- Work item 943, with the property, its bound and the runs; work item 913, whose search
+  found it.
+- `spec/cluster.md`, "Roles and the election", states 1, 3 and 4, "How long an election
+  takes", and "Logs compared".
+- ADR 0077, which set the ballot; ADR 0081, which set nominate; ADR 0105, which this
+  amends; ADR 0106, which has a beaten candidate keep its reports.

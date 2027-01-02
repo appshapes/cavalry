@@ -6,7 +6,7 @@
 //! four others elect. As the first of them waits out its delay before it stands, nobody
 //! but the test runs a duty cycle: the old leader starts again on its log, its driver
 //! connects, and it hears that one candidate and no other voter. It votes against it. The
-//! three others vote for it, and wait for it. From then on every member runs.
+//! others vote for it, and wait for it. From then on every member runs.
 //!
 //! The old leader alone can win, and only once it has heard the three. It hears them once
 //! they have waited the election timeout and canvass again, which the candidate leaves them
@@ -199,26 +199,28 @@ fn a_voter_with_a_longer_log_that_hears_one_candidate_leads_in_the_end() {
         "the old leader votes against it: {:?}",
         states(&back)
     );
+    // Two of them are enough: the third then canvasses once, and the next request takes it.
     let waiting = |m: &&Member| m.module.election_state() == ElectionState::FollowerBallot;
-    assert_eq!(
-        members.iter().filter(waiting).count(),
-        3,
-        "the three others wait for it: {:?}",
-        states(&members)
-    );
+    let waiting = members.iter().filter(waiting).count();
+    assert!(waiting >= 2, "the others wait: {:?}", states(&members));
 
-    // Every member runs from here.
+    // Every member runs from here. The old leader has just started: it may stand once it
+    // has heard every other voter, and on a quorum's reports only after the startup canvass
+    // timeout, 60 s. A leader within 30 s is one that heard them all.
     members.extend(back);
     let from = Instant::now();
     run_until(
         &mut members,
         "every member follows one leader",
-        Duration::from_secs(90),
+        Duration::from_secs(30),
         led,
     );
     let took = from.elapsed();
     let at = members.iter().position(leads).expect("a leader");
-    println!("outvoted: a leader after {} ms", took.as_millis());
+    println!(
+        "outvoted: {waiting} waited for the candidate; a leader after {} ms",
+        took.as_millis()
+    );
     assert_eq!(
         members[at].module.member_id(),
         old,

@@ -1,5 +1,5 @@
 //! A candidate that a voter with a longer log voted against lets the others be heard
-//! (`spec/cluster.md`, "Roles and the election", state 1; work item 943).
+//! (`spec/cluster.md`, "Roles and the election", state 1; ADR 0238; work item 943).
 //!
 //! A leader is cut off while it holds entries that no other voter holds, and is heard
 //! again as the others elect. It votes against each of them, as it must, and it can win
