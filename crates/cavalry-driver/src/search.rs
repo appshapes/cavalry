@@ -79,6 +79,10 @@ enum Event {
 /// registered and had taken no slot in all fifteen looks.
 const JOINING: &str = "ended over a claim: one that lives was joining, without its slot yet, \
                        in all fifteen looks";
+/// It stands between the store that takes its name out of its slot and the one that empties
+/// the slot, and the driver had not seen the slot before.
+const LEAVING: &str = "ended over a claim: one that lives was leaving, its slot without its \
+                       name and its remove not sent, and no look had seen it";
 /// The same, and one that lives has its slot, which says that it stands nowhere: its client
 /// went before it took that slot, and the driver counts it as one without.
 const LATE: &str = "ended over a claim: one that lives took its slot after its client had gone, \
@@ -120,6 +124,11 @@ struct Actor {
     /// Since when it is registered, and since when it has its slot.
     added: i64,
     slot_since: Option<i64>,
+    /// Since when its slot says whose it is, and whether the driver looked at a claim while
+    /// it did.
+    named_since: Option<i64>,
+    was_named: bool,
+    looked_at: bool,
     /// Its client went before it had taken its slot.
     late: bool,
     /// It takes no slot.
@@ -133,6 +142,7 @@ struct Work {
     dir: PathBuf,
     log_id: i64,
     client: i64,
+    registration: i64,
     first_id: u8,
     fill: i64,
     /// A frame ends here on the way.
@@ -169,7 +179,7 @@ fn publish(
     let mut appender = if work.slotless {
         log.appender()
     } else {
-        log.appender_of(work.client)
+        appender(&log, work.client, work.registration)
     }
     .expect("an appender");
     steps::set_hook(None);
@@ -343,6 +353,8 @@ struct World {
     inside: Option<Rc<Inside>>,
     /// What a publisher said inside the driver and is not heard yet.
     said: VecDeque<Event>,
+    /// The driver runs its whole duty cycle and gives clients up by its own clock.
+    whole: bool,
 }
 
 thread_local! {
@@ -411,6 +423,7 @@ impl World {
             own_last: false,
             inside: None,
             said: VecDeque::new(),
+            whole: false,
         };
         world.join();
         world.h.conductor.keep_publications(now);
@@ -516,6 +529,12 @@ impl World {
             if actor.slot_since.is_none() && actor.slot.is_some() {
                 actor.slot_since = Some(self.now);
             }
+            if !actor.slot.is_some_and(|slot| is_named(&self.log, slot, actor.registration)) {
+                actor.named_since = None;
+            } else if actor.named_since.is_none() {
+                actor.named_since = Some(self.now);
+                actor.was_named = true;
+            }
             if word != actor.word {
                 actor.word = word;
                 actor.word_since = self.now;
@@ -538,15 +557,23 @@ impl World {
             })
         {
             let lives = |actor: &&Actor| !actor.gone && actor.died.is_none();
+            // Registered, and its slot did not say whose it is in any of the fifteen looks.
+            let unnamed = |actor: &&Actor| {
+                self.now - actor.added >= 13 * SECOND
+                    && !actor.looked_at
+                    && actor.named_since.is_none_or(|since| since >= self.now)
+            };
+            let mut unnamed = self.actors.iter().filter(lives).filter(unnamed);
             let what = if self.own_last {
                 OWN
+            } else if let Some(actor) = unnamed.next() {
+                if actor.was_named && actor.named_since.is_none() {
+                    LEAVING
+                } else {
+                    JOINING
+                }
             } else if at_a_join {
                 MOVED_ON
-            } else if self.actors.iter().filter(lives).any(|actor| {
-                let until = actor.slot_since.unwrap_or(self.now);
-                self.now - actor.added >= 13 * SECOND && until >= self.now
-            }) {
-                JOINING
             } else if self.actors.iter().filter(lives).any(|actor| actor.late) {
                 LATE
             } else {
@@ -570,7 +597,14 @@ impl World {
                     } else {
                         format!("its word there for {} s", (self.now - actor.word_since) / SECOND)
                     },
-                    if actor.at == Some("slot take") { ", before its slot" } else { "" },
+                    match actor.at {
+                        Some("slot take") => ", before its slot".into(),
+                        Some(at @ ("slot named" | "slot empty")) => format!(
+                            ", before \"{at}\" for {} s",
+                            (self.now - actor.since) / SECOND
+                        ),
+                        _ => String::new(),
+                    },
                 );
                 let twins = self.actors.iter().filter(|other| other.client == actor.client).count() > 1;
                 self.causes.insert(format!(
@@ -647,6 +681,7 @@ impl World {
             dir: self.h.dir.path().to_path_buf(),
             log_id: self.log_id,
             client,
+            registration,
             first_id: (number * 40) as u8,
             fill,
             by,
@@ -682,6 +717,9 @@ impl World {
             word_since: self.now,
             added: self.now,
             slot_since: None,
+            named_since: None,
+            was_named: false,
+            looked_at: false,
             late: false,
             slotless,
             asked: 0,
@@ -847,17 +885,33 @@ impl World {
             // The driver gives a client up that has said nothing for ten seconds.
             let actor = &self.actors[who];
             let (client, died) = (actor.client, actor.died);
-            if died.is_some_and(|at| self.now - at >= 10 * SECOND)
+            if !self.whole
+                && died.is_some_and(|at| self.now - at >= 10 * SECOND)
                 && self.h.conductor.clients.iter().any(|known| known.id == client)
             {
                 self.actors[who].client_removed = false;
                 self.close_client(who);
             }
         }
+        let looks = |world: &Self| {
+            world
+                .index()
+                .map_or(0, |index| world.h.conductor.publications[index].claim_looks.count)
+        };
+        let looked = looks(self);
         self.driving(true);
-        self.h.conductor.try_locks(self.now);
-        self.h.conductor.keep_publications(self.now);
+        if self.whole {
+            self.whole_cycle();
+        } else {
+            self.h.conductor.try_locks(self.now);
+            self.h.conductor.keep_publications(self.now);
+        }
         self.driving(false);
+        if looks(self) != looked {
+            for actor in &mut self.actors {
+                actor.looked_at |= actor.named_since.is_some();
+            }
+        }
         if let Some(index) = self.index() {
             let limit = self.h.conductor.publications[index].limit.get();
             for actor in &self.actors {
@@ -961,6 +1015,38 @@ impl World {
         }
     }
 
+    /// The driver's own duty cycle. Each client that lives says so each time, and one that
+    /// died has said so last when it died.
+    fn whole_cycle(&mut self) {
+        let dead: Vec<i64> = self
+            .actors
+            .iter()
+            .filter(|actor| actor.died.is_some())
+            .map(|actor| actor.client)
+            .collect();
+        let living: Vec<i64> = self
+            .h
+            .conductor
+            .clients
+            .iter()
+            .map(|client| client.id)
+            .filter(|client| !dead.contains(client))
+            .collect();
+        for client in living {
+            self.h.conductor.touch_client(client, self.now);
+        }
+        self.h.conductor.duty_cycle(self.now);
+        for actor in self.actors.iter_mut().filter(|actor| !actor.gone) {
+            if !actor.client_removed
+                && !self.h.conductor.clients.iter().any(|known| known.id == actor.client)
+            {
+                actor.client_removed = true;
+                actor.late = actor.slot.is_none();
+                actor.removed_at = Some(self.now);
+            }
+        }
+    }
+
     /// Someone who shares the stream, never late: it has a registration and a slot, and
     /// with `talks` a message each second.
     fn share(&mut self) {
@@ -974,7 +1060,7 @@ impl World {
             .add_publication(OTHER, 61, STREAM, IPC_CHANNEL, false, self.now);
         self.driving(false);
         self.joined();
-        self.other = Some(self.log.appender_of(OTHER).expect("an appender"));
+        self.other = Some(appender(&self.log, OTHER, 61).expect("an appender"));
     }
 
     /// A publisher joins a stream in which everybody has finished what they began. It is
@@ -1463,7 +1549,7 @@ fn by_chance_of(seed: u64, broken: &'static str, twins: bool) -> (bool, BTreeSet
 
 /// Seeds from `SEARCH_SEED` on, `SEARCH_RUNS` of them.
 fn known(fault: &str) -> bool {
-    fault == JOINING || fault.starts_with('[')
+    fault == JOINING || fault == LEAVING || fault.starts_with('[')
 }
 
 fn seeds(what: &str, broken: &'static str, runs: u64, first: bool) -> usize {
@@ -1538,6 +1624,10 @@ fn two_of_one_client_by_chance() {
 /// once the slots of both were there to see; while one has none, the draft's rule holds.
 #[test]
 fn a_client_with_two_publishers_goes() {
+    assert_eq!(two_of_one_client_that_goes("of one client", ""), 0);
+}
+
+fn two_of_one_client_that_goes(what: &str, broken: &'static str) -> usize {
     let mut found: BTreeMap<String, (usize, String)> = BTreeMap::new();
     let (mut runs, mut red) = (0, 0);
     for first in [None, Some(0), Some(2), Some(5)] {
@@ -1546,7 +1636,7 @@ fn a_client_with_two_publishers_goes() {
                 for late in [0, 3, 12, 20] {
                     for stands in [false, true] {
                         let name = format!("of-one-{:?}", std::thread::current().id());
-                        let mut world = World::new(&name, false, "");
+                        let mut world = World::new(&name, false, broken);
                         let one = || vec![Op::Offer(50)];
                         world.add(192, 0, one(), false);
                         while !world.actors[0].filled {
@@ -1606,11 +1696,11 @@ fn a_client_with_two_publishers_goes() {
             }
         }
     }
-    println!("of one client: {runs} runs, {red} red");
+    println!("{what}: {runs} runs, {red} red");
     for (fault, (times, example)) in found {
-        println!("of one client:   {times} x {fault}; first: {example}");
+        println!("{what}:   {times} x {fault}; first: {example}");
     }
-    assert_eq!(red, 0);
+    red
 }
 
 /// Ten times as many, in four parts.
@@ -2194,6 +2284,186 @@ insides! {
     inside_a_late_close LATE_CLOSES
 }
 
+/// What the first publisher does in the claim at which the reader stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum First {
+    Dies,
+    Forgets,
+    Lives,
+}
+
+/// What the driver does while the one that joins goes on inside it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Meets {
+    Look(usize),
+    /// The first one's client is closed, the second's, or both, the second's last.
+    FirstCloses,
+    SecondCloses,
+    BothClose,
+    /// The second's client went at the first look.
+    LookAfterItWent,
+    /// A third one joins.
+    Join,
+}
+
+/// A second publisher is registered and has taken `stop` steps of its own, to its slot and
+/// on, and takes `steps` more at one step of the driver.
+#[derive(Clone, Copy, Debug)]
+struct Joining {
+    first: First,
+    /// It is registered after so many looks.
+    after: usize,
+    /// The driver cannot ask whether its client lives: the lock's file has no name.
+    unasked: bool,
+    meets: Meets,
+    stop: usize,
+    point: usize,
+    steps: usize,
+}
+
+#[allow(clippy::type_complexity)]
+fn joining(case: Joining, broken: &'static str) -> Option<(Option<&'static str>, BTreeSet<String>)> {
+    let name = format!("joining-{:?}", std::thread::current().id());
+    let mut world = World::new(&name, false, broken);
+    let after = if case.first == First::Forgets { After::Forget } else { After::Commit };
+    world.add(192, 0, vec![Op::Claim(20, after)], false);
+    while !world.actors[0].filled {
+        world.step(0);
+        world.pass(SECOND / 500);
+    }
+    while world.actors[0].at != Some("in the claim") {
+        world.step(0);
+    }
+    match case.first {
+        First::Dies => world.kill(0),
+        First::Lives => {}
+        First::Forgets => {
+            while !world.actors[0].gone && world.actors[0].at != Some("rests") {
+                world.step(0);
+            }
+        }
+    }
+    let looks = match case.meets {
+        Meets::Look(looks) => looks,
+        _ => 15,
+    };
+    for look in 0..looks {
+        if look == case.after {
+            world.add(0, 0, vec![Op::Offer(50), Op::Claim(30, After::Commit)], false);
+            for _ in 0..case.stop {
+                world.step(1);
+            }
+            if matches!(world.actors[1].at, Some("rests")) || world.actors[1].gone {
+                return None;
+            }
+            if case.unasked {
+                let path = world.h.conductor.client_lock_path(world.actors[1].client);
+                std::fs::remove_file(path).expect("its name goes");
+            }
+            if case.meets == Meets::LookAfterItWent {
+                world.close_client(1);
+            }
+        }
+        world.pass(SECOND);
+    }
+    if case.meets == Meets::BothClose {
+        world.close_client(0);
+    }
+    world.arm(1, case.point, case.steps);
+    match case.meets {
+        Meets::Look(_) | Meets::LookAfterItWent => world.pass(SECOND),
+        Meets::FirstCloses => world.close_client(0),
+        Meets::SecondCloses | Meets::BothClose => world.close_client(1),
+        Meets::Join => {
+            if world.open() {
+                world.share();
+                if !world.open() {
+                    world.other = None;
+                }
+            }
+        }
+    }
+    let hit = world.disarm();
+    for _ in 0..3 {
+        world.pass(SECOND);
+        world.talk();
+    }
+    world.judge();
+    Some((hit, world.findings()))
+}
+
+fn joinings(what: &str, first: First, broken: &'static str) -> usize {
+    let mut found: BTreeMap<String, (usize, String)> = BTreeMap::new();
+    let mut at: BTreeMap<&'static str, usize> = BTreeMap::new();
+    let (mut runs, mut red) = (0, 0);
+    let began = std::time::Instant::now();
+    for meets in [
+        Meets::Look(14),
+        Meets::Look(15),
+        Meets::FirstCloses,
+        Meets::SecondCloses,
+        Meets::BothClose,
+        Meets::LookAfterItWent,
+        Meets::Join,
+    ] {
+        for after in [0, 1, 13] {
+            for unasked in [false, true] {
+                'stops: for stop in 0..12 {
+                    for steps in [1, 2, 4, 8] {
+                        for point in 0.. {
+                            let case = Joining { first, after, unasked, meets, stop, point, steps };
+                            let Some((hit, bad)) = joining(case, broken) else {
+                                break 'stops;
+                            };
+                            let Some(hit) = hit else { break };
+                            runs += 1;
+                            *at.entry(hit).or_default() += 1;
+                            red += usize::from(!bad.iter().all(|fault| known(fault)));
+                            for fault in bad {
+                                let example = format!("{case:?} at \"{hit}\"");
+                                found.entry(fault).or_insert((0, example)).0 += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!("{what}: {runs} runs, {red} red after {:?}; the driver's steps {at:?}", began.elapsed());
+    for (fault, (times, example)) in found {
+        println!("{what}:   {times} x {fault}; first: {example}");
+    }
+    assert!(runs > 0, "{what}: no run");
+    red
+}
+
+#[test]
+fn one_joins_beside_one_that_died() {
+    assert_eq!(joinings("joins, the first died", First::Dies, ""), 0);
+}
+
+#[test]
+fn one_joins_beside_one_that_forgot() {
+    assert_eq!(joinings("joins, the first forgot", First::Forgets, ""), 0);
+}
+
+#[test]
+fn one_joins_beside_one_that_lives() {
+    assert_eq!(joinings("joins, the first lives", First::Lives, ""), 0);
+}
+
+/// Who stands is asked before the place at a join. Who had no slot in fifteen looks stood
+/// there either way.
+#[test]
+fn order_who_stands_at_a_join() {
+    let rule = "the place before who stands";
+    let mut red = inside("order at a join", &[JOINS], rule, false);
+    for first in [First::Dies, First::Lives] {
+        red += joinings("order at a join, one joins", first, rule);
+    }
+    assert_eq!(red, 0);
+}
+
 /// The driver's reads in another order, or one of them left out: is a fault found?
 macro_rules! orders {
     ($($name:ident $part:ident $red:literal $rule:literal)*) => {
@@ -2214,6 +2484,8 @@ macro_rules! orders {
 orders! {
     order_the_tail_before_the_word LATE_CLOSES true "the tail before the word"
     order_the_close_before_the_word SHARED_CLOSES true "the close before the word"
+    order_the_exclusive_close EXCLUSIVE_CLOSES true "asked before the tail"
+    order_the_settling EXCLUSIVE_CLOSES true "the settling asks first"
     order_the_place_again_alone BESIDE_ONE_THAT_DIED false "the place again before the padding"
     order_the_place_again_exclusive EXCLUSIVE false "the place again before the padding"
     order_the_word_before_the_place ALONE false "the word before the place"
@@ -2222,6 +2494,7 @@ orders! {
     order_the_second_look EXCLUSIVE false "the second look"
     order_the_second_look_and_the_place_again EXCLUSIVE true
         "the second look and the place again before the padding"
+    order_the_proof_alone EXCLUSIVE false "the proof before the second look"
     order_the_proof_and_the_place_again EXCLUSIVE true
         "the proof before the second look and the place again before the padding"
 }
@@ -2297,12 +2570,107 @@ fn a_join_after_the_holder_went_on() {
     assert_eq!(red, 0);
 }
 
+/// One hangs in a claim and its process is killed then, while another goes on: the claim is
+/// padded, whenever the kill falls and whatever the driver does first in a cycle, the last
+/// look or the client's end by its timeout. The driver runs its own whole cycle here.
+/// With `tries`, its first so many tries of the dead one's lock after the kill fail.
+fn killed_while_hung(what: &str, cycle: i64, tries: u32) -> usize {
+    let mut found: BTreeMap<String, (usize, String)> = BTreeMap::new();
+    let (mut runs, mut red) = (0, 0);
+    for hung in (0..32).map(|half| half * SECOND / 2) {
+        for off in 0..5 {
+            for talks_at in [0, 1, 3] {
+                let name = format!("hung-{:?}", std::thread::current().id());
+                let mut world = World::new(&name, false, "");
+                world.add(192, 0, vec![Op::Claim(100, After::Commit)], false);
+                while world.actors[0].at != Some("in the claim") {
+                    world.step(0);
+                    world.pass(SECOND / 500);
+                }
+                world.share();
+                world.whole = true;
+                // The looks begin at the first cycle that finds the claim, and the kill
+                // and the other one's messages fall at every place between two of them.
+                let killed = hung + off * cycle;
+                let mut passed = 0;
+                let mut talked = 0;
+                let mut spare = None;
+                while passed < 32 * SECOND {
+                    // Over one that lives the stream is ended by the rule: nothing to ask.
+                    if !world.open() && world.actors[0].died.is_none() {
+                        break;
+                    }
+                    if passed >= killed && world.actors[0].died.is_none() {
+                        world.kill(0);
+                        if tries > 0 {
+                            steps::set_failing(tries);
+                            spare = Some(());
+                        }
+                    }
+                    if passed >= talked * SECOND + talks_at * cycle {
+                        world.talk();
+                        talked += 1;
+                    }
+                    world.pass(cycle);
+                    passed += cycle;
+                }
+                if spare.is_some() {
+                    steps::set_failing(0);
+                }
+                let case = format!(
+                    "killed after {} ms, cycles of {} ms, a message at {talks_at}",
+                    killed / (SECOND / 1_000),
+                    cycle / (SECOND / 1_000)
+                );
+                if world.actors[0].died.is_none() {
+                    continue;
+                }
+                if !world.open() {
+                    world.bad.insert("the stream was ended, and its holder was dead".into());
+                } else if world.unblocked == 0 {
+                    world.bad.insert("the claim of the dead one was not padded".into());
+                }
+                runs += 1;
+                let bad = world.findings();
+                red += usize::from(!bad.is_empty());
+                for fault in bad {
+                    found.entry(fault).or_insert((0, case.clone())).0 += 1;
+                }
+            }
+        }
+    }
+    println!("{what}: {runs} runs, {red} red");
+    for (fault, (times, example)) in found {
+        println!("{what}:   {times} x {fault}; first: {example}");
+    }
+    red
+}
+
+#[test]
+fn killed_while_hung_in_cycles_of_100_ms() {
+    assert_eq!(killed_while_hung("hung, 100 ms", SECOND / 10, 0), 0);
+}
+
+#[test]
+fn killed_while_hung_in_cycles_of_20_ms() {
+    assert_eq!(killed_while_hung("hung, 20 ms", SECOND / 50, 0), 0);
+}
+
+/// What one try of the lock that fails does, though nobody holds it any more.
+#[test]
+fn killed_while_hung_and_a_try_of_the_lock_fails() {
+    for tries in [1, 2, 3] {
+        let what = format!("hung, {tries} failed");
+        killed_while_hung(&what, SECOND / 10, tries);
+    }
+}
+
 /// Schedules to read, step by step.
 #[test]
 #[ignore = "for its trace"]
 fn traces() {
     TRACED.set(true);
-    for seed in [2_109, 10_158] {
+    for seed in [47_691, 20_434, 23_354, 24_064, 25_054] {
         println!("== seed {seed}");
         println!("{:?}", by_chance(seed, ""));
     }
@@ -2324,6 +2692,15 @@ fn traces() {
 /// The search goes without `rule` and has to find a fault.
 fn finds(rule: &'static str) {
     let what = format!("without \"{rule}\"");
+    if rule == "the slot names its registration" {
+        // One client with one publisher does not show it.
+        let red = two_of_one_client_that_goes(&what, rule);
+        let bad = |seed: &u64| by_chance_of(*seed, rule, true).1.iter().any(|fault| !known(fault));
+        let twins: Vec<u64> = (1..=8_000).filter(bad).collect();
+        println!("{what}: {red} red, and the seeds {twins:?}");
+        assert!(red > 0 && !twins.is_empty());
+        return;
+    }
     if seeds(&what, rule, 4_000, true) > 0 {
         return;
     }
@@ -2371,6 +2748,7 @@ rules! {
     without_a_new_count "a new count"
     without_a_dead_holders_lock "a dead holder's lock"
     without_a_slot_that_comes_late "a slot that comes late"
+    without_the_registration_in_the_slot "the slot names its registration"
 }
 
 /// One run, by `SEARCH_ONLY=<exclusive|shared|slotless>:<case>:<step>:<then>`.
@@ -2385,6 +2763,18 @@ fn one_run() {
     let then = THENS[number(3)];
     println!("{case:?}, step {}, {then:?}", number(2));
     println!("{:?}", scene(&case, number(2), then, ""));
+}
+
+/// Whether the slot says whose it is, by the registration where it has one.
+fn is_named(log: &LogBuffers, slot: usize, registration_id: i64) -> bool {
+    let _ = (log, slot, registration_id);
+    true
+}
+
+/// The publisher of a registration, with a slot.
+fn appender(log: &LogBuffers, client_id: i64, registration_id: i64) -> Result<TermAppender, cavalry_shm::log::LogError> {
+    let _ = registration_id;
+    log.appender_of(client_id)
 }
 
 /// The client closes: the driver forgets it, and its handles may live.

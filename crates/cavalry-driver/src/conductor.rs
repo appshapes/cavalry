@@ -2919,6 +2919,8 @@ impl Conductor {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => LockTry::NoFile,
             Err(_) => LockTry::Unknown,
             Ok(file) => match file.try_lock() {
+                #[cfg(cavalry_steps)]
+                Ok(()) if cavalry_shm::steps::fails() => LockTry::Held,
                 Ok(()) => LockTry::Taken,
                 Err(TryLockError::WouldBlock) => LockTry::Held,
                 Err(TryLockError::Error(_)) => LockTry::Unknown,
