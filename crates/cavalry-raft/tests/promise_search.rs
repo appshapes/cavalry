@@ -822,7 +822,7 @@ fn zz_who_is_left_out() {
         for what in &hunt.moves {
             println!("    {what}");
         }
-        for round in 0..3 {
+        for round in 0..1 {
             println!("  {round} at {}: {:#?}", hunt.c.time_ms(), hunt.members());
             let leader = hunt.c.leader().unwrap_or(0);
             for &id in &hunt.ids {
@@ -833,7 +833,23 @@ fn zz_who_is_left_out() {
                     hunt.c.held_stream_count(id, leader)
                 );
             }
+            let before: Vec<_> = hunt.ids.iter().map(|&id| hunt.c.counts(id)).collect();
             hunt.run(60_000);
+            for (&id, was) in hunt.ids.iter().zip(before) {
+                let (was, is) = (was.expect("a member"), hunt.c.counts(id).expect("a member"));
+                println!(
+                    "    {id} in 60 s: leaders withheld {}, leadership terms ignored {}, \
+                     replications {}, unavailable {}, truncations refused {}, mismatches {}, \
+                     ballots lost {}",
+                    is.leaders_withheld - was.leaders_withheld,
+                    is.leadership_terms_ignored - was.leadership_terms_ignored,
+                    is.log_replications - was.log_replications,
+                    is.log_replications_unavailable - was.log_replications_unavailable,
+                    is.truncations_refused - was.truncations_refused,
+                    is.join_position_mismatches - was.join_position_mismatches,
+                    is.ballots_lost - was.ballots_lost,
+                );
+            }
         }
         let out = hunt
             .ids
