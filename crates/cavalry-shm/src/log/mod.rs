@@ -29,8 +29,8 @@ pub mod layout;
 
 #[cfg(not(loom))]
 pub use file::{
-    Action, Block, BufferClaim, ClaimError, ImageScan, ImageWriter, LogBuffers, Poll, TermAppender,
-    TermReader, TermWriter, UnblockOutcome,
+    Action, Block, BufferClaim, ClaimError, ImageScan, ImageWriter, LogBuffers, Look, Poll,
+    PublisherSlot, TermAppender, TermReader, TermWriter, UnblockOutcome,
 };
 pub use layout::{ClaimRefused, HeaderFields, LogDirectory, LogType, Positions, Tail};
 
@@ -148,6 +148,9 @@ pub enum LogError {
         /// The longest this log allows.
         limit: usize,
     },
+    /// The driver has ended the stream: the log takes no more claims, and its tail says
+    /// nothing any more.
+    Ended,
     /// The operating system refused to create, open, size or map the file.
     Io(std::io::Error),
 }
@@ -164,7 +167,7 @@ const DOC_FILE: &str = cavalry_proto::doc_url!("reference/log-buffer", "file");
 impl LogError {
     /// The reason's name in `spec/log-buffer.md`: `too-short`, `not-ready`, `magic`,
     /// `version`, `type`, `term-length`, `mtu`, `window`, `frame-header`, `length`,
-    /// `changed`, `position`, `tail`, `frame`, `overwritten`, `too-long` or `io`.
+    /// `changed`, `position`, `tail`, `frame`, `overwritten`, `too-long`, `closed` or `io`.
     pub const fn reason(&self) -> &'static str {
         match self {
             LogError::TooShort { .. } => "too-short",
@@ -183,6 +186,7 @@ impl LogError {
             LogError::Frame(_) | LogError::Mismatch { .. } => "frame",
             LogError::Overwritten { .. } => "overwritten",
             LogError::TooLong { .. } => "too-long",
+            LogError::Ended => "closed",
             LogError::Io(_) => "io",
         }
     }
@@ -285,6 +289,11 @@ impl fmt::Display for LogError {
                 f,
                 "log buffer rejected ({reason}): a frame in the term failed a check, nothing after it is \
                  delivered: {error}"
+            ),
+            LogError::Ended => write!(
+                f,
+                "log buffer refused ({reason}): the driver has ended this stream; add the \
+                 publication again; see {DOC_CLAIM}"
             ),
             LogError::Overwritten { position } => write!(
                 f,

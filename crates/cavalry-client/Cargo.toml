@@ -25,6 +25,8 @@ cavalry-shm = { workspace = true }
 cavalry-proto = { workspace = true }
 
 [dev-dependencies]
+# The log as it was before way B, for tests/cost_of_an_offer.rs in this branch alone.
+cavalry-shm-before = { package = "cavalry-shm", git = "https://github.com/appshapes/cavalry", rev = "4d74b9e6ce91e2f24c45b1a4a7d3cd3449c671f2" }
 # The tests run a real driver in the test process (ADR 0007: one driver, Rust clients).
 cavalry-driver = { path = "../cavalry-driver" }
 # The recording test reads the catalog's stop back (ADR 0025), and the purge allocation

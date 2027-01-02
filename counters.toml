@@ -2091,6 +2091,22 @@ doc = "Open claims at which the driver's cleaning of a publication's log stood f
 doctor = "Publishers of a stream can be told back pressured although its subscribers keep up: another publisher of the same stream stood between claim and commit, as a paused container or a thread held in a debugger does, while a subscriber was restarted. If publication.unblocked rose as well, it stood for 15 s. Find that publisher and keep claim and commit on one thread with nothing blocking between them."
 
 [[counter]]
+id = 230
+name = "publication.closed_over_claim"
+kind = "counter"
+scope = "static"
+doc = "DRAFT. Shared publications the driver ended because a publisher that lives stood between claim and commit for the unblock timeout, fifteen looks a second apart, while another publisher shared the stream. Every publisher is told closed at its next claim and adds the publication again; a subscriber is told that it saw no end of the stream (ADR 0233)."
+doctor = "A publisher's process or thread stood for 15 s between claim and commit, as a paused container or a thread held in a debugger does. Find it, keep claim and commit on one thread with nothing blocking between them, or give it an exclusive publication."
+
+[[counter]]
+id = 231
+name = "publication.claims_held"
+kind = "counter"
+scope = "static"
+doc = "DRAFT. Open claims for which the driver waits past the unblock timeout, because their publisher lives and has the stream to itself: nothing is lost, and its subscribers wait until it commits. Each counts once (ADR 0233)."
+doctor = "Subscribers of a stream wait for its only publisher, which stood for 15 s between claim and commit. Find that publisher's process or thread: the stream goes on when it does."
+
+[[counter]]
 id = 226
 name = "sender.dropped_frames"
 kind = "counter"

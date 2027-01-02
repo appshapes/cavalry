@@ -64,9 +64,9 @@ dependencies = [
  "cavalry-control",
  "cavalry-driver",
  "cavalry-log",
- "cavalry-proto",
+ "cavalry-proto 0.1.0",
  "cavalry-raft",
- "cavalry-shm",
+ "cavalry-shm 0.1.0",
  "ctrlc",
 ]
 
@@ -78,7 +78,7 @@ dependencies = [
  "cavalry-driver",
  "cavalry-ffi",
  "cavalry-log",
- "cavalry-shm",
+ "cavalry-shm 0.1.0",
  "core_affinity",
  "hdrhistogram",
  "quanta",
@@ -91,8 +91,9 @@ version = "0.1.0"
 dependencies = [
  "cavalry-driver",
  "cavalry-log",
- "cavalry-proto",
- "cavalry-shm",
+ "cavalry-proto 0.1.0",
+ "cavalry-shm 0.1.0",
+ "cavalry-shm 0.1.0 (git+https://github.com/appshapes/cavalry?rev=4d74b9e6ce91e2f24c45b1a4a7d3cd3449c671f2)",
  "nix",
  "stats_alloc",
 ]
@@ -103,8 +104,8 @@ version = "0.1.0"
 dependencies = [
  "cavalry-driver",
  "cavalry-log",
- "cavalry-proto",
- "cavalry-shm",
+ "cavalry-proto 0.1.0",
+ "cavalry-shm 0.1.0",
  "nix",
 ]
 
@@ -113,8 +114,8 @@ name = "cavalry-driver"
 version = "0.1.0"
 dependencies = [
  "cavalry-log",
- "cavalry-proto",
- "cavalry-shm",
+ "cavalry-proto 0.1.0",
+ "cavalry-shm 0.1.0",
  "nix",
 ]
 
@@ -124,9 +125,9 @@ version = "0.1.0"
 dependencies = [
  "cavalry-client",
  "cavalry-driver",
- "cavalry-proto",
+ "cavalry-proto 0.1.0",
  "cavalry-raft",
- "cavalry-shm",
+ "cavalry-shm 0.1.0",
  "serde_json",
  "stats_alloc",
 ]
@@ -135,7 +136,7 @@ dependencies = [
 name = "cavalry-log"
 version = "0.1.0"
 dependencies = [
- "cavalry-proto",
+ "cavalry-proto 0.1.0",
  "serde_json",
 ]
 
@@ -148,14 +149,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "cavalry-proto"
+version = "0.1.0"
+source = "git+https://github.com/appshapes/cavalry?rev=4d74b9e6ce91e2f24c45b1a4a7d3cd3449c671f2#4d74b9e6ce91e2f24c45b1a4a7d3cd3449c671f2"
+dependencies = [
+ "zerocopy",
+]
+
+[[package]]
 name = "cavalry-raft"
 version = "0.1.0"
 dependencies = [
  "cavalry-client",
  "cavalry-driver",
  "cavalry-log",
- "cavalry-proto",
- "cavalry-shm",
+ "cavalry-proto 0.1.0",
+ "cavalry-shm 0.1.0",
  "stats_alloc",
 ]
 
@@ -163,11 +172,22 @@ dependencies = [
 name = "cavalry-shm"
 version = "0.1.0"
 dependencies = [
- "cavalry-proto",
+ "cavalry-proto 0.1.0",
  "loom",
  "memmap2",
  "nix",
  "serde_json",
+ "zerocopy",
+]
+
+[[package]]
+name = "cavalry-shm"
+version = "0.1.0"
+source = "git+https://github.com/appshapes/cavalry?rev=4d74b9e6ce91e2f24c45b1a4a7d3cd3449c671f2#4d74b9e6ce91e2f24c45b1a4a7d3cd3449c671f2"
+dependencies = [
+ "cavalry-proto 0.1.0 (git+https://github.com/appshapes/cavalry?rev=4d74b9e6ce91e2f24c45b1a4a7d3cd3449c671f2)",
+ "memmap2",
+ "nix",
  "zerocopy",
 ]
 
