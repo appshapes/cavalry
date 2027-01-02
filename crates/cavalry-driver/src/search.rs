@@ -286,10 +286,17 @@ struct World {
     own_last: bool,
 }
 
+thread_local! {
+    /// This test prints what happens in a run.
+    static TRACED: Cell<bool> = const { Cell::new(false) };
+    /// The end of a run as the first search judged it: no poll after the last message.
+    static FIRST_JUDGE: Cell<bool> = const { Cell::new(false) };
+}
+
 /// With `SEARCH_TRACE` set, what happens in a run.
 macro_rules! say {
     ($world:expr, $($rest:tt)*) => {
-        if std::env::var_os("SEARCH_TRACE").is_some() {
+        if TRACED.get() || std::env::var_os("SEARCH_TRACE").is_some() {
             println!("{:>9} ms {}", ($world.now - $world.began) / 1_000_000, format!($($rest)*));
         }
     };
@@ -691,6 +698,26 @@ impl World {
                  fifteen looks"
             };
             self.bad.insert(what.into());
+            for actor in &self.actors {
+                let state = format!(
+                    "{}, client {}{}, slot {}, {}{}",
+                    match actor.died {
+                        _ if actor.gone => "handle dropped".into(),
+                        None => "lives".into(),
+                        Some(at) => format!("died {} s ago", (self.now - at) / SECOND),
+                    },
+                    if actor.client_removed { "gone" } else { "there" },
+                    if actor.late { " before its slot" } else { "" },
+                    if words.iter().any(|(client, _)| *client == actor.client) { "taken" } else { "none" },
+                    if actor.word == NO_WORD {
+                        "stands nowhere".into()
+                    } else {
+                        format!("its word there for {} s", (self.now - actor.word_since) / SECOND)
+                    },
+                    if actor.at == Some("slot take") { ", before its slot" } else { "" },
+                );
+                self.causes.insert(format!("{}: {state}", actor.client));
+            }
         }
         self.over_claim = over_claim;
         let unblocked = self.h.conductor.statics.publication_unblocked.get();
@@ -817,11 +844,13 @@ impl World {
             self.step(busy[turn % busy.len()]);
             self.pass(SECOND / 500);
         }
-        for _ in 0..50 {
+        for _ in 0..if FIRST_JUDGE.get() { 30 } else { 50 } {
             self.pass(SECOND);
             self.talk();
         }
-        self.pass(0);
+        if !FIRST_JUDGE.get() {
+            self.pass(0);
+        }
         if (0..self.actors.len())
             .any(|who| !self.actors[who].gone && self.actors[who].died.is_none())
         {
@@ -1550,6 +1579,93 @@ fn a_join_past_a_claim() {
         println!("join:   {times} x {fault}; first: {example}");
     }
     assert_eq!(red, 0);
+}
+
+/// A publisher that was made and has never offered, beside one that dies at each of its
+/// steps or forgets a claim: the place is padded and the stream goes on.
+#[test]
+fn an_idle_publisher_beside_one_that_dies() {
+    let mut found: BTreeMap<String, (usize, String)> = BTreeMap::new();
+    let (mut runs, mut red) = (0, 0);
+    for ops in programs() {
+        for place in [Place::Inside, Place::Exact, Place::Trips] {
+            for late in [0, 9, 13, 14, 15, 20] {
+                for stop in 0.. {
+                    let fill = match place {
+                        Place::Exact => TERM - 128,
+                        Place::Trips => TERM - 32,
+                        _ => 192,
+                    };
+                    let name = format!("idle-{:?}", std::thread::current().id());
+                    let mut world = World::new(&name, false, "");
+                    world.add(fill, 0, ops.clone(), false);
+                    while !world.actors[0].filled {
+                        world.step(0);
+                        world.pass(SECOND / 500);
+                    }
+                    world.share();
+                    let mut steps = 0;
+                    while steps <= stop && !world.actors[0].gone {
+                        world.step(0);
+                        world.pass(SECOND / 500);
+                        steps += 1;
+                    }
+                    if world.actors[0].gone {
+                        break;
+                    }
+                    for _ in 0..late {
+                        world.pass(SECOND);
+                    }
+                    let open = world.open();
+                    world.kill(0);
+                    for _ in 0..80 {
+                        world.pass(SECOND);
+                    }
+                    // One that stood for fifteen looks while it lived ends the stream.
+                    if open && !world.open() {
+                        world.bad.insert("the idle one's stream was ended".into());
+                    }
+                    let stands = world.log.producer_position().unwrap_or(0);
+                    if world.open() && world.readers.iter().any(|it| it.reader.position() != stands) {
+                        world.bad.insert("the idle one's stream stands still".into());
+                    }
+                    world.judge();
+                    runs += 1;
+                    let bad = world.findings();
+                    red += usize::from(!bad.is_empty());
+                    for fault in bad {
+                        let example = format!("{ops:?}, {place:?}, step {stop}, dies after {late}");
+                        found.entry(fault).or_insert((0, example)).0 += 1;
+                    }
+                }
+            }
+        }
+    }
+    println!("idle: {runs} runs, {red} red");
+    for (fault, (times, example)) in found {
+        println!("idle:   {times} x {fault}; first: {example}");
+    }
+    assert_eq!(red, 0);
+}
+
+/// Schedules to read, step by step.
+#[test]
+#[ignore = "for its trace"]
+fn traces() {
+    TRACED.set(true);
+    for seed in [2_109, 10_158, 22_562, 38_474] {
+        println!("== seed {seed}");
+        println!("{:?}", by_chance(seed, ""));
+    }
+    let mut case = cases(false).remove(0);
+    case.slotless = true;
+    for first in [true, false] {
+        FIRST_JUDGE.set(first);
+        println!("== the readers, judged {}", if first { "as at first" } else { "as now" });
+        println!("{:?}", scene(&case, 0, Then::Stands(3), ""));
+    }
+    FIRST_JUDGE.set(false);
+    TRACED.set(false);
 }
 
 /// The search goes without `rule` and has to find a fault.
