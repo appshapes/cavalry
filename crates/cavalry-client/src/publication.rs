@@ -304,7 +304,7 @@ impl Publication {
     /// and offer from here is [`Offer::Closed`]. [`Publication::close`] consumes the
     /// handle, so a publication the caller still holds is closed only with its client.
     pub fn is_closed(&self) -> bool {
-        self.shared.closed().is_some()
+        self.shared.closed().is_some() || self.log.has_ended()
     }
 
     /// Sends `remove publication`: the driver closes the log when every registration

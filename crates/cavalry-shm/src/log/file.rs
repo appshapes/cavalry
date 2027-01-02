@@ -838,40 +838,20 @@ impl LogBuffers {
                 holders |= 1 << publisher.index;
             }
         }
+        let offset = positions.term_offset_of(place);
         let length = layout::frame_word_length(
             self.mapped
-                .frame(
-                    positions.partition_of(place),
-                    positions.term_offset_of(place),
-                )
+                .frame(positions.partition_of(place), offset)
                 .word(),
         );
+        let magnitude = length.unsigned_abs();
+        let known = (FRAME_HEADER..=positions.term_length() - offset).contains(&magnitude);
         Ok(Look {
             open: claimed_to > place && length <= 0,
+            claim_end: known.then(|| place + i64::from(aligned_length(magnitude))),
             holders,
             lowest,
         })
-    }
-
-    /// The first frame, claimed or committed, that begins behind the one at `place`, in
-    /// its term and below `claimed_to`. In an exclusive log the publisher of the place
-    /// has written it, so it has left the place: load this first and look at the place
-    /// after it.
-    pub fn frame_behind(&self, place: i64, claimed_to: i64) -> Option<i64> {
-        let positions = self.mapped.positions;
-        let partition = positions.partition_of(place);
-        let begin = positions.term_offset_of(place);
-        let until = self.end_within_term(place, claimed_to);
-        let word = |offset| layout::frame_word_length(self.mapped.frame(partition, offset).word());
-        let length = word(begin).unsigned_abs().max(1);
-        let mut offset = begin.saturating_add(aligned_length(length));
-        while offset < until {
-            if word(offset) != 0 {
-                return Some(place + i64::from(offset - begin));
-            }
-            offset += FRAME_ALIGNMENT;
-        }
-        None
     }
 
     /// The offset in `place`'s term at which `to` stands, or the term's end.
@@ -998,18 +978,20 @@ impl LogBuffers {
     }
 
     /// The appender of a publisher of client `client_id`, which takes a slot in a
-    /// concurrent log: there it says where it may still write, so that the driver pads
-    /// no place of a publisher that lives. With every slot taken it has none, and the
-    /// driver takes it for one that may write anywhere.
+    /// the log: there it says where it may still write, so that the driver pads no place
+    /// of a publisher that lives. In an exclusive log it says so once, for as long as it
+    /// has the slot. With every slot taken it has none, and the driver takes it for one
+    /// that may write anywhere.
     pub fn appender_of(&self, client_id: i64) -> Result<TermAppender, LogError> {
         let mut appender = TermAppender::new(Arc::clone(&self.mapped))?;
+        let publishers = &self.mapped.meta().publishers;
+        appender.own = publishers.iter().position(|cells| cells.take(client_id));
         if appender.exclusive.is_none() {
-            appender.slot = self
-                .mapped
-                .meta()
-                .publishers
-                .iter()
-                .position(|cells| cells.take(client_id));
+            appender.slot = appender.own;
+        } else if let Some(cells) = publisher(&self.mapped, appender.own) {
+            // No store for each message in the log that people choose for its speed: the
+            // word says for as long as the handle lives that its publisher may write.
+            cells.enter(0);
         }
         Ok(appender)
     }
@@ -1090,6 +1072,10 @@ pub struct PublisherSlot {
 pub struct Look {
     /// The place is claimed and not committed.
     pub open: bool,
+    /// Where the frame at the place ends, when its header says so. **In an exclusive log
+    /// a claim that ends below `claimed_to` is one that its publisher has left:** it
+    /// stores the tail of its next claim only after its last store in this one.
+    pub claim_end: Option<i64>,
     /// The slots, a bit for each by its index, whose publishers may still write at the
     /// place: their word is at or below it.
     pub holders: u32,
@@ -1105,7 +1091,10 @@ pub struct TermAppender {
     mapped: Arc<Mapped>,
     default_header: [u8; FRAME_HEADER_LENGTH],
     exclusive: Option<ExclusiveTail>,
-    /// This publisher's slot in a concurrent log.
+    /// This publisher's slot.
+    own: Option<usize>,
+    /// The same slot in a concurrent log, where each claim stores its word; none in an
+    /// exclusive one.
     slot: Option<usize>,
 }
 
@@ -1141,20 +1130,22 @@ impl TermAppender {
             mapped,
             default_header,
             exclusive,
+            own: None,
             slot: None,
         })
     }
 
     /// Whether this publisher has a slot.
     pub fn has_slot(&self) -> bool {
-        self.slot.is_some()
+        self.own.is_some()
     }
 
     /// Gives the slot back: this appender claims no more.
     pub fn give_slot_back(&mut self) {
-        if let Some(cells) = publisher(&self.mapped, self.slot) {
+        if let Some(cells) = publisher(&self.mapped, self.own) {
             cells.empty_it();
         }
+        self.own = None;
         self.slot = None;
     }
 
@@ -2366,5 +2357,260 @@ impl fmt::Debug for ImageWriter {
         f.debug_struct("ImageWriter")
             .field("correlation_id", &self.mapped.fields.correlation_id())
             .finish()
+    }
+}
+
+#[cfg(test)]
+mod a_live_claim_behind_a_dead_one {
+    //! Work item 924. A publisher reserves its place with an add to the tail and writes
+    //! its claim's header after that. One that dies between the two leaves zeros, and the
+    //! driver pads them up to the next frame that has a length. The place of a publisher
+    //! that is not late can lie in that range. The steps of a claim are called apart here,
+    //! which only a test in this crate can, so nothing rests on a clock or on chance.
+    use super::*;
+    use crate::log::LogType;
+
+    const T: u32 = layout::MIN_TERM_LENGTH;
+    /// A body of 8 bytes behind a header of 32, aligned to 32.
+    const FRAME: u32 = 64;
+    const DEAD: i64 = 1;
+    const LIVE: i64 = 2;
+
+    /// The driver at an open place, once it holds the dead publisher's lock: one look, and
+    /// the padding as far as nobody that lives may write (ADR 0233).
+    fn pads(log: &LogBuffers, place: i64) -> u32 {
+        log.empty_slots_of(DEAD).unwrap();
+        let claimed_to = log.producer_position().unwrap();
+        let look = log.look(place, claimed_to).unwrap();
+        assert!(look.open && look.holders == 0);
+        log.pad_open_places(place, look.lowest.min(claimed_to))
+            .unwrap()
+    }
+
+    struct Dir(std::path::PathBuf);
+
+    impl Dir {
+        fn new(test: &str) -> Self {
+            let name = format!("cavalry-shm-live-claim-{}-{test}", std::process::id());
+            let path = std::env::temp_dir().join(name);
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn log(dir: &Dir) -> LogBuffers {
+        let fields =
+            HeaderFields::new(LogType::Concurrent, 42, -5, T, 1408, T / 2, 1, 1001).unwrap();
+        let log = LogBuffers::create(&dir.0, &fields).unwrap();
+        log.set_connected(true).unwrap();
+        log
+    }
+
+    /// A place that was reserved and whose claim's header is not written yet.
+    struct Reserved {
+        partition: usize,
+        term_id: i32,
+        term_offset: u32,
+        position_after: i64,
+    }
+
+    /// The first half of `try_claim` for a body of 8 bytes: the add to the tail.
+    fn reserve(publisher: &mut TermAppender) -> Reserved {
+        let (partition, term_id, term_offset, position_after) =
+            publisher.place(FRAME, i64::MAX).unwrap();
+        Reserved {
+            partition,
+            term_id,
+            term_offset,
+            position_after,
+        }
+    }
+
+    /// The second half of `try_claim`: the claim's header.
+    fn write_header(publisher: &TermAppender, place: &Reserved) -> [u8; FRAME_HEADER as usize] {
+        let header = layout::claim_header(
+            &publisher.default_header,
+            place.term_offset,
+            FRAME_HEADER + 8,
+            place.term_id,
+            0,
+        );
+        publisher
+            .mapped
+            .frame(place.partition, place.term_offset)
+            .claim(&header);
+        header
+    }
+
+    /// The body and the commit, and the position that the publisher is told.
+    fn commit(
+        publisher: &TermAppender,
+        place: &Reserved,
+        header: &[u8; FRAME_HEADER as usize],
+        body: &[u8; 8],
+    ) -> i64 {
+        publisher
+            .mapped
+            .body_mut(place.partition, place.term_offset, FRAME_HEADER + 8)
+            .copy_from_slice(body);
+        publisher
+            .mapped
+            .frame(place.partition, place.term_offset)
+            .publish(layout::frame_word(&layout::committed_header(header)));
+        place.position_after
+    }
+
+    /// The length that stands at an offset: 0 for none, negative for a claim.
+    fn length_at(log: &LogBuffers, partition: usize, offset: u32) -> i32 {
+        layout::frame_word_length(log.mapped.frame(partition, offset).word())
+    }
+
+    /// Every body from the reader's position on, and where it stands then.
+    fn drained(reader: &mut TermReader) -> (Vec<String>, i64) {
+        let mut bodies = Vec::new();
+        loop {
+            let before = reader.position();
+            reader
+                .poll(64, |body, _| {
+                    bodies.push(String::from_utf8_lossy(body).into_owned());
+                })
+                .unwrap();
+            if reader.position() == before {
+                return (bodies, before);
+            }
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn a_fresh_claim_before_the_next_frame_is_read_or_refused() {
+        let dir = Dir::new("next-frame");
+        let log = log(&dir);
+        let mut dead = log.appender_of(DEAD).unwrap();
+        let mut live = log.appender_of(LIVE).unwrap();
+        let mut next = log.appender().unwrap();
+        let mut reader = log.reader(0).unwrap();
+
+        let d = reserve(&mut dead);
+        let x = reserve(&mut live);
+        assert_eq!((d.term_offset, x.term_offset), (0, FRAME));
+        assert_eq!(next.offer(b"the next", i64::MAX, 0).unwrap(), 192);
+        assert_eq!([0, 64, 128].map(|at| length_at(&log, 0, at)), [0, 0, 40]);
+
+        let outcome = pads(&log, 0);
+        let padding = length_at(&log, 0, 0);
+        let header = write_header(&live, &x);
+        let told = commit(&live, &x, &header, b"the live");
+        let (read, stands) = drained(&mut reader);
+        println!(
+            "next frame: {outcome} padded, a padding of {padding} bytes at 0; the live publisher \
+             was told {told}; the reader was given {read:?} and stands at {stands}"
+        );
+        assert_eq!((outcome, padding), (1, 64));
+        assert_eq!(
+            read,
+            ["the live", "the next"],
+            "a publisher was told position {told} and the reader at {stands} has passed it"
+        );
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn a_fresh_claim_at_the_end_of_the_term_is_read_or_refused() {
+        let dir = Dir::new("end-of-term");
+        let log = log(&dir);
+        let mut dead = log.appender_of(DEAD).unwrap();
+        let mut live = log.appender_of(LIVE).unwrap();
+        let mut reader = log.reader(0).unwrap();
+        for _ in 0..T / FRAME - 2 {
+            dead.offer(b"a filler", i64::MAX, 0).unwrap();
+        }
+        let blocked = i64::from(T - 2 * FRAME);
+        assert_eq!(drained(&mut reader).1, blocked);
+
+        let d = reserve(&mut dead);
+        let x = reserve(&mut live);
+        assert_eq!((d.term_offset, x.term_offset), (T - 2 * FRAME, T - FRAME));
+        assert_eq!(x.position_after, i64::from(T));
+
+        let outcome = pads(&log, blocked);
+        let padding = length_at(&log, 0, d.term_offset);
+        let header = write_header(&live, &x);
+        let told = commit(&live, &x, &header, b"the live");
+        log.appender()
+            .unwrap()
+            .offer(b"the next", i64::MAX, 0)
+            .unwrap();
+        let (read, stands) = drained(&mut reader);
+        println!(
+            "end of the term: {outcome} padded, a padding of {padding} bytes at {blocked}; the \
+             live publisher was told {told}; the reader was given {read:?} and stands at \
+             {stands}"
+        );
+        assert_eq!((outcome, padding), (1, 64));
+        assert_eq!(
+            read,
+            ["the live", "the next"],
+            "a publisher was told position {told} and the reader at {stands} has passed it"
+        );
+    }
+
+    /// The control: the same three places with nobody dead.
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn three_claims_that_all_commit_are_all_read() {
+        let dir = Dir::new("nobody-dead");
+        let log = log(&dir);
+        let mut first = log.appender().unwrap();
+        let mut live = log.appender_of(LIVE).unwrap();
+        let mut next = log.appender().unwrap();
+        let mut reader = log.reader(0).unwrap();
+
+        let d = reserve(&mut first);
+        let x = reserve(&mut live);
+        next.offer(b"the next", i64::MAX, 0).unwrap();
+        let header = write_header(&live, &x);
+        commit(&live, &x, &header, b"the live");
+        let header = write_header(&first, &d);
+        commit(&first, &d, &header, b"the late");
+        assert_eq!(
+            drained(&mut reader),
+            (
+                vec!["the late".into(), "the live".into(), "the next".into()],
+                192
+            )
+        );
+    }
+
+    /// The second control: one is dead, and the live one's header is there when the
+    /// driver comes. The padding ends before it.
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn a_claim_whose_header_is_written_is_not_padded_over() {
+        let dir = Dir::new("header-there");
+        let log = log(&dir);
+        let mut dead = log.appender_of(DEAD).unwrap();
+        let mut live = log.appender_of(LIVE).unwrap();
+        let mut next = log.appender().unwrap();
+        let mut reader = log.reader(0).unwrap();
+
+        reserve(&mut dead);
+        let x = reserve(&mut live);
+        next.offer(b"the next", i64::MAX, 0).unwrap();
+        let header = write_header(&live, &x);
+        assert_eq!(pads(&log, 0), 1);
+        assert_eq!(length_at(&log, 0, 0), 64);
+        commit(&live, &x, &header, b"the live");
+        assert_eq!(
+            drained(&mut reader),
+            (vec!["the live".into(), "the next".into()], 192)
+        );
     }
 }

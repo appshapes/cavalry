@@ -801,8 +801,11 @@ mod loom_tests {
                 let (tail, slot, places) =
                     (Arc::clone(&tail), Arc::clone(&slot), Arc::clone(&places));
                 thread::spawn(move || {
-                    for place in places.iter() {
-                        slot.enter(i64::from(tail.load().raw_term_offset()));
+                    // The only publisher knows its tail. It does not load it here: loom
+                    // keeps one last load for each atomic, and this one would hide the
+                    // driver's, so that no other order is explored.
+                    for (index, place) in places.iter().enumerate() {
+                        slot.enter(index as i64 * 64);
                         let before = tail.fetch_add(64);
                         let claimed = layout::claim_header(
                             &fields().default_frame_header(),
@@ -834,9 +837,47 @@ mod loom_tests {
         });
     }
 
+    /// An exclusive publisher in two claims, the first of which it may forget, and a
+    /// driver that pads the first when it finds it open and the tail past its end
+    /// (`spec/log-buffer.md`, "The driver", "Unblocking"; ADR 0233). The tail of the
+    /// second claim is stored after the last store in the first, so a tail past the
+    /// first's end, loaded before the place, shows all that its publisher did there.
+    /// Red when the place is loaded before the tail.
+    #[test]
+    fn an_exclusive_claim_that_ends_below_the_tail_is_left() {
+        loom::model(|| {
+            let tail = Arc::new(TailCells::zeroed());
+            tail.store(Tail::pack(-5, 0));
+            let place = Arc::new(FrameCells::zeroed());
+            let publisher = {
+                let (tail, place) = (Arc::clone(&tail), Arc::clone(&place));
+                thread::spawn(move || {
+                    let default = fields().default_frame_header();
+                    tail.store(Tail::pack(-5, 64));
+                    let claimed = layout::claim_header(&default, 0, 40, -5, 0);
+                    place.claim(&claimed);
+                    place.publish(layout::frame_word(&layout::committed_header(&claimed)));
+                    tail.store(Tail::pack(-5, 128));
+                })
+            };
+            let claimed_to = tail.load().raw_term_offset();
+            let length = layout::frame_word_length(place.word());
+            if length < 0 {
+                let end = layout::aligned_length(length.unsigned_abs());
+                assert!(
+                    end >= claimed_to,
+                    "the driver would pad a claim that is in use"
+                );
+            }
+            publisher.join().unwrap();
+        });
+    }
+
     /// A slot that one publisher gives back and another takes, beside a driver that looks
     /// at the first one's place: the first has committed there, so the driver finds the
-    /// place committed whenever it finds the word gone or the second one's.
+    /// place committed whenever it finds the word gone or the second one's. The second's
+    /// word is its own when the driver finds its id: red when `empty_it` gives the id back
+    /// before the word, since the first one's `leave` then falls on the second's claim.
     #[test]
     fn a_slot_that_is_taken_again_hides_no_claim() {
         loom::model(|| {
@@ -867,11 +908,14 @@ mod loom_tests {
                 let (tail, slot) = (Arc::clone(&tail), Arc::clone(&slot));
                 thread::spawn(move || {
                     if slot.take(8) {
-                        slot.enter(i64::from(tail.load().raw_term_offset()));
+                        slot.enter(64);
+                        tail.fetch_add(64);
+                        // In its claim until the end: the word is there.
+                        assert_eq!(slot.word(), 64, "its word was wiped out");
                     }
                 })
             };
-            if tail.load().raw_term_offset() == 64 {
+            if tail.load().raw_term_offset() >= 64 {
                 let word = slot.word();
                 let length = layout::frame_word_length(place.word());
                 assert!(length > 0 || word <= 0, "word {word}");
