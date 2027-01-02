@@ -58,8 +58,8 @@
 # them. A test is code: what a run leaves in the runner's home is there for the next
 # run. A branch that a team member's session wrote may run here before a person has
 # read its diff, on the terms of ADR 0228: through this file's input alone, one run at a
-# time, and none that could hold the host from 05:00 UTC until the night's run has
-# ended. A branch with a commit in it under any name that is not a team member's, the
+# time, none from 05:00 UTC until the night's run has ended, and none before that which
+# could still be going at 05:37. A branch with a commit in it under any name that is not a team member's, the
 # agent's on GitHub, which works from an issue's text, and Dependabot's among them, is
 # run here after a person has read those commits, not before.
 #

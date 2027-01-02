@@ -70,10 +70,11 @@ kind when the agent pushes a fix to it after a review, and a branch of the agent
 so when a session builds on it.
 
 The name on a commit is the sign and not the rule: what the agent wrote stays the
-agent's when a session carries it over. Two things pass the command that should not. Work of the agent's that a session squashes, or copies as a patch, into a
-commit of its own carries the session's name: a person reads such work first, whatever
-name the commit has. And a name is what the committing program wrote and can be forged:
-the rule guards against a mistake, and not against that.
+agent's when a session carries it over. Two things pass the command that should not.
+Work of the agent's that a session squashes, or copies as a patch, into a commit of its
+own carries the session's name: a person reads such work first, whatever name the commit
+has. And a name is what the committing program wrote and can be forged: the rule guards
+against a mistake, and not against that.
 
 The workflow holds none of these terms by itself, and the alternatives below say why.
 
