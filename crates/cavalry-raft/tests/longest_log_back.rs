@@ -32,6 +32,11 @@ const BEFORE_MS: [u64; 7] = [1, 5, 10, 50, 110, 200, 400];
 /// which is under the startup canvass timeout, 60 s.
 const LIMIT_MS: u64 = 30_000;
 
+/// The same where one more voter is stopped. The member that is back has just started and
+/// does not hear every voter, so it stands on a quorum's reports only after the startup
+/// canvass timeout: the bound of work item 943 where a member was just started.
+const LIMIT_WITH_ONE_STOPPED_MS: u64 = 90_000;
+
 /// The cluster after its leader was killed holding the longest log, run on for `run_ms`,
 /// or without it until another member stands. Returns the killed member, and how long
 /// the others ran.
@@ -84,10 +89,16 @@ fn leader_killed(
     (safety, cluster, killed, ran)
 }
 
-/// Runs each seed at each moment, and returns the cases with no leader in time.
-fn cases_without_a_leader(ids: &[i32], delay_ms: u64) -> Vec<String> {
+/// Runs each seed at each moment, and returns the cases with no leader in time. With
+/// `one_stopped` one more voter stops as the killed one is back.
+fn cases_without_a_leader(ids: &[i32], delay_ms: u64, one_stopped: bool) -> Vec<String> {
     let mut late = Vec::new();
     let mut slowest = 0;
+    let limit_ms = if one_stopped {
+        LIMIT_WITH_ONE_STOPPED_MS
+    } else {
+        LIMIT_MS
+    };
     for seed in 1..=10 {
         let first_stands = leader_killed(ids, seed, delay_ms, None).3;
         for before in BEFORE_MS {
@@ -98,8 +109,16 @@ fn cases_without_a_leader(ids: &[i32], delay_ms: u64) -> Vec<String> {
                 cluster.heal_between(killed, id);
             }
             safety.restart(&mut cluster, killed);
+            let mut running = ids.to_vec();
+            if one_stopped {
+                let other = ids.iter().copied().find(|&id| id != killed);
+                let other = other.expect("another voter");
+                cluster.halt(other);
+                running.retain(|&id| id != other);
+            }
+            let ids = running.as_slice();
             let mut took = 0;
-            while took < LIMIT_MS && !settled(&cluster, ids) {
+            while took < limit_ms && !settled(&cluster, ids) {
                 safety.run(&mut cluster, 1);
                 took += 1;
             }
@@ -124,7 +143,7 @@ fn cases_without_a_leader(ids: &[i32], delay_ms: u64) -> Vec<String> {
         }
     }
     println!(
-        "{} voters, messages up to {delay_ms} ms: {} of {} cases with no leader in {LIMIT_MS} ms, the slowest of the \
+        "{} voters, messages up to {delay_ms} ms, one more stopped: {one_stopped}: {} of {} cases with no leader in {limit_ms} ms, the slowest of the \
          others {slowest} ms",
         ids.len(),
         late.len(),
@@ -135,14 +154,22 @@ fn cases_without_a_leader(ids: &[i32], delay_ms: u64) -> Vec<String> {
 
 #[test]
 fn three_voters_elect_when_the_longest_log_is_back_before_the_first_ballot() {
-    let late = DELAYS_MS.map(|delay_ms| cases_without_a_leader(&[0, 1, 2], delay_ms));
+    let late = DELAYS_MS.map(|delay_ms| cases_without_a_leader(&[0, 1, 2], delay_ms, false));
     let late = late.concat();
     assert!(late.is_empty(), "{}", late.join("\n"));
 }
 
 #[test]
 fn five_voters_elect_when_the_longest_log_is_back_before_the_first_ballot() {
-    let late = DELAYS_MS.map(|delay_ms| cases_without_a_leader(&[0, 1, 2, 3, 4], delay_ms));
+    let late = DELAYS_MS.map(|delay_ms| cases_without_a_leader(&[0, 1, 2, 3, 4], delay_ms, false));
     let late = late.concat();
+    assert!(late.is_empty(), "{}", late.join("\n"));
+}
+
+#[test]
+fn a_quorum_elects_when_the_longest_log_is_back_and_one_more_voter_stops() {
+    let three = cases_without_a_leader(&[0, 1, 2], 20, true);
+    let five = cases_without_a_leader(&[0, 1, 2, 3, 4], 20, true);
+    let late = [three, five].concat();
     assert!(late.is_empty(), "{}", late.join("\n"));
 }
