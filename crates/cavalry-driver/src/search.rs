@@ -99,7 +99,10 @@ struct Actor {
     go: Option<mpsc::Sender<()>>,
     events: Rc<mpsc::Receiver<Event>>,
     thread: Option<JoinHandle<()>>,
-    lock: Option<File>,
+    /// The client's, until its last handle is gone.
+    lock: Option<Rc<File>>,
+    /// The slot that it took.
+    slot: Option<usize>,
     limit: Arc<AtomicI64>,
     /// The name of the step it stops at, or none when it asks again or is done.
     at: Option<&'static str>,
@@ -337,8 +340,6 @@ struct World {
     other_lock: Option<File>,
     /// The holder itself adds the publication again, and died with that command.
     own_last: bool,
-    /// What the count of streams ended over a claim was after a join that raised it.
-    at_a_join: i64,
     inside: Option<Rc<Inside>>,
     /// What a publisher said inside the driver and is not heard yet.
     said: VecDeque<Event>,
@@ -408,7 +409,6 @@ impl World {
             other_says: 200,
             other_lock: None,
             own_last: false,
-            at_a_join: 0,
             inside: None,
             said: VecDeque::new(),
         };
@@ -495,11 +495,93 @@ impl World {
     }
 
     fn joined(&mut self) {
-        let over_claim = self.h.conductor.statics.publication_closed_over_claim.get();
-        if over_claim > self.over_claim {
+        if self.h.conductor.statics.publication_closed_over_claim.get() > self.over_claim {
             say!(self, "a join ended the stream");
-            self.at_a_join = over_claim;
+            self.see_words();
+            self.by_the_letter(true);
         }
+    }
+
+    /// Each publisher's word as its slot has it now, and since when.
+    fn see_words(&mut self) {
+        let words: Vec<(usize, i64, i64)> = self
+            .log
+            .publishers()
+            .map(|slot| (slot.index, slot.client_id, slot.word))
+            .collect();
+        for actor in self.actors.iter_mut().filter(|actor| !actor.gone) {
+            let word = words
+                .iter()
+                .find(|(slot, client, _)| Some(*slot) == actor.slot && *client == actor.client)
+                .map_or(NO_WORD, |&(_, _, word)| word);
+            if actor.slot_since.is_none() && actor.slot.is_some() {
+                actor.slot_since = Some(self.now);
+            }
+            if word != actor.word {
+                actor.word = word;
+                actor.word_since = self.now;
+            }
+        }
+    }
+
+    /// A stream that was ended over a claim since this was asked last is held to the letter.
+    fn by_the_letter(&mut self, at_a_join: bool) {
+        // By the letter: one that lives at this look, as its lock says, and that has stood
+        // at one and the same place in all fifteen.
+        let over_claim = self.h.conductor.statics.publication_closed_over_claim.get();
+        if over_claim > self.over_claim
+            && !self.slotless
+            && !self.actors.iter().any(|actor| {
+                !actor.gone
+                    && actor.died.is_none()
+                    && actor.word != NO_WORD
+                    && self.now - actor.word_since >= 13 * SECOND
+            })
+        {
+            let lives = |actor: &&Actor| !actor.gone && actor.died.is_none();
+            let what = if self.own_last {
+                OWN
+            } else if at_a_join {
+                MOVED_ON
+            } else if self.actors.iter().filter(lives).any(|actor| {
+                let until = actor.slot_since.unwrap_or(self.now);
+                self.now - actor.added >= 13 * SECOND && until >= self.now
+            }) {
+                JOINING
+            } else if self.actors.iter().filter(lives).any(|actor| actor.late) {
+                LATE
+            } else {
+                "a stream was ended over a claim, and nobody that lives stood there in all \
+                 fifteen looks"
+            };
+            self.bad.insert(what.into());
+            for actor in &self.actors {
+                let state = format!(
+                    "{}, client {}{}, slot {}, {}{}",
+                    match actor.died {
+                        _ if actor.gone => "handle dropped".into(),
+                        None => "lives".into(),
+                        Some(at) => format!("died {} s ago", (self.now - at) / SECOND),
+                    },
+                    if actor.client_removed { "gone" } else { "there" },
+                    if actor.late { " before its slot" } else { "" },
+                    if actor.slot.is_some() && !actor.gone { "taken" } else { "none" },
+                    if actor.word == NO_WORD {
+                        "stands nowhere".into()
+                    } else {
+                        format!("its word there for {} s", (self.now - actor.word_since) / SECOND)
+                    },
+                    if actor.at == Some("slot take") { ", before its slot" } else { "" },
+                );
+                let twins = self.actors.iter().filter(|other| other.client == actor.client).count() > 1;
+                self.causes.insert(format!(
+                    "{}{}: {state}",
+                    self.actors.iter().position(|it| std::ptr::eq(it, actor)).unwrap_or(0) + 1,
+                    if twins { " (one of two of a client)" } else { "" }
+                ));
+            }
+        }
+        self.over_claim = over_claim;
     }
 
     /// A subscriber joins.
@@ -531,10 +613,19 @@ impl World {
 
     /// A publisher with a registration; the first has that of the log.
     fn add(&mut self, fill: i64, by: i64, ops: Vec<Op>, slotless: bool) {
-        let client = self.actors.len() as i64 + 1;
-        let registration = if client == 1 { 2 } else { self.id() };
-        let held = lock(&self.h, client);
-        if client > 1 {
+        self.add_of(None, fill, by, ops, slotless);
+    }
+
+    /// The same, of the client of publisher `twin`, when one is named.
+    fn add_of(&mut self, twin: Option<usize>, fill: i64, by: i64, ops: Vec<Op>, slotless: bool) {
+        let number = self.actors.len() as i64 + 1;
+        let client = twin.map_or(number, |twin| self.actors[twin].client);
+        let registration = if number == 1 { 2 } else { self.id() };
+        let held = match twin {
+            Some(twin) => Rc::clone(self.actors[twin].lock.as_ref().expect("its client lives")),
+            None => Rc::new(lock(&self.h, client)),
+        };
+        if number > 1 {
             self.h.conductor.touch_client(client, self.now);
             self.h.conductor.add_publication(
                 client,
@@ -556,7 +647,7 @@ impl World {
             dir: self.h.dir.path().to_path_buf(),
             log_id: self.log_id,
             client,
-            first_id: (client * 40) as u8,
+            first_id: (number * 40) as u8,
             fill,
             by,
             ops,
@@ -578,6 +669,7 @@ impl World {
             events: Rc::new(events),
             thread: Some(thread),
             lock: Some(held),
+            slot: None,
             limit,
             at: None,
             gone: false,
@@ -594,7 +686,7 @@ impl World {
             slotless,
             asked: 0,
         });
-        self.hear(client as usize - 1);
+        self.hear(number as usize - 1);
         self.pass(0);
     }
 
@@ -608,6 +700,20 @@ impl World {
                     .unwrap_or_else(|error| panic!("publisher {who} says nothing: {error}"))
             });
             self.actors[who].since = self.now;
+            if !matches!(event, Event::At("slot take", _)) && self.actors[who].slot.is_none() {
+                let its = self.actors[who].client;
+                let others: Vec<usize> = self
+                    .actors
+                    .iter()
+                    .filter(|actor| !actor.gone)
+                    .filter_map(|actor| actor.slot)
+                    .collect();
+                self.actors[who].slot = self
+                    .log
+                    .publishers()
+                    .find(|slot| slot.client_id == its && !others.contains(&slot.index))
+                    .map(|slot| slot.index);
+            }
             if self.actors[who].filled || who > 0 {
                 let what = match &event {
                     Event::At(name, wrong) => format!("at \"{name}\"{}", if *wrong { " WRONG" } else { "" }),
@@ -683,9 +789,14 @@ impl World {
         }
         self.died = true;
         say!(self, "publisher {} DIES at {:?}", who + 1, self.actors[who].at);
-        self.actors[who].died = Some(self.now);
-        // The process ended: the system lets its lock go.
-        self.actors[who].lock = None;
+        // The process ended, with every handle of its client: the system lets its lock go.
+        let client = self.actors[who].client;
+        for actor in &mut self.actors {
+            if actor.client == client && !actor.gone {
+                actor.died = Some(self.now);
+                actor.lock = None;
+            }
+        }
     }
 
     /// Its client is closed or given up, and its process goes on.
@@ -693,10 +804,14 @@ impl World {
         if self.actors[who].gone || self.actors[who].client_removed {
             return;
         }
-        self.actors[who].client_removed = true;
         let its = self.actors[who].client;
-        self.actors[who].late = !self.log.publishers().any(|slot| slot.client_id == its);
-        self.actors[who].removed_at = Some(self.now);
+        for actor in &mut self.actors {
+            if actor.client == its && !actor.gone {
+                actor.client_removed = true;
+                actor.late = actor.slot.is_none();
+                actor.removed_at = Some(self.now);
+            }
+        }
         say!(self, "the client of publisher {} is removed", who + 1);
         let client = self.actors[who].client;
         self.driving(true);
@@ -708,28 +823,12 @@ impl World {
     fn pass(&mut self, time: i64) {
         self.now += time;
         self.h.now = self.now;
-        let words: Vec<(i64, i64)> = self
-            .log
-            .publishers()
-            .map(|slot| (slot.client_id, slot.word))
-            .collect();
         let had_end = self.log.end_of_stream_position() != NOT_ENDED;
+        self.see_words();
         for who in 0..self.actors.len() {
             let actor = &self.actors[who];
             if !actor.gone {
-                let word = words
-                    .iter()
-                    .find(|(client, _)| *client == actor.client)
-                    .map_or(NO_WORD, |&(_, word)| word);
-                if self.actors[who].slot_since.is_none()
-                    && words.iter().any(|(client, _)| *client == self.actors[who].client)
-                {
-                    self.actors[who].slot_since = Some(self.now);
-                }
-                if word != self.actors[who].word {
-                    self.actors[who].word = word;
-                    self.actors[who].word_since = self.now;
-                }
+                let word = actor.word;
                 let actor = &self.actors[who];
                 let stands = if self.exclusive {
                     (actor.at != Some("rests")).then_some(actor.since)
@@ -792,57 +891,7 @@ impl World {
             say!(self, "THE STREAM ENDED");
         }
         self.ended |= !self.open();
-        // By the letter: one that lives at this look, as its lock says, and that has stood
-        // at one and the same place in all fifteen.
-        let over_claim = self.h.conductor.statics.publication_closed_over_claim.get();
-        if over_claim > self.over_claim
-            && !self.slotless
-            && !self.actors.iter().any(|actor| {
-                !actor.gone
-                    && actor.died.is_none()
-                    && actor.word != NO_WORD
-                    && self.now - actor.word_since >= 13 * SECOND
-            })
-        {
-            let lives = |actor: &&Actor| !actor.gone && actor.died.is_none();
-            let what = if self.own_last {
-                OWN
-            } else if self.at_a_join == over_claim {
-                MOVED_ON
-            } else if self.actors.iter().filter(lives).any(|actor| {
-                let until = actor.slot_since.unwrap_or(self.now);
-                self.now - actor.added >= 13 * SECOND && until >= self.now
-            }) {
-                JOINING
-            } else if self.actors.iter().filter(lives).any(|actor| actor.late) {
-                LATE
-            } else {
-                "a stream was ended over a claim, and nobody that lives stood there in all \
-                 fifteen looks"
-            };
-            self.bad.insert(what.into());
-            for actor in &self.actors {
-                let state = format!(
-                    "{}, client {}{}, slot {}, {}{}",
-                    match actor.died {
-                        _ if actor.gone => "handle dropped".into(),
-                        None => "lives".into(),
-                        Some(at) => format!("died {} s ago", (self.now - at) / SECOND),
-                    },
-                    if actor.client_removed { "gone" } else { "there" },
-                    if actor.late { " before its slot" } else { "" },
-                    if words.iter().any(|(client, _)| *client == actor.client) { "taken" } else { "none" },
-                    if actor.word == NO_WORD {
-                        "stands nowhere".into()
-                    } else {
-                        format!("its word there for {} s", (self.now - actor.word_since) / SECOND)
-                    },
-                    if actor.at == Some("slot take") { ", before its slot" } else { "" },
-                );
-                self.causes.insert(format!("{}: {state}", actor.client));
-            }
-        }
-        self.over_claim = over_claim;
+        self.by_the_letter(false);
         let unblocked = self.h.conductor.statics.publication_unblocked.get();
         if unblocked > self.unblocked && !self.died && unblocked > self.forgot {
             self.bad
@@ -1317,6 +1366,11 @@ impl Chance {
 
 /// Up to three publishers of one stream, several stops, deaths, closes and joins.
 fn by_chance(seed: u64, broken: &'static str) -> (bool, BTreeSet<String>) {
+    by_chance_of(seed, broken, false)
+}
+
+/// The same, and with `twins` the second or the third is of another's client.
+fn by_chance_of(seed: u64, broken: &'static str, twins: bool) -> (bool, BTreeSet<String>) {
     let mut chance = Chance(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let exclusive = chance.below(5) == 0;
     let name = format!("chance-{:?}", std::thread::current().id());
@@ -1347,7 +1401,10 @@ fn by_chance(seed: u64, broken: &'static str) -> (bool, BTreeSet<String>) {
             TERM - 32 * (1 + chance.below(60) as i64)
         };
         let slotless = !exclusive && chance.below(12) == 0;
-        world.add(fill, 0, ops, slotless);
+        let twin = (twins && who == 1 && chance.below(2) == 0).then_some(0);
+        let lives = |actor: &Actor| actor.lock.is_some() && !actor.client_removed;
+        let twin = twin.filter(|&twin: &usize| lives(&world.actors[twin]));
+        world.add_of(twin, fill, 0, ops, slotless);
         // The first brings the stream to its place before another is there.
         while who == 0 && !world.actors[0].filled {
             world.step(0);
@@ -1359,7 +1416,10 @@ fn by_chance(seed: u64, broken: &'static str) -> (bool, BTreeSet<String>) {
             && world.open()
             && let Some(ops) = third.take()
         {
-            world.add(0, 0, ops, false);
+            let twin = twins.then(|| chance.below(world.actors.len() as u64) as usize);
+            let lives = |actor: &Actor| actor.lock.is_some() && !actor.client_removed;
+            let twin = twin.filter(|&twin| lives(&world.actors[twin]));
+            world.add_of(twin, 0, 0, ops, false);
         }
         let publishers = world.actors.len() as u64;
         let who = chance.below(publishers) as usize;
@@ -1397,7 +1457,7 @@ fn by_chance(seed: u64, broken: &'static str) -> (bool, BTreeSet<String>) {
 
 /// Seeds from `SEARCH_SEED` on, `SEARCH_RUNS` of them.
 fn known(fault: &str) -> bool {
-    fault == JOINING || fault == LATE || fault.starts_with('[')
+    fault == JOINING || fault.starts_with('[')
 }
 
 fn seeds(what: &str, broken: &'static str, runs: u64, first: bool) -> usize {
@@ -1443,7 +1503,108 @@ fn seeds(what: &str, broken: &'static str, runs: u64, first: bool) -> usize {
 
 #[test]
 fn several_publishers_by_chance() {
-    assert_eq!(seeds("chance", "", 4_000, false), 0);
+    assert_eq!(seeds("chance", "", 10_000, true), 0);
+}
+
+/// Seeds in which two publishers are of one client.
+#[test]
+fn two_of_one_client_by_chance() {
+    let (mut red, mut joining) = (0, 0);
+    for seed in 1..=8_000 {
+        let (_, bad) = by_chance_of(seed, "", true);
+        if bad.is_empty() {
+            continue;
+        }
+        if bad.iter().all(|fault| known(fault)) {
+            joining += 1;
+            continue;
+        }
+        red += 1;
+        println!("twins: seed {seed}: {bad:?}");
+    }
+    println!("twins: 8000 runs from seed 1, {joining} of the draft's rule, {red} red");
+    assert_eq!(red, 0);
+}
+
+/// A client with two publishers goes while the second has no slot yet. Then the first drops
+/// its handle or stays, the second takes its slot or does not, before or after that, and a
+/// publisher of another client dies in a claim. The place is padded and the stream goes on
+/// once the slots of both were there to see; while one has none, the draft's rule holds.
+#[test]
+fn a_client_with_two_publishers_goes() {
+    let mut found: BTreeMap<String, (usize, String)> = BTreeMap::new();
+    let (mut runs, mut red) = (0, 0);
+    for first in [None, Some(0), Some(2), Some(5)] {
+        for second in [None, Some(0), Some(1), Some(3), Some(6)] {
+            for dies in [false, true] {
+                for late in [0, 3, 12, 20] {
+                    for stands in [false, true] {
+                        let name = format!("of-one-{:?}", std::thread::current().id());
+                        let mut world = World::new(&name, false, "");
+                        let one = || vec![Op::Offer(50)];
+                        world.add(192, 0, one(), false);
+                        while !world.actors[0].filled {
+                            world.step(0);
+                            world.pass(SECOND / 500);
+                        }
+                        world.add_of(Some(0), 0, 0, one(), false);
+                        // The third stays, so that the stream has one that lives.
+                        world.share();
+                        world.add(0, 0, vec![Op::Claim(20, After::Commit)], false);
+                        world.close_client(0);
+                        for second_of in 0..late + 30 {
+                            if first == Some(second_of) {
+                                for _ in 0..40 {
+                                    world.step(0);
+                                }
+                            }
+                            // It takes its slot, and stands at its first step or goes on.
+                            if second.is_some_and(|at| second_of >= at)
+                                && world.actors[1].slot.is_none()
+                            {
+                                while !world.actors[1].gone && !world.actors[1].filled {
+                                    world.step(1);
+                                }
+                                if stands {
+                                    while world.actors[1].word == NO_WORD
+                                        && !matches!(world.actors[1].at, Some("rests"))
+                                        && !world.actors[1].gone
+                                    {
+                                        world.step(1);
+                                        world.pass(0);
+                                    }
+                                }
+                            }
+                            if second_of == late {
+                                while !matches!(world.actors[2].at, Some("in the claim" | "rests")) {
+                                    world.step(2);
+                                }
+                                if dies {
+                                    world.kill(2);
+                                }
+                            }
+                            world.pass(SECOND);
+                        }
+                        world.judge();
+                        runs += 1;
+                        let bad = world.findings();
+                        red += usize::from(!bad.iter().all(|fault| known(fault)));
+                        for fault in bad {
+                            let example = format!(
+                                "the first goes {first:?}, the second's slot {second:?}, stands {stands}, a third in a claim at {late}, dies {dies}"
+                            );
+                            found.entry(fault).or_insert((0, example)).0 += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!("of one client: {runs} runs, {red} red");
+    for (fault, (times, example)) in found {
+        println!("of one client:   {times} x {fault}; first: {example}");
+    }
+    assert_eq!(red, 0);
 }
 
 /// Ten times as many, in four parts.
@@ -1453,15 +1614,17 @@ macro_rules! more {
             #[test]
             #[ignore = "ten thousand seeds"]
             fn $name() {
-                let mut red = 0;
+                let (mut red, mut joining) = (0, 0);
                 for seed in $begin..$begin + 10_000 {
                     let (_, bad) = by_chance(seed, "");
-                    if !bad.is_empty() {
+                    if !bad.is_empty() && bad.iter().all(|fault| known(fault)) {
+                        joining += 1;
+                    } else if !bad.is_empty() {
                         red += 1;
                         println!("more: seed {seed}: {bad:?}");
                     }
                 }
-                println!("more: 10000 runs from seed {}, {red} red", $begin);
+                println!("more: 10000 runs from seed {}, {joining} of the draft's rule, {red} red", $begin);
                 assert_eq!(red, 0);
             }
         )*
@@ -1640,6 +1803,7 @@ fn join_past(
             .h
             .conductor
             .add_publication(1, 62, STREAM, IPC_CHANNEL, false, world.now);
+        world.joined();
     } else if world.open() {
         say!(world, "another one joins");
         world.share();
@@ -2125,6 +2289,7 @@ rules! {
     without_a_publisher_that_has_no_slot "no slot"
     without_a_new_count "a new count"
     without_a_dead_holders_lock "a dead holder's lock"
+    without_a_slot_that_comes_late "a slot that comes late"
 }
 
 /// One run, by `SEARCH_ONLY=<exclusive|shared|slotless>:<case>:<step>:<then>`.
