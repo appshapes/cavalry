@@ -648,7 +648,8 @@ What the driver does with each, after the checks of "What the driver rejects":
   (ADR 0059). A recording of a `cavalry:udp` publication whose own channel names
   `ssc=true` connects that publication while it is live, from `recording ready` until
   its stop is asked (`spec/udp.md`, "The sender"; ADR 0098). The driver finds the live publications whose stream id and channel
-  match, those whose end of stream position is not stored, and takes the one with the
+  match, those that it has not closed, whether an end of stream position is stored for the
+  closed ones or not (`spec/log-buffer.md`, "Checks"; ADR 0235), and takes the one with the
   lowest registration id that is not yet being recorded, so that a second command records
   the next one. None live: error code 20. Every one being recorded, or its recording
   starting: error code 22, and the message names the recording id once the recorder has
