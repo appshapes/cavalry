@@ -659,6 +659,12 @@ pub const CLIENT_REJECTED_FRAMES: CounterId = CounterId(228);
 /// `publication.cleaning_held`, a static counter: Open claims at which the driver's cleaning of a publication's log stood for a second: a publisher claimed and has not committed, and every subscriber and recording that is left joined the stream past the claim. Each claim counts once. The publisher limit stays within a window of the claim until the publisher commits, or until the unblock timeout, when the claim becomes a padding frame and is counted in publication.unblocked as well (spec/log-buffer.md, The driver; ADR 0237).
 pub const PUBLICATION_CLEANING_HELD: CounterId = CounterId(229);
 
+/// `publication.closed_over_claim`, a static counter: DRAFT. Shared publications the driver ended because a publisher that lives stood between claim and commit for the unblock timeout, fifteen looks a second apart, while another publisher shared the stream. Every publisher is told closed at its next claim and adds the publication again; a subscriber is told that it saw no end of the stream (ADR 0233).
+pub const PUBLICATION_CLOSED_OVER_CLAIM: CounterId = CounterId(230);
+
+/// `publication.claims_held`, a static counter: DRAFT. Open claims for which the driver waits past the unblock timeout, because their publisher lives and has the stream to itself: nothing is lost, and its subscribers wait until it commits. Each counts once (ADR 0233).
+pub const PUBLICATION_CLAIMS_HELD: CounterId = CounterId(231);
+
 /// `sender.dropped_frames`, a static counter: Datagrams a send endpoint dropped because their version or type is not one this version reads, they fail another check of spec/udp.md, What a reader rejects, or they are a frame that goes to a receiver: a setup frame, a heartbeat or data (spec/udp.md, The sender; ADR 0235).
 pub const SENDER_DROPPED_FRAMES: CounterId = CounterId(226);
 
@@ -2551,6 +2557,22 @@ pub const COUNTERS: &[CounterDef] = &[
         scope: Scope::Static,
         doc: "Open claims at which the driver's cleaning of a publication's log stood for a second: a publisher claimed and has not committed, and every subscriber and recording that is left joined the stream past the claim. Each claim counts once. The publisher limit stays within a window of the claim until the publisher commits, or until the unblock timeout, when the claim becomes a padding frame and is counted in publication.unblocked as well (spec/log-buffer.md, The driver; ADR 0237).",
         doctor: "Publishers of a stream can be told back pressured although its subscribers keep up: another publisher of the same stream stood between claim and commit, as a paused container or a thread held in a debugger does, while a subscriber was restarted. If publication.unblocked rose as well, it stood for 15 s. Find that publisher and keep claim and commit on one thread with nothing blocking between them.",
+    },
+    CounterDef {
+        id: PUBLICATION_CLOSED_OVER_CLAIM,
+        name: "publication.closed_over_claim",
+        kind: Kind::Counter,
+        scope: Scope::Static,
+        doc: "DRAFT. Shared publications the driver ended because a publisher that lives stood between claim and commit for the unblock timeout, fifteen looks a second apart, while another publisher shared the stream. Every publisher is told closed at its next claim and adds the publication again; a subscriber is told that it saw no end of the stream (ADR 0233).",
+        doctor: "A publisher's process or thread stood for 15 s between claim and commit, as a paused container or a thread held in a debugger does. Find it, keep claim and commit on one thread with nothing blocking between them, or give it an exclusive publication.",
+    },
+    CounterDef {
+        id: PUBLICATION_CLAIMS_HELD,
+        name: "publication.claims_held",
+        kind: Kind::Counter,
+        scope: Scope::Static,
+        doc: "DRAFT. Open claims for which the driver waits past the unblock timeout, because their publisher lives and has the stream to itself: nothing is lost, and its subscribers wait until it commits. Each counts once (ADR 0233).",
+        doctor: "Subscribers of a stream wait for its only publisher, which stood for 15 s between claim and commit. Find that publisher's process or thread: the stream goes on when it does.",
     },
     CounterDef {
         id: SENDER_DROPPED_FRAMES,

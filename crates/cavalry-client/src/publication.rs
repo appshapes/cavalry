@@ -68,6 +68,7 @@ impl From<ClaimError> for Offer {
             ClaimError::BackPressured => Offer::BackPressured,
             ClaimError::AdminAction => Offer::AdminAction,
             ClaimError::MaxPositionExceeded => Offer::MaxPositionExceeded,
+            ClaimError::Closed => Offer::Closed,
             ClaimError::TooLong { found, limit } => Offer::TooLong { found, limit },
         }
     }
@@ -189,7 +190,7 @@ impl Publication {
         channel: String,
         exclusive: bool,
     ) -> Result<Self, ClientError> {
-        let appender = log.appender()?;
+        let appender = log.appender_of(client_id)?;
         Ok(Self {
             log,
             appender,
@@ -247,9 +248,13 @@ impl Publication {
     }
 
     /// The position up to which this publication may write, as the driver last set it:
-    /// the slowest subscriber's position plus the publication window.
+    /// the slowest subscriber's position plus the publication window; 0 once the driver
+    /// has ended the stream.
     pub fn limit(&self) -> i64 {
-        self.limit.load_acquire()
+        // The limit first: the driver gives its counter to another publication only
+        // after it has ended this one.
+        let limit = self.limit.load_acquire();
+        if self.log.has_ended() { 0 } else { limit }
     }
 
     /// Whether a subscriber has a position on this stream, as the driver last set it,
@@ -299,7 +304,7 @@ impl Publication {
     /// and offer from here is [`Offer::Closed`]. [`Publication::close`] consumes the
     /// handle, so a publication the caller still holds is closed only with its client.
     pub fn is_closed(&self) -> bool {
-        self.shared.closed().is_some()
+        self.shared.closed().is_some() || self.log.has_ended()
     }
 
     /// Sends `remove publication`: the driver closes the log when every registration
@@ -315,6 +320,8 @@ impl Publication {
             return;
         }
         self.removed = true;
+        // Before the command: the driver that reads it finds no publisher here.
+        self.appender.give_slot_back();
         // A client that is closed has nothing registered with the driver, which
         // removed this publication's registration with the client: a command from it
         // now would read to the driver as a new client's first (ADR 0179).
