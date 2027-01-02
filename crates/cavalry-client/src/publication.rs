@@ -136,6 +136,12 @@ pub struct Publication {
     producer: Producer,
     client_id: i64,
     registration_id: i64,
+    /// This handle's own registration, which its commands name: the correlation id of
+    /// its add command, and another than `registration_id` when it joined a publication.
+    own_registration_id: i64,
+    /// Held for as long as the handle lives, for the client, which finds by it whether
+    /// this registration is still there ([`crate::Cavalry::add_destination`]).
+    _held: Arc<()>,
     session_id: i32,
     stream_id: i32,
     channel: String,
@@ -154,6 +160,8 @@ impl Publication {
         producer: Producer,
         client_id: i64,
         registration_id: i64,
+        own_registration_id: i64,
+        held: Arc<()>,
         session_id: i32,
         stream_id: i32,
         channel: String,
@@ -168,6 +176,8 @@ impl Publication {
             producer,
             client_id,
             registration_id,
+            own_registration_id,
+            _held: held,
             session_id,
             stream_id,
             channel,
@@ -237,7 +247,8 @@ impl Publication {
     }
 
     /// The id under which the driver knows this publication: the log's name, and the
-    /// first registration's id when the publication is shared.
+    /// first registration's id when the publication is shared, so that every publisher
+    /// of it gives the same one.
     pub fn registration_id(&self) -> i64 {
         self.registration_id
     }
@@ -291,7 +302,10 @@ impl Publication {
         let command = Command::RemovePublication {
             client_id: self.client_id,
             correlation_id: self.producer.next_correlation_id(),
-            registration_id: self.registration_id,
+            // This handle's own, and not the publication's, which the driver knows as
+            // another client's, or as another handle's of this one (`spec/client-protocol.md`,
+            // "Commands", remove publication).
+            registration_id: self.own_registration_id,
         };
         if let Ok(length) = command.write(&mut self.scratch) {
             let _ = self.shared.write(
