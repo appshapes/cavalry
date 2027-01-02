@@ -16,7 +16,7 @@ use super::LogError;
 use super::layout::{
     self, HEADER_LENGTH, HeaderFields, MAGIC, META_DATA_LENGTH, PARTITION_COUNT, SLOT_LENGTH, Tail,
 };
-use crate::sync::{AtomicI32, AtomicI64, AtomicU64, Ordering, UnsafeCell};
+use crate::sync::{AtomicI32, AtomicI64, AtomicU64, Ordering, UnsafeCell, fence};
 
 /// The header: the magic as the atomic the creator stores last and a reader loads
 /// first, then the other fields as bytes. The same protocol as the counters file's.
@@ -287,6 +287,45 @@ impl FrameCells {
         bytes
     }
 
+    /// The look after the handlers (`spec/log-buffer.md`, "A reader the driver no longer
+    /// counts"; ADR 0232): whether this frame, at which a read began, is still committed
+    /// and still of the term `term_id`. The fence keeps every load the handlers made
+    /// before the loads here: a handler that read a byte the cleaning or a later term
+    /// wrote finds the word that was stored before that byte, and not the old one.
+    #[cfg_attr(cavalry_unchecked, allow(dead_code))]
+    #[inline(always)]
+    pub(crate) fn is_still_of(&self, term_id: i32) -> bool {
+        if !self.is_still_committed() {
+            return false;
+        }
+        // SAFETY: the four bytes at 12 of `rest` are bytes 20 to 24 of the header, the
+        // term id, inside the cell. The word was just acquired with a positive length,
+        // so they are complete; if the driver, which no longer counts this reader,
+        // starts to clean the frame between the two loads, they are read while they are
+        // zeroed, which is why the read is volatile and its value is compared with the
+        // one expected and used for nothing else: any other value is the answer "no".
+        let found = self
+            .rest
+            .with(|p| unsafe { p.cast::<[u8; 4]>().add(3).read_volatile() });
+        i32::from_le_bytes(found) == term_id
+    }
+
+    /// The first half of [`FrameCells::is_still_of`]: the fence and the frame's length.
+    #[cfg_attr(cavalry_unchecked, allow(dead_code))]
+    #[inline(always)]
+    fn is_still_committed(&self) -> bool {
+        fence(Ordering::Acquire);
+        layout::frame_word_length(self.word.load(Ordering::Acquire)) > 0
+    }
+
+    /// Cleaning, the first store of a range, to its first frame cell: the word to zero
+    /// and a release fence, so that whoever sees any later store of the cleaning sees
+    /// this one ([`FrameCells::is_still_of`]; ADR 0232).
+    pub(crate) fn clean_begin(&self) {
+        self.word.store(0, Ordering::Relaxed);
+        fence(Ordering::Release);
+    }
+
     /// Cleaning, for the frame cells after the first in a range: everything to zero
     /// with plain and relaxed stores; the first cell's `clean_first` publishes them.
     pub(crate) fn clean_rest(&self) {
@@ -354,6 +393,25 @@ mod tests {
             cells.read(length + 1),
             Err(LogError::Length { .. })
         ));
+    }
+
+    /// The look after the handlers, without a mapping, so that Miri runs its one plain
+    /// read (ADR 0232): a committed frame of the term, one of another term, and the frame
+    /// from the first store of its cleaning on.
+    #[test]
+    fn a_frame_is_still_of_its_term_until_its_cleaning_begins() {
+        let cells = FrameCells::zeroed();
+        assert!(!cells.is_still_of(-5), "never written");
+        let claimed = layout::claim_header(&fields().default_frame_header(), 64, 40, -5, 0);
+        cells.claim(&claimed);
+        assert!(!cells.is_still_of(-5), "claimed and not committed");
+        cells.publish(layout::frame_word(&layout::committed_header(&claimed)));
+        assert!(cells.is_still_of(-5));
+        assert!(!cells.is_still_of(-2), "three terms on");
+        cells.clean_begin();
+        assert!(!cells.is_still_of(-5), "the cleaning has begun");
+        cells.clean_first();
+        assert_eq!(cells.word(), 0);
     }
 
     #[test]
@@ -503,6 +561,126 @@ mod loom_tests {
                 let word = cells.word();
                 if layout::frame_word_length(word) > 0 {
                     assert_eq!(cells.header(word), committed);
+                    break;
+                }
+                thread::yield_now();
+            }
+            receiver.join().unwrap();
+        });
+    }
+
+    /// The look after the handlers against the driver's cleaning of a range that begins at
+    /// the frame (`spec/log-buffer.md`, "A reader the driver no longer counts"; ADR
+    /// 0232): a reader that the driver no longer counts reads a byte further on while the
+    /// range is cleaned, and then looks. Whenever the byte was gone, the look finds the
+    /// frame gone as well. The byte is an atomic here, with relaxed accesses as weak as
+    /// the plain ones of the mapping: loom refuses a plain race, and the order is what
+    /// the model is for. Without the release fence of `clean_begin`, or without the
+    /// acquire fence of `is_still_of`, it fails.
+    #[test]
+    fn a_look_after_the_handler_finds_the_cleaning_it_ran_beside() {
+        loom::model(|| {
+            let word = Arc::new(FrameCells::zeroed());
+            let later_byte = Arc::new(AtomicU64::new(7));
+            let default = fields().default_frame_header();
+            let committed =
+                layout::committed_header(&layout::claim_header(&default, 64, 40, -5, 0));
+            word.publish(layout::frame_word(&committed));
+            let driver = {
+                let (word, later_byte) = (Arc::clone(&word), Arc::clone(&later_byte));
+                thread::spawn(move || {
+                    word.clean_begin();
+                    later_byte.store(0, Ordering::Relaxed);
+                })
+            };
+            let found = later_byte.load(Ordering::Relaxed);
+            // `is_still_of` without its second load, the plain read of the term id, which
+            // the cleaning may race: its value can only turn the answer to "no".
+            let still_there = word.is_still_committed();
+            assert!(
+                found == 7 || !still_there,
+                "a byte went and the look passed"
+            );
+            driver.join().unwrap();
+        });
+    }
+
+    /// A frame of an earlier term, committed, as a range to be cleaned begins with.
+    fn an_old_frame() -> FrameCells {
+        let cells = FrameCells::zeroed();
+        let old = layout::claim_header(&fields().default_frame_header(), 64, 40, -5, 0);
+        cells.claim(&old);
+        cells.publish(layout::frame_word(&layout::committed_header(&old)));
+        cells
+    }
+
+    /// What the cleaning's last store holds, with its first store in front (ADR 0232): the
+    /// publisher that comes round to the partition. The driver cleans the range and raises
+    /// the limit with release; the publisher acquires the limit and claims. It finds both
+    /// frames of the range all zero, its writes race none of the cleaning's, and a reader
+    /// that acquires its commit reads its header whole.
+    #[test]
+    fn a_publisher_that_acquired_the_limit_finds_the_range_clean() {
+        loom::model(|| {
+            let frames = Arc::new([an_old_frame(), an_old_frame()]);
+            let limit = Arc::new(AtomicI64::new(0));
+            let driver = {
+                let (frames, limit) = (Arc::clone(&frames), Arc::clone(&limit));
+                thread::spawn(move || {
+                    frames[0].clean_begin();
+                    frames[1].clean_rest();
+                    frames[0].clean_first();
+                    limit.store(1, Ordering::Release);
+                })
+            };
+            while limit.load(Ordering::Acquire) == 0 {
+                thread::yield_now();
+            }
+            for frame in frames.iter() {
+                assert_eq!(frame.word(), 0);
+                // SAFETY: the limit was acquired, so the cleaning is over, and this thread
+                // is the one publisher; loom checks that claim.
+                let rest = frame.rest.with(|p| unsafe { p.read() });
+                assert_eq!(rest, [0; FRAME_HEADER_LENGTH - 8]);
+            }
+            let next = layout::claim_header(&fields().default_frame_header(), 0, 40, -2, 0);
+            frames[0].claim(&next);
+            let committed = layout::committed_header(&next);
+            frames[0].publish(layout::frame_word(&committed));
+            assert_eq!(frames[0].header(frames[0].word()), committed);
+            driver.join().unwrap();
+        });
+    }
+
+    /// The receiver, which cleans an image's term and later inserts in it on the one
+    /// thread, beside a reader that looks at the range's first frame all the while
+    /// (`spec/udp.md`, "The receiver"; ADR 0232). The insert takes a word of 0 for "not
+    /// yet written" only after the whole cleaning, its own; and the reader, which reads
+    /// nothing at 0 from either store of the cleaning, gets the new frame whole.
+    #[test]
+    fn a_reader_beside_a_cleaning_and_an_insert_gets_the_new_frame_whole() {
+        loom::model(|| {
+            let cells = Arc::new(an_old_frame());
+            let claimed = layout::claim_header(&fields().default_frame_header(), 64, 72, -2, 7);
+            let inserted = layout::committed_header(&claimed);
+            let receiver = {
+                let cells = Arc::clone(&cells);
+                thread::spawn(move || {
+                    cells.clean_begin();
+                    cells.clean_first();
+                    assert_eq!(cells.word(), 0, "the insert's own look");
+                    let mut rest = [0u8; FRAME_HEADER_LENGTH - 8];
+                    rest.copy_from_slice(&inserted[8..]);
+                    cells.insert_rest(&rest);
+                    cells.publish(layout::frame_word(&inserted));
+                })
+            };
+            loop {
+                let word = cells.word();
+                // The earlier term's word is the uncounted reader's case, which the look
+                // is for; a counted reader comes here only after the cleaning.
+                if layout::frame_word_length(word) == 72 {
+                    assert_eq!(cells.header(word), inserted);
                     break;
                 }
                 thread::yield_now();

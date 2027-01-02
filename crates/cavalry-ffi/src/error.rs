@@ -523,6 +523,8 @@ mod tests {
             (Fault::END_NOT_SEEN, CAVALRY_ERR_FAULT_IMAGE_END_NOT_SEEN),
             (Fault::GONE, CAVALRY_ERR_FAULT_IMAGE),
             ("version", CAVALRY_ERR_FAULT_IMAGE),
+            (Fault::TERM, CAVALRY_ERR_FAULT_IMAGE),
+            (Fault::OVERWRITTEN, CAVALRY_ERR_FAULT_IMAGE),
         ] {
             let fault = Fault::Image {
                 session_id: i32::MIN,
@@ -531,10 +533,10 @@ mod tests {
             };
             assert_eq!(fault_code(&fault), code, "{reason}");
             assert_eq!(set_fault(&fault), code, "{reason}");
-            // The two of ADR 0220 are whole in the buffer, with the longest session and
-            // position too. The older `gone` is longer than it and keeps its head and its
-            // anchor.
-            if code != CAVALRY_ERR_FAULT_IMAGE {
+            // The two of ADR 0220 and the two of ADR 0232 are whole in the buffer, with the
+            // longest session and position too. The older `gone` is longer than it and keeps
+            // its head and its anchor.
+            if reason != Fault::GONE {
                 assert_eq!(
                     String::from_utf8(message()).expect("UTF-8"),
                     fault.to_string(),
