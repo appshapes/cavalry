@@ -83,16 +83,36 @@ request opens.
 3. Run it twenty times in a row where CI runs it, at a branch that is pushed. Which
    command depends on the test.
 
-   A heavy test, as `cluster` is, runs on `kip`:
+   A heavy test, as `cluster` is, runs on `kip`. `kip` is not made new for each run,
+   so a run at a branch that no person has read holds the terms of
+   [ADR 0228](../decisions/0228-run-a-sessions-branch-on-kip-before-a-person-has-read-it.md).
+   [Run it by hand](read-the-nightly-run-of-the-heavy-tests.md#run-it-by-hand) gives
+   the commands for them and what each result means. Start the run only when all
+   three hold:
+
+   - `python3 scripts/agent-work.py <commit>`, with the commit at the branch's head,
+     exits 0, and every account that wrote the branch's commits has write access to
+     this repository. When one of the two fails, the branch holds an app's work, the
+     agent's on GitHub or Dependabot's, and a person reads those commits first.
+   - `gh run list --workflow heavy.yml --limit 5` shows no run in progress or waiting.
+     `kip` takes one job at a time and GitHub keeps one run waiting: a run started
+     while another waits takes its place, and GitHub cancels the one that waited, a
+     night's among them.
+   - The night's run, due at 05:37 UTC, cannot be kept waiting. Start none from 05:00
+     UTC until the night's run has ended, and none before 05:00 UTC that could still
+     be going at 05:37 UTC. A run takes the build and twenty times the `passed in N s`
+     of step 2, and at most the job's bound of 90 minutes ("When it does not work",
+     below).
+
+   Then start it:
 
    ```sh
    gh workflow run heavy.yml -f branch=<branch> -f arguments='-p cavalry-raft --test cluster'
    ```
 
    The workflow reads the branch's head on a hosted runner and runs the script of
-   step 2 at that commit on `kip`, as the job `heavy (kip)`. `kip` takes one job at a
-   time, so a run waits behind the night's, which starts at 05:37 UTC. The Mac's
-   twenty runs are step 2, on a Mac.
+   step 2 at that commit on `kip`, as the job `heavy (kip)`. The Mac's twenty runs are
+   step 2, on a Mac.
 
    A light test, any test that `heavy-tests.txt` does not list, runs on both of CI's
    hosted runners, at a branch that holds both `scripts/test-times.sh` and
