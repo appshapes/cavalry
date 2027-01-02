@@ -270,7 +270,10 @@ fn publisher(exclusive: bool) {
                 print!("{all}");
                 println!("end");
             }
-            other => panic!("P does not know {other}"),
+            other => match other.strip_prefix("count from ") {
+                Some(from) => number = from.parse().expect("a number"),
+                None => panic!("P does not know {other}"),
+            },
         }
     }
 }
@@ -1573,6 +1576,166 @@ fn play_dropped(name: &str, exclusive: bool, held: u64, lets_go: bool) -> Result
     })
 }
 
+/// What a reader of every image was handed and told, and when.
+#[derive(Default)]
+struct All {
+    got: Vec<(Instant, i32, u64)>,
+    faults: Vec<(Instant, String)>,
+    /// Each image, when it came, and when it went.
+    images: Vec<(i32, Instant, Option<Instant>)>,
+}
+
+/// P, alone on a shared stream, hangs in a claim and is killed `hung` seconds later. A new
+/// process adds the same publication 2 s after that and publishes ten messages, 100 ms
+/// apart. One reader is there from the start and reads every image.
+fn play_restarted(name: &str, hung: u64) -> Result<Outcome, String> {
+    let dir = TestDir::new(name);
+    let (_near, near) = dir.driver("near");
+    let all = Arc::new(Mutex::new(All::default()));
+    let end = Arc::new(AtomicBool::new(false));
+    let (all_by, end_by, at) = (Arc::clone(&all), Arc::clone(&end), near.clone());
+    let reader = std::thread::spawn(move || {
+        let mut client = Cavalry::connect_to(at).expect("the reader connects");
+        let mut subscription = client
+            .add_subscription(IPC, STREAM)
+            .expect("a subscription");
+        while !end_by.load(Ordering::Acquire) {
+            let mut got = Vec::new();
+            let polled = subscription.poll(
+                |body, header| got.push((Instant::now(), header.session_id(), read_body(body).1)),
+                64,
+            );
+            let now = Instant::now();
+            let here: Vec<i32> = subscription
+                .images()
+                .iter()
+                .map(|image| image.session_id())
+                .collect();
+            let mut all = all_by.lock().expect("all");
+            let nothing = got.is_empty();
+            all.got.extend(got);
+            for &session in &here {
+                if !all.images.iter().any(|image| image.0 == session) {
+                    all.images.push((session, now, None));
+                }
+            }
+            for image in &mut all.images {
+                if !here.contains(&image.0) && image.2.is_none() {
+                    image.2 = Some(now);
+                }
+            }
+            if let Err(fault) = polled {
+                all.faults.push((now, fault.reason().to_string()));
+                if matches!(fault, Fault::Closed) {
+                    return;
+                }
+            }
+            drop(all);
+            if nothing {
+                std::thread::sleep(Duration::from_micros(200));
+            }
+        }
+    });
+    let mut p = Held::start("publisher", &near, IPC);
+    assert_eq!(p.hear(), "ready");
+    wait("the reader joins", Duration::from_secs(20), || {
+        !all.lock().expect("all").images.is_empty()
+    });
+    for _ in 0..3 {
+        p.say("one");
+        assert_eq!(p.hear(), "ok");
+    }
+    p.say("hold");
+    let held = p.hear();
+    let stood = Instant::now();
+    std::thread::sleep(Duration::from_secs(hung));
+    p.child.kill().expect("P is killed");
+    p.child.wait().expect("P has gone");
+    std::thread::sleep(Duration::from_secs(2));
+    let mut next = Held::start("publisher", &near, IPC);
+    assert_eq!(next.hear(), "ready");
+    next.say("count from 1000");
+    let mut sent = Vec::new();
+    for _ in 0..10 {
+        next.say("one");
+        if next.hear() != "ok" {
+            break;
+        }
+        sent.push(Instant::now());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let of_next = |all: &All| all.got.iter().filter(|got| got.2 >= 1000).count();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < deadline && of_next(&all.lock().expect("all")) < sent.len() {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // An end or a fault of the old image may come after the last message.
+    std::thread::sleep(Duration::from_secs(8));
+    end.store(true, Ordering::Release);
+    reader.join().expect("the reader ends");
+    let told = next.told();
+    let all = all.lock().expect("all");
+    let since = |at: Instant| at.saturating_duration_since(stood).as_secs_f64();
+    let first = all.got.iter().find(|got| got.2 >= 1000);
+    let mut said = vec![
+        held,
+        format!("P hung for {hung} s and was killed; all times are since it hung"),
+        format!(
+            "the new P sent its first at {:.2} s, and the reader had it at {}",
+            sent.first().map_or(0.0, |&at| since(at)),
+            first.map_or("no time".to_string(), |got| format!(
+                "{:.2} s",
+                since(got.0)
+            ))
+        ),
+        format!(
+            "WAITED {}",
+            first.map_or("for ever".to_string(), |got| format!(
+                "{:.2} s",
+                got.0.saturating_duration_since(sent[0]).as_secs_f64()
+            ))
+        ),
+    ];
+    for (session, came, went) in &all.images {
+        said.push(format!(
+            "an image came at {:.2} s and {}, with messages {:?}",
+            since(*came),
+            went.map_or("stayed".to_string(), |at| format!(
+                "went at {:.2} s",
+                since(at)
+            )),
+            all.got
+                .iter()
+                .filter(|got| got.1 == *session)
+                .map(|got| got.2)
+                .collect::<Vec<_>>()
+        ));
+    }
+    said.push(format!(
+        "the reader was told {:?}",
+        all.faults
+            .iter()
+            .map(|(at, fault)| format!("{fault} at {:.2} s", since(*at)))
+            .collect::<Vec<_>>()
+    ));
+    let mut wrong = Vec::new();
+    let numbers: Vec<u64> = all.got.iter().map(|got| got.2).collect();
+    let owed: Vec<u64> = (0..3).chain(told.iter().map(|sent| sent.2)).collect();
+    if numbers != owed {
+        wrong.push(format!(
+            "TOLD AND MISSING, or twice, or out of order: told {owed:?}, read {numbers:?}"
+        ));
+    }
+    if !all.faults.is_empty() {
+        wrong.push("A FAULT FOR NOTHING: nobody who was alive stood in the stream".to_string());
+    }
+    Ok(Outcome {
+        wrong,
+        said,
+        went_on: all.images.len() == 1 && all.images[0].2.is_none(),
+    })
+}
+
 fn main() {
     match std::env::var(ROLE).as_deref() {
         Ok("publisher") => return publisher(false),
@@ -1792,6 +1955,22 @@ fn main() {
                             .spawn(move || play_fragments(name, *exclusive, *first, *thread_alone)),
                     )
                 })
+                .collect();
+            for (name, thread) in running {
+                report(name, thread.join());
+            }
+        });
+    }
+    let restarted: Vec<(String, u64)> = [("restarted-hung-3", 3), ("restarted-hung-17", 17)]
+        .into_iter()
+        .filter(|(name, _)| chosen(name))
+        .flat_map(|(name, hung)| (0..rounds).map(move |n| (format!("{name}-r{n}"), hung)))
+        .collect();
+    for batch in restarted.chunks(wide) {
+        std::thread::scope(|scope| {
+            let running: Vec<_> = batch
+                .iter()
+                .map(|(name, hung)| (name, scope.spawn(move || play_restarted(name, *hung))))
                 .collect();
             for (name, thread) in running {
                 report(name, thread.join());
