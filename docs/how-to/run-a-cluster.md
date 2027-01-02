@@ -965,7 +965,13 @@ directories](#after-a-quorum-has-lost-its-log-directories) first.
   change](promote-a-standby.md#if-a-voter-loses-its-log-directory-during-the-change).
 - `WARN cluster.standby_vote_requests`: this member is a standby, and a member
   whose string gives it a vote asked it for one. It gave none. The two ran with
-  strings that differ. Read the voters in every member's `note
+  strings that differ. That is so while a voter that runs is made a standby: go on with
+  the steps of that change. When a voter has lost its log directory during the change, do
+  first what [If a voter loses its log directory during the
+  change](promote-a-standby.md#if-a-voter-loses-its-log-directory-during-the-change) says:
+  that voter can have to run with the older string until it has caught up, and with the
+  cluster's string too early it can cost a committed entry. If no such change was made since
+  this member started, read the voters in every member's `note
   cluster-member` line, which are one set where the strings agree. Read [Before you stop
   a member](#before-you-stop-a-member), and start the member whose line differs with the
   cluster's string. A member whose host holds
