@@ -3,7 +3,7 @@
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::thread::JoinHandle;
 
 use std::time::{Duration, Instant};
@@ -311,10 +311,24 @@ pub struct Cavalry {
     registrations: spsc::Producer<Registration>,
     replay_registrations: spsc::Producer<ReplayRegistration>,
     recording_registrations: spsc::Producer<RecordingRegistration>,
+    /// This client's registrations of publications, for the commands that name one.
+    /// Each add drops those whose handle has gone, and the driver's 1,024 registrations
+    /// bound the rest.
+    publications: Vec<PublisherRegistration>,
     conductor: Option<JoinHandle<()>>,
     /// The client's watch, where it has one (ADR 0177).
     watch: Option<JoinHandle<()>>,
     scratch: Vec<u8>,
+}
+
+/// One registration of a publication by this client.
+struct PublisherRegistration {
+    /// The publication's: what its handles give, and its log's name.
+    registration_id: i64,
+    /// This registration's own: the correlation id of its add command.
+    own_registration_id: i64,
+    /// Alive while the handle is.
+    held: Weak<()>,
 }
 
 impl Cavalry {
@@ -628,6 +642,7 @@ impl Cavalry {
             registrations,
             replay_registrations,
             recording_registrations,
+            publications: Vec::new(),
             conductor: Some(handle),
             watch,
             scratch,
@@ -786,6 +801,7 @@ impl Cavalry {
         };
         match self.request(&command, correlation_id, name)? {
             Response::PublicationReady {
+                correlation_id: own_registration_id,
                 registration_id,
                 session_id,
                 stream_id: ready_stream,
@@ -817,6 +833,14 @@ impl Cavalry {
                             what: format!("limit counter id {limit_counter_id}"),
                         })?,
                     )?;
+                let held = Arc::new(());
+                self.publications
+                    .retain(|registration| registration.held.strong_count() > 0);
+                self.publications.push(PublisherRegistration {
+                    registration_id,
+                    own_registration_id,
+                    held: Arc::downgrade(&held),
+                });
                 Publication::new(
                     log,
                     limit,
@@ -824,6 +848,8 @@ impl Cavalry {
                     self.ring.producer(DRIVER_TIMEOUT)?,
                     self.client_id,
                     registration_id,
+                    own_registration_id,
+                    held,
                     session_id,
                     stream_id,
                     channel.to_string(),
@@ -1050,6 +1076,20 @@ impl Cavalry {
         channel: &str,
         add: bool,
     ) -> Result<(), ClientError> {
+        // The caller names the publication, and the command names a registration of this
+        // client's on it: another id when its handle joined (`spec/client-protocol.md`,
+        // "Commands"). With no handle there, the id goes as it is, and the driver
+        // refuses it.
+        let registration_id = self
+            .publications
+            .iter()
+            .find(|registration| {
+                registration.registration_id == registration_id
+                    && registration.held.strong_count() > 0
+            })
+            .map_or(registration_id, |registration| {
+                registration.own_registration_id
+            });
         let correlation_id = self.producer.next_correlation_id();
         let (command, name) = if add {
             (
