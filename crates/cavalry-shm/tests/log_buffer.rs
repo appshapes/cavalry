@@ -2469,7 +2469,7 @@ fn a_closed_tail_gives_nobody_a_place_past_its_end() {
         let (end, furthest) = std::thread::scope(|scope| {
             let publishers: Vec<_> = (0..4)
                 .map(|client| {
-                    let mut appender = log.appender_of(client).expect("an appender");
+                    let mut appender = log.appender_of(client, client).expect("an appender");
                     assert!(appender.has_slot());
                     let stop = &stop;
                     scope.spawn(move || {
@@ -2511,7 +2511,7 @@ fn a_stream_that_ended_takes_no_claim_whatever_the_limit_says() {
     for log_type in [LogType::Concurrent, LogType::Exclusive] {
         let dir = Dir::new("ended");
         let log = LogBuffers::create(&dir.0, &fields(log_type)).expect("a log");
-        let mut appender = log.appender_of(7).expect("an appender");
+        let mut appender = log.appender_of(7, 7).expect("an appender");
         appender.offer(&[1; 32], i64::MAX, 0).expect("a message");
         log.set_connected(true).expect("connected");
         log.set_ended().expect("ended");
@@ -2542,7 +2542,7 @@ fn a_log_has_a_slot_for_each_of_twenty_six_publishers() {
     let dir = Dir::new("slots");
     let log = LogBuffers::create(&dir.0, &fields(LogType::Concurrent)).expect("a log");
     let mut appenders: Vec<_> = (0..27)
-        .map(|client| log.appender_of(client).expect("an appender"))
+        .map(|client| log.appender_of(client, client).expect("an appender"))
         .collect();
     assert!(!appenders[26].has_slot() && appenders[25].has_slot());
     assert!(appenders[26].offer(&[1; 32], i64::MAX, 0).is_ok());
@@ -2556,7 +2556,7 @@ fn a_log_has_a_slot_for_each_of_twenty_six_publishers() {
     assert_eq!(word(4), Some(cavalry_shm::log::layout::NO_CLAIM));
     appenders[3].give_slot_back();
     assert_eq!(word(3), None);
-    let again = log.appender_of(40).expect("an appender");
+    let again = log.appender_of(40, 40).expect("an appender");
     assert!(again.has_slot());
     assert_eq!(word(40), Some(cavalry_shm::log::layout::NO_CLAIM));
 }

@@ -190,7 +190,7 @@ impl Publication {
         channel: String,
         exclusive: bool,
     ) -> Result<Self, ClientError> {
-        let appender = log.appender_of(client_id)?;
+        let appender = log.appender_of(client_id, own_registration_id)?;
         Ok(Self {
             log,
             appender,

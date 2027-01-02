@@ -799,6 +799,7 @@ impl LogBuffers {
                 cells.client_id().map(|client_id| PublisherSlot {
                     index,
                     client_id,
+                    registration_id: cells.registration_id(),
                     word: cells.word(),
                 })
             })
@@ -1014,10 +1015,16 @@ impl LogBuffers {
     /// of a publisher that lives. In an exclusive log it says so once, for as long as it
     /// has the slot. With every slot taken it has none, and the driver takes it for one
     /// that may write anywhere.
-    pub fn appender_of(&self, client_id: i64) -> Result<TermAppender, LogError> {
+    pub fn appender_of(
+        &self,
+        client_id: i64,
+        registration_id: i64,
+    ) -> Result<TermAppender, LogError> {
         let mut appender = TermAppender::new(Arc::clone(&self.mapped))?;
         let publishers = &self.mapped.meta().publishers;
-        appender.own = publishers.iter().position(|cells| cells.take(client_id));
+        appender.own = publishers
+            .iter()
+            .position(|cells| cells.take(client_id, registration_id));
         if appender.exclusive.is_none() {
             appender.slot = appender.own;
         } else if let Some(cells) = publisher(&self.mapped, appender.own) {
@@ -1094,6 +1101,9 @@ pub struct PublisherSlot {
     pub index: usize,
     /// The client whose publisher it is.
     pub client_id: i64,
+    /// The registration whose publisher took the slot: the correlation id of its `add
+    /// publication`. `None` while it is being taken.
+    pub registration_id: Option<i64>,
     /// The lowest position at which the publisher may have an open claim, or
     /// [`layout::NO_CLAIM`].
     pub word: i64,
@@ -2552,8 +2562,8 @@ mod a_live_claim_behind_a_dead_one {
     fn a_fresh_claim_before_the_next_frame_is_read_or_refused() {
         let dir = Dir::new("next-frame");
         let log = log(&dir);
-        let mut dead = log.appender_of(DEAD).unwrap();
-        let mut live = log.appender_of(LIVE).unwrap();
+        let mut dead = log.appender_of(DEAD, DEAD).unwrap();
+        let mut live = log.appender_of(LIVE, LIVE).unwrap();
         let mut next = log.appender().unwrap();
         let mut reader = log.reader(0).unwrap();
 
@@ -2585,8 +2595,8 @@ mod a_live_claim_behind_a_dead_one {
     fn a_fresh_claim_at_the_end_of_the_term_is_read_or_refused() {
         let dir = Dir::new("end-of-term");
         let log = log(&dir);
-        let mut dead = log.appender_of(DEAD).unwrap();
-        let mut live = log.appender_of(LIVE).unwrap();
+        let mut dead = log.appender_of(DEAD, DEAD).unwrap();
+        let mut live = log.appender_of(LIVE, LIVE).unwrap();
         let mut reader = log.reader(0).unwrap();
         for _ in 0..T / FRAME - 2 {
             dead.offer(b"a filler", i64::MAX, 0).unwrap();
@@ -2636,7 +2646,7 @@ mod a_live_claim_behind_a_dead_one {
             HeaderFields::new(LogType::Exclusive, 42, -5, T, 1408, T / 2, 1, 1001).unwrap();
         let log = LogBuffers::create(&dir.0, &fields).unwrap();
         log.set_connected(true).unwrap();
-        let mut held = log.appender_of(LIVE).unwrap();
+        let mut held = log.appender_of(LIVE, LIVE).unwrap();
         let mut claim = held.try_claim(200, i64::MAX).unwrap();
         claim.body().fill(0x28);
         std::mem::forget(claim);
@@ -2677,7 +2687,7 @@ mod a_live_claim_behind_a_dead_one {
         for at in 0..3 {
             let dir = Dir::new(&format!("inside-a-look-{at}"));
             let log = Arc::new(log(&dir));
-            let mut held = log.appender_of(LIVE).unwrap();
+            let mut held = log.appender_of(LIVE, LIVE).unwrap();
             std::mem::forget(held.try_claim(8, i64::MAX).unwrap());
             let (look, beside) = look_beside(&log, 0, at, |log| {
                 let word = log.mapped.frame(0, 0).word();
@@ -2711,7 +2721,7 @@ mod a_live_claim_behind_a_dead_one {
                     HeaderFields::new(LogType::Exclusive, 42, -5, T, 1408, T / 2, 1, 1001).unwrap();
                 let log = Arc::new(LogBuffers::create(&dir.0, &fields).unwrap());
                 log.set_connected(true).unwrap();
-                let mut held = log.appender_of(LIVE).unwrap();
+                let mut held = log.appender_of(LIVE, LIVE).unwrap();
                 let place = if with_its_term { T - FRAME } else { 0 };
                 while held.position().unwrap() < i64::from(place) {
                     held.offer(&[7; 8], i64::MAX, 0).unwrap();
@@ -2747,7 +2757,7 @@ mod a_live_claim_behind_a_dead_one {
             HeaderFields::new(LogType::Exclusive, 42, -5, T, 1408, T / 2, 1, 1001).unwrap();
         let log = LogBuffers::create(&dir.0, &fields).unwrap();
         log.set_connected(true).unwrap();
-        let mut held = log.appender_of(LIVE).unwrap();
+        let mut held = log.appender_of(LIVE, LIVE).unwrap();
         let (_, term_id, _, after) = held.place(2 * FRAME, i64::MAX).unwrap();
         assert_eq!(log.producer_position().unwrap(), after);
         let header = |at| layout::claim_header(&held.default_header, at, 40, term_id, 0);
@@ -2775,7 +2785,7 @@ mod a_live_claim_behind_a_dead_one {
         let dir = Dir::new("nobody-dead");
         let log = log(&dir);
         let mut first = log.appender().unwrap();
-        let mut live = log.appender_of(LIVE).unwrap();
+        let mut live = log.appender_of(LIVE, LIVE).unwrap();
         let mut next = log.appender().unwrap();
         let mut reader = log.reader(0).unwrap();
 
@@ -2802,8 +2812,8 @@ mod a_live_claim_behind_a_dead_one {
     fn a_claim_whose_header_is_written_is_not_padded_over() {
         let dir = Dir::new("header-there");
         let log = log(&dir);
-        let mut dead = log.appender_of(DEAD).unwrap();
-        let mut live = log.appender_of(LIVE).unwrap();
+        let mut dead = log.appender_of(DEAD, DEAD).unwrap();
+        let mut live = log.appender_of(LIVE, LIVE).unwrap();
         let mut next = log.appender().unwrap();
         let mut reader = log.reader(0).unwrap();
 

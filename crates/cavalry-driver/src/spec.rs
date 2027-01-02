@@ -98,6 +98,12 @@ pub const MAX_CLIENTS: usize = 256;
 /// How many publication registrations the driver holds, shared or not.
 pub const MAX_PUBLICATIONS: usize = 1024;
 
+/// How many publishers the driver holds that it has seen in no slot of their log (ADR
+/// 0233): one for each registration, and as many again whose client has gone while its
+/// process may live. An `add publication` past it is refused, as one past
+/// [`MAX_PUBLICATIONS`].
+pub const MAX_WITHOUT_SLOT: usize = 2 * MAX_PUBLICATIONS;
+
 /// How many counters clients have added with `add counter` and not removed, whichever
 /// client: one record of the counters file each (`spec/client-protocol.md`, "Sizes";
 /// ADR 0062).
