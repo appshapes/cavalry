@@ -54,13 +54,14 @@ use cavalry_shm::counters::generated::{
     CLIENT_PROTOCOL_REJECTED_COMMAND, CLIENT_TIMED_OUT, COMMAND_RING_REJECTED_RECORD,
     COMMAND_RING_REJECTED_TAIL, COMMAND_RING_UNBLOCKED, CONDUCTOR_IDLE_STRATEGY,
     DRIVER_LOG_CREATE_FAILED, DRIVER_REGISTRY_FULL, IMAGE_HWM_POSITION, IMAGE_REBUILD_POSITION,
-    IMAGE_REMOVED, LOG_BUFFER_REJECTED_POSITION, LOG_BUFFER_REJECTED_TAIL,
-    PUBLICATION_ADD_DEFERRED, PUBLICATION_ADD_DEFERRED_TIMED_OUT, PUBLICATION_ADD_DEFERRED_WAITING,
-    PUBLICATION_LIMIT, PUBLICATION_POSITION, PUBLICATION_UNBLOCKED, RECORDING_ARMED,
-    RECORDING_ARMED_DROPPED, RECORDING_ARMED_FAILED, RECORDING_ARMED_STARTED, RECORDING_BYTES,
-    RECORDING_CATALOG_FULL, RECORDING_CATALOG_TRUNCATED, RECORDING_CUT_TO_SYNCED,
-    RECORDING_DELETED, RECORDING_FILES_REMOVED, RECORDING_INDEX_REWRITTEN, RECORDING_INVALIDATED,
-    RECORDING_POSITION, RECORDING_RECOVERED, RECORDING_RETENTION_FAILED, RECORDING_SLOT_DROPPED,
+    IMAGE_REMOVED, LOG_BUFFER_REJECTED_FRAME, LOG_BUFFER_REJECTED_POSITION,
+    LOG_BUFFER_REJECTED_TAIL, PUBLICATION_ADD_DEFERRED, PUBLICATION_ADD_DEFERRED_TIMED_OUT,
+    PUBLICATION_ADD_DEFERRED_WAITING, PUBLICATION_CLEANING_HELD, PUBLICATION_LIMIT,
+    PUBLICATION_POSITION, PUBLICATION_UNBLOCKED, RECORDING_ARMED, RECORDING_ARMED_DROPPED,
+    RECORDING_ARMED_FAILED, RECORDING_ARMED_STARTED, RECORDING_BYTES, RECORDING_CATALOG_FULL,
+    RECORDING_CATALOG_TRUNCATED, RECORDING_CUT_TO_SYNCED, RECORDING_DELETED,
+    RECORDING_FILES_REMOVED, RECORDING_INDEX_REWRITTEN, RECORDING_INVALIDATED, RECORDING_POSITION,
+    RECORDING_RECOVERED, RECORDING_RETENTION_FAILED, RECORDING_SLOT_DROPPED,
     RECORDING_START_FAILED, RECORDING_STARTED, RECORDING_STOPPED, RECORDING_SYNCED_POSITION,
     RECORDING_TRUNCATED, REPLAY_ENDED, REPLAY_FAILED, REPLAY_NOT_CONNECTED, REPLAY_POSITION,
     REPLAY_START_FAILED, REPLAY_STARTED, REPLAY_STOPPED, SENDER_BYTES_UNSENT,
@@ -894,6 +895,9 @@ struct Publication {
     consumer_position: i64,
     /// Up to where the log is zero behind the consumer position.
     clean_position: i64,
+    /// Up to where the cleaning has found every frame committed: the end of a frame, at
+    /// or past the clean position (ADR 0237).
+    committed_position: i64,
     /// The limit last stored.
     last_limit: i64,
     /// The connected flag as last stored to the log header: raised in the limit pass
@@ -904,8 +908,11 @@ struct Publication {
     /// at most once per [`spec::PRODUCER_POSITION_INTERVAL`] (ADR 0022, ADR 0032).
     producer: i64,
     producer_loaded_at: i64,
-    /// The consumer position that has not moved, and since when.
+    /// The consumer position, or the open claim below it that the cleaning stands at,
+    /// that has not moved, and since when.
     stalled: Option<(i64, i64)>,
+    /// The open claim last counted in `publication.cleaning_held`: each counts once.
+    held_at: Option<i64>,
     /// The end of stream position and when it was stored.
     closing: Option<(i64, i64)>,
     /// Whether `unavailable image` has gone to its images: once, when every subscriber
@@ -1410,6 +1417,8 @@ struct Statics {
     command_ring_rejected_record: Counter,
     log_buffer_rejected_position: Counter,
     log_buffer_rejected_tail: Counter,
+    log_buffer_rejected_frame: Counter,
+    publication_cleaning_held: Counter,
     recording_started: Counter,
     recording_stopped: Counter,
     recording_truncated: Counter,
@@ -1458,6 +1467,8 @@ impl Statics {
             command_ring_rejected_record: get(COMMAND_RING_REJECTED_RECORD)?,
             log_buffer_rejected_position: get(LOG_BUFFER_REJECTED_POSITION)?,
             log_buffer_rejected_tail: get(LOG_BUFFER_REJECTED_TAIL)?,
+            log_buffer_rejected_frame: get(LOG_BUFFER_REJECTED_FRAME)?,
+            publication_cleaning_held: get(PUBLICATION_CLEANING_HELD)?,
             recording_started: get(RECORDING_STARTED)?,
             recording_stopped: get(RECORDING_STOPPED)?,
             recording_truncated: get(RECORDING_TRUNCATED)?,
@@ -2918,11 +2929,13 @@ impl Conductor {
             registrations: vec![registration],
             consumer_position: join_position,
             clean_position: join_position,
+            committed_position: join_position,
             last_limit: join_position,
             connected_flag: false,
             producer: join_position,
             producer_loaded_at: now,
             stalled: None,
+            held_at: None,
             closing: None,
             withdrawn: false,
             log_file_name,
@@ -3374,11 +3387,13 @@ impl Conductor {
             registrations: vec![registration],
             consumer_position: start_position,
             clean_position: start_position,
+            committed_position: start_position,
             last_limit: start_position,
             connected_flag: false,
             producer: start_position,
             producer_loaded_at: now,
             stalled: None,
+            held_at: None,
             closing: None,
             withdrawn: false,
             log_file_name,
@@ -5584,25 +5599,7 @@ impl Conductor {
                 }
                 Err(_) => {
                     self.statics.log_buffer_rejected_tail.increment();
-                    if publication.closing.is_none() {
-                        let end = publication.consumer_position;
-                        let _ = publication.log.set_end_of_stream_position(end);
-                        publication.closing = Some((end, now));
-                        let registrations = publication.registrations.len();
-                        publication.registrations.clear();
-                        self.registration_count =
-                            self.registration_count.saturating_sub(registrations);
-                        let registration_id = publication.registration_id;
-                        if let Some(udp) = &mut publication.udp
-                            && !udp.close_sent
-                        {
-                            udp.close_sent = true;
-                            self.sender_request(sender::Request::Close {
-                                registration_id,
-                                end_of_stream_position: end,
-                            });
-                        }
-                    }
+                    self.close_damaged(index, now);
                     return true;
                 }
             }
@@ -5667,14 +5664,50 @@ impl Conductor {
             }
         };
         // Cleaning behind the slowest subscriber, one term at a time; a clean that does
-        // not advance is not work.
-        if publication.clean_position < clean_to
-            && let Ok(cleaned) = publication.log.clean(publication.clean_position, clean_to)
-            && cleaned > publication.clean_position
-        {
-            publication.clean_position = cleaned;
-            moved = true;
+        // not advance is not work. It goes from frame to frame and never past one that is
+        // not committed: the consumer position passes a claim that is still open when a
+        // subscriber or a recording joins at the producer position and becomes the
+        // slowest, or the only one, and the claim's publisher can write there until it
+        // commits (ADR 0237). `open_claim` is that place, once the cleaning stands at it.
+        let mut open_claim = None;
+        if publication.clean_position < clean_to {
+            let term_length = i64::from(publication.log.positions().term_length());
+            let term_begins = publication.clean_position - publication.clean_position % term_length;
+            let goal = clean_to.min(term_begins + term_length);
+            match publication
+                .log
+                .committed_to(publication.committed_position, goal)
+            {
+                Ok(committed) => publication.committed_position = committed,
+                Err(_) if publication.closing.is_none() => {
+                    self.statics.log_buffer_rejected_frame.increment();
+                    self.close_damaged(index, now);
+                    return true;
+                }
+                Err(_) => {}
+            }
+            let committed = publication.committed_position;
+            if let Ok(cleaned) = publication
+                .log
+                .clean(publication.clean_position, goal.min(committed))
+                && cleaned > publication.clean_position
+            {
+                publication.clean_position = cleaned;
+                moved = true;
+            }
+            if committed < goal {
+                open_claim = Some(committed);
+            }
         }
+        // For the limit an open claim is one more reader, which stands at it: the other
+        // publishers go on for a window past it and are then told back pressured, as if
+        // the subscriber that stood there were still there. They have to go on that far:
+        // a claim whose publisher died before its header is unblocked by the frame that
+        // somebody commits behind it.
+        let (consumer, clean_to) = match open_claim {
+            Some(claim) => (consumer.min(claim), clean_to.min(claim)),
+            None => (consumer, clean_to),
+        };
         // The limit: consumer + window once cleaned, raised in steps of window ÷ 8; the
         // resting position alone with neither a subscriber nor a recording, or over UDP
         // with no receiver, so the publisher is told not connected. The window is the
@@ -5724,27 +5757,63 @@ impl Conductor {
         }
         // Unblocking: a reader's position stalled for the timeout with the producer
         // beyond it: the consumer position, or over UDP the sender position, whose
-        // sender a blocked claim stops wherever a recorder stands.
-        if producer > rest {
+        // sender a blocked claim stops wherever a recorder stands. An open claim that the
+        // cleaning stands at comes first: it is below them all.
+        let waiting = open_claim.unwrap_or(rest);
+        if producer > waiting {
             match publication.stalled {
-                Some((stalled_at, since)) if stalled_at == rest => {
-                    if now.saturating_sub(since) >= spec::nanos(spec::PUBLICATION_UNBLOCK_TIMEOUT) {
-                        match publication.log.unblock(rest) {
+                Some((stalled_at, since)) if stalled_at == waiting => {
+                    let stood = now.saturating_sub(since);
+                    if open_claim.is_some()
+                        && publication.held_at != open_claim
+                        && stood >= spec::nanos(spec::CLEANING_HELD_AFTER)
+                    {
+                        publication.held_at = open_claim;
+                        self.statics.publication_cleaning_held.increment();
+                    }
+                    if stood >= spec::nanos(spec::PUBLICATION_UNBLOCK_TIMEOUT) {
+                        match publication.log.unblock(waiting) {
                             Ok(LogUnblock::Unblocked | LogUnblock::UnblockedToEnd) => {
                                 self.statics.publication_unblocked.increment();
                             }
                             Ok(LogUnblock::Rotated | LogUnblock::NoAction) | Err(_) => {}
                         }
-                        publication.stalled = Some((rest, now));
+                        publication.stalled = Some((waiting, now));
                         moved = true;
                     }
                 }
-                _ => publication.stalled = Some((rest, now)),
+                _ => publication.stalled = Some((waiting, now)),
             }
         } else {
             publication.stalled = None;
         }
         moved
+    }
+
+    /// Closes the publication at `index`, whose log holds a tail or a frame that no
+    /// publisher writes, at its consumer position, as at the end of a stream
+    /// (`spec/log-buffer.md`, "Checks"). Nothing on one that is closing already.
+    fn close_damaged(&mut self, index: usize, now: i64) {
+        let publication = &mut self.publications[index];
+        if publication.closing.is_some() {
+            return;
+        }
+        let end = publication.consumer_position;
+        let _ = publication.log.set_end_of_stream_position(end);
+        publication.closing = Some((end, now));
+        let registrations = publication.registrations.len();
+        publication.registrations.clear();
+        self.registration_count = self.registration_count.saturating_sub(registrations);
+        let registration_id = publication.registration_id;
+        if let Some(udp) = &mut publication.udp
+            && !udp.close_sent
+        {
+            udp.close_sent = true;
+            self.sender_request(sender::Request::Close {
+                registration_id,
+                end_of_stream_position: end,
+            });
+        }
     }
 
     /// Closes the publication at `index` once every subscriber has reached the end of
@@ -7751,11 +7820,13 @@ impl Conductor {
             registrations: Vec::new(),
             consumer_position: start_position,
             clean_position: start_position,
+            committed_position: start_position,
             last_limit: start_position,
             connected_flag: false,
             producer: start_position,
             producer_loaded_at: now,
             stalled: None,
+            held_at: None,
             closing: None,
             withdrawn: false,
             log_file_name,
@@ -14587,6 +14658,259 @@ mod replay {
         assert_eq!(publication.limit.get(), limit + window);
         assert!(publication.log.is_connected());
         drop(appender);
+    }
+
+    /// A shared publication with an open claim of 96 bytes at 64, which the one
+    /// subscriber stood at, and a second publisher. The subscriber left, and `next`, a
+    /// subscription or a recording, begins at the producer position, 224, past the claim
+    /// (ADR 0237).
+    fn begun_past_an_open_claim(
+        test: &str,
+        next: impl FnOnce(&mut Conductor, i64),
+    ) -> (
+        Harness,
+        cavalry_shm::log::TermAppender,
+        cavalry_shm::log::TermAppender,
+    ) {
+        let mut h = Harness::new(test);
+        h.conductor.term_length = cavalry_shm::log::layout::MIN_TERM_LENGTH;
+        let now = h.now;
+        h.conductor
+            .add_publication(CLIENT, 2, STREAM, IPC_CHANNEL, false, now);
+        h.conductor
+            .add_subscription(CLIENT, 3, STREAM, IPC_CHANNEL, now);
+        h.conductor.keep_publications(now);
+        let publication = &h.conductor.publications[0];
+        let limit = publication.limit.get();
+        let appender = || publication.log.appender().expect("an appender");
+        let (mut held, mut other) = (appender(), appender());
+        other.offer(&[1; 32], limit, 0).expect("the first message");
+        std::mem::forget(held.try_claim(64, limit).expect("the claim"));
+        other.offer(&[1; 32], limit, 0).expect("one behind it");
+        h.conductor.images[0].position.store_release(64);
+        h.conductor.keep_publications(now);
+        h.conductor.remove_subscription(CLIENT, 4, 3, now);
+        next(&mut h.conductor, now);
+        // Late enough for the producer position to be loaded again.
+        h.now += spec::nanos(spec::PRODUCER_POSITION_INTERVAL);
+        h.conductor.keep_publications(h.now);
+        (h, held, other)
+    }
+
+    /// [`begun_past_an_open_claim`] with a subscriber.
+    fn joined_past_an_open_claim(
+        test: &str,
+    ) -> (
+        Harness,
+        cavalry_shm::log::TermAppender,
+        cavalry_shm::log::TermAppender,
+    ) {
+        begun_past_an_open_claim(test, |conductor, now| {
+            conductor.add_subscription(CLIENT, 5, STREAM, IPC_CHANNEL, now);
+            assert_eq!(conductor.images[0].position.get(), 224, "past the claim");
+        })
+    }
+
+    /// Offers and reads up to three terms, the subscriber at the producer position all the
+    /// while, until offers were refused over five passes. Returns where it came to.
+    fn run_on(h: &mut Harness, appender: &mut cavalry_shm::log::TermAppender, now: i64) -> i64 {
+        let until = appender.position().expect("a position")
+            + 3 * i64::from(cavalry_shm::log::layout::MIN_TERM_LENGTH);
+        let mut refused = 0;
+        loop {
+            // A claim that is written over leads the cleaning to what is no frame.
+            let Some(publication) = h.conductor.publications.first() else {
+                panic!("the driver closed the stream as damaged");
+            };
+            let limit = publication.limit.get();
+            let taken = match appender.offer(&[7; 32], limit, 0) {
+                Ok(_) | Err(ClaimError::AdminAction) => true,
+                Err(ClaimError::BackPressured | ClaimError::NotConnected) => false,
+                Err(error) => panic!("{error}"),
+            };
+            refused = if taken { 0 } else { refused + 1 };
+            let position = appender.position().expect("a position");
+            if refused == 6 || position >= until {
+                return position;
+            }
+            h.conductor.images[0].position.store_release(position);
+            h.conductor.keep_publications(now);
+        }
+    }
+
+    /// The file of the one publication's log.
+    fn log_file(h: &Harness) -> PathBuf {
+        h.dir.path().join(log_layout::file_name(
+            h.conductor.publications[0].registration_id,
+        ))
+    }
+
+    /// The bytes of the claim's place in the log's file.
+    fn place_of_the_claim(h: &Harness) -> Vec<u8> {
+        std::fs::read(log_file(h)).expect("the log")[64..160].to_vec()
+    }
+
+    /// The limit stays within a window of the open claim that the cleaning stands at (ADR
+    /// 0237): the other publisher is refused before any of its messages can take a place
+    /// that was not cleaned, and the claim's bytes are as its publisher left them. The
+    /// claim is counted once, after a second. When the publisher commits, the stream goes
+    /// on.
+    #[test]
+    fn the_limit_waits_while_the_cleaning_stands_at_an_open_claim() {
+        let (mut h, _held, mut other) = joined_past_an_open_claim("open-claim-limit");
+        let (now, second) = (h.now, spec::nanos(Duration::from_secs(1)));
+        let before = place_of_the_claim(&h);
+        let limit = h.conductor.publications[0].limit.get();
+        let came = run_on(&mut h, &mut other, now);
+        // The last one began below the limit.
+        assert!(came < limit + 64, "refused at the limit, not at {came}");
+        let held = |h: &Harness| h.conductor.statics.publication_cleaning_held.get();
+        h.conductor.keep_publications(now + second - 1);
+        assert_eq!(held(&h), 0, "not yet a second");
+        for later in [1, 2, 14] {
+            h.conductor.keep_publications(now + later * second);
+            let publication = &h.conductor.publications[0];
+            assert_eq!(publication.clean_position, 64, "the cleaning stands there");
+            assert_eq!(publication.limit.get(), limit, "and the limit with it");
+            assert_eq!(held(&h), 1, "counted once");
+        }
+        assert_eq!(place_of_the_claim(&h), before, "nobody wrote there");
+
+        // Its commit, as the claim's publisher makes it: the length as a positive number.
+        let file = std::fs::File::options()
+            .write(true)
+            .open(log_file(&h))
+            .expect("the log");
+        std::os::unix::fs::FileExt::write_all_at(&file, &96i32.to_le_bytes(), 64)
+            .expect("the commit");
+        let from = other.position().expect("a position");
+        let came = run_on(&mut h, &mut other, now + 14 * second);
+        let term = i64::from(cavalry_shm::log::layout::MIN_TERM_LENGTH);
+        assert!(came >= from + 3 * term, "the stream went on to {came}");
+        assert_eq!(h.conductor.statics.publication_unblocked.get(), 0);
+    }
+
+    /// A claim that is never committed is unblocked where the cleaning stands, as it is
+    /// where a subscriber stands: after the unblock timeout, counted, and the stream goes
+    /// on. So is one whose publisher died before it wrote the header, whose length is 0.
+    #[test]
+    fn an_open_claim_that_only_the_cleaning_waits_for_is_unblocked() {
+        for header in [true, false] {
+            let (mut h, _held, mut other) =
+                joined_past_an_open_claim(&format!("open-claim-unblocked-{header}"));
+            if !header {
+                let log = &h.conductor.publications[0].log;
+                assert_eq!(log.clean(64, 160).expect("cleans"), 160, "no header");
+            }
+            let (now, timeout) = (h.now, spec::nanos(spec::PUBLICATION_UNBLOCK_TIMEOUT));
+            h.conductor.keep_publications(now + timeout - 1);
+            assert_eq!(h.conductor.statics.publication_unblocked.get(), 0);
+            h.conductor.keep_publications(now + timeout);
+            assert_eq!(h.conductor.statics.publication_unblocked.get(), 1);
+            let from = other.position().expect("a position");
+            let came = run_on(&mut h, &mut other, now + timeout);
+            let term = i64::from(cavalry_shm::log::layout::MIN_TERM_LENGTH);
+            assert!(came >= from + 3 * term, "the stream went on to {came}");
+            assert_eq!(h.conductor.statics.publication_unblocked.get(), 1);
+        }
+    }
+
+    /// The claim's publisher died before it wrote the header, nobody has claimed behind it,
+    /// and the stream had no subscriber for a moment, so the limit was lowered to the claim.
+    /// The next subscriber connects the stream again: the limit rises to a window past the
+    /// claim, a message goes behind it, and that is what the unblocking needs. Without it
+    /// the stream would stand for good (ADR 0237).
+    #[test]
+    fn a_claim_without_a_header_or_a_later_frame_holds_the_stream_for_the_timeout_alone() {
+        let mut h = Harness::new("open-claim-alone");
+        h.conductor.term_length = cavalry_shm::log::layout::MIN_TERM_LENGTH;
+        let interval = spec::nanos(spec::PRODUCER_POSITION_INTERVAL);
+        let mut now = h.now;
+        h.conductor
+            .add_publication(CLIENT, 2, STREAM, IPC_CHANNEL, false, now);
+        h.conductor
+            .add_subscription(CLIENT, 3, STREAM, IPC_CHANNEL, now);
+        h.conductor.keep_publications(now);
+        let log = &h.conductor.publications[0].log;
+        let appender = || log.appender().expect("an appender");
+        let (mut dead, mut other) = (appender(), appender());
+        let window = h.conductor.publications[0].limit.get();
+        other.offer(&[1; 32], window, 0).expect("the first message");
+        std::mem::forget(dead.try_claim(64, window).expect("the claim"));
+        assert_eq!(log.clean(64, 160).expect("cleans"), 160, "no header");
+        h.conductor.images[0].position.store_release(64);
+        h.conductor.keep_publications(now);
+        h.conductor.remove_subscription(CLIENT, 4, 3, now);
+        h.conductor.keep_publications(now);
+        assert_eq!(h.conductor.publications[0].limit.get(), 64, "lowered");
+
+        now += interval;
+        h.conductor
+            .add_subscription(CLIENT, 5, STREAM, IPC_CHANNEL, now);
+        h.conductor.keep_publications(now);
+        let publication = &h.conductor.publications[0];
+        assert_eq!(publication.clean_position, 64);
+        assert_eq!(
+            publication.limit.get(),
+            64 + window,
+            "a window past the claim"
+        );
+        assert!(publication.log.is_connected());
+        let came = run_on(&mut h, &mut other, now);
+        assert!(came < 64 + window + 64, "and no further than {came}");
+        let limit = h.conductor.publications[0].limit.get();
+        assert!(matches!(
+            other.offer(&[7; 32], limit, 0),
+            Err(ClaimError::BackPressured)
+        ));
+        now += spec::nanos(spec::PUBLICATION_UNBLOCK_TIMEOUT);
+        h.conductor.keep_publications(now);
+        assert_eq!(h.conductor.statics.publication_unblocked.get(), 1);
+        let after = run_on(&mut h, &mut other, now);
+        let term = i64::from(cavalry_shm::log::layout::MIN_TERM_LENGTH);
+        assert!(after >= came + 3 * term, "the stream went on to {after}");
+    }
+
+    /// A recording that is the first reader begins at the producer position, past an open
+    /// claim, as a subscriber does.
+    #[test]
+    fn a_recording_that_begins_past_an_open_claim_cleans_nothing_of_it() {
+        let (mut h, _held, _other) =
+            begun_past_an_open_claim("open-claim-recording", |conductor, now| {
+                conductor.start_recording(7, STREAM, IPC_CHANNEL, now);
+                assert_eq!(conductor.recordings[0].start_position, 224);
+            });
+        for _ in 0..3 {
+            let now = h.now;
+            h.conductor.keep_publications(now);
+        }
+        assert!(h.conductor.images.is_empty(), "the recording reads alone");
+        assert_eq!(h.conductor.publications[0].clean_position, 64);
+    }
+
+    /// A frame whose length is impossible, below a joined subscriber's position, closes
+    /// the publication, as an impossible tail does: nothing tells where the next frame
+    /// begins. It is counted once.
+    #[test]
+    fn a_frame_with_an_impossible_length_met_by_the_cleaning_closes_the_publication() {
+        for length in [31i32, -31, 65_536, i32::MIN] {
+            let (mut h, _held, _other) =
+                joined_past_an_open_claim(&format!("open-claim-damaged{length}"));
+            let file = std::fs::File::options()
+                .write(true)
+                .open(log_file(&h))
+                .expect("the log");
+            std::os::unix::fs::FileExt::write_all_at(&file, &length.to_le_bytes(), 64)
+                .expect("the damage");
+            let now = h.now;
+            for _ in 0..3 {
+                h.conductor.keep_publications(now);
+            }
+            assert_eq!(h.conductor.statics.log_buffer_rejected_frame.get(), 1);
+            let publication = &h.conductor.publications[0];
+            assert!(publication.closing.is_some(), "length {length}");
+            assert_eq!(publication.clean_position, 64);
+        }
     }
 
     /// On a disconnect the flag falls in the commands pass, before the limit lowers

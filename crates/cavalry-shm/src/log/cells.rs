@@ -652,6 +652,46 @@ mod loom_tests {
         });
     }
 
+    /// The cleaning against a claim that a subscriber joined behind (ADR 0237). The
+    /// publisher reserves its place, writes the header and commits. The driver loads the
+    /// tail, as for a join, and the consumer position is past the place at once. It cleans
+    /// the place only when its frame is committed, and the next publisher then writes a
+    /// frame of a later term there. A tail past the place with a length of 0 is a claim
+    /// whose header is not written yet, and no place that nobody claimed: the driver looks
+    /// at none of those, since none is below the tail it loaded. Whatever the driver found,
+    /// the later frame stands whole. Without the look, or with a look that takes a length
+    /// of 0 for free, the two writers race and it fails.
+    #[test]
+    fn a_place_is_cleaned_only_once_its_publisher_has_committed() {
+        loom::model(|| {
+            let tail = Arc::new(TailCells::zeroed());
+            tail.store(Tail::pack(-5, 0));
+            let place = Arc::new(FrameCells::zeroed());
+            let default = fields().default_frame_header();
+            let publisher = {
+                let (tail, place) = (Arc::clone(&tail), Arc::clone(&place));
+                thread::spawn(move || {
+                    let before = tail.fetch_add(64);
+                    let claimed =
+                        layout::claim_header(&default, before.raw_term_offset() as u32, 40, -5, 0);
+                    place.claim(&claimed);
+                    place.publish(layout::frame_word(&layout::committed_header(&claimed)));
+                })
+            };
+            let joined_at = tail.load().raw_term_offset();
+            if joined_at == 64 && layout::frame_word_length(place.word()) > 0 {
+                place.clean_begin();
+                place.clean_first();
+                let later = layout::claim_header(&default, 0, 72, -2, 0);
+                place.claim(&later);
+                let committed = layout::committed_header(&later);
+                place.publish(layout::frame_word(&committed));
+                assert_eq!(place.header(place.word()), committed);
+            }
+            publisher.join().unwrap();
+        });
+    }
+
     /// The receiver, which cleans an image's term and later inserts in it on the one
     /// thread, beside a reader that looks at the range's first frame all the while
     /// (`spec/udp.md`, "The receiver"; ADR 0232). The insert takes a word of 0 for "not

@@ -29,7 +29,7 @@ pub const LOG_BUFFER_REJECTED_POSITION: CounterId = CounterId(6);
 /// `log_buffer.rejected_tail`, a static counter: Tail counters the driver found inconsistent with the active term count and refused to use; the publication is closed (ADR 0010).
 pub const LOG_BUFFER_REJECTED_TAIL: CounterId = CounterId(7);
 
-/// `log_buffer.rejected_frame`, a static counter: Frames that a reader of the driver's own, the sender, a recording or a replay, found in a log or a recording and rejected by a check of spec/frame.md; nothing from such a frame on is sent, recorded or replayed. A frame that a subscriber rejects is counted by its client, in client.rejected_frames (ADR 0232).
+/// `log_buffer.rejected_frame`, a static counter: Frames that a reader of the driver's own, the sender, a recording or a replay, found in a log or a recording and rejected by a check of spec/frame.md; nothing from such a frame on is sent, recorded or replayed. And frames whose length the driver's cleaning found impossible; the publication is closed (ADR 0237). A frame that a subscriber rejects is counted by its client, in client.rejected_frames (ADR 0232).
 pub const LOG_BUFFER_REJECTED_FRAME: CounterId = CounterId(8);
 
 /// `command_ring.unblocked`, a static counter: Padding records the driver wrote over a claim in the command ring that a client made and did not commit within the unblock timeout (spec/command-ring.md, Unblocking).
@@ -653,6 +653,9 @@ pub const CLUSTER_LOG_RECORDINGS_TURNED_AWAY: CounterId = CounterId(224);
 /// `client.rejected_frames`, a client counter: Reads of one client's subscriptions that failed, each of which ended its image with a fault to the program: a frame that a check of spec/frame.md rejected, or a log that was cleaned or written again while the handler ran (spec/log-buffer.md, A reader the driver no longer counts; ADR 0232). The client's conductor adds this counter at the first such read and not before, so most clients have none, and stores the count with a release store; key: client id (i64), little-endian. The driver frees the counter when the client closes or is timed out, and a client that was timed out can add none: client.timed_out is the count of those.
 pub const CLIENT_REJECTED_FRAMES: CounterId = CounterId(228);
 
+/// `publication.cleaning_held`, a static counter: Open claims at which the driver's cleaning of a publication's log stood for a second: a publisher claimed and has not committed, and every subscriber and recording that is left joined the stream past the claim. Each claim counts once. The publisher limit stays within a window of the claim until the publisher commits, or until the unblock timeout, when the claim becomes a padding frame and is counted in publication.unblocked as well (spec/log-buffer.md, The driver; ADR 0237).
+pub const PUBLICATION_CLEANING_HELD: CounterId = CounterId(229);
+
 /// Every entry of `counters.toml`, in the file's order.
 pub const COUNTERS: &[CounterDef] = &[
     CounterDef {
@@ -724,7 +727,7 @@ pub const COUNTERS: &[CounterDef] = &[
         name: "log_buffer.rejected_frame",
         kind: Kind::Counter,
         scope: Scope::Static,
-        doc: "Frames that a reader of the driver's own, the sender, a recording or a replay, found in a log or a recording and rejected by a check of spec/frame.md; nothing from such a frame on is sent, recorded or replayed. A frame that a subscriber rejects is counted by its client, in client.rejected_frames (ADR 0232).",
+        doc: "Frames that a reader of the driver's own, the sender, a recording or a replay, found in a log or a recording and rejected by a check of spec/frame.md; nothing from such a frame on is sent, recorded or replayed. And frames whose length the driver's cleaning found impossible; the publication is closed (ADR 0237). A frame that a subscriber rejects is counted by its client, in client.rejected_frames (ADR 0232).",
         doctor: "A publisher wrote a corrupt frame, or a term was overwritten: check publication.unblocked and the driver's log for the publication.",
     },
     CounterDef {
@@ -2523,5 +2526,13 @@ pub const COUNTERS: &[CounterDef] = &[
             cavalry_proto::doc_url!("reference/log-buffer", "what-a-reader-rejects"),
             "."
         ),
+    },
+    CounterDef {
+        id: PUBLICATION_CLEANING_HELD,
+        name: "publication.cleaning_held",
+        kind: Kind::Counter,
+        scope: Scope::Static,
+        doc: "Open claims at which the driver's cleaning of a publication's log stood for a second: a publisher claimed and has not committed, and every subscriber and recording that is left joined the stream past the claim. Each claim counts once. The publisher limit stays within a window of the claim until the publisher commits, or until the unblock timeout, when the claim becomes a padding frame and is counted in publication.unblocked as well (spec/log-buffer.md, The driver; ADR 0237).",
+        doctor: "Publishers of a stream can be told back pressured although its subscribers keep up: another publisher of the same stream stood between claim and commit, as a paused container or a thread held in a debugger does, while a subscriber was restarted. If publication.unblocked rose as well, it stood for 15 s. Find that publisher and keep claim and commit on one thread with nothing blocking between them.",
     },
 ];

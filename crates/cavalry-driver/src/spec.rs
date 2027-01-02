@@ -36,6 +36,11 @@ pub const COMMAND_RING_UNBLOCK_TIMEOUT: Duration = CLIENT_LIVENESS_TIMEOUT;
 /// it before the claim there is treated as a dead publisher's.
 pub const PUBLICATION_UNBLOCK_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// How long the cleaning of a publication's log stands at an open claim before the claim
+/// is counted in `publication.cleaning_held` (ADR 0237). A publisher that runs commits
+/// within microseconds, and a subscriber that joins meanwhile is no news.
+pub const CLEANING_HELD_AFTER: Duration = Duration::from_secs(1);
+
 /// The least time between two loads of one publication's producer position by the
 /// conductor: the publisher stores to that line on every commit, and a load on every
 /// duty cycle kept the line moving between two caches, which the publisher paid at p50
