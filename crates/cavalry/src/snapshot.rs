@@ -13,6 +13,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use cavalry::{Cavalry, Counter};
+use cavalry_control::driver_log::run_again;
 use cavalry_proto::cluster::{
     CONTROL_TOGGLE_SNAPSHOT, CONTROL_TOGGLE_TIMEOUT_NS, control_toggle_key,
 };
@@ -323,7 +324,10 @@ fn attach(dir: &Path) -> Result<(Cavalry, Member, i64), String> {
         );
         match taken {
             Some(taken) if taken < client.client_id() => return Ok((client, member, taken)),
-            Some(taken) => last = Some((member.id(), taken, client.client_id())),
+            Some(taken) => {
+                let run = run_again(dir, Some(client.counters()));
+                last = Some((member.id(), taken, client.client_id(), run));
+            }
             None => {
                 let message = member
                     .not_leading(client.counters(), When::Before)
@@ -334,13 +338,13 @@ fn attach(dir: &Path) -> Result<(Cavalry, Member, i64), String> {
         }
         let _ = client.close();
     }
-    let (member_id, taken, own) = last.unwrap_or((-1, -1, -1));
+    let (member_id, taken, own, run) = last.unwrap_or_else(|| (-1, -1, -1, run_again(dir, None)));
     Err(format!(
         "member {member_id}'s `cluster.control_toggle_taken` is {taken}, at or above this \
          command's client id, {own}, after {ATTACHES} attaches: a request was added with an \
          id that is no client's of this driver, and the member takes none below it. Nothing \
-         was asked. Stop the member and start it again with `cavalry run`, which clears it, \
-         then run `cavalry snapshot`; see {DOC}"
+         was asked. The member's next start clears it: stop the member, start it again with \
+         {run}, then run `cavalry snapshot`; see {DOC}"
     ))
 }
 
@@ -910,7 +914,12 @@ mod tests {
                  client id, ",
                 i64::MAX
             )) && message.contains("after 3 attaches")
-                && message.contains("Stop the member and start it again with `cavalry run`"),
+                && message.contains(&format!(
+                    "stop the member, start it again with `cavalry run --dir {} --log-dir {}`, \
+                     then",
+                    stand.driver_dir().display(),
+                    stand.dir.join("log").display()
+                )),
             "{message}"
         );
         assert!(!stand.has_toggle());

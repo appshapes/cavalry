@@ -113,7 +113,8 @@ it ends.
   client id`.** A program other than this command added a request with an id that
   is no client's of the driver, and the member takes no request below it. Read [Before
   you stop a member](run-a-cluster.md#before-you-stop-a-member). Then stop the member
-  and start it again with `cavalry run`, which clears it.
+  and start it again with the command that the message prints, which names the two
+  directories that it had. The start clears the id.
 - **`cavalry doctor` prints `cluster.control_toggle`.** A request is waiting beside
   that member at the moment doctor read its counters. As a `note`, beside the
   leader, it is a request about to be taken. If the note is still there when you

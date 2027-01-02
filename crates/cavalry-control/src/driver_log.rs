@@ -11,12 +11,17 @@
 use std::path::{Path, PathBuf};
 
 use cavalry_log::dir::CatalogIdentity;
+use cavalry_proto::is_typed_as_printed;
 use cavalry_shm::counters::CountersReader;
 use cavalry_shm::counters::generated::LOG_DIRECTORY;
 
 /// Where the refusals are explained.
 pub(crate) const DOC: &str =
     cavalry_proto::doc_url!("how-to/record-a-stream", "when-it-does-not-work");
+
+/// Where starting a driver again, on the two directories that it had, is explained.
+pub const DOC_START_AGAIN: &str =
+    cavalry_proto::doc_url!("how-to/run-the-driver", "start-a-driver-again");
 
 /// What a refusal of another directory adds: the id may have been read there, as from a
 /// finding of `cavalry doctor`, and the same id is another recording in the driver's.
@@ -60,6 +65,34 @@ impl DriverLog {
     /// The path the driver says, where it leads to the driver's catalog from here.
     pub fn found(&self) -> Option<&Path> {
         self.path.as_deref().filter(|path| self.is(path))
+    }
+}
+
+/// `cavalry run` for the driver directory `dir`, as a message prints it where a driver is to
+/// be started. It names both directories, also where they are the defaults. Without them the
+/// command starts a driver on the directories of the shell it is typed in, and in a shell
+/// that names a cluster member it starts that member on another log directory, an empty one
+/// (work item 941). `counters` is the file that the last driver there left: it says the log
+/// directory, which is printed where it still leads to that driver's catalog and a shell reads
+/// the path as it stands ([`is_typed_as_printed`]). Everywhere else its place says
+/// what goes there, which no shell runs as printed.
+pub fn run_again(dir: &Path, counters: Option<&CountersReader>) -> String {
+    let printable = |path: &Path| {
+        let path = std::path::absolute(path).ok()?;
+        path.to_str()
+            .filter(|path| is_typed_as_printed(path))
+            .map(str::to_string)
+    };
+    let driver = printable(dir).unwrap_or_else(|| "<the driver directory>".to_string());
+    let said = counters.and_then(DriverLog::read);
+    let log = said.as_ref().and_then(DriverLog::found);
+    match log.and_then(printable) {
+        Some(log) => format!("`cavalry run --dir {driver} --log-dir {log}`"),
+        None => format!(
+            "`cavalry run --dir {driver} --log-dir <its log directory>`, with the log directory \
+             that the driver had: never start a cluster member on another one, and leave \
+             --log-dir out only where no driver ran before"
+        ),
     }
 }
 
@@ -134,5 +167,53 @@ mod tests {
         }
         drop(file);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The command that starts a driver again names the two directories of the driver that
+    /// closed. Where the log directory is gone, its path is over what the counter's label
+    /// holds, or a shell would end the path at an `&`, the command has a place for it that no
+    /// shell runs, and never a path that is cut or that leads to another log.
+    #[test]
+    fn a_start_again_names_the_log_directory_whole_or_leaves_its_place() {
+        let base = std::env::temp_dir().join(format!("cavalry-run-again-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        // The longest path that the driver says, and one byte more.
+        let most = base.join("m");
+        let most = base.join("m".repeat(1 + 110 - most.as_os_str().len()));
+        let over = PathBuf::from(format!("{}m", most.display()));
+        assert_eq!((most.as_os_str().len(), over.as_os_str().len()), (110, 111));
+        let ended = base.join("a&b");
+        for (log, said) in [(&most, true), (&over, false), (&ended, false)] {
+            let dir = base.join("driver");
+            cavalry_driver::Driver::start(&dir, log)
+                .expect("the driver starts")
+                .close()
+                .expect("the driver closes");
+            let counters = CountersReader::open(&dir).expect("the counters file opens");
+            let unknown = format!(
+                "`cavalry run --dir {} --log-dir <its log directory>`, with the log directory \
+                 that the driver had: never start a cluster member on another one",
+                dir.display()
+            );
+            let command = run_again(&dir, Some(&counters));
+            if said {
+                assert_eq!(
+                    command,
+                    format!(
+                        "`cavalry run --dir {} --log-dir {}`",
+                        dir.display(),
+                        log.display()
+                    )
+                );
+                // The directory was moved: a start at the old path would make an empty log.
+                std::fs::rename(log, base.join("moved")).expect("the log is moved");
+                let moved = run_again(&dir, Some(&counters));
+                assert!(moved.starts_with(&unknown), "{moved}");
+            } else {
+                assert!(command.starts_with(&unknown), "{command}");
+            }
+            assert!(run_again(&dir, None).starts_with(&unknown));
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

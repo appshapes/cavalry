@@ -748,7 +748,7 @@ fn the_version_check_and_the_strings_refuse_what_the_page_says() {
         assert!(
             errmsg().contains(concat!(
                 "; see ",
-                cavalry_proto::doc_url!("reference/client-protocol", "the-driver-directory")
+                cavalry_proto::doc_url!("how-to/run-the-driver", "start-a-driver-again")
             )),
             "{}",
             errmsg()
