@@ -87,7 +87,7 @@ image has ended.
 
 ### What is counted
 
-`client.rejected_frames`, 225, counts the reads of one client that failed. The client's
+`client.rejected_frames`, 228, counts the reads of one client that failed. The client's
 conductor adds it with `add counter` at the first one, as it does for
 `client.conductor_parks_overdue` (ADR 0177), so it takes no new command, and the client
 protocol does not change. `cavalry doctor` names the client and says what each reason

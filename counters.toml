@@ -2067,7 +2067,7 @@ doc = "Recordings that one cluster member turned away as it began to lead: its d
 doctor = "This member's process was killed while it led and was started again within 10 s, beside a driver that ran on. The member asked again until it had the recording of its own log, so there is nothing to act on. If the count rises at each start, find what kills the member's process: each kill of a leader is an election. The count does not fall until the member starts again."
 
 [[counter]]
-id = 225
+id = 228
 name = "client.rejected_frames"
 kind = "counter"
 scope = "client"
