@@ -608,7 +608,7 @@ if (received.some((value, index) => value !== index)) throw new Error("every mes
 console.log(`${received.length} messages over cavalry:ipc, position ${publication.position()}`);
 client.close();
 JS
-kill -TERM %1
+kill -TERM $!
 ```
 
 You will see `1000 messages over cavalry:ipc, position 64000`.

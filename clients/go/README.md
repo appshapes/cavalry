@@ -548,7 +548,7 @@ cargo build --release -p cavalry --bin cavalry   # the driver
 cargo build --release -p cavalry-ffi --lib       # libcavalry_ffi.a, which cgo links
 target/release/cavalry run &                     # one driver per host
 (cd clients/go && go run -tags cavalry_checkout ./example)  # links the library cargo built
-kill -TERM %1
+kill -TERM $!
 ```
 
 In a checkout every `go` command takes `-tags cavalry_checkout`, which links the
