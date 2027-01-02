@@ -824,6 +824,38 @@ fn a_closed_client_answers_closed_on_every_handle() {
     driver.close().expect("the driver closes");
 }
 
+/// Two handles that share one publication end it when both are closed, while their client
+/// stays open: the driver withdraws the image and removes the log (`spec/c-abi.md`,
+/// "Functions"; `spec/client-protocol.md`, "Commands", remove publication; work item 926).
+#[test]
+fn a_publication_of_two_handles_ends_when_both_are_closed() {
+    let mut setup = Setup::new("two-handles");
+    setup.publish(b"one");
+    setup.receive(1);
+    let channel = CString::new("cavalry:ipc").unwrap();
+    let mut second = ptr::null_mut();
+    // SAFETY: the ABI's conventions; each publication handle is closed once, and the
+    // close of NULL in the drop is refused.
+    unsafe {
+        assert_eq!(
+            cavalry_add_publication(&mut second, setup.client, channel.as_ptr(), 1001),
+            0,
+            "{}",
+            errmsg()
+        );
+        assert_eq!(cavalry_publication_close(setup.publication), 0);
+        setup.publication = ptr::null_mut();
+        assert_eq!(cavalry_publication_close(second), 0);
+    }
+    let logs = setup._dir.path().join("publications");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while std::fs::read_dir(&logs).map_or(0, Iterator::count) > 0 {
+        assert!(std::time::Instant::now() < deadline, "the log stays");
+        assert_eq!(setup.poll(10), 0, "{}", errmsg());
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
 /// An image that goes with a message unread is −1 with code 124 at the next poll, with
 /// the image's session, the reader's position and a message that names both; the poll
 /// after it goes on (`spec/c-abi.md`, "Error codes"; ADR 0220).
