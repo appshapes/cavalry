@@ -2524,7 +2524,7 @@ pub const COUNTERS: &[CounterDef] = &[
         kind: Kind::Counter,
         scope: Scope::Client,
         doc: "Recordings that one cluster member turned away as it began to lead: its driver started each of the log publication of an earlier run of the member, whose process was killed less than the client liveness timeout before, in place of the member's own (spec/cluster.md, The log; ADR 0231); key: member id (i32), little-endian; label text: the member id in decimal.",
-        doctor: "This member's process was killed while it led and was started again within 10 s, beside a driver that ran on. The member asked again until it had the recording of its own log, so there is nothing to act on. If the count rises at each start, find what kills the member's process: each kill of a leader is an election. The count does not fall until the member starts again.",
+        doctor: "This member's process was killed while it led or began to lead, and was started again within 10 s, beside a driver that ran on. The member asks again until it has the recording of its own log, so there is nothing to act on, unless cavalry doctor prints cluster-earlier-publications: then the member still waits. If the count rises at each start, find what kills the member's process: each kill of a leader is an election. The count does not fall until the member starts again.",
     },
     CounterDef {
         id: LOG_DIRECTORY,

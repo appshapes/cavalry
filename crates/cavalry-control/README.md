@@ -88,7 +88,9 @@ them after the beta.
   none (`cluster-no-service`; ADR 0167); a leader that lost its quorum (`cluster-quorum-lost`); a
   commit position behind the leader's own append position (`cluster-commit-waits`); a
   leader whose recording of its log its driver is not making
-  (`cluster-leader-not-recorded`; ADR 0231);
+  (`cluster-leader-not-recorded`; ADR 0231); a member elected to lead that waits for
+  its driver to remove the log publications of 16 or more killed runs of it
+  (`cluster-earlier-publications`; ADR 0231);
   and, with each counter's own doctor sentence from `counters.toml`, consensus messages
   the member rejected, as from a member of another version
   (`cluster.messages_rejected`), a leader it stopped hearing
