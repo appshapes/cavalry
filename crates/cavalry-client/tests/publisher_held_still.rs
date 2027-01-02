@@ -251,6 +251,17 @@ fn publisher(exclusive: bool) {
                 }
                 println!("ended {closed:?}");
             }
+            "let go" => {
+                drop(publication);
+                println!("ok");
+                while input.recv().is_ok_and(|line| line == "told") {
+                    for (at, number) in &told {
+                        println!("{at} {number}");
+                    }
+                    println!("end");
+                }
+                return;
+            }
             "told" => {
                 let mut all = String::new();
                 for (at, number) in &told {
@@ -1466,8 +1477,10 @@ fn play_fragments(
 
 /// P, alone on its stream, closes its client while it holds a claim, and commits `held`
 /// seconds later. Nobody is stopped. A client may be closed before its publications, and
-/// a claim that was taken can still be committed and is told a position.
-fn play_dropped(name: &str, exclusive: bool, held: u64) -> Result<Outcome, String> {
+/// a claim that was taken can still be committed and is told a position. With `lets_go`
+/// it drops the publication right after the commit, as an ordinary program does: then
+/// the reader has the whole stream and is told no fault.
+fn play_dropped(name: &str, exclusive: bool, held: u64, lets_go: bool) -> Result<Outcome, String> {
     let dir = TestDir::new(name);
     let (_near, near) = dir.driver("near");
     let r1 = Reader::start("R1", &near, IPC, STREAM);
@@ -1487,11 +1500,20 @@ fn play_dropped(name: &str, exclusive: bool, held: u64) -> Result<Outcome, Strin
     std::thread::sleep(Duration::from_secs(held));
     p.say("finish");
     assert_eq!(p.hear(), "ok");
-    let told = p.told();
+    if lets_go {
+        p.say("let go");
+        assert_eq!(p.hear(), "ok");
+    }
+    let finished = Instant::now();
     let deadline = Instant::now() + Duration::from_secs(20);
     while Instant::now() < deadline && !r1.over() {
         std::thread::sleep(Duration::from_millis(5));
     }
+    said.push(format!(
+        "R1's image went, or it was told a fault, {:.2?} after P was done",
+        finished.elapsed()
+    ));
+    let told = p.told();
     let seen = r1.seen.lock().expect("seen");
     said.push(format!("P was told {told:?}"));
     said.push(format!(
@@ -1501,8 +1523,15 @@ fn play_dropped(name: &str, exclusive: bool, held: u64) -> Result<Outcome, Strin
         seen.faults,
         seen.gone
     ));
+    let mut wrong = judge(0, &told, &[("R1", &seen)]);
+    if lets_go && !(seen.gone && seen.faults.is_empty()) {
+        wrong.push(format!(
+            "NO WHOLE STREAM: P let go and R1 was told {:?}",
+            seen.faults
+        ));
+    }
     Ok(Outcome {
-        wrong: judge(0, &told, &[("R1", &seen)]),
+        wrong,
         said,
         went_on: !seen.gone,
     })
@@ -1668,26 +1697,28 @@ fn main() {
             }
         });
     }
-    let dropped: Vec<(String, bool, u64)> = [
-        ("dropped-exclusive-soon", true, 3),
-        ("dropped-shared-soon", false, 3),
-        ("dropped-exclusive-later", true, 7),
-        ("dropped-shared-later", false, 7),
+    let dropped: Vec<(String, bool, u64, bool)> = [
+        ("dropped-exclusive-soon", true, 3, false),
+        ("dropped-shared-soon", false, 3, false),
+        ("dropped-exclusive-later", true, 7, false),
+        ("dropped-shared-later", false, 7, false),
+        ("dropped-exclusive-lets-go", true, 3, true),
+        ("dropped-shared-lets-go", false, 3, true),
     ]
     .into_iter()
-    .filter(|(name, _, _)| chosen(name))
-    .flat_map(|(name, exclusive, held)| {
-        (0..rounds).map(move |round| (format!("{name}-r{round}"), exclusive, held))
+    .filter(|(name, _, _, _)| chosen(name))
+    .flat_map(|(name, exclusive, held, lets_go)| {
+        (0..rounds).map(move |round| (format!("{name}-r{round}"), exclusive, held, lets_go))
     })
     .collect();
     for batch in dropped.chunks(wide) {
         std::thread::scope(|scope| {
             let running: Vec<_> = batch
                 .iter()
-                .map(|(name, exclusive, held)| {
+                .map(|(name, exclusive, held, lets_go)| {
                     (
                         name,
-                        scope.spawn(move || play_dropped(name, *exclusive, *held)),
+                        scope.spawn(move || play_dropped(name, *exclusive, *held, *lets_go)),
                     )
                 })
                 .collect();
