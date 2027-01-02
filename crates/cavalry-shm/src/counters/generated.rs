@@ -647,6 +647,9 @@ pub const CLUSTER_IMAGES_GONE: CounterId = CounterId(222);
 /// `cluster.committed_bytes_given_up`, a client counter: Bytes of the cluster's log between the end of one cluster member's log and the highest commit position a leader had told it, added as the member began to lead a term: entries the cluster had committed and goes on without, since no voter that took part in the election held them (spec/cluster.md, The commit position; ADR 0225). At least that many bytes are gone: the member counts from the last position it was told, so more can be gone, and 0 does not show that nothing is; key: member id (i32), little-endian; label text: the member id in decimal.
 pub const CLUSTER_COMMITTED_BYTES_GIVEN_UP: CounterId = CounterId(223);
 
+/// `cluster.log_recordings_turned_away`, a client counter: Recordings that one cluster member turned away as it began to lead: its driver started each of the log publication of an earlier run of the member, whose process was killed less than the client timeout before, in place of the member's own (spec/cluster.md, The log; ADR 0231); key: member id (i32), little-endian; label text: the member id in decimal.
+pub const CLUSTER_LOG_RECORDINGS_TURNED_AWAY: CounterId = CounterId(224);
+
 /// Every entry of `counters.toml`, in the file's order.
 pub const COUNTERS: &[CounterDef] = &[
     CounterDef {
@@ -2490,5 +2493,13 @@ pub const COUNTERS: &[CounterDef] = &[
             cavalry_proto::doc_url!("how-to/run-a-cluster"),
             ", When it does not work."
         ),
+    },
+    CounterDef {
+        id: CLUSTER_LOG_RECORDINGS_TURNED_AWAY,
+        name: "cluster.log_recordings_turned_away",
+        kind: Kind::Counter,
+        scope: Scope::Client,
+        doc: "Recordings that one cluster member turned away as it began to lead: its driver started each of the log publication of an earlier run of the member, whose process was killed less than the client timeout before, in place of the member's own (spec/cluster.md, The log; ADR 0231); key: member id (i32), little-endian; label text: the member id in decimal.",
+        doctor: "This member's process was killed while it led and was started again within 10 s, beside a driver that ran on. The member asked again until it had the recording of its own log, so there is nothing to act on. If the count rises at each start, find what kills the member's process: each kill of a leader is an election. The count does not fall until the member starts again.",
     },
 ];
