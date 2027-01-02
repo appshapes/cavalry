@@ -55,14 +55,37 @@ there itself. That agent works from an issue's text, and on a public repository 
 can write an issue. The owner's decision was on a session's branch and does not name
 this kind.
 
-**Who a team member is:** a person with write access to this repository. Write access
-is what lets anybody push a branch here and start `heavy.yml` at all (ADR 0183, Decision
-7), and GitHub keeps the list of who has it. No app is in that list, so neither the agent
-on GitHub nor Dependabot is a team member.
+The owner's decision does not say either who a team member is, or what makes a branch a
+session's. This record does:
 
-**How the two are told apart:** a branch is a session's when every commit of it that is
-not on `master` has a team member's account on GitHub as its author. GitHub finds a
-commit's account from the email that the commit's author wrote in it.
+- **A team member** is a person with write access to this repository, and a session that
+  works for that person. Nobody else can push a branch here or start `heavy.yml` (ADR
+  0183, Decision 7). GitHub keeps the list of who has write access, and no app is in it:
+  neither the agent on GitHub nor Dependabot is a team member.
+- **What decides is who wrote the lines,** and not whose name a commit carries. A line
+  that an app's commit added in any pull request is that app's until it is on `master`,
+  under whatever name it stands later. A branch is a session's when its tree holds no
+  such line.
+
+**How that is checked, before every start:** by content, in the tree that is to run.
+
+```sh
+# ignore: needs the commit here, and origin to be this repository on GitHub
+python3 scripts/agent-work.py <commit>
+```
+
+It takes every line that an app's commit added in any pull request there has been, and
+names the commits and files whose lines stand in the tree and not on `master`. It exits
+0 when there are none, 1 when there are some and 2 when it could not look. On 1 a person
+reads those commits first. A single short line can be the same by chance: whoever starts
+the run reads what is named, and says on the work item why that line is no work of an
+app's. **Its silence is a sign and no proof.** It does not know a line that somebody
+changed after the app wrote it, it leaves out lines under 12 characters, and it does not
+see what an app took away.
+
+**The accounts are looked at too,** since they show an app's commit on the branch itself,
+one that only took lines away included. GitHub finds a commit's account from the email
+that the commit's author wrote in it.
 
 ```sh
 # ignore: needs gh signed in, with write access, and the branch pushed to this repository
@@ -73,9 +96,9 @@ gh api --paginate "repos/appshapes/cavalry/compare/master...<branch>" \
 ```
 
 The first command prints the team members, one account a line. The second prints the
-account of each commit of the branch that is not on `master`, once each. The branch is a
-session's when every line that the second prints is also a line of the first. Any other
-line makes it the other kind until a person has read those commits:
+account of each commit of the branch that is not on `master`, once each. A line of the
+second that is no line of the first makes the branch the other kind until a person has
+read those commits:
 
 - `github-actions[bot]`: the agent on GitHub. Its commits carry the name `claude[bot]`,
   and GitHub links them to this account by the number in their email.
@@ -87,12 +110,10 @@ line makes it the other kind until a person has read those commits:
 So a session's own branch becomes the other kind when the agent pushes a fix to it after
 a review, and a branch of the agent's stays so when a session builds on it.
 
-The account on a commit is the sign and not the rule: what the agent wrote stays the
-agent's when a session carries it over. Two things pass the command that should not.
-Work of the agent's that a session squashes, or copies as a patch, into a commit of its
-own carries the session's account: a person reads such work first, whatever account the
-commit has. And the email that finds the account is what the committing program wrote,
-and can be forged: the rule guards against a mistake, and not against that.
+The accounts alone do not settle it: work of the agent's that a session squashes, or
+copies as a patch, into a commit of its own carries the session's account. And the email
+that finds an account is what the committing program wrote, and can be forged: these
+checks guard against a mistake, and not against that.
 
 The workflow holds none of these terms by itself, and the alternatives below say why.
 
@@ -107,6 +128,13 @@ The workflow holds none of these terms by itself, and the alternatives below say
 - **Tell the kinds apart by who opened the branch or the pull request.** Lost: the
   agent pushes its fixes to branches that sessions opened, so the first name on a
   branch says nothing of its last commit.
+- **Let the author of each commit decide.** Lost: it was the first draft of this record,
+  and the first night showed what passes it (Evidence).
+- **Look for carried work in the pull requests that the branch takes from.** Lost:
+  whoever looks has to know which they are. In that night a session looked through nine
+  and not through the tenth, which had it.
+- **Have `heavy.yml` run the script and refuse.** Lost for now: a line that is the same
+  by chance needs somebody's judgement, and the workflow could ask nobody.
 - **Tell a team member's commit by the name on it.** Lost: a name is free text that the
   repository lists nowhere, so a reader with nobody to ask could not tell which names
   count. An account can be looked up in GitHub's list of who has write access.
@@ -137,7 +165,6 @@ The workflow holds none of these terms by itself, and the alternatives below say
 - `scripts/heavy-workflow-test.py` holds what the terms lean on: no pull request and no
   push starts the workflow, its input is a branch's name that a hosted job resolves in
   this repository, no token is left on the host, and one run at a time holds it.
-
 - The commits of the 40 pull requests merged last before this ADR, #440 to #481: 743
   have a person's name as their author, 45 `claude[bot]`, 2 `dependabot[bot]`, and none
   another.
@@ -148,6 +175,18 @@ The workflow holds none of these terms by itself, and the alternatives below say
   commands above printed `github-actions[bot]` for the agent's branch
   `claude/pr-78-20261031-1307`, and for this ADR's branch, before the agent's fix of its
   review, the one account with write access alone.
+- **The agent's work did run on `kip` unread, in the first night of the owner's
+  decision.** Two commits of the agent's on pull request 451, `0166430d` and `0d782e0a`,
+  changed test code. Other changes were built on that pull request's work, so the lines
+  came into their branches in commits with a session's name. Six runs had them, from
+  2027-01-01 23:13 to 2027-01-02 00:47 UTC: 53214691139, 53216310444, 53216625296,
+  53219228322, 53220804455 and 53223578944. The session that started two of them had said
+  that they held none. The owner was told and asked whether the results count and who
+  reads the two commits.
+- `scripts/agent-work.py` names both commits in the trees of all six runs, and neither in
+  the trees of pull requests 483 and 485, which ran on `kip` the same night.
+  `scripts/agent-work-test.py` holds the case: an agent's line that a person's commit
+  carried to another branch is found.
 
 ## Consequences
 
@@ -167,7 +206,8 @@ runs for it. The runner group gives its hosts to `bench.yml` and `heavy.yml` as 
 stand on `master`, and to no branch's copy. The input is the name of a branch in this
 repository, where a stranger can make none.
 
-The terms are held by whoever starts a run, and no gate checks them.
+The terms are held by whoever starts a run, and no gate checks them. The script is run
+by hand, and `just test` runs its tests.
 
 Revisit when: a run of a branch leaves something on `kip` that changes a later run; a
 branch's run delays or cancels a night; `kip` becomes a machine that is made new for
@@ -177,6 +217,6 @@ the agent's commits, or Dependabot's, to an account with write access.
 ## References
 
 Work item 906 on the Brigade Board, and the owner's decision of 2027-01-01 on the
-project Cavalry there, `ab238735` and `819879d2`. ADR 0183; ADR 0004. `.github/workflows/heavy.yml`;
-`scripts/heavy-workflow-test.py`;
+project Cavalry there, `ab238735` and `819879d2`. ADR 0183; ADR 0004.
+`.github/workflows/heavy.yml`; `scripts/heavy-workflow-test.py`; `scripts/agent-work.py`;
 `docs/how-to/read-the-nightly-run-of-the-heavy-tests.md`.

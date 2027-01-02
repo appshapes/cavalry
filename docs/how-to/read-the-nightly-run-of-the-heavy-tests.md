@@ -176,19 +176,36 @@ Decision 7).
 `kip` is not a new machine for each run, and a test is code. Two kinds of branch are
 told apart
 ([ADR 0228](../decisions/0228-run-a-sessions-branch-on-kip-before-a-person-has-read-it.md)).
-A team member there is a person with write access to this repository.
+A team member there is a person with write access to this repository, and a session that
+works for that person.
 
-- **A session's branch:** every commit of it that is not on `master` has a team member's
-  account on GitHub as its author. It may run before a person has read its diff. Start
-  it with the second command and never over `ssh`. Look first that no run is in progress
+- **A session's branch:** its tree holds no line that an app, the agent on GitHub or
+  Dependabot, wrote and `master` has not. It may run before a person has read its diff.
+  Start it with the second command and never over `ssh`. Look first that no run is in progress
   or waiting, `gh run list --workflow heavy.yml --limit 5`: a second run that waits
   cancels the one that waited before it. Start none from 05:00 UTC until the night's run
   has ended, and none before that which could still be going at 05:37 UTC.
-- **Every other branch,** one with a commit in it whose account is not a team member's:
-  a person reads those commits first. The same holds for the agent's work that a session
-  copied into a commit of its own.
+- **Every other branch:** a person reads the app's commits first, also where a session
+  copied that work into a commit of its own.
 
-This tells the two apart:
+Look for an app's work by its content, before each run of a branch:
+
+```sh
+# ignore: needs the commit here, and origin to be this repository on GitHub
+python3 scripts/agent-work.py <commit>
+```
+
+- **Exit 0,** `holds no line that an app wrote and master has not`: go on to the accounts
+  below. Its silence is a sign and no proof: it does not know a line that somebody changed
+  after the app wrote it, it leaves out lines under 12 characters, and it does not see
+  what an app took away.
+- **Exit 1:** it names the app's commits and the files that hold their lines. A person
+  reads those commits before the branch runs. When all it names is a short line that
+  anybody could have written, say so on the work item and go on.
+- **Exit 2:** it could not look. Where `origin` is another clone, give this repository's
+  address on GitHub as the second argument.
+
+Then look at the accounts that wrote the branch's own commits:
 
 ```sh
 # ignore: needs gh signed in, with write access, and the branch pushed to this repository
@@ -199,9 +216,8 @@ gh api --paginate "repos/appshapes/cavalry/compare/master...<branch>" \
 ```
 
 The first command prints the team members, one account on GitHub a line. The second
-prints the account of each commit of the branch that is not on `master`, once each. The
-branch is a session's when every line that the second prints is also a line of the
-first. Any other line makes it the other kind:
+prints the account of each commit of the branch that is not on `master`, once each. A
+line of the second that is no line of the first makes the branch the other kind:
 
 - `github-actions[bot]`: the agent on GitHub. Its commits carry the name `claude[bot]`,
   and GitHub links them to this account.
