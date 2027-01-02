@@ -88,10 +88,13 @@ struct Actor {
     filled: bool,
     died: Option<i64>,
     client_removed: bool,
+    removed_at: Option<i64>,
     /// Since when it has stood at one step.
     since: i64,
     /// It takes no slot.
     slotless: bool,
+    /// How often it has asked again since its client went.
+    asked: u32,
 }
 
 /// What a publisher is to do, and where.
@@ -141,17 +144,19 @@ fn publish(
     steps::set_hook(None);
     let largest = appender.max_payload_length();
     while work.fill > 0 && !released.get() {
-        let left = work.fill - appender.position().expect("a position");
+        let Ok(at) = appender.position() else { break };
+        let left = work.fill - at;
         if left <= 0 {
             break;
         }
-        let to = work.by - appender.position().expect("a position");
+        let to = work.by - at;
         let left = if to > 0 { left.min(to) } else { left };
         // Nor past the term's end, where a frame would leave a padding.
-        let in_term = TERM - appender.position().expect("a position") % TERM;
+        let in_term = TERM - at % TERM;
         let frame = left.min(in_term).min(largest as i64 + 32) as usize;
         match appender.offer(&vec![FILLER; frame - 32], limit.load(Ordering::SeqCst), 0) {
             Ok(_) | Err(ClaimError::AdminAction) => {}
+            Err(ClaimError::Closed) => break,
             Err(_) => ask(Event::Waits),
         }
     }
@@ -228,6 +233,7 @@ struct Reader {
 struct World {
     h: Harness,
     now: i64,
+    began: i64,
     log: LogBuffers,
     log_id: i64,
     actors: Vec<Actor>,
@@ -237,7 +243,7 @@ struct World {
     died: bool,
     /// The longest a publisher that lives has stood at one step of a message.
     stood: i64,
-    /// The same with a handle that rests between its messages.
+    /// The longest that a handle has outlived its client.
     waited: i64,
     slotless: bool,
     /// A stream that has an end or none any more.
@@ -249,6 +255,15 @@ struct World {
     other: Option<TermAppender>,
     other_says: u8,
     other_lock: Option<File>,
+}
+
+/// With `SEARCH_TRACE` set, what happens in a run.
+macro_rules! say {
+    ($world:expr, $($rest:tt)*) => {
+        if std::env::var_os("SEARCH_TRACE").is_some() {
+            println!("{:>9} ms {}", ($world.now - $world.began) / 1_000_000, format!($($rest)*));
+        }
+    };
 }
 
 fn lock(h: &Harness, client_id: i64) -> File {
@@ -276,6 +291,7 @@ impl World {
         let mut world = Self {
             h,
             now,
+            began: now,
             log,
             log_id: 2,
             actors: Vec::new(),
@@ -403,8 +419,10 @@ impl World {
             filled: false,
             died: None,
             client_removed: false,
+            removed_at: None,
             since: self.now,
             slotless,
+            asked: 0,
         });
         self.hear(client as usize - 1);
         self.pass(0);
@@ -418,6 +436,18 @@ impl World {
                 .recv_timeout(Duration::from_secs(30))
                 .unwrap_or_else(|error| panic!("publisher {who} says nothing: {error}"));
             self.actors[who].since = self.now;
+            if self.actors[who].filled || who > 0 {
+                let what = match &event {
+                    Event::At(name, wrong) => format!("at \"{name}\"{}", if *wrong { " WRONG" } else { "" }),
+                    Event::Waits => "waits".into(),
+                    Event::Told(id, begin, end, _) => format!("told {id}: {begin} to {end}"),
+                    Event::Forgot => "forgot".into(),
+                    Event::Filled => "filled".into(),
+                    Event::Closed => "closed".into(),
+                    Event::Gone => "gone".into(),
+                };
+                say!(self, "publisher {} {what}", who + 1);
+            }
             match event {
                 Event::At(name, wrong) => {
                     self.actors[who].at = Some(name);
@@ -429,6 +459,15 @@ impl World {
                 }
                 Event::Waits => {
                     self.actors[who].at = None;
+                    if self.actors[who].client_removed {
+                        self.actors[who].asked += 1;
+                        if self.actors[who].asked == 40 {
+                            // Its program gives up: it asks nothing more and drops its handle.
+                            say!(self, "publisher {} gives up", who + 1);
+                            self.actors[who].go = None;
+                            continue;
+                        }
+                    }
                     return;
                 }
                 Event::Filled => {
@@ -471,6 +510,7 @@ impl World {
             return;
         }
         self.died = true;
+        say!(self, "publisher {} DIES at {:?}", who + 1, self.actors[who].at);
         self.actors[who].died = Some(self.now);
         // The process ended: the system lets its lock go.
         self.actors[who].lock = None;
@@ -482,6 +522,8 @@ impl World {
             return;
         }
         self.actors[who].client_removed = true;
+        self.actors[who].removed_at = Some(self.now);
+        say!(self, "the client of publisher {} is removed", who + 1);
         let client = self.actors[who].client;
         remove_client(&mut self.h, client, self.now);
     }
@@ -492,10 +534,14 @@ impl World {
         self.h.now = self.now;
         for who in 0..self.actors.len() {
             let actor = &self.actors[who];
-            if actor.died.is_none() && !actor.gone {
-                self.waited = self.waited.max(self.now - actor.since);
-                if actor.at != Some("rests") {
+            if !actor.gone {
+                // One that stood and then died stands until the driver learns of it, when
+                // its client has said nothing for ten seconds.
+                if actor.at != Some("rests") && (actor.died.is_none() || !actor.client_removed) {
                     self.stood = self.stood.max(self.now - actor.since);
+                }
+                if let Some(at) = actor.removed_at {
+                    self.waited = self.waited.max(self.now - at);
                 }
             }
             // The driver gives a client up that has said nothing for ten seconds.
@@ -510,6 +556,32 @@ impl World {
             for actor in &self.actors {
                 actor.limit.store(limit, Ordering::SeqCst);
             }
+        }
+        if let Some(index) = self.index()
+            && time >= SECOND
+        {
+            let publication = &self.h.conductor.publications[index];
+            say!(
+                self,
+                "the driver: tail {:?}, stalled {:?}, looks {}, holders {:b}, closing {:?}, slots {:?}, readers {:?}",
+                publication.log.producer_position(),
+                publication.stalled.map(|(place, _)| place),
+                publication.claim_looks.count,
+                publication.claim_looks.holders,
+                publication.closing.map(|(end, _)| end),
+                publication
+                    .log
+                    .publishers()
+                    .map(|slot| (slot.client_id, slot.word))
+                    .collect::<Vec<_>>(),
+                self.readers
+                    .iter()
+                    .map(|reader| reader.reader.position())
+                    .collect::<Vec<_>>()
+            );
+        }
+        if !self.ended && !self.open() {
+            say!(self, "THE STREAM ENDED");
         }
         self.ended |= !self.open();
         let unblocked = self.h.conductor.statics.publication_unblocked.get();
@@ -619,6 +691,7 @@ impl World {
             self.pass(SECOND);
             self.talk();
         }
+        self.pass(0);
         if (0..self.actors.len())
             .any(|who| !self.actors[who].gone && self.actors[who].died.is_none())
         {
@@ -645,8 +718,13 @@ impl World {
         if !self.ended {
             self.bad.insert("the stream did not end".into());
         }
-        if !known && !self.died && !self.slotless && self.waited < 4 * SECOND {
-            self.bad.insert("no end, and nobody stood still or died".into());
+        if !known
+            && !self.died
+            && !self.slotless
+            && self.waited < 4 * SECOND
+            && self.stood < 13 * SECOND
+        {
+            self.bad.insert("no end, and no publisher outlived its client or died".into());
         }
         let over_claim = self.h.conductor.statics.publication_closed_over_claim.get();
         if over_claim > 0 && self.stood < 13 * SECOND && !self.slotless && self.forgot == 0 {
@@ -817,7 +895,14 @@ fn scene(
     if case.beside == Beside::Another {
         world.share();
     }
+    let mut turns = 0;
     while !world.actors[0].gone && world.actors[0].died.is_none() {
+        turns += 1;
+        assert!(
+            turns < 20_000,
+            "no end: {case:?}, step {stop}, {then:?}, at {:?}",
+            world.actors[0].at
+        );
         if world.actors[0].filled && world.actors[0].at.is_none() && steps > 1 {
             // It waits at the limit: the reader goes on.
             world.readers[0].until = i64::MAX;
@@ -851,7 +936,8 @@ fn scene(
             steps += 1;
         }
         world.step(0);
-        world.pass(SECOND / 500);
+        let waits = world.actors[0].asked > 0 && world.actors[0].at.is_none();
+        world.pass(if waits { SECOND } else { SECOND / 500 });
     }
     world.readers[0].until = i64::MAX;
     let known = world.judge();
@@ -863,7 +949,9 @@ fn scene(
 fn every_step(what: &str, cases: &[Case], broken: &'static str, first: bool) -> usize {
     let mut found: BTreeMap<String, (usize, String)> = BTreeMap::new();
     let (mut runs, mut ends, mut red) = (0, 0, 0);
+    let began = std::time::Instant::now();
     'all: for case in cases {
+        println!("{what}: {runs} runs, {red} red after {:?}; now {case:?}", began.elapsed());
         for then in THENS {
             for stop in 0.. {
                 let (at, known, bad) = scene(case, stop, then, broken);
@@ -874,8 +962,10 @@ fn every_step(what: &str, cases: &[Case], broken: &'static str, first: bool) -> 
                 for fault in bad {
                     found
                         .entry(fault)
-                        .or_insert_with(|| {
-                            (0, format!("{case:?}, step {stop} \"{at}\", {then:?}"))
+                        .or_insert_with_key(|fault| {
+                            let example = format!("{case:?}, step {stop} \"{at}\", {then:?}");
+                            println!("{what}: FOUND {fault}; {example}");
+                            (0, example)
                         })
                         .0 += 1;
                 }
@@ -1044,6 +1134,10 @@ fn several_publishers_by_chance() {
 
 /// The search goes without `rule` and has to find a fault.
 fn finds(rule: &'static str) {
+    let what = format!("without \"{rule}\"");
+    if seeds(&what, rule, 4_000, true) > 0 {
+        return;
+    }
     let mut cases = cases(true);
     cases.extend(self::cases(false));
     let slotless: Vec<Case> = self::cases(false)
@@ -1054,10 +1148,9 @@ fn finds(rule: &'static str) {
         })
         .collect();
     cases.extend(slotless);
-    let what = format!("without \"{rule}\"");
     let red = every_step(&what, &cases, rule, true);
     assert!(
-        red > 0 || seeds(&what, rule, 4_000, true) > 0,
+        red > 0,
         "nothing was found without the rule \"{rule}\""
     );
 }
@@ -1087,6 +1180,20 @@ rules! {
     without_fifteen_looks_at_a_slot "fifteen looks at a slot"
     without_a_publisher_that_has_no_slot "no slot"
     without_a_new_count "a new count"
+}
+
+/// One run, by `SEARCH_ONLY=<exclusive|shared|slotless>:<case>:<step>:<then>`.
+#[test]
+#[ignore = "one run, for its trace"]
+fn one_run() {
+    let only = std::env::var("SEARCH_ONLY").expect("SEARCH_ONLY names the run");
+    let parts: Vec<&str> = only.split(':').collect();
+    let number = |at: usize| parts[at].parse::<usize>().expect("a number");
+    let mut case = cases(parts[0] == "exclusive").remove(number(1));
+    case.slotless = parts[0] == "slotless";
+    let then = THENS[number(3)];
+    println!("{case:?}, step {}, {then:?}", number(2));
+    println!("{:?}", scene(&case, number(2), then, ""));
 }
 
 /// The client closes: the driver forgets it, and its handles may live.
