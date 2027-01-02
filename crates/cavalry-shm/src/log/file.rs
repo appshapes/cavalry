@@ -838,18 +838,23 @@ impl LogBuffers {
                 holders |= 1 << publisher.index;
             }
         }
+        between_two_reads();
         let frame = self.mapped.frame(
             positions.partition_of(place),
             positions.term_offset_of(place),
         );
         let word = frame.word();
+        between_two_reads();
         let length = layout::frame_word_length(word);
         // The place is loaded once more after the proof: its publisher may have committed
         // and gone on between the two.
         let left = (length < 0 && self.mapped.fields.log_type() == LogType::Exclusive)
             .then(|| self.end_with_a_store_behind(place, length.unsigned_abs()))
             .flatten()
-            .filter(|_| frame.word() == word);
+            .filter(|_| {
+                between_two_reads();
+                frame.word() == word
+            });
         Ok(Look {
             open: claimed_to > place && length <= 0,
             left,
@@ -2389,6 +2394,28 @@ impl fmt::Debug for ImageWriter {
     }
 }
 
+/// Nothing, but in this crate's own tests: there a publisher takes its steps between two
+/// reads of one [`LogBuffers::look`].
+#[cfg(not(test))]
+#[inline(always)]
+const fn between_two_reads() {}
+
+#[cfg(test)]
+fn between_two_reads() {
+    let step = BETWEEN_TWO_READS.take();
+    if let Some(mut step) = step {
+        step();
+        BETWEEN_TWO_READS.set(Some(step));
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What a test does between two reads of a look.
+    static BETWEEN_TWO_READS: std::cell::Cell<Option<Box<dyn FnMut()>>> =
+        const { std::cell::Cell::new(None) };
+}
+
 #[cfg(test)]
 mod a_live_claim_behind_a_dead_one {
     //! Work item 924. A publisher reserves its place with an add to the tail and writes
@@ -2396,6 +2423,9 @@ mod a_live_claim_behind_a_dead_one {
     //! driver pads them up to the next frame that has a length. The place of a publisher
     //! that is not late can lie in that range. The steps of a claim are called apart here,
     //! which only a test in this crate can, so nothing rests on a clock or on chance.
+    use std::cell::Cell;
+    use std::rc::Rc;
+
     use super::*;
     use crate::log::LogType;
 
@@ -2614,6 +2644,96 @@ mod a_live_claim_behind_a_dead_one {
         let look = log.look(0, log.producer_position().unwrap()).unwrap();
         assert!(look.open);
         assert_eq!(look.left, None);
+    }
+
+    /// A look in which `steps` happen between its reads number `at` and the next one, and
+    /// whether the look came that far.
+    fn look_beside(
+        log: &Arc<LogBuffers>,
+        place: i64,
+        at: usize,
+        steps: impl Fn(&LogBuffers) + 'static,
+    ) -> (Look, bool) {
+        let claimed_to = log.producer_position().unwrap();
+        let (beside, count) = (Arc::clone(log), Rc::new(Cell::new(0)));
+        let counted = Rc::clone(&count);
+        BETWEEN_TWO_READS.set(Some(Box::new(move || {
+            if counted.replace(counted.get() + 1) == at {
+                steps(&beside);
+            }
+        })));
+        let look = log.look(place, claimed_to).unwrap();
+        BETWEEN_TWO_READS.set(None);
+        (look, count.get() > at)
+    }
+
+    /// The publisher of a shared log commits and takes its word back between two reads of
+    /// one look, whichever they are. No look finds the place open and nobody there: the
+    /// words are read before the place.
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn a_commit_inside_a_look_leaves_no_open_place_without_its_holder() {
+        let mut came = 0;
+        for at in 0..3 {
+            let dir = Dir::new(&format!("inside-a-look-{at}"));
+            let log = Arc::new(log(&dir));
+            let mut held = log.appender_of(LIVE).unwrap();
+            std::mem::forget(held.try_claim(8, i64::MAX).unwrap());
+            let (look, beside) = look_beside(&log, 0, at, |log| {
+                let word = log.mapped.frame(0, 0).word();
+                let length = -layout::frame_word_length(word);
+                log.mapped
+                    .frame(0, 0)
+                    .publish(layout::frame_word_with_length(word, length));
+                for cells in &log.mapped.meta().publishers {
+                    if cells.client_id() == Some(LIVE) {
+                        cells.leave();
+                    }
+                }
+            });
+            came += usize::from(beside);
+            assert!(!look.open || look.holders != 0, "after read {at}: {look:?}");
+        }
+        assert!(came >= 2, "the look stops between its reads");
+    }
+
+    /// An exclusive publisher commits its frame and goes on between two reads of one look,
+    /// inside a term and where the frame ends with it. No look takes the frame for one that
+    /// was left open: the place is read again after the proof.
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn a_publisher_that_goes_on_inside_a_look_has_left_nothing() {
+        for with_its_term in [false, true] {
+            let mut came = 0;
+            for at in 0..3 {
+                let dir = Dir::new(&format!("goes-on-inside-{with_its_term}-{at}"));
+                let fields =
+                    HeaderFields::new(LogType::Exclusive, 42, -5, T, 1408, T / 2, 1, 1001).unwrap();
+                let log = Arc::new(LogBuffers::create(&dir.0, &fields).unwrap());
+                log.set_connected(true).unwrap();
+                let mut held = log.appender_of(LIVE).unwrap();
+                let place = if with_its_term { T - FRAME } else { 0 };
+                while held.position().unwrap() < i64::from(place) {
+                    held.offer(&[7; 8], i64::MAX, 0).unwrap();
+                }
+                std::mem::forget(held.try_claim(8, i64::MAX).unwrap());
+                let held = std::cell::RefCell::new(held);
+                let (look, beside) = look_beside(&log, i64::from(place), at, move |log| {
+                    let frame = log.mapped.frame(0, place);
+                    let word = frame.word();
+                    let length = -layout::frame_word_length(word);
+                    frame.publish(layout::frame_word_with_length(word, length));
+                    let mut held = held.borrow_mut();
+                    while held.offer(&[8; 8], i64::MAX, 0) == Err(ClaimError::AdminAction) {}
+                });
+                came += usize::from(beside);
+                assert_eq!(
+                    look.left, None,
+                    "{with_its_term}, after read {at}: {look:?}"
+                );
+            }
+            assert!(came >= 2, "the look stops between its reads");
+        }
     }
 
     /// An exclusive publisher in a message of two fragments, whose tail is past both. It
