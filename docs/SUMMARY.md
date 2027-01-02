@@ -291,3 +291,4 @@ page, before the four, is the book's root, `index.html`, which says what each ki
 - [0232. Hand a reader no message of a term that is not its position's](decisions/0232-hand-a-reader-no-message-of-a-term-that-is-not-its-positions.md)
 - [0234. Have the driver name its log directory in a counter](decisions/0234-have-the-driver-name-its-log-directory-in-a-counter.md)
 - [0236. Have a client remove what it added and no handle can remove](decisions/0236-have-a-client-remove-what-it-added-and-no-handle-can-remove.md)
+- [0237. Clean no place that is not committed](decisions/0237-clean-no-place-that-is-not-committed.md)
