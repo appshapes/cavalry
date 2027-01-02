@@ -2544,10 +2544,14 @@ mod a_live_claim_behind_a_dead_one {
         let padding = length_at(&log, 0, d.term_offset);
         let header = write_header(&live, &x);
         let told = commit(&live, &x, &header, b"the live");
-        log.appender()
-            .unwrap()
-            .offer(b"the next", i64::MAX, 0)
-            .unwrap();
+        // The padding stops before the live one's place, so the term is not turned for it:
+        // the next publisher does that, and is told to offer again.
+        let mut next = log.appender().unwrap();
+        assert_eq!(
+            next.offer(b"the next", i64::MAX, 0),
+            Err(ClaimError::AdminAction)
+        );
+        next.offer(b"the next", i64::MAX, 0).unwrap();
         let (read, stands) = drained(&mut reader);
         println!(
             "end of the term: {outcome} padded, a padding of {padding} bytes at {blocked}; the \
@@ -2560,6 +2564,27 @@ mod a_live_claim_behind_a_dead_one {
             ["the live", "the next"],
             "a publisher was told position {told} and the reader at {stands} has passed it"
         );
+    }
+
+    /// An exclusive publisher that stands between its tail's store and its header, with
+    /// bytes of a body behind the place that could be taken for a later frame: the look
+    /// says that the place is open and no claim's end, so the driver waits.
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn what_lies_behind_a_place_without_a_header_is_not_read() {
+        let dir = Dir::new("no-header");
+        let fields =
+            HeaderFields::new(LogType::Exclusive, 42, -5, T, 1408, T / 2, 1, 1001).unwrap();
+        let log = LogBuffers::create(&dir.0, &fields).unwrap();
+        log.set_connected(true).unwrap();
+        let mut held = log.appender_of(LIVE).unwrap();
+        let mut claim = held.try_claim(200, i64::MAX).unwrap();
+        claim.body().fill(0x28);
+        std::mem::forget(claim);
+        log.mapped.frame(0, 0).publish(0);
+        let look = log.look(0, log.producer_position().unwrap()).unwrap();
+        assert!(look.open);
+        assert_eq!(look.claim_end, None);
     }
 
     /// The control: the same three places with nobody dead.
