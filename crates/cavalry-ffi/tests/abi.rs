@@ -824,6 +824,38 @@ fn a_closed_client_answers_closed_on_every_handle() {
     driver.close().expect("the driver closes");
 }
 
+/// Two handles that share one publication end it when both are closed, while their client
+/// stays open: the driver withdraws the image and removes the log (`spec/c-abi.md`,
+/// "Functions"; `spec/client-protocol.md`, "Commands", remove publication; work item 926).
+#[test]
+fn a_publication_of_two_handles_ends_when_both_are_closed() {
+    let mut setup = Setup::new("two-handles");
+    setup.publish(b"one");
+    setup.receive(1);
+    let channel = CString::new("cavalry:ipc").unwrap();
+    let mut second = ptr::null_mut();
+    // SAFETY: the ABI's conventions; each publication handle is closed once, and the
+    // close of NULL in the drop is refused.
+    unsafe {
+        assert_eq!(
+            cavalry_add_publication(&mut second, setup.client, channel.as_ptr(), 1001),
+            0,
+            "{}",
+            errmsg()
+        );
+        assert_eq!(cavalry_publication_close(setup.publication), 0);
+        setup.publication = ptr::null_mut();
+        assert_eq!(cavalry_publication_close(second), 0);
+    }
+    let logs = setup._dir.path().join("publications");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while std::fs::read_dir(&logs).map_or(0, Iterator::count) > 0 {
+        assert!(std::time::Instant::now() < deadline, "the log stays");
+        assert_eq!(setup.poll(10), 0, "{}", errmsg());
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
 /// An image that goes with a message unread is −1 with code 124 at the next poll, with
 /// the image's session, the reader's position and a message that names both; the poll
 /// after it goes on (`spec/c-abi.md`, "Error codes"; ADR 0220).
@@ -873,6 +905,56 @@ fn an_image_that_goes_unread_has_its_code_its_position_and_its_message() {
         (CAVALRY_ERR_FAULT_IMAGE_UNREAD, session_id, position)
     );
     assert_eq!(setup.received.len(), 1, "nothing unread was handed over");
+    assert_eq!(setup.poll(10), 0, "{}", errmsg());
+}
+
+/// The frame at the subscriber's position names the term three on, which is what a
+/// partition holds when the log went on without its reader: the poll delivers nothing and
+/// returns the code of a check that failed, with the position and a message that names
+/// the check, the cause and what to do (`spec/log-buffer.md`, "A reader the driver no
+/// longer counts"; ADR 0232). The page of the C ABI stays at its version: the code and
+/// the struct are as they were.
+#[test]
+fn a_frame_of_a_later_term_has_its_code_its_position_and_its_message() {
+    use std::os::unix::fs::FileExt;
+
+    let mut setup = Setup::new("later-term");
+    setup.publish(b"one");
+    setup.receive(1);
+    let position = setup.publish(b"two") - 64;
+    let session_id = setup.received[0].session_id;
+    let logs: Vec<_> = std::fs::read_dir(setup._dir.path().join("publications"))
+        .expect("the directory of the logs")
+        .map(|entry| entry.expect("an entry").path())
+        .collect();
+    assert_eq!(logs.len(), 1, "one publication: {logs:?}");
+    let log = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&logs[0])
+        .expect("the log opens");
+    let at = u64::try_from(position).expect("a position in the first term") + 20;
+    let mut term_id = [0u8; 4];
+    log.read_exact_at(&mut term_id, at).expect("the term id");
+    let later = i32::from_le_bytes(term_id).wrapping_add(3);
+    log.write_all_at(&later.to_le_bytes(), at).expect("written");
+
+    assert_eq!(setup.poll(10), -1);
+    assert_eq!(cavalry_errcode(), CAVALRY_ERR_FAULT_IMAGE);
+    let message = errmsg();
+    for part in [
+        format!("session {session_id}"),
+        format!("failed the `term` check at position {position}"),
+        "stopped for longer than the client liveness timeout".to_string(),
+        "a-reader-the-driver-no-longer-counts".to_string(),
+    ] {
+        assert!(message.contains(&part), "{part:?} in {message:?}");
+    }
+    assert_eq!(
+        setup.received.len(),
+        1,
+        "nothing of the later term was handed over"
+    );
     assert_eq!(setup.poll(10), 0, "{}", errmsg());
 }
 

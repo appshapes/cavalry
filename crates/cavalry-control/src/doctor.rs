@@ -41,7 +41,7 @@ use cavalry_proto::udp::{LINGER, MTU_LENGTH_DEFAULT, SOCKET_RCVBUF_LENGTH, UDP_T
 use cavalry_shm::command_ring::{CommandRing, CommandRingError, layout::DRIVER_CLOSED};
 use cavalry_shm::counters::generated::{
     CHANNEL_DESTINATIONS, CHANNEL_IMAGES, CHANNEL_PUBLICATIONS, CHANNEL_SOCKET_RCVBUF,
-    CHANNEL_SOCKET_SNDBUF, CHANNEL_STATUS, CLIENT_CONDUCTOR_PARKS_OVERDUE,
+    CHANNEL_SOCKET_SNDBUF, CHANNEL_STATUS, CLIENT_CONDUCTOR_PARKS_OVERDUE, CLIENT_REJECTED_FRAMES,
     CONDUCTOR_IDLE_STRATEGY as IDLE_STRATEGY_COUNTER, COUNTERS, COUNTERS_ALLOCATED,
     COUNTERS_ALLOCATION_FAILED, COUNTERS_HELD, IMAGE_CREATED, IMAGE_ENDED, IMAGE_HWM_POSITION,
     IMAGE_REBUILD_POSITION, PUBLICATION_LIMIT, PUBLICATION_POSITION, RECORDING_ARMED,
@@ -58,7 +58,7 @@ use cavalry_shm::counters::generated::{
     CLUSTER_IMAGES_BEYOND_BOUND, CLUSTER_IMAGES_GONE, CLUSTER_JOIN_POSITION_MISMATCHES,
     CLUSTER_LEADER_HEARTBEAT_TIMEOUTS, CLUSTER_LEADER_MEMBER_ID, CLUSTER_LEADER_QUORUM_LOSSES,
     CLUSTER_LEADERS_WITHHELD, CLUSTER_LEADERSHIP_TERM_ID, CLUSTER_LOG_IMAGES_LOST,
-    CLUSTER_LOG_RECORDINGS_FORGOTTEN, CLUSTER_LOG_RECORDINGS_UNSYNCED,
+    CLUSTER_LOG_RECORDING_ID, CLUSTER_LOG_RECORDINGS_FORGOTTEN, CLUSTER_LOG_RECORDINGS_UNSYNCED,
     CLUSTER_LOG_RECORDINGS_UNWRITTEN, CLUSTER_LOG_REPLICATIONS_UNAVAILABLE,
     CLUSTER_MESSAGES_REJECTED, CLUSTER_PROTOCOL_VERSION, CLUSTER_REPLIES_DROPPED,
     CLUSTER_REPLIES_STALE, CLUSTER_ROLE, CLUSTER_SERVICE_ACKS_REJECTED,
@@ -120,6 +120,9 @@ const DOC_HELD_ADDS: &str =
 const DOC_COUNTERS: &str = cavalry_proto::doc_url!("reference/counters");
 const DOC_RECORDS: &str =
     cavalry_proto::doc_url!("reference/client-protocol", "the-records-a-client-writes");
+/// Why a subscriber's read ends an image (ADR 0232).
+const DOC_LOG_REJECTS: &str =
+    cavalry_proto::doc_url!("reference/log-buffer", "what-a-reader-rejects");
 /// How long a client that has gone may hold its lock before doctor names it: every
 /// client that closes holds it for a moment, until its objects are dropped.
 const GONE_CLIENT_SECONDS: i64 = 2;
@@ -1427,14 +1430,18 @@ fn counters_checks(
             }
         }
     }
-    // A client's conductor that its watch woke (ADR 0177): a counter each such client
-    // adds for itself, at its first overdue park, so most clients have none. One
-    // finding for each client that has one above 0, named by the client id in its key.
-    checks += 1;
-    if let Some(def) = COUNTERS
-        .iter()
-        .find(|def| def.id == CLIENT_CONDUCTOR_PARKS_OVERDUE)
-    {
+    // What a client counts of itself: the parks of its conductor that its watch ended
+    // (ADR 0177) and the reads that failed (ADR 0232). Each such client adds the counter
+    // at its first, so most clients have none. One finding for each client that has one
+    // above 0, named by the client id in its key.
+    for (counter, doc) in [
+        (CLIENT_CONDUCTOR_PARKS_OVERDUE, DOC_COUNTERS),
+        (CLIENT_REJECTED_FRAMES, DOC_LOG_REJECTS),
+    ] {
+        checks += 1;
+        let Some(def) = COUNTERS.iter().find(|def| def.id == counter) else {
+            continue;
+        };
         for id in 0..reader.capacity() {
             let Some(fields) = reader.record(id).ok().flatten() else {
                 continue;
@@ -1456,7 +1463,7 @@ fn counters_checks(
                     check: def.name,
                     level: Level::Warn,
                     message: format!("client {client}'s {} is {value}: {}", def.name, def.doctor),
-                    doc: DOC_COUNTERS,
+                    doc,
                 });
             }
         }
@@ -1718,6 +1725,9 @@ struct MemberCounters {
     /// counters file holds no such record, as for a member of a build older than the
     /// counter.
     vote_floor: Option<i64>,
+    /// `cluster.log_recording_id`: the recording of the live log that the member holds, −1
+    /// for none; `None` while the counters file holds no such record.
+    log_recording: Option<i64>,
     /// `cluster.voters_unheard`: the voters the member has not heard report in its
     /// present election (work item 476); `None` while the counters file holds no such
     /// record, as for a member of a build older than the counter.
@@ -2053,10 +2063,11 @@ fn election_state_name(code: i64) -> String {
 /// taken its leader and joins its log, with what its election's state waits for and
 /// the path that needs, a note (`cluster-joining`); a leader that lost its quorum
 /// (`cluster-quorum-lost`); a commit position behind the leader's own append position
-/// (`cluster-commit-waits`); a member that runs with other voters than the members
-/// string doctor was given names (`cluster-voters`; ADR 0134); a voter that lost its log
-/// and follows a leader that its own string marks a standby (`cluster-leader-standby`; ADR
-/// 0229); a voter that holds a vote
+/// (`cluster-commit-waits`); a leader whose recording of its log has ended
+/// (`cluster-leader-not-recorded`; ADR 0231); a member that runs with other voters than
+/// the members string doctor was given names (`cluster-voters`; ADR 0134); a voter that
+/// lost its log and follows a leader that its own string marks a standby
+/// (`cluster-leader-standby`; ADR 0229); a voter that holds a vote
 /// floor, which withholds its vote until it has joined a leader's live log at or past
 /// the floor and, from version 3, past its leader's answer, with where
 /// its log is (`cluster.vote_floor`; ADR 0145, ADR 0161), or, for a member of a build
@@ -2190,6 +2201,8 @@ fn cluster_checks(
             member.protocol_version = Some(value);
         } else if type_id == CLUSTER_VOTE_FLOOR.0 {
             member.vote_floor = Some(value);
+        } else if type_id == CLUSTER_LOG_RECORDING_ID.0 {
+            member.log_recording = Some(value);
         } else if type_id == CLUSTER_VOTERS_UNHEARD.0 {
             member.voters_unheard = Some(value);
         } else if type_id == CLUSTER_TRUNCATION_OWED.0 {
@@ -2223,14 +2236,15 @@ fn cluster_checks(
     let mut checks = 0;
     if !members.is_empty() {
         members.sort_by_key(|member| member.id);
+        let recordings = live_recordings(reader);
         for member in &members {
-            member_findings(member, cluster, findings);
+            member_findings(member, cluster, &recordings, findings);
         }
-        // The twelve of `member_findings`, the vote floor's (ADR 0145), the control
+        // The thirteen of `member_findings`, the vote floor's (ADR 0145), the control
         // toggle's (ADR 0147), the owed truncation's (ADR 0148), the leader's
         // timers' (ADR 0151) and the leader's service's (ADR 0167) among them, and
         // one for each of the member's counts.
-        checks += 12 + MEMBER_COUNTS.len();
+        checks += 13 + MEMBER_COUNTS.len();
     }
     if sessions {
         stale.sort_by_key(|(session, counter, _)| (*session, counter.0));
@@ -2730,10 +2744,21 @@ fn joining_message(member: &MemberCounters, state: i64, cluster: Option<&Cluster
     )
 }
 
-/// The findings of one cluster member's counters.
+/// The ids of the recordings that the driver is making: each has its `recording.position`,
+/// which the driver frees when the recording stops.
+fn live_recordings(reader: &CountersReader) -> Vec<i64> {
+    (0..reader.capacity())
+        .filter_map(|id| reader.record(id).ok().flatten())
+        .filter(|fields| fields.type_id() == RECORDING_POSITION.0)
+        .filter_map(|fields| Some(i64::from_le_bytes(fields.key().get(..8)?.try_into().ok()?)))
+        .collect()
+}
+
+/// The findings of one cluster member's counters, `live_recordings` beside them.
 fn member_findings(
     member: &MemberCounters,
     cluster: Option<&Cluster>,
+    live_recordings: &[i64],
     findings: &mut Vec<Finding>,
 ) {
     let id = member.id;
@@ -2855,6 +2880,30 @@ fn member_findings(
                  endpoint; a member the string marks `standby` has no vote and is none \
                  of them",
                 member.leader_quorum_losses, MEMBERS_KEY.env
+            ),
+            doc: DOC_CLUSTER,
+        });
+    }
+    // A leader whose recording has ended records nothing of what it appends: its append
+    // position stands still and equals its commit position, as an idle leader's do, so
+    // nothing above tells it (ADR 0231).
+    if leads
+        && closed
+        && let Some(recording) = member.log_recording
+        && recording >= 0
+        && !live_recordings.contains(&recording)
+    {
+        findings.push(Finding {
+            check: "cluster-leader-not-recorded",
+            level: Level::Warn,
+            message: format!(
+                "the leader, member {id}, holds recording {recording} as that of its log, and its \
+                 driver is not making that recording: nothing that this leader appends is \
+                 recorded on this host, and its append position {append} stands still. Run \
+                 doctor once more, since a leader that is just leaving can show this for a \
+                 moment. If it stays, look at recording.write_failed and at the disk of the log \
+                 directory first, then read {DOC_BEFORE_A_STOP}, and start this member again on \
+                 its log directory"
             ),
             doc: DOC_CLUSTER,
         });
@@ -6928,6 +6977,51 @@ mod tests {
         assert_eq!(held(&report), 0, "a driver that closed: {report}");
     }
 
+    /// A subscriber that met a frame it must not deliver (ADR 0232): doctor names the
+    /// client from the counter the client added, says where the fault is to be found and
+    /// what each reason means, and a client whose counter reads 0 is not named.
+    #[test]
+    fn a_frame_that_a_subscriber_rejected_is_explained_from_its_clients_counter() {
+        let dir = TestDir::new("client-rejected-frames");
+        let mut counters = CountersFile::create(&dir.0, 256).expect("counters");
+        let ring = CommandRing::create(&dir.0, 4096).expect("ring");
+        let _consumer = ring.consumer(Duration::from_secs(10)).expect("consumer");
+        for (client, value) in [(41i64, 2), (42i64, 0)] {
+            counters
+                .allocate(
+                    CLIENT_REJECTED_FRAMES,
+                    &client.to_le_bytes(),
+                    &format!("client.rejected_frames {client}"),
+                )
+                .expect("room")
+                .store_release(value);
+        }
+        let report = examine(&dir.0);
+        let found: Vec<&Finding> = report
+            .findings
+            .iter()
+            .filter(|finding| finding.check == "client.rejected_frames")
+            .collect();
+        assert_eq!(found.len(), 1, "one client above 0: {report}");
+        assert_eq!(
+            (found[0].level, found[0].doc),
+            (Level::Warn, DOC_LOG_REJECTS)
+        );
+        for words in [
+            "client 41's client.rejected_frames is 2: A subscriber of this client met a frame",
+            "look for it in that client's program",
+            "the reason overwritten, where what the same poll had delivered is in doubt",
+            "With term or overwritten from a client that was stopped for a while",
+            DOC_LOG_REJECTS,
+        ] {
+            assert!(
+                found[0].message.contains(words),
+                "{words}: {}",
+                found[0].message
+            );
+        }
+    }
+
     /// A client's conductor that did not come back from a timed wait, and that the
     /// client's watch woke (ADR 0177): doctor says from the client's own counter which
     /// client, what happened, what it cost, and the page that says how to probe the
@@ -10876,6 +10970,67 @@ mod tests {
                                  |2,127.0.0.1:9020,127.0.0.1:9021,127.0.0.1:9022,127.0.0.1:9023,127.0.0.1:9024\
                                  |3,127.0.0.1:9030,127.0.0.1:9031,127.0.0.1:9032,127.0.0.1:9033,127.0.0.1:9034,standby";
 
+    /// A leader that names a recording its driver does not make records nothing, and its
+    /// append and commit positions are equal as an idle leader's are (ADR 0231). A leader
+    /// whose recording is made, one that names none yet, a follower and a member in an
+    /// election have no such finding.
+    #[test]
+    fn a_leader_whose_recording_has_ended_is_told_that_it_records_nothing() {
+        let found = |test: &str, role: i64, state: i64, recording: i64, made: &[i64]| {
+            let dir = TestDir::new(test);
+            let mut file = CountersFile::create(&dir.0, 1024).expect("the counters file");
+            for (type_id, value) in [
+                (CLUSTER_ROLE, role),
+                (CLUSTER_ELECTION_STATE, state),
+                (CLUSTER_LEADERSHIP_TERM_ID, 1),
+                (CLUSTER_LEADER_MEMBER_ID, 1),
+                (CLUSTER_APPEND_POSITION, 1120),
+                (CLUSTER_COMMIT_POSITION, 1120),
+                (CLUSTER_LOG_RECORDING_ID, recording),
+            ] {
+                let counter = file
+                    .allocate(type_id, &1i32.to_le_bytes(), "cluster 1")
+                    .expect("a counter");
+                counter.set(value);
+            }
+            for recording in made {
+                file.allocate(
+                    RECORDING_POSITION,
+                    &recording.to_le_bytes(),
+                    &format!("recording.position {recording} 77 100"),
+                )
+                .expect("the recording's position");
+            }
+            let reader = CountersReader::open(&dir.0).expect("opens");
+            let mut findings = Vec::new();
+            cluster_checks(&reader, true, None, &mut findings);
+            findings
+                .into_iter()
+                .find(|finding| finding.check == "cluster-leader-not-recorded")
+        };
+        let ended = found("leader-not-recorded", 2, 17, 1, &[0]).expect("the finding");
+        assert_eq!((ended.level, ended.doc), (Level::Warn, DOC_CLUSTER));
+        assert!(
+            ended.message.starts_with(
+                "the leader, member 1, holds recording 1 as that of its log, and its driver is \
+                 not making that recording"
+            ) && ended.message.contains(DOC_BEFORE_A_STOP),
+            "{}",
+            ended.message
+        );
+        for (test, role, state, recording, made) in [
+            ("leader-recorded", 2, 17, 1, &[0i64, 1][..]),
+            ("leader-names-none", 2, 17, -1, &[]),
+            ("leader-in-its-election", 2, 5, 1, &[]),
+            ("follower-not-recorded", 0, 17, 1, &[]),
+        ] {
+            assert!(
+                found(test, role, state, recording, made).is_none(),
+                "{test}"
+            );
+        }
+    }
+
     /// A standby is said to be one, from its own gauge and with no members string: it
     /// follows the log and has no vote. A standby with no leader is told that it
     /// nominates nothing, and the quorum it waits for is of the voters, by their
@@ -11545,7 +11700,7 @@ mod tests {
 
         // A follower that follows: the note alone, with who it is and what it knows.
         let (checks, findings) = cluster_findings("cluster-follower", 1, &follower);
-        assert_eq!(checks, 32);
+        assert_eq!(checks, 33);
         assert_eq!(findings.len(), 1, "{findings:?}");
         assert_eq!(findings[0].check, "cluster-member");
         assert_eq!(findings[0].level, Level::Note);
@@ -11725,7 +11880,7 @@ mod tests {
         let dir = TestDir::new("cluster-session-member");
         let reader = session_file(&dir, 7, 2, Some((1, &follower)));
         let mut findings = Vec::new();
-        assert_eq!(cluster_checks(&reader, true, None, &mut findings), 33);
+        assert_eq!(cluster_checks(&reader, true, None, &mut findings), 34);
         let found: Vec<&str> = findings.iter().map(|finding| finding.check).collect();
         assert_eq!(
             found,

@@ -121,6 +121,14 @@ pub enum LogError {
     },
     /// A frame in a term failed a check of `spec/frame.md`.
     Frame(FrameError),
+    /// The term at which a read began was cleaned or written again while the read's
+    /// handlers ran (`spec/log-buffer.md`, "A reader the driver no longer counts"; ADR
+    /// 0232). The reader's position is where the read began: what the handlers were
+    /// given from there on may not be what was published, and cannot be taken back.
+    Overwritten {
+        /// The position the read began at.
+        position: i64,
+    },
     /// A recorded frame a replay writes carries a header field that is not its
     /// position's or its recording's: the term id, the term offset, the session id or
     /// the stream id (`spec/durable-log.md`, "Segment files"). Reported as `frame`.
@@ -147,12 +155,16 @@ pub enum LogError {
 const DOC_REJECTS: &str = cavalry_proto::doc_url!("reference/log-buffer", "what-a-reader-rejects");
 const DOC_POSITIONS: &str = cavalry_proto::doc_url!("reference/log-buffer", "positions");
 const DOC_CLAIM: &str = cavalry_proto::doc_url!("reference/log-buffer", "claim-commit-and-abort");
+const DOC_UNCOUNTED: &str = cavalry_proto::doc_url!(
+    "reference/log-buffer",
+    "a-reader-the-driver-no-longer-counts"
+);
 const DOC_FILE: &str = cavalry_proto::doc_url!("reference/log-buffer", "file");
 
 impl LogError {
     /// The reason's name in `spec/log-buffer.md`: `too-short`, `not-ready`, `magic`,
     /// `version`, `type`, `term-length`, `mtu`, `window`, `frame-header`, `length`,
-    /// `changed`, `position`, `tail`, `frame`, `too-long` or `io`.
+    /// `changed`, `position`, `tail`, `frame`, `overwritten`, `too-long` or `io`.
     pub const fn reason(&self) -> &'static str {
         match self {
             LogError::TooShort { .. } => "too-short",
@@ -169,6 +181,7 @@ impl LogError {
             LogError::Position { .. } => "position",
             LogError::Tail { .. } => "tail",
             LogError::Frame(_) | LogError::Mismatch { .. } => "frame",
+            LogError::Overwritten { .. } => "overwritten",
             LogError::TooLong { .. } => "too-long",
             LogError::Io(_) => "io",
         }
@@ -272,6 +285,14 @@ impl fmt::Display for LogError {
                 f,
                 "log buffer rejected ({reason}): a frame in the term failed a check, nothing after it is \
                  delivered: {error}"
+            ),
+            LogError::Overwritten { position } => write!(
+                f,
+                "log buffer read failed ({reason}): the term was cleaned or written again while the \
+                 handlers of the read that began at position {position} ran; what they were given from \
+                 there on may not be what was published, and nothing more is read; this process was most \
+                 likely stopped for longer than the client liveness timeout: check what it did from that \
+                 position on; see {DOC_UNCOUNTED}"
             ),
             LogError::Mismatch {
                 field,

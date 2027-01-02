@@ -4,11 +4,12 @@ The reference encoder, standard library only. Run from the repository root:
 
     python3 spec/vectors/log-buffer.py
 
-Five regions (spec/log-buffer.md, "Vectors"): `header` vectors carry the first 128 bytes
+Six regions (spec/log-buffer.md, "Vectors"): `header` vectors carry the first 128 bytes
 of the metadata page and the file length the reader sees; `tail` vectors one tail
 counter; `position` and `claim` vectors are arithmetic, with inputs and no bytes;
 `claim-header` vectors the 32 bytes a publisher writes when it claims, and the same bytes
-after commit and after abort. See spec/README.md, "Conventions".
+after commit and after abort; `read` vectors the 32 bytes a reader finds at its position,
+with the position after the frame or the reason it is rejected (ADR 0232). See spec/README.md, "Conventions".
 """
 
 import json
@@ -201,6 +202,35 @@ def claim_header(name, term_offset, frame_length, term_id, initial_term_id=-5, f
             "bytes": claimed.hex(), "fields": {"committed": committed.hex(), "aborted": aborted.hex()}}
 
 
+# ---- read -------------------------------------------------------------------------
+
+def read(name, position, term_id, term_offset, frame_length=64, frame_type=DATA, version=0,
+         initial_term_id=-5, term_length=65536):
+    """A frame as a reader at `position` finds it (spec/log-buffer.md, "Reading"): the checks of
+    spec/frame.md in their order, with the bytes to the end of the term as the bytes given and
+    the position's term id and term offset for `term`."""
+    raw = FRAME_HEADER.pack(frame_length, version, UNFRAGMENTED, frame_type, term_offset, SESSION_ID,
+                            STREAM_ID, term_id, 0)
+    at = position_fields(initial_term_id, term_length, position=position)
+    vector = {"name": name, "region": "read",
+              "inputs": {"initial_term_id": initial_term_id, "term_length": term_length,
+                         "position": position}, "bytes": raw.hex()}
+    error = None
+    if version != 0:
+        error = "version"
+    elif frame_type not in (DATA, PAD):
+        error = "type"
+    elif not FRAME_HEADER_LENGTH <= frame_length <= term_length - at["term_offset"]:
+        error = "length"
+    elif (term_id, term_offset) != (at["term_id"], at["term_offset"]):
+        error = "term"
+    if error is None:
+        vector["fields"] = {"position_after": position + align(frame_length, FRAME_ALIGNMENT)}
+    else:
+        vector["error"] = error
+    return vector
+
+
 # ---- the vectors ------------------------------------------------------------------
 
 T = 65536
@@ -287,6 +317,19 @@ VECTORS = [
     claim_header("claim-header-first-frame", 0, 64, -5),
     claim_header("claim-header-mid-term", 4096, 1440, -4, reserved_value=7),
     claim_header("claim-header-padding-length", T - 32, 32, -5),
+    # read (ADR 0232)
+    read("read-first-frame", 0, -5, 0),
+    read("read-fourth-term", 3 * T + 96, -2, 96),
+    read("read-padding", 4096, -5, 4096, frame_length=T - 4096, frame_type=PAD),
+    read("read-term-id-wraps-past-max", 2 * T, -(2**31), 0, initial_term_id=2**31 - 2),
+    read("read-three-terms-on", 0, -2, 0),
+    read("read-three-terms-back", 3 * T, -5, 0),
+    read("read-padding-three-terms-on", 4096, -2, 4096, frame_length=T - 4096, frame_type=PAD),
+    read("read-other-offset", 4096, -5, 4064),
+    read("read-offset-of-another-term", 4096, -2, 0),
+    read("read-version-before-term", 0, -2, 0, version=1),
+    read("read-type-before-term", 0, -2, 0, frame_type=3),
+    read("read-length-before-term", T - 32, -2, T - 32, frame_length=64),
 ]
 
 

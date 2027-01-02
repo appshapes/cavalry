@@ -2,12 +2,15 @@
 //! layer: a header vector decodes to its fields and encodes back to its bytes or is
 //! rejected for the named reason; a tail vector unpacks; a position or claim vector's
 //! fields are computed from its inputs; a claim-header vector's bytes are produced
-//! before and after commit and abort (`spec/README.md`, "Conventions"; ADR 0013). The
+//! before and after commit and abort; a read vector's frame is taken or rejected at its
+//! reader's position (`spec/README.md`, "Conventions"; ADRs 0013 and 0232). The
 //! layout layer has no `unsafe` and no mapping, so this test also runs under `just miri`.
 
+use cavalry_proto::frame::DataFrameHeader;
 use cavalry_shm::log::layout::{
     ClaimRefused, HEADER_LENGTH, HeaderFields, LogType, Positions, Reserved, Tail, aborted_header,
-    after_reserve, before_reserve, claim_header, committed_header, encode_header, parse_header,
+    after_reserve, aligned_length, before_reserve, claim_header, committed_header, encode_header,
+    parse_header,
 };
 use serde_json::Value;
 
@@ -390,14 +393,44 @@ fn claim_header_vector(name: &str, vector: &Value) {
     );
 }
 
+/// The checks a reader runs on the frame at its position, as `file`'s loops run them.
+fn read_vector(name: &str, vector: &Value) {
+    let inputs = &vector["inputs"];
+    let positions = Positions::new(
+        i32_of(inputs, "initial_term_id"),
+        u32_of(inputs, "term_length"),
+    );
+    let position = int(inputs, "position");
+    let offset = positions.term_offset_of(position);
+    let left = (positions.term_length() - offset) as usize;
+    let result =
+        DataFrameHeader::parse_within(&hex(text(vector, "bytes")), left).and_then(|header| {
+            header
+                .check_position(positions.term_id_of(position), offset)
+                .map(|()| header)
+        });
+    match (result, vector.get("error")) {
+        (Ok(header), None) => assert_eq!(
+            position + i64::from(aligned_length(header.frame_length() as u32)),
+            int(&vector["fields"], "position_after"),
+            "{name}: position after"
+        ),
+        (Err(error), Some(reason)) => {
+            assert_eq!(Some(error.reason()), reason.as_str(), "{name}: {error}");
+        }
+        (Ok(header), Some(reason)) => panic!("{name}: accepted, expected {reason}: {header:?}"),
+        (Err(error), None) => panic!("{name}: rejected: {error}"),
+    }
+}
+
 #[test]
 fn every_vector_in_spec_vectors_log_buffer_json() {
     let doc: Value = serde_json::from_str(VECTORS).expect("log-buffer.json parses");
     assert_eq!(doc["version"], 1, "the vectors are for version 1");
     let vectors = doc["vectors"].as_array().expect("vectors is an array");
     assert!(
-        vectors.len() >= 51,
-        "log-buffer.py writes at least 51 vectors"
+        vectors.len() >= 73,
+        "log-buffer.py writes at least 73 vectors"
     );
 
     for vector in vectors {
@@ -408,6 +441,7 @@ fn every_vector_in_spec_vectors_log_buffer_json() {
             "position" => position_vector(name, vector),
             "claim" => claim_vector(name, vector),
             "claim-header" => claim_header_vector(name, vector),
+            "read" => read_vector(name, vector),
             other => panic!("{name}: unknown region {other}"),
         }
     }
