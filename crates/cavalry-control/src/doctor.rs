@@ -33,7 +33,7 @@ use cavalry_log::{recordings, snapshots};
 use cavalry_proto::client_protocol::{CLIENT_GONE_SUFFIX, CLIENT_LOCK_DIRECTORY};
 use cavalry_proto::cluster::{
     CONTROL_TOGGLE_SNAPSHOT, EMPTY_MEMBER, Endpoint, LEADER_HEARTBEAT_TIMEOUT_NS, MAX_MEMBERS,
-    STARTUP_CANVASS_TIMEOUT_NS, control_toggle_id, parse_members, quorum,
+    STARTUP_CANVASS_TIMEOUT_NS, TURNED_AWAY_RECORDINGS, control_toggle_id, parse_members, quorum,
 };
 #[cfg(target_os = "linux")]
 use cavalry_proto::udp::DATAGRAMS_PER_BURST;
@@ -58,10 +58,10 @@ use cavalry_shm::counters::generated::{
     CLUSTER_IMAGES_BEYOND_BOUND, CLUSTER_IMAGES_GONE, CLUSTER_JOIN_POSITION_MISMATCHES,
     CLUSTER_LEADER_HEARTBEAT_TIMEOUTS, CLUSTER_LEADER_MEMBER_ID, CLUSTER_LEADER_QUORUM_LOSSES,
     CLUSTER_LEADERS_WITHHELD, CLUSTER_LEADERSHIP_TERM_ID, CLUSTER_LOG_IMAGES_LOST,
-    CLUSTER_LOG_RECORDING_ID, CLUSTER_LOG_RECORDINGS_FORGOTTEN, CLUSTER_LOG_RECORDINGS_UNSYNCED,
-    CLUSTER_LOG_RECORDINGS_UNWRITTEN, CLUSTER_LOG_REPLICATIONS_UNAVAILABLE,
-    CLUSTER_MESSAGES_REJECTED, CLUSTER_PROTOCOL_VERSION, CLUSTER_REPLIES_DROPPED,
-    CLUSTER_REPLIES_STALE, CLUSTER_ROLE, CLUSTER_SERVICE_ACKS_REJECTED,
+    CLUSTER_LOG_RECORDING_ID, CLUSTER_LOG_RECORDINGS_FORGOTTEN, CLUSTER_LOG_RECORDINGS_TURNED_AWAY,
+    CLUSTER_LOG_RECORDINGS_UNSYNCED, CLUSTER_LOG_RECORDINGS_UNWRITTEN,
+    CLUSTER_LOG_REPLICATIONS_UNAVAILABLE, CLUSTER_MESSAGES_REJECTED, CLUSTER_PROTOCOL_VERSION,
+    CLUSTER_REPLIES_DROPPED, CLUSTER_REPLIES_STALE, CLUSTER_ROLE, CLUSTER_SERVICE_ACKS_REJECTED,
     CLUSTER_SERVICE_SNAPSHOT_START_POSITION, CLUSTER_SERVICE_SNAPSHOTS_FAILED,
     CLUSTER_SERVICE_SNAPSHOTS_PASSED_OVER, CLUSTER_SERVICE_SNAPSHOTS_TAKEN,
     CLUSTER_SERVICE_TIMER_CANCELS_DROPPED, CLUSTER_SERVICE_TIMER_EVENTS_PASSED_OVER,
@@ -1770,6 +1770,17 @@ struct MemberCounters {
     /// `cluster.log_recording_id`: the recording of the live log that the member holds, −1
     /// for none; `None` while the counters file holds no such record.
     log_recording: Option<i64>,
+    /// What tells a member that waits for earlier runs' publications (ADR 0231), over every
+    /// record keyed by the member and not the last alone. The driver keeps the counters of
+    /// a run whose process was killed for as long as its publications, so such a member
+    /// has the counters of killed runs beside its own, in any order. Whether an election
+    /// state is leader log replication, whether a `cluster.log_recording_id` is −1, whether
+    /// one names a recording that the driver is making, and the highest
+    /// `cluster.log_recordings_turned_away`.
+    begins_to_lead: bool,
+    names_no_recording: bool,
+    names_live_recording: bool,
+    turned_away: i64,
     /// `cluster.voters_unheard`: the voters the member has not heard report in its
     /// present election (work item 476); `None` while the counters file holds no such
     /// record, as for a member of a build older than the counter.
@@ -2083,6 +2094,10 @@ const ELECTION_STATES: [&str; 18] = [
     "closed",
 ];
 
+/// The state in which a leader asks its driver for the recording of its log, by its place
+/// in [`ELECTION_STATES`].
+const LEADER_LOG_REPLICATION: i64 = 5;
+
 /// The name of an election state's code, as `spec/cluster.md` names it, or the code
 /// itself for one the table does not hold.
 fn election_state_name(code: i64) -> String {
@@ -2106,7 +2121,9 @@ fn election_state_name(code: i64) -> String {
 /// the path that needs, a note (`cluster-joining`); a leader that lost its quorum
 /// (`cluster-quorum-lost`); a commit position behind the leader's own append position
 /// (`cluster-commit-waits`); a leader whose recording of its log has ended
-/// (`cluster-leader-not-recorded`; ADR 0231); a member that runs with other voters than
+/// (`cluster-leader-not-recorded`; ADR 0231); a member elected to lead that waits for its
+/// driver to remove the log publications of earlier runs of it
+/// (`cluster-earlier-publications`; ADR 0231); a member that runs with other voters than
 /// the members string doctor was given names (`cluster-voters`; ADR 0134); a voter that
 /// lost its log and follows a leader that its own string marks a standby
 /// (`cluster-leader-standby`; ADR 0229); a voter that holds a vote
@@ -2150,6 +2167,7 @@ fn cluster_checks(
         .map(|entry| entry.id.0)
         .collect();
     let mut members: Vec<MemberCounters> = Vec::new();
+    let recordings = live_recordings(reader);
     // The control toggles that ask for a snapshot, each with the member it asks: a
     // command's counters, and no member's, so one beside no member is no member.
     let mut toggles: Vec<(i32, i64)> = Vec::new();
@@ -2215,6 +2233,7 @@ fn cluster_checks(
             member.role = Some(value);
         } else if type_id == CLUSTER_ELECTION_STATE.0 {
             member.election_state = Some(value);
+            member.begins_to_lead |= value == LEADER_LOG_REPLICATION;
         } else if type_id == CLUSTER_LEADERSHIP_TERM_ID.0 {
             member.term = Some(value);
         } else if type_id == CLUSTER_APPEND_POSITION.0 {
@@ -2245,6 +2264,10 @@ fn cluster_checks(
             member.vote_floor = Some(value);
         } else if type_id == CLUSTER_LOG_RECORDING_ID.0 {
             member.log_recording = Some(value);
+            member.names_no_recording |= value < 0;
+            member.names_live_recording |= recordings.contains(&value);
+        } else if type_id == CLUSTER_LOG_RECORDINGS_TURNED_AWAY.0 {
+            member.turned_away = member.turned_away.max(value);
         } else if type_id == CLUSTER_VOTERS_UNHEARD.0 {
             member.voters_unheard = Some(value);
         } else if type_id == CLUSTER_TRUNCATION_OWED.0 {
@@ -2278,15 +2301,14 @@ fn cluster_checks(
     let mut checks = 0;
     if !members.is_empty() {
         members.sort_by_key(|member| member.id);
-        let recordings = live_recordings(reader);
         for member in &members {
             member_findings(member, cluster, &recordings, findings);
         }
-        // The thirteen of `member_findings`, the vote floor's (ADR 0145), the control
+        // The fourteen of `member_findings`, the vote floor's (ADR 0145), the control
         // toggle's (ADR 0147), the owed truncation's (ADR 0148), the leader's
         // timers' (ADR 0151) and the leader's service's (ADR 0167) among them, and
         // one for each of the member's counts.
-        checks += 13 + MEMBER_COUNTS.len();
+        checks += 14 + MEMBER_COUNTS.len();
     }
     if sessions {
         stale.sort_by_key(|(session, counter, _)| (*session, counter.0));
@@ -2948,6 +2970,36 @@ fn member_findings(
                  moment. If it stays, look at recording.write_failed and at the disk of the log \
                  directory first, then read {DOC_BEFORE_A_STOP}, and start this member again on \
                  its log directory"
+            ),
+            doc: DOC_CLUSTER,
+        });
+    }
+    // A member elected to lead that holds as many recordings of earlier runs as it may asks
+    // for no other, and its step fails until one has ended (ADR 0231). The count alone does
+    // not tell it: it only rises, so it is as high in a member that turned them away in
+    // several elections and leads. Nor do a waiting run's counters and recordings: where that
+    // run was killed too, the driver keeps both for up to 10 s, beside the next run, which
+    // can lead by then. A run that leads or follows names a recording that the driver is
+    // making. A killed run's is stopped as the next run starts, so it does not count.
+    if member.begins_to_lead
+        && member.names_no_recording
+        && !member.names_live_recording
+        && usize::try_from(member.turned_away).is_ok_and(|held| held >= TURNED_AWAY_RECORDINGS)
+        && live_recordings.len() >= TURNED_AWAY_RECORDINGS
+    {
+        findings.push(Finding {
+            check: "cluster-earlier-publications",
+            level: Level::Warn,
+            message: format!(
+                "member {id} was elected to lead and appends nothing yet: its process was killed \
+                 {TURNED_AWAY_RECORDINGS} times or more within 10 s while it led or began to lead, and \
+                 its driver still holds the log publications of those runs. The member holds recordings of \
+                 {TURNED_AWAY_RECORDINGS} of them and asks for no more until one has ended \
+                 (cluster.log_recordings_turned_away is {}). The driver removes each publication \
+                 10 s after its process ended, and the member leads once its program calls \
+                 do_work again after that. Find what kills this member's process, in the log of \
+                 what starts it. Run doctor once more: the finding goes once the member leads",
+                member.turned_away
             ),
             doc: DOC_CLUSTER,
         });
@@ -11263,6 +11315,92 @@ mod tests {
         }
     }
 
+    /// A member that holds sixteen recordings of earlier runs, elected to lead, is told what
+    /// it waits for, wherever a killed run's counters stand beside its own (ADR 0231). One
+    /// that turned as many away and leads is told nothing of it, nor is one that leads a
+    /// later term, one below the bound, or one that leads beside what is left of a run that
+    /// was killed while it waited: its counters, and its sixteen recordings still made.
+    #[test]
+    fn a_member_that_waits_for_its_earlier_runs_publications_is_told_what_it_waits_for() {
+        // Each run: its election state, its recording and what it turned away.
+        let found = |test: &str, runs: &[(i64, i64, i64)], made: i64| {
+            let dir = TestDir::new(test);
+            let mut file = CountersFile::create(&dir.0, 1024).expect("the counters file");
+            for &(state, recording, turned_away) in runs {
+                for (type_id, value) in [
+                    (CLUSTER_ROLE, 2),
+                    (CLUSTER_ELECTION_STATE, state),
+                    (CLUSTER_LEADERSHIP_TERM_ID, 1),
+                    (CLUSTER_LEADER_MEMBER_ID, 1),
+                    (CLUSTER_APPEND_POSITION, 1120),
+                    (CLUSTER_COMMIT_POSITION, 0),
+                    (CLUSTER_LOG_RECORDING_ID, recording),
+                    (CLUSTER_LOG_RECORDINGS_TURNED_AWAY, turned_away),
+                ] {
+                    file.allocate(type_id, &1i32.to_le_bytes(), "cluster 1")
+                        .expect("a counter")
+                        .set(value);
+                }
+            }
+            for recording in 1..=made {
+                file.allocate(
+                    RECORDING_POSITION,
+                    &recording.to_le_bytes(),
+                    &format!("recording.position {recording} 77 100"),
+                )
+                .expect("the recording's position");
+            }
+            let reader = CountersReader::open(&dir.0).expect("opens");
+            let mut findings = Vec::new();
+            cluster_checks(&reader, true, None, &mut findings);
+            findings
+                .into_iter()
+                .find(|finding| finding.check == "cluster-earlier-publications")
+        };
+        let (killed, waits) = ((17, 0, 0), (5, -1, 16));
+        for (test, runs) in [
+            ("earlier-alone", &[waits][..]),
+            ("earlier-after-the-killed-run", &[killed, waits]),
+            ("earlier-before-the-killed-run", &[waits, killed]),
+        ] {
+            let told = found(test, runs, 16).unwrap_or_else(|| panic!("{test}: no finding"));
+            assert_eq!((told.level, told.doc), (Level::Warn, DOC_CLUSTER));
+            assert!(
+                told.message.starts_with(
+                    "member 1 was elected to lead and appends nothing yet: its process was killed \
+                     16 times or more within 10 s"
+                ) && told
+                    .message
+                    .contains("(cluster.log_recordings_turned_away is 16)"),
+                "{}",
+                told.message
+            );
+        }
+        for (test, runs, made) in [
+            ("earlier-and-leads", &[(17, 17, 16)][..], 1),
+            ("earlier-and-leads-a-later-term", &[(5, -1, 16)], 0),
+            ("earlier-below-the-bound", &[(5, -1, 15)], 15),
+            ("earlier-beside-many-recordings", &[(17, 17, 16)], 40),
+            ("earlier-killed-while-it-waited", &[waits, (17, 17, 3)], 17),
+            (
+                "earlier-killed-while-it-waited-after",
+                &[(17, 17, 3), waits],
+                17,
+            ),
+            (
+                "earlier-killed-while-it-waited-and-gone",
+                &[waits, (17, 17, 3)],
+                1,
+            ),
+        ] {
+            assert!(found(test, runs, made).is_none(), "{test}");
+        }
+        assert_eq!(
+            usize::try_from(LEADER_LOG_REPLICATION).map(|state| ELECTION_STATES[state]),
+            Ok("leader log replication")
+        );
+    }
+
     /// A standby is said to be one, from its own gauge and with no members string: it
     /// follows the log and has no vote. A standby with no leader is told that it
     /// nominates nothing, and the quorum it waits for is of the voters, by their
@@ -11934,7 +12072,7 @@ mod tests {
 
         // A follower that follows: the note alone, with who it is and what it knows.
         let (checks, findings) = cluster_findings("cluster-follower", 1, &follower);
-        assert_eq!(checks, 33);
+        assert_eq!(checks, 34);
         assert_eq!(findings.len(), 1, "{findings:?}");
         assert_eq!(findings[0].check, "cluster-member");
         assert_eq!(findings[0].level, Level::Note);
@@ -12114,7 +12252,7 @@ mod tests {
         let dir = TestDir::new("cluster-session-member");
         let reader = session_file(&dir, 7, 2, Some((1, &follower)));
         let mut findings = Vec::new();
-        assert_eq!(cluster_checks(&reader, true, None, &mut findings), 34);
+        assert_eq!(cluster_checks(&reader, true, None, &mut findings), 35);
         let found: Vec<&str> = findings.iter().map(|finding| finding.check).collect();
         assert_eq!(
             found,

@@ -1286,10 +1286,12 @@ directories](#after-a-quorum-has-lost-its-log-directories) first.
   it for a moment. If it stays, look for `WARN recording-write-failed` and check the disk of
   the log directory. Then read [Before you stop a member](#before-you-stop-a-member), and
   start this member again on its log directory.
-- `member stopped (earlier-publications)`: this member leads, and its process was killed 16
-  times or more in the last 10 s while it led. Its driver still holds the log publications
-  of those runs, and the member waits until the driver has removed them. Call `do_work`
-  again. If it repeats, find what kills the process. Only a program that embeds a member as a
+- `WARN cluster-earlier-publications`, and the error `member stopped (earlier-publications)`
+  that `do_work` returns to the member's program: this member was elected to lead, and its
+  process was killed 16 times or more in the last 10 s while it led or began to lead. Its
+  driver still holds the log publications of those runs, and the member appends nothing
+  until the driver has removed them. Call `do_work` again. Both end once the member leads. If they come back, find
+  what kills the process. Only a program that embeds a member as a
   client of a driver in another process can meet this, and not `cavalry run`, which holds both
   in one process ([ADR
   0231](../decisions/0231-have-a-leader-record-its-own-publication-alone.md)).
