@@ -129,6 +129,10 @@ struct Attached {
     /// The handle on `clients/`, opened before the three files: the client's lock
     /// file is made through it (`cavalry_shm::client_lock`).
     clients: ClientsDir,
+    /// The consumer heartbeat as this read found it, and how old it was on the epoch
+    /// clock: where the conductor begins to watch it ([`Shared::new`]).
+    heartbeat: i64,
+    heartbeat_age: i64,
 }
 
 /// Why one read of the driver directory attached nothing.
@@ -233,7 +237,8 @@ impl Attached {
                 reason: Closed::DriverClosed,
             }));
         }
-        if epoch_time().saturating_sub(heartbeat) > nanos(DRIVER_TIMEOUT) {
+        let heartbeat_age = epoch_time().saturating_sub(heartbeat);
+        if heartbeat_age > nanos(DRIVER_TIMEOUT) {
             return Err(Unattached::Refused(ClientError::DriverGone {
                 dir: dir.to_path_buf(),
                 reason: Closed::DriverTimeout,
@@ -262,6 +267,8 @@ impl Attached {
             counters,
             writer,
             clients,
+            heartbeat,
+            heartbeat_age,
         })
     }
 }
@@ -442,7 +449,7 @@ impl Cavalry {
         let mut scratch = vec![0u8; COMMAND_SCRATCH];
         // How many ids in a row had a lock file of their name already.
         let mut taken = 0;
-        let (broadcast, counters, counters_writer, ring, producer, conductor_producer) = loop {
+        let (broadcast, counters, counters_writer, ring, producer, conductor_producer, found) = loop {
             let unfinished = match Attached::open(&dir) {
                 Ok(attached) => {
                     match Self::first_command(&dir, &attached, &mut scratch, &mut taken) {
@@ -453,6 +460,8 @@ impl Cavalry {
                                 counters,
                                 writer,
                                 clients: _,
+                                heartbeat,
+                                heartbeat_age,
                             } = attached;
                             break (
                                 broadcast,
@@ -461,6 +470,7 @@ impl Cavalry {
                                 ring,
                                 (client_id, lock, producer),
                                 conductor_producer,
+                                (heartbeat, heartbeat_age),
                             );
                         }
                         // The directory of the locks was removed under the client: a
@@ -505,7 +515,7 @@ impl Cavalry {
         // a share of it, the same file by construction.
         let own_writer = counters_writer.share();
 
-        let shared = Arc::new(Shared::new(nano_time(), Some(lock)));
+        let shared = Arc::new(Shared::new(nano_time(), found.0, found.1, Some(lock)));
         let (response_producer, responses) = spsc::queue::<Response>(RESPONSE_QUEUE);
         let (registrations, registration_consumer) =
             spsc::queue::<Registration>(REGISTRATION_QUEUE);
@@ -588,10 +598,10 @@ impl Cavalry {
                                 correlation_id: producer.next_correlation_id(),
                             };
                             if let Ok(length) = command.write(&mut scratch) {
-                                let _ = producer.write(
+                                let _ = shared.write(
+                                    &mut producer,
                                     command.command_type() as i32,
                                     &scratch[..length],
-                                    epoch_time(),
                                 );
                             }
                         }
@@ -1563,10 +1573,10 @@ impl Cavalry {
     /// Encodes and writes `command` on the ring, and notes the time for the keepalive.
     fn send(&mut self, command: &Command<'_>) -> Result<(), ClientError> {
         let length = command.write(&mut self.scratch)?;
-        match self.producer.write(
+        match self.shared.write(
+            &mut self.producer,
             command.command_type() as i32,
             &self.scratch[..length],
-            epoch_time(),
         ) {
             Ok(()) => {
                 self.shared.sent(nano_time());
@@ -1999,10 +2009,10 @@ impl Cavalry {
                 correlation_id: self.producer.next_correlation_id(),
             };
             if let Ok(length) = command.write(&mut self.scratch) {
-                let _ = self.producer.write(
+                let _ = self.shared.write(
+                    &mut self.producer,
                     command.command_type() as i32,
                     &self.scratch[..length],
-                    epoch_time(),
                 );
             }
         }

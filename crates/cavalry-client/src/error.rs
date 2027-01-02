@@ -28,7 +28,7 @@ pub enum Closed {
     ByUser,
     /// The driver stored −1 in its heartbeat: it closed.
     DriverClosed,
-    /// The driver's heartbeat went stale for the driver timeout: it died or stalled.
+    /// The driver's heartbeat did not change for the driver timeout: it died or stalled.
     DriverTimeout,
     /// The driver sent `client timeout` for this client: it saw no command for the
     /// client liveness timeout, and removed the client's publications and subscriptions.
