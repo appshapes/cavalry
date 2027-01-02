@@ -112,7 +112,11 @@ impl World {
 
     /// The first late message arrives and is read, or is lost in the control.
     fn arrives(&mut self) {
-        let went = if self.late {
+        self.first_arrives(self.late);
+    }
+
+    fn first_arrives(&mut self, arrives: bool) {
+        let went = if arrives {
             self.c.deliver_late(0)
         } else {
             self.c.drop_late(0)
@@ -474,7 +478,8 @@ fn old_vote(seed: u64, late: bool) -> Option<World> {
         return None;
     }
     w.until(30_000, |c| state(c, x) == ElectionState::Canvass)?;
-    w.arrives();
+    // X does not stand without it, so the control has it too and loses the vote alone.
+    w.first_arrives(true);
     w.until(30_000, |c| state(c, x) == ElectionState::CandidateBallot)?;
     if stored(&w.c, x) != old {
         return None;
