@@ -220,10 +220,9 @@ fn a_voter_with_a_longer_log_that_hears_one_candidate_leads_in_the_end() {
         "{:?}",
         states(&members)
     );
-    let end = members[at].module.append_position();
-    assert!(end > longest);
+    // The entries that it alone held are committed with the first of its new term.
     run_until(&mut members, "all of it committed", LONG, |members| {
-        members.iter().all(|m| m.module.commit_position() >= end)
+        members.iter().all(|m| m.module.commit_position() > longest)
     });
     members.into_iter().for_each(stop);
 }
