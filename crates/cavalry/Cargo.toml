@@ -61,6 +61,14 @@ required-features = ["cli"]
 name = "feed_held_still"
 harness = false
 
+# A cluster of `cavalry run` processes through a kill, a hold, a cut, a full disk and a
+# clock step, as a program with no test harness for the same reasons: it starts itself
+# again as the services and as the keeper that ends every process, and it chooses its
+# ports before its first child (`tests/cluster_faults.rs`).
+[[test]]
+name = "cluster_faults"
+harness = false
+
 # Inherits unsafe_code = "deny" (CLAUDE.md, "Unsafe").
 [lints]
 workspace = true
