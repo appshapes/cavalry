@@ -198,12 +198,14 @@ fn held_short(cluster: &mut Cluster, who: Who) {
 fn held_long(cluster: &mut Cluster, who: Who) {
     let member = cluster.pick(who);
     let fault = Instant::now();
+    let process = cluster.process(member);
     cluster.hold(member);
     cluster.go_on(LONG);
     cluster.others_commit(member);
     cluster.starts_again(member);
     cluster.let_go(member);
     cluster.settled("the member was let go");
+    cluster.say_whether_it_lived(member, process);
     cluster.say_how_long(fault);
 }
 

@@ -428,6 +428,30 @@ impl Cluster {
         self.watch().count(id, true);
     }
 
+    /// The id of the member's process, while it has one.
+    pub fn process(&self, id: usize) -> Option<u32> {
+        self.members[id].process.as_ref().map(Process::id)
+    }
+
+    /// Says whether the member is still the process it was before the fault. One that is
+    /// says by its counters whether it stayed on its image of the log or joined it again.
+    pub fn say_whether_it_lived(&mut self, id: usize, before: Option<u32>) {
+        let counters = watch::counters(&self.members[id].dir);
+        let cluster: Vec<&str> = counters
+            .split("; ")
+            .filter(|counter| counter.starts_with("cluster."))
+            .collect();
+        let what = if self.process(id) == before {
+            "LIVED ON"
+        } else {
+            "ENDED, and runs again as a new process"
+        };
+        self.say(format!(
+            "member {id} {what}; its counters: {}",
+            cluster.join("; ")
+        ));
+    }
+
     pub fn hold(&mut self, id: usize) {
         if let Some(process) = &self.members[id].process {
             process.signal("STOP");
