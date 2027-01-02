@@ -77,6 +77,10 @@ enum Event {
 
 /// A stream was ended over a claim. Nobody that lives stood there, and one that lives was
 /// registered and had taken no slot in all fifteen looks.
+/// It stands between the store that takes its name out of its slot and the one that empties
+/// the slot, and the driver had not seen the slot before.
+const LEAVING: &str = "ended over a claim: one that lives was leaving, its slot without its \
+                       name and its remove not sent";
 const JOINING: &str = "ended over a claim: one that lives was joining, without its slot yet, \
                        in all fifteen looks";
 /// The same, and one that lives has its slot, which says that it stands nowhere: its client
@@ -517,7 +521,8 @@ impl World {
                 .iter()
                 .find(|(slot, client, _)| Some(*slot) == actor.slot && *client == actor.client)
                 .map_or(NO_WORD, |&(_, _, word)| word);
-            if actor.slot_since.is_none() && actor.slot.is_some() {
+            if actor.slot_since.is_none() && actor.slot.is_some() && actor.at != Some("slot named")
+            {
                 actor.slot_since = Some(self.now);
             }
             if word != actor.word {
@@ -551,6 +556,13 @@ impl World {
                 self.now - actor.added >= 13 * SECOND && until >= self.now
             }) {
                 JOINING
+            } else if self
+                .actors
+                .iter()
+                .filter(lives)
+                .any(|actor| actor.at == Some("slot empty") && self.now - actor.since >= 13 * SECOND)
+            {
+                LEAVING
             } else if self.actors.iter().filter(lives).any(|actor| actor.late) {
                 LATE
             } else {
@@ -574,7 +586,14 @@ impl World {
                     } else {
                         format!("its word there for {} s", (self.now - actor.word_since) / SECOND)
                     },
-                    if actor.at == Some("slot take") { ", before its slot" } else { "" },
+                    match actor.at {
+                        Some("slot take") => ", before its slot".into(),
+                        Some(at @ ("slot named" | "slot empty")) => format!(
+                            ", before \"{at}\" for {} s",
+                            (self.now - actor.since) / SECOND
+                        ),
+                        _ => String::new(),
+                    },
                 );
                 let twins = self.actors.iter().filter(|other| other.client == actor.client).count() > 1;
                 self.causes.insert(format!(
