@@ -11,15 +11,24 @@ becomes a position is [`spec/durable-log.md`](../reference/durable-log.md), "Tim
   on the log directory that holds the recording. The command reads the directory that
   the driver records into, which the driver names, so it needs no `--log-dir`.
 - A recording, live or stopped ([Record a stream to the durable log](record-a-stream.md)).
-  `just doctor` lists the live ones by id; the catalog holds every one, and the id of a
-  stopped recording is the one `cavalry record` printed when it started.
+  `cavalry doctor --dir <driver directory>` lists the live ones by id; the catalog holds
+  every one, and the id of a stopped recording is the one `cavalry record` printed when it
+  started.
 
 ## Steps
+
+Each command below names the driver with `--dir <driver directory>` and the recording with
+`<id>`. The driver's directory is the path after `driver started on` in the line that
+`cavalry run` printed when it started. The id is the number that `cavalry record` printed
+after `recording`; the output below is that of recording 0. **Keep `--dir` in every
+command.** Without it a command goes to the driver of `CAVALRY_DIR`, or of the default
+directory when that variable is not set. If that is another driver, the same id names
+another recording there, and step 4 sends that one to the other host.
 
 1. Play the whole recording back, from its start to its extent:
 
    ```sh
-   cargo run --release -p cavalry -- replay --recording 0 --from 0
+   cargo run --release -p cavalry -- replay --dir <driver directory> --recording <id> --from 0
    ```
 
    You will see one line per message, the message's position in the recording and its
@@ -46,7 +55,7 @@ becomes a position is [`spec/durable-log.md`](../reference/durable-log.md), "Tim
 2. Play a part, from an instant to an instant:
 
    ```sh
-   cargo run --release -p cavalry -- replay --recording 0 \
+   cargo run --release -p cavalry -- replay --dir <driver directory> --recording <id> \
        --from 2026-10-29T09:36:00Z --to 2026-10-29T09:37:00Z
    ```
 
@@ -62,7 +71,8 @@ becomes a position is [`spec/durable-log.md`](../reference/durable-log.md), "Tim
 3. Follow a live recording:
 
    ```sh
-   cargo run --release -p cavalry -- replay --recording 0 --from 0 --follow
+   cargo run --release -p cavalry -- replay --dir <driver directory> --recording <id> \
+       --from 0 --follow
    ```
 
    The command prints what the recorder has synced, waits for more, and ends when the
@@ -73,8 +83,8 @@ becomes a position is [`spec/durable-log.md`](../reference/durable-log.md), "Tim
 4. Play a recording to a subscriber on another host:
 
    ```sh
-   cargo run --release -p cavalry -- replay --recording 0 --from start \
-       --channel cavalry:udp?endpoint=192.0.2.10:40123 --stream 7
+   cargo run --release -p cavalry -- replay --dir <driver directory> --recording <id> \
+       --from start --channel "cavalry:udp?endpoint=192.0.2.10:40123" --stream 7
    ```
 
    The subscriber goes first, on the other host, on its own address and that port, on
@@ -147,8 +157,8 @@ its send endpoint stays open for the publication linger after it
   message's aligned length, its body and 32-byte header rounded up to a multiple of
   32, and by more over a padding frame, which prints nothing; the last line says
   `ended`, with no `read to position` after the count.
-- `just doctor` after the replay reports no `replay-*` finding; the `replay.ended`
-  counter grew by one.
+- `cavalry doctor --dir <driver directory>` after the replay reports no `replay-*`
+  finding; the `replay.ended` counter grew by one.
 - Over a `cavalry:udp` channel, the summary line's byte count is the end position less
   the start, and on the receiving host `image.created` grew by one and the
   subscription's image reached that end position.
