@@ -209,14 +209,17 @@ recorder that never reaches its records, and fails. In the other shape the feed 
 connects. Nothing the server answered is lost, because the append never returns: the
 server ends, and its next start is correct.
 
-After a stall of the whole process the driver times the client out as the process
-comes back, in all but a window of microseconds, and the server's reconnect meets a
+After a stall of the whole process its driver and its client wake together, and it is a
+race which comes first. When the driver looks for clients it has not heard from before
+the client's keepalive reaches it, it drops the client, and the server's reconnect meets a
 driver that has dropped the client. The records the server's first append offers as
 the process comes back can reach the recording first. Its recording then stops past
 them, and the stop has synced them, so the reconnect finds them in the feed and the
 server answers them at their positions: the feed goes on past the last record answered
-before the stall, not at it. In the window, the client's keepalive reaches the driver
-before the driver's first check, and the client is never dropped.
+before the stall, not at it. When the client's keepalive comes first, the client is never
+dropped, and the server has nothing to do. The client does not close itself: it was held
+together with its driver, and it judges the driver by a heartbeat that stopped changing
+while the client itself ran ([ADR 0226](../decisions/0226-judge-an-open-clients-driver-by-a-heartbeat-that-stopped-changing.md)).
 `feed_held_still.rs` holds each of the three orders (work item 413). The test
 `a_start_beside_an_earlier_client_the_driver_still_holds_records_that_clients_publication`
 holds the rule as it stands, so that a change to it is seen. Work item 372 on the

@@ -5,8 +5,8 @@
 //! A server is one process that embeds the driver and is its only client. A host that
 //! holds that process still for longer than the client liveness timeout and the driver
 //! timeout, 10 s each (`spec/client-protocol.md`, "Liveness and timeouts"), as a host
-//! does while it moves a virtual machine, gives it back with its client closed. The
-//! server's next append connects a new client to the driver it still runs, adds the
+//! does while it moves a virtual machine, can give it back with its client closed. The
+//! server's next append then connects a new client to the driver it still runs, adds the
 //! feed again where its recording stopped, and goes on. Nothing that was answered is
 //! lost and nothing is in the feed twice. A kill of the process after that loses
 //! nothing either: every append was synced before it was answered, and the next start
@@ -32,18 +32,22 @@
 //!   got through, and the feed went on at 47616 where the test looked for 6432.
 //! - **The client's keepalive reaches the driver before the driver's first check, and
 //!   the client is never dropped.** In one duty cycle the driver stores its heartbeat,
-//!   reads the clients' commands and then times out a client it has not heard from,
-//!   and the client checks the driver's heartbeat before it sends its keepalive. So
-//!   this takes the client's check and keepalive within the microseconds between the
-//!   driver's heartbeat and its read of the commands. The feed goes on with nothing to
-//!   say.
+//!   reads the clients' commands and then times out a client it has not heard from. So
+//!   the client stays when its keepalive is in the ring as the driver first reads it
+//!   after the stop. The feed goes on with nothing to say. The client does not close
+//!   itself: it was held together with its driver, and one look at the heartbeat adds
+//!   1 s at most to the time it has stood (ADR 0226). Until work item 898 it did, at
+//!   its first look, and this order was rare. Since then it is common: 6 of 14 clients
+//!   in the runs of 2027-01-02 on GitHub's Linux runner, and 1 of 26 on a host of ours.
 //!
 //! In the first two the append says, once, that the client was closed and where the
 //! feed goes on: at or past the last record answered before the stop, and at or before
 //! the end of the append's last record. In every order the positions go on from the
 //! last one answered, and after the kill the feed reads back every record once, in
 //! order, at its position. One of the two feeds at least must take the reconnect, or
-//! the run held nothing of what the test is for.
+//! the run held nothing of what the test is for. Which order a stop falls in is a race
+//! of threads that wake together, so the test stops the two processes again until one
+//! has taken it, [`STOPS`] times at most (work item 945).
 //!
 //! The test, for both shapes of the feed at once, [`feed::PINNED`] and
 //! [`feed::MOVED_TO`]:
@@ -53,7 +57,8 @@
 //! 3. It appends three records. In the first two orders above, the append says that
 //!    the client was closed and where the feed goes on; in the third it says nothing.
 //!    Its positions go on from the last one answered. It appends two more, with
-//!    nothing to say.
+//!    nothing to say. Steps 2 and 3 are done again while neither feed has had its
+//!    client closed.
 //! 4. The process is killed with `SIGKILL`.
 //! 5. A new feed process on the same directories begins at the last position
 //!    answered, and reads back every record once, in order, each at the position it
@@ -132,6 +137,12 @@ const OWN: &str = "CAVALRY_FEED_HELD_STILL_OWN";
 /// How long the feed processes are held still: past the client liveness timeout and
 /// the driver timeout, 10 s each. The server's own test holds its server for as long.
 const HELD: Duration = Duration::from_secs(12);
+/// How often the feed processes are held still at most, until a stop has closed the
+/// client of one. At the rate of the module's doc, 6 of 14, a stop closes neither in
+/// about one of five, and six in a row in about one of thirty thousand, if the two
+/// clients and the stops are independent. Six stops and their appends end well inside
+/// `tests/feed/process.rs`'s `LIFETIME`.
+const STOPS: usize = 6;
 /// How long the test waits for one answer of a feed process. An append that meets a
 /// closed client connects again inside it.
 const ANSWER: Duration = Duration::from_secs(60);
@@ -457,6 +468,63 @@ fn goes_on_at(name: &str, notes: &[String], held_at: i64, appended_to: i64) -> O
     }
 }
 
+/// Stops both feeds' processes for [`HELD`] and lets them go on.
+fn hold_still(feeds: &[Feed; 2]) {
+    println!(
+        "feed_held_still: processes {} and {} are stopped for {HELD:?}; should this test be \
+         killed meanwhile, `kill -CONT` with each id lets it end",
+        feeds[0].id(),
+        feeds[1].id()
+    );
+    for feed in feeds {
+        assert!(
+            ran("kill", &["-STOP", &feed.id()]),
+            "{} is stopped",
+            feed.name
+        );
+    }
+    std::thread::sleep(HELD);
+    for feed in feeds {
+        assert!(
+            ran("kill", &["-CONT", &feed.id()]),
+            "{} is continued",
+            feed.name
+        );
+    }
+}
+
+/// Appends three records after a stop and two more, and fails unless the feed is owed
+/// what it got, in whatever order of the module's doc the stop fell. Whether the stop
+/// closed the feed's client.
+fn goes_on(feed: &mut Feed) -> bool {
+    let held_at = feed.answered.last().copied().expect("a record before");
+    let notes = feed.append(3);
+    let appended_to = feed.answered.last().copied().expect("three records more");
+    let order = goes_on_at(feed.name, &notes, held_at, appended_to);
+    println!(
+        "feed_held_still: {}: {}",
+        feed.name,
+        order.map_or_else(
+            || "the client outlived the stop, and the feed went on with nothing to say".to_owned(),
+            |stopped_at| if stopped_at == held_at {
+                format!("connected again, and went on where it stopped, at {held_at}")
+            } else {
+                format!(
+                    "connected again past records that reached the recording first, at \
+                     {stopped_at} of {held_at} to {appended_to}"
+                )
+            }
+        )
+    );
+    let notes = feed.append(2);
+    assert!(
+        notes.is_empty(),
+        "{}: nothing more to say: {notes:?}",
+        feed.name
+    );
+    order.is_some()
+}
+
 fn test() {
     let began = Instant::now();
     // Every feed's ports before the first process: one thread, as the ports' rule asks.
@@ -489,67 +557,23 @@ fn test() {
         );
     }
 
-    println!(
-        "feed_held_still: processes {} and {} are stopped for {HELD:?}; should this test be \
-         killed meanwhile, `kill -CONT` with each id lets it end",
-        feeds[0].id(),
-        feeds[1].id()
-    );
-    for feed in &feeds {
-        assert!(
-            ran("kill", &["-STOP", &feed.id()]),
-            "{} is stopped",
-            feed.name
-        );
-    }
-    std::thread::sleep(HELD);
-    for feed in &feeds {
-        assert!(
-            ran("kill", &["-CONT", &feed.id()]),
-            "{} is continued",
-            feed.name
-        );
-    }
-
+    let mut stops = 0;
     let mut reconnected = 0;
-    for feed in &mut feeds {
-        let held_at = feed.answered.last().copied().expect("four records");
-        let notes = feed.append(3);
-        let appended_to = feed.answered.last().copied().expect("seven records");
-        let order = goes_on_at(feed.name, &notes, held_at, appended_to);
-        if order.is_some() {
-            reconnected += 1;
+    while reconnected == 0 && stops < STOPS {
+        stops += 1;
+        hold_still(&feeds);
+        for feed in &mut feeds {
+            if goes_on(feed) {
+                reconnected += 1;
+            }
         }
-        println!(
-            "feed_held_still: {}: {}",
-            feed.name,
-            order.map_or_else(
-                || "the client outlived the stop, and the feed went on with nothing to say"
-                    .to_owned(),
-                |stopped_at| if stopped_at == held_at {
-                    format!("connected again, and went on where it stopped, at {held_at}")
-                } else {
-                    format!(
-                        "connected again past records that reached the recording first, at \
-                         {stopped_at} of {held_at} to {appended_to}"
-                    )
-                }
-            )
-        );
-        let notes = feed.append(2);
-        assert!(
-            notes.is_empty(),
-            "{}: nothing more to say: {notes:?}",
-            feed.name
-        );
     }
-
     assert!(
         reconnected > 0,
-        "the stop closed neither feed's client, so this run held no reconnect, and run it \
-         again: no fault of the feed's. Each client's keepalive met the driver within the \
-         microseconds after its heartbeat, the third order of the module's doc, for both \
-         feeds at once"
+        "{STOPS} stops in a row closed neither feed's client, so this run held no reconnect. \
+         The feed went on in each. Each time both clients' keepalives reached their drivers \
+         before the drivers' first check, the third order of the module's doc: see whether \
+         that order is still a race, or what a driver drops a client by has changed"
     );
 
     // A kill, as a power cut is to a process: no signal it can handle.
@@ -570,8 +594,8 @@ fn test() {
         feed.end();
     }
     println!(
-        "feed_held_still: both feeds, held still for {HELD:?}, went on from the last record \
-         answered; after a kill each began at its last record answered and read back {} \
+        "feed_held_still: both feeds, held still for {HELD:?} ({stops} time(s)), went on from \
+         the last record answered; after a kill each began at its last record answered and read back {} \
          records, each once, in order",
         feeds[0].answered.len()
     );
