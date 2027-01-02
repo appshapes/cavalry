@@ -4,7 +4,7 @@
 
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io;
-use std::os::unix::fs::FileExt;
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
 use cavalry_proto::frame::{DataFrameHeader, HEADER_LENGTH as FRAME_HEADER_LENGTH};
@@ -161,6 +161,54 @@ pub struct Recovery {
     pub cut_to_synced: u64,
 }
 
+/// Which catalog file a log directory holds, whatever path leads there: the file's device
+/// and inode numbers. The driver publishes its own in the key of the `log.directory`
+/// counter, and a command compares a directory's with it before it reads a position there
+/// (`spec/durable-log.md`, "The driver"; ADR 0234). The driver holds the catalog open for
+/// its life, so no other file gets the two numbers while it runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CatalogIdentity {
+    /// The device number of the filesystem the catalog is on.
+    pub device: u64,
+    /// The catalog's inode number.
+    pub inode: u64,
+}
+
+impl CatalogIdentity {
+    /// The length of the identity in the counter's key.
+    pub const KEY_LENGTH: usize = 16;
+
+    /// The identity of the catalog in `dir`.
+    pub fn of(dir: &Path) -> io::Result<Self> {
+        fs::metadata(dir.join(CATALOG_FILE_NAME)).map(|found| Self::from_metadata(&found))
+    }
+
+    fn from_metadata(found: &fs::Metadata) -> Self {
+        Self {
+            device: found.dev(),
+            inode: found.ino(),
+        }
+    }
+
+    /// The identity as the counter's key holds it.
+    pub fn to_key(self) -> [u8; Self::KEY_LENGTH] {
+        let mut key = [0; Self::KEY_LENGTH];
+        key[..8].copy_from_slice(&self.device.to_le_bytes());
+        key[8..].copy_from_slice(&self.inode.to_le_bytes());
+        key
+    }
+
+    /// The identity in a counter's key; `None` for a key shorter than one.
+    pub fn from_key(key: &[u8]) -> Option<Self> {
+        let (device, rest) = key.split_first_chunk::<8>()?;
+        let inode = rest.first_chunk::<8>()?;
+        Some(Self {
+            device: u64::from_le_bytes(*device),
+            inode: u64::from_le_bytes(*inode),
+        })
+    }
+}
+
 /// A log directory held by its one writer, the driver (`spec/durable-log.md`, "The
 /// driver"). Opening it takes an exclusive advisory lock on the catalog file, which the
 /// operating system drops when the holder dies, so a crash never leaves a stale lock
@@ -225,6 +273,14 @@ impl LogDir {
     /// The directory.
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// The identity of the catalog the lock is on.
+    pub fn identity(&self) -> Result<CatalogIdentity, DirError> {
+        self._lock
+            .metadata()
+            .map(|found| CatalogIdentity::from_metadata(&found))
+            .map_err(io("stat", &self.dir.join(CATALOG_FILE_NAME)))
     }
 
     /// The catalog, held open for the directory's life.

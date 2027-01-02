@@ -819,6 +819,90 @@ fn the_driver_cleans_consumed_terms_before_they_are_reused() {
 
 #[test]
 #[cfg_attr(miri, ignore)]
+fn the_cleaning_finds_how_far_the_frames_are_committed() {
+    let dir = Dir::new("committed-to");
+    let log = LogBuffers::create(dir.path(), &fields(LogType::Concurrent)).unwrap();
+    log.set_connected(true).unwrap();
+    let mut appender = log.appender().unwrap();
+    for _ in 0..2 {
+        appender.try_claim(8, unlimited()).unwrap().commit(); // 0..64..128
+    }
+    let mut other = log.appender().unwrap();
+    let held = other.try_claim(40, unlimited()).unwrap(); // 128..224
+    let later = appender.try_claim(8, unlimited()).unwrap().commit(); // 224..288
+    assert_eq!(later, 288);
+
+    assert_eq!(log.committed_to(0, 288).unwrap(), 128, "the open claim");
+    assert_eq!(
+        log.committed_to(128, 288).unwrap(),
+        128,
+        "and it stays there"
+    );
+    assert_eq!(
+        log.committed_to(0, 64).unwrap(),
+        64,
+        "no further than asked"
+    );
+    assert_eq!(
+        log.committed_to(0, 32).unwrap(),
+        64,
+        "the end of the frame that begins below"
+    );
+    assert_eq!(log.committed_to(64, 64).unwrap(), 64, "nothing to look at");
+    held.commit();
+    assert_eq!(log.committed_to(128, 288).unwrap(), 288);
+    log.clean(224, 288).unwrap();
+    assert_eq!(
+        log.committed_to(0, 288).unwrap(),
+        224,
+        "a length of 0 is a claim whose header is not written"
+    );
+
+    // It ends with the term, as the cleaning does.
+    let term = i64::from(T);
+    while appender.position().unwrap() < term {
+        let _ = appender
+            .try_claim(8, unlimited())
+            .map(|claim| claim.commit());
+    }
+    assert_eq!(log.committed_to(288, 2 * term).unwrap(), term);
+}
+
+/// A claim that only the cleaning waits for can be two terms behind, when its partition's
+/// tail already says the next term that will use it. It is unblocked all the same, with or
+/// without a header, and the padding is of its own term.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn the_driver_unblocks_a_claim_whose_partition_was_rotated_into() {
+    for header in [true, false] {
+        let dir = Dir::new(&format!("unblock-rotated-{header}"));
+        let log = LogBuffers::create(dir.path(), &fields(LogType::Concurrent)).unwrap();
+        log.set_connected(true).unwrap();
+        let mut appender = log.appender().unwrap();
+        let term = i64::from(T);
+        appender.try_claim(8, unlimited()).unwrap().commit();
+        std::mem::forget(appender.try_claim(8, unlimited()).unwrap()); // 64..128
+        while log.active_term_count() < 3 {
+            let _ = appender
+                .try_claim(8, unlimited())
+                .map(|claim| claim.commit());
+        }
+        assert_eq!(log.tail(0).term_id(), -2, "the first term's partition");
+        if !header {
+            log.clean(64, 128).unwrap();
+        }
+        assert_eq!(log.committed_to(64, term).unwrap(), 64);
+        assert_eq!(log.unblock(64).unwrap(), UnblockOutcome::Unblocked);
+        assert_eq!(log.active_term_count(), 3, "nothing rotated");
+        assert_eq!(log.committed_to(64, term).unwrap(), term);
+        let bytes = fs::read(dir.file(CORRELATION)).unwrap();
+        let padding = DataFrameHeader::parse_within(&bytes[64..96], 64).unwrap();
+        assert_eq!((padding.term_id(), padding.term_offset()), (-5, 64));
+    }
+}
+
+#[test]
+#[cfg_attr(miri, ignore)]
 fn the_driver_unblocks_a_stale_claim_a_gap_and_the_end_of_a_term() {
     let dir = Dir::new("unblock");
     let log = LogBuffers::create(dir.path(), &fields(LogType::Concurrent)).unwrap();

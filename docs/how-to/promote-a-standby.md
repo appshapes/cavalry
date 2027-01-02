@@ -304,11 +304,6 @@ It was not made on running drivers.
 
 ## When it does not work
 
-If a voter lost its log directory during the change, do first what "If a voter loses its log
-directory during the change" above says. Until that is done, two members can have to run with
-strings that differ, and what the lines below say of the cluster's string does not hold for
-them.
-
 - `WARN cluster-voters`: this member runs with another string than the one in
   `CAVALRY_CLUSTER_MEMBERS` on its host. During steps 4 and 5 that is a member you
   have not started again yet. After step 6 it is a member that was started with an

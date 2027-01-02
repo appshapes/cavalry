@@ -1,0 +1,1502 @@
+//! A publisher that stands still inside a message, and goes on later (work items 918 and
+//! 924; ADR 0010, invariant 1). The driver pads a claim that has stood for the unblock
+//! timeout, 15 s, so that a publisher that died does not hold its readers for good. A
+//! publisher that was only held still writes there all the same when it goes on.
+//!
+//! The program judges what the readers and the publishers were **told**, and nothing of
+//! how the driver works inside:
+//!
+//! - **told and missing:** a message whose publisher was told its position reaches every
+//!   reader of the stream at that position, whole, or that reader is told a fault at or
+//!   below it.
+//! - **two streams:** two readers of one stream hold the same messages as far as both
+//!   have read, a recording among them.
+//! - **wrong bytes:** no reader is handed bytes that nobody offered, or a message twice.
+//! - **ended for nothing:** the stream goes on where nobody who is alive stands in it for
+//!   the unblock timeout. Without this rule a driver that ends every stream would pass.
+//!
+//! # A real pause
+//!
+//! The publisher P is a process of its own, this program started again, and `SIGSTOP`
+//! holds it. A second publisher Y and two readers run in this process. R1 reads all the
+//! time; R2 stands from the moment both are at P's claim until P has gone on.
+//!
+//! - **Inside a claim:** P claims, says so, and waits. It is stopped then.
+//! - **Before its header:** P publishes without rest and is stopped at a moment of
+//!   chance. This program then looks at the last claim in the log: with a length of 0
+//!   the tail has moved and the header is not written, which is the place. With any
+//!   other, P goes on and is stopped again. It needs no hook in the library. Not hit
+//!   within the bound, the scene is `NOT MADE`, which is no pass.
+//!
+//! - **Between two offers, alone on its stream** (`alone-`): the driver times P out, the
+//!   reader has everything and its image goes, and P goes on. Whatever P is told from
+//!   then on has to be in what the reader got, or the reader was told a fault.
+//!
+//! A program with no test harness, since it starts itself again. `cargo test -p
+//! cavalry-client --test publisher_held_still -- <words>` runs the scenes whose names
+//! hold one of the words, at most four at a time.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::fmt::Write as _;
+use std::fs::File;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::FileExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use cavalry_client::{Cavalry, Fault, NULL_LENGTH, Offer, Publication};
+use cavalry_driver::Driver;
+use cavalry_shm::log::LogBuffers;
+
+#[path = "../../cavalry-raft/tests/ports/mod.rs"]
+mod ports;
+
+const IPC: &str = "cavalry:ipc";
+const STREAM: i32 = 918;
+const REPLAYED: i32 = 919;
+
+/// What the process started again is told: the driver's directory and the channel.
+const ROLE: &str = "CAVALRY_HELD_STILL_ROLE";
+const DIR: &str = "CAVALRY_HELD_STILL_DIR";
+const CHANNEL: &str = "CAVALRY_HELD_STILL_CHANNEL";
+
+/// Every message fills a frame, so that each term has the same places for frames and a
+/// message three terms later has the place of the claim.
+const BODY: usize = 1376;
+const FRAME: i64 = 1408;
+
+/// How often P is stopped in search of the place before its header.
+const STOPS: usize = 20_000;
+
+type Sent = (i64, u64, u64);
+
+const P: u64 = 1;
+const Y: u64 = 2;
+
+fn name(writer: u64) -> &'static str {
+    if writer == P { "P" } else { "Y" }
+}
+
+fn fill(body: &mut [u8], writer: u64, number: u64) {
+    body[16..].fill((writer * 37 + number) as u8);
+    body[..8].copy_from_slice(&writer.to_le_bytes());
+    body[8..16].copy_from_slice(&number.to_le_bytes());
+}
+
+/// The writer and the number a body names, and whether the rest of it is theirs.
+fn read_body(body: &[u8]) -> (u64, u64, bool) {
+    let word = |at: usize| {
+        body.get(at..at + 8).map_or(0, |bytes| {
+            u64::from_le_bytes(bytes.try_into().expect("eight bytes"))
+        })
+    };
+    let (writer, number) = (word(0), word(8));
+    let whole = body.len() == BODY
+        && (writer == P || writer == Y)
+        && body[16..]
+            .iter()
+            .all(|&byte| byte == (writer.wrapping_mul(37).wrapping_add(number)) as u8);
+    (writer, number, whole)
+}
+
+/// Publishes one message in place, and returns where it stands.
+fn publish(publication: &mut Publication, writer: u64, number: u64) -> Result<i64, Offer> {
+    let mut claim = publication.try_claim(BODY)?;
+    fill(claim.body(), writer, number);
+    Ok(claim.commit() - FRAME)
+}
+
+/// The same, tried again while nothing but time is in the way.
+fn publish_within(
+    publication: &mut Publication,
+    writer: u64,
+    number: u64,
+    limit: Duration,
+) -> Result<i64, Offer> {
+    let deadline = Instant::now() + limit;
+    loop {
+        match publish(publication, writer, number) {
+            Err(wait @ (Offer::NotConnected | Offer::BackPressured | Offer::AdminAction)) => {
+                if Instant::now() > deadline {
+                    return Err(wait);
+                }
+                std::thread::sleep(Duration::from_micros(50));
+            }
+            other => return other,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// P, the process that is held still
+// ---------------------------------------------------------------------------------------
+
+/// P's life: it does what each line of its input says, and says what it was told.
+fn publisher(exclusive: bool) {
+    let (dir, channel) = (
+        std::env::var(DIR).expect("the driver's directory"),
+        std::env::var(CHANNEL).expect("the channel"),
+    );
+    let (lines, input) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lines().map_while(Result::ok) {
+            if lines.send(line).is_err() {
+                return;
+            }
+        }
+        // This program has gone, or closed the pipe.
+        std::process::exit(0);
+    });
+    let mut client = Some(Cavalry::connect_to(dir).expect("P connects"));
+    let of = client.as_mut().expect("just made");
+    let mut publication = if exclusive {
+        of.add_exclusive_publication(&channel, STREAM)
+    } else {
+        of.add_publication(&channel, STREAM)
+    }
+    .expect("P's publication");
+    let mut number = 0;
+    let mut told: VecDeque<(i64, u64)> = VecDeque::new();
+    println!("ready");
+    while let Ok(line) = input.recv() {
+        match line.as_str() {
+            "one" => {
+                let at = publish_within(&mut publication, P, number, Duration::from_secs(20))
+                    .expect("P");
+                told.push_back((at, number));
+                number += 1;
+                println!("ok");
+            }
+            "hold" => {
+                let mut claim = loop {
+                    // The claim is taken again below; a borrow that is returned from a
+                    // loop is one the compiler does not follow.
+                    if publication.limit() > 0 {
+                        break publication.try_claim(BODY).expect("P's claim");
+                    }
+                };
+                println!("held {}", claim.position_after() - FRAME);
+                while input.recv().is_ok_and(|line| line == "drop the client") {
+                    drop(client.take());
+                    println!("dropped");
+                }
+                fill(claim.body(), P, number);
+                told.push_back((claim.commit() - FRAME, number));
+                number += 1;
+                println!("ok");
+            }
+            "flood" => {
+                println!("ok");
+                // Everything that is not the claim is a moment in which a stop misses.
+                let mut closed = None;
+                loop {
+                    if number % 64 == 0 && input.try_recv().is_ok() {
+                        break;
+                    }
+                    match publish(&mut publication, P, number) {
+                        Ok(at) => {
+                            if told.len() == 200_000 {
+                                told.pop_front();
+                            }
+                            told.push_back((at, number));
+                            number += 1;
+                        }
+                        Err(Offer::BackPressured | Offer::AdminAction | Offer::NotConnected) => {
+                            if input.try_recv().is_ok() {
+                                break;
+                            }
+                        }
+                        Err(other) => {
+                            closed = Some(other);
+                            let _ = input.recv();
+                            break;
+                        }
+                    }
+                }
+                println!("ended {closed:?}");
+            }
+            "told" => {
+                let mut all = String::new();
+                for (at, number) in &told {
+                    let _ = writeln!(all, "{at} {number}");
+                }
+                print!("{all}");
+                println!("end");
+            }
+            other => panic!("P does not know {other}"),
+        }
+    }
+}
+
+/// P as this program sees it.
+struct Held {
+    child: Child,
+    stdin: ChildStdin,
+    lines: mpsc::Receiver<String>,
+}
+
+impl Held {
+    fn start(role: &str, dir: &Path, channel: &str) -> Self {
+        let mut child = Command::new(std::env::current_exe().expect("this program"))
+            .env(ROLE, role)
+            .env(DIR, dir)
+            .env(CHANNEL, channel)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("the process starts");
+        let stdin = child.stdin.take().expect("its input");
+        let stdout: ChildStdout = child.stdout.take().expect("its output");
+        let (send, lines) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if send.send(line).is_err() {
+                    return;
+                }
+            }
+        });
+        Held {
+            child,
+            stdin,
+            lines,
+        }
+    }
+
+    fn say(&mut self, line: &str) {
+        writeln!(self.stdin, "{line}").expect("the process reads");
+    }
+
+    fn hear(&self) -> String {
+        self.lines
+            .recv_timeout(Duration::from_secs(40))
+            .expect("the process answers")
+    }
+
+    fn told(&mut self) -> Vec<Sent> {
+        self.say("told");
+        let mut told = Vec::new();
+        loop {
+            let line = self.hear();
+            if line == "end" {
+                return told;
+            }
+            let (at, number) = line.split_once(' ').expect("two numbers");
+            told.push((
+                at.parse().expect("a position"),
+                P,
+                number.parse().expect("a number"),
+            ));
+        }
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        // It ends a stopped process as it ends one that runs.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// A shell that sends signals with its own `kill`, so that a stop costs no new process.
+struct Signals {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+}
+
+impl Signals {
+    fn new() -> Self {
+        let mut child = Command::new("sh")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("a shell");
+        let stdin = child.stdin.take().expect("its input");
+        let stdout = BufReader::new(child.stdout.take().expect("its output"));
+        Signals {
+            child,
+            stdin,
+            stdout,
+        }
+    }
+
+    fn send(&mut self, signal: &str, process: u32) {
+        writeln!(
+            self.stdin,
+            "kill -{signal} {process} && echo sent || echo not"
+        )
+        .expect("the shell reads");
+        let mut line = String::new();
+        self.stdout.read_line(&mut line).expect("the shell answers");
+        assert_eq!(line.trim(), "sent", "{signal} to {process}");
+    }
+}
+
+impl Drop for Signals {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// The readers
+// ---------------------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+struct Got {
+    at: i64,
+    writer: u64,
+    number: u64,
+    whole: bool,
+}
+
+/// What one reader was handed and told.
+#[derive(Default, Debug)]
+struct Seen {
+    got: VecDeque<Got>,
+    position: i64,
+    session: Option<i32>,
+    faults: Vec<(i64, String)>,
+    gone: bool,
+}
+
+struct Reader {
+    name: &'static str,
+    seen: Arc<Mutex<Seen>>,
+    /// Nothing at or past this position is read.
+    below: Arc<AtomicI64>,
+    /// Nothing before this position has to be remembered.
+    from: Arc<AtomicI64>,
+    end: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Reader {
+    fn start(name: &'static str, dir: &Path, channel: &str, stream: i32) -> Self {
+        let mut client = Cavalry::connect_to(dir).expect("a reader connects");
+        let mut subscription = client
+            .add_subscription(channel, stream)
+            .expect("a subscription");
+        let seen = Arc::new(Mutex::new(Seen::default()));
+        let below = Arc::new(AtomicI64::new(i64::MAX));
+        let from = Arc::new(AtomicI64::new(i64::MAX));
+        let end = Arc::new(AtomicBool::new(false));
+        let (seen_by, below_by, from_by, end_by) = (
+            Arc::clone(&seen),
+            Arc::clone(&below),
+            Arc::clone(&from),
+            Arc::clone(&end),
+        );
+        let thread = std::thread::spawn(move || {
+            // A client that drops closes its subscriptions: it lives as long as they do.
+            let _client = client;
+            let mut batch: Vec<Got> = Vec::with_capacity(64);
+            while !end_by.load(Ordering::Acquire) {
+                let session = seen_by.lock().expect("seen").session;
+                let image = match session {
+                    None => subscription.images().first(),
+                    Some(id) => subscription
+                        .images()
+                        .iter()
+                        .find(|image| image.session_id() == id),
+                }
+                .map(|image| (image.session_id(), image.positions(), image.position()));
+                batch.clear();
+                // A poll of a session that is not there takes what the driver announced.
+                let (id, positions) = image.map_or((0, None), |it| (it.0, Some(it.1)));
+                let polled = subscription.bounded_poll(
+                    id,
+                    |body, header| {
+                        let (writer, number, whole) = read_body(body);
+                        let at = positions.map_or(-1, |positions| {
+                            positions.position(header.term_id(), header.term_offset() as u32)
+                        });
+                        batch.push(Got {
+                            at,
+                            writer,
+                            number,
+                            whole,
+                        });
+                    },
+                    if image.is_some() {
+                        below_by.load(Ordering::Acquire)
+                    } else {
+                        0
+                    },
+                    64,
+                );
+                let mut seen = seen_by.lock().expect("seen");
+                if let Some((id, _, _)) = image {
+                    seen.session = Some(id);
+                    match subscription
+                        .images()
+                        .iter()
+                        .find(|image| image.session_id() == id)
+                    {
+                        Some(image) => seen.position = image.position(),
+                        None => seen.gone = true,
+                    }
+                } else if session.is_some() {
+                    seen.gone = true;
+                }
+                let nothing = batch.is_empty();
+                seen.got.extend(batch.drain(..));
+                let from = from_by.load(Ordering::Acquire);
+                while seen.got.len() > 200_000 && seen.got.front().is_some_and(|got| got.at < from)
+                {
+                    seen.got.pop_front();
+                }
+                if let Err(fault) = polled {
+                    let at = match &fault {
+                        Fault::Image { position, .. } => *position,
+                        _ => seen.position,
+                    };
+                    if seen.faults.len() < 8 {
+                        seen.faults.push((at, fault.reason().to_string()));
+                    }
+                    if matches!(fault, Fault::Closed) {
+                        seen.gone = true;
+                        return;
+                    }
+                }
+                drop(seen);
+                if nothing {
+                    std::thread::sleep(Duration::from_micros(200));
+                }
+            }
+        });
+        Reader {
+            name,
+            seen,
+            below,
+            from,
+            end,
+            thread: Some(thread),
+        }
+    }
+
+    fn position(&self) -> i64 {
+        self.seen.lock().expect("seen").position
+    }
+
+    fn over(&self) -> bool {
+        let seen = self.seen.lock().expect("seen");
+        seen.gone || !seen.faults.is_empty()
+    }
+
+    fn joined(&self) {
+        wait("a reader joins", Duration::from_secs(20), || {
+            let seen = self.seen.lock().expect("seen");
+            assert!(seen.faults.is_empty(), "{}: {:?}", self.name, seen.faults);
+            seen.session.is_some()
+        });
+    }
+
+    /// Reads nothing at or past `position` from now on.
+    fn stand_at(&self, position: i64) {
+        self.below.store(position, Ordering::Release);
+    }
+}
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        self.end.store(true, Ordering::Release);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn wait(what: &str, limit: Duration, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + limit;
+    while !done() {
+        assert!(Instant::now() < deadline, "{what}: not within {limit:?}");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// The judge
+// ---------------------------------------------------------------------------------------
+
+/// Everything in `seen` from `from` on that a reader may not be handed or not be told.
+fn judge(from: i64, told: &[Sent], readers: &[(&str, &Seen)]) -> Vec<String> {
+    let mut wrong = Vec::new();
+    let mut maps = Vec::new();
+    for (name_of, seen) in readers {
+        let mut map: BTreeMap<i64, &Got> = BTreeMap::new();
+        let mut last = -1;
+        for got in seen.got.iter().filter(|got| got.at >= from) {
+            if !got.whole {
+                wrong.push(format!(
+                    "WRONG BYTES: {name_of} was handed a message at {} that nobody offered",
+                    got.at
+                ));
+            }
+            if got.at <= last {
+                wrong.push(format!("TWICE: {name_of} was handed {} again", got.at));
+            }
+            last = got.at;
+            map.insert(got.at, got);
+        }
+        let fault = seen.faults.iter().map(|fault| fault.0).min();
+        let mut missing: Vec<String> = Vec::new();
+        for (at, writer, number) in told.iter().filter(|sent| sent.0 >= from) {
+            let came = map.get(at);
+            if came.is_some_and(|got| got.whole && got.writer == *writer && got.number == *number)
+                || fault.is_some_and(|position| position <= *at)
+            {
+                continue;
+            }
+            let instead = came.map_or("nothing".to_string(), |got| {
+                format!("{}#{}", name(got.writer), got.number)
+            });
+            missing.push(format!("{}#{number} at {at}, got {instead}", name(*writer)));
+        }
+        if !missing.is_empty() {
+            wrong.push(format!(
+                "TOLD AND MISSING: {name_of}, which was told no fault for it, lacks {} \
+                 message(s) that the publisher was told; the first: {}",
+                missing.len(),
+                missing[..missing.len().min(3)].join("; ")
+            ));
+        }
+        maps.push((name_of, seen.position, map));
+    }
+    for (index, (one, position, map)) in maps.iter().enumerate() {
+        for (other, other_position, other_map) in &maps[index + 1..] {
+            let both = (*position).min(*other_position);
+            let held = |map: &BTreeMap<i64, &Got>| -> Vec<Sent> {
+                map.range(from..both)
+                    .map(|(at, got)| (*at, got.writer, got.number))
+                    .collect()
+            };
+            let (left, right) = (held(map), held(other_map));
+            if left != right {
+                let first = left
+                    .iter()
+                    .filter(|sent| !right.contains(sent))
+                    .chain(right.iter().filter(|sent| !left.contains(sent)))
+                    .next();
+                wrong.push(format!(
+                    "TWO STREAMS: up to {both}, {one} holds {} messages and {other} {}; the \
+                     first that differs: {first:?}",
+                    left.len(),
+                    right.len()
+                ));
+            }
+        }
+    }
+    wrong
+}
+
+// ---------------------------------------------------------------------------------------
+// The scenes
+// ---------------------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Place {
+    InsideAClaim,
+    BeforeItsHeader,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Then {
+    /// It goes on after 12 s: nothing was padded yet.
+    WokenBefore,
+    /// After 17 s, 2 s after the unblock timeout.
+    WokenSoonAfter,
+    /// Once another message has the claim's place, three terms later.
+    WokenTermsLater,
+    /// Killed where it stands.
+    Killed,
+    /// Killed 12 s later, when the driver has timed its client out.
+    KilledLate,
+    /// Its process runs on and one thread of it is held for 17 s, with no other publisher
+    /// on the stream.
+    HeldAlone,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Over {
+    Ipc,
+    Udp,
+    Recorded,
+}
+
+#[derive(Clone)]
+struct Scene {
+    name: String,
+    place: Place,
+    then: Then,
+    over: Over,
+}
+
+/// A directory of its own per scene, removed when the guard drops.
+struct TestDir(PathBuf);
+
+impl TestDir {
+    fn new(scene: &str) -> Self {
+        let path =
+            std::env::temp_dir().join(format!("cavalry-held-{}-{scene}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).expect("the scene's directory");
+        TestDir(path)
+    }
+
+    fn driver(&self, which: &str) -> (Driver, PathBuf) {
+        let dir = self.0.join(which);
+        let driver = Driver::start(&dir, self.0.join(format!("{which}-log"))).expect("a driver");
+        (driver, dir)
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The log as a stranger sees it: where the last claim begins, and its length word.
+struct Look {
+    log: LogBuffers,
+    file: File,
+}
+
+impl Look {
+    fn new(dir: &Path, registration_id: i64) -> Self {
+        Look {
+            log: LogBuffers::open(dir, registration_id, false).expect("the log opens"),
+            file: File::open(
+                dir.join("publications")
+                    .join(format!("{registration_id}.logbuffer")),
+            )
+            .expect("the log's file"),
+        }
+    }
+
+    fn term_length(&self) -> i64 {
+        i64::from(self.log.positions().term_length())
+    }
+
+    fn last_claim(&self) -> Option<(i64, i32)> {
+        let partition = usize::try_from(self.log.active_term_count() % 3).ok()?;
+        let tail = self.log.tail(partition);
+        let (end, term_length) = (i64::from(tail.raw_term_offset()), self.term_length());
+        if end < FRAME || end > term_length {
+            return None;
+        }
+        let offset = end - FRAME;
+        let mut length = [0; 4];
+        let at = partition as i64 * term_length + offset;
+        self.file.read_exact_at(&mut length, at as u64).ok()?;
+        Some((
+            self.log.positions().position(tail.term_id(), offset as u32),
+            i32::from_le_bytes(length),
+        ))
+    }
+}
+
+struct Outcome {
+    wrong: Vec<String>,
+    said: Vec<String>,
+    /// Whether both readers were handed what Y sent at the end.
+    went_on: bool,
+}
+
+/// Y, and what it was told.
+struct Writer {
+    /// `None` once it has left the stream.
+    publication: Option<Publication>,
+    number: u64,
+    told: Vec<Sent>,
+    refused: Option<(i64, Offer)>,
+}
+
+impl Writer {
+    fn close(&mut self) {
+        if let Some(publication) = self.publication.take() {
+            publication.close().expect("Y closes its publication");
+        }
+    }
+
+    /// Publishes `count` messages, or as many as it may, and none once it has left.
+    fn publish(&mut self, count: usize) {
+        let Some(publication) = &mut self.publication else {
+            return;
+        };
+        for _ in 0..count {
+            if self.refused.is_some() {
+                return;
+            }
+            match publish_within(publication, Y, self.number, Duration::from_secs(8)) {
+                Ok(at) => {
+                    self.told.push((at, Y, self.number));
+                    self.number += 1;
+                }
+                Err(refused) => {
+                    self.refused = Some((self.told.last().map_or(0, |sent| sent.0), refused));
+                }
+            }
+        }
+    }
+}
+
+fn play(scene: &Scene) -> Result<Outcome, String> {
+    let dir = TestDir::new(&scene.name);
+    let (_near, near) = dir.driver("near");
+    let far = (scene.over == Over::Udp).then(|| dir.driver("far"));
+    let channel = match scene.over {
+        Over::Udp => format!("cavalry:udp?endpoint=127.0.0.1:{}", ports::free_port()),
+        _ => IPC.to_string(),
+    };
+    let readers_at = far.as_ref().map_or(&near, |far| &far.1);
+    let r1 = Reader::start("R1", readers_at, &channel, STREAM);
+    let r2 = Reader::start("R2", readers_at, &channel, STREAM);
+    let mut client = Cavalry::connect_to(&near).expect("Y connects");
+    let publication = client
+        .add_publication(&channel, STREAM)
+        .expect("Y's publication");
+    assert_eq!(
+        publication.max_payload_length(),
+        BODY,
+        "a message fills a frame"
+    );
+    let look = Look::new(&near, publication.registration_id());
+    let recording = (scene.over == Over::Recorded).then(|| {
+        client
+            .start_recording(&channel, STREAM)
+            .expect("a recording")
+    });
+    let mut y = Writer {
+        publication: Some(publication),
+        number: 0,
+        told: Vec::new(),
+        refused: None,
+    };
+    let mut p = Held::start("publisher", &near, &channel);
+    assert_eq!(p.hear(), "ready");
+    r1.joined();
+    r2.joined();
+    y.publish(5);
+    p.say("one");
+    assert_eq!(p.hear(), "ok");
+    let alone = scene.then == Then::HeldAlone;
+    if alone {
+        y.close();
+    }
+
+    // P stands still.
+    let mut signals = Signals::new();
+    let mut said = Vec::new();
+    let at = match scene.place {
+        Place::InsideAClaim => {
+            p.say("hold");
+            let held = p.hear();
+            if !alone {
+                signals.send("STOP", p.child.id());
+            }
+            held.strip_prefix("held ")
+                .expect("where P stands")
+                .parse()
+                .expect("a position")
+        }
+        Place::BeforeItsHeader => {
+            p.say("flood");
+            assert_eq!(p.hear(), "ok");
+            let (mut inside, mut found, mut stops) = (0, None, 0);
+            let mut chance = 0x2545_F491_4F6C_DD1Du64;
+            while found.is_none() && stops < STOPS {
+                chance ^= chance << 13;
+                chance ^= chance >> 7;
+                chance ^= chance << 17;
+                std::thread::sleep(Duration::from_micros(chance % 300));
+                signals.send("STOP", p.child.id());
+                stops += 1;
+                std::thread::sleep(Duration::from_micros(300));
+                match look.last_claim() {
+                    Some((at, 0)) => {
+                        // The stop may still have been on its way.
+                        std::thread::sleep(Duration::from_millis(3));
+                        if look.last_claim() == Some((at, 0)) {
+                            found = Some(at);
+                        }
+                    }
+                    Some((_, length)) if length < 0 => inside += 1,
+                    _ => {}
+                }
+                if found.is_none() {
+                    signals.send("CONT", p.child.id());
+                }
+            }
+            said.push(format!("{stops} stops, {inside} of them inside a claim"));
+            found.ok_or_else(|| format!("no stop fell before the header: {said:?}"))?
+        }
+    };
+    let stopped = Instant::now();
+    let from = at - 50 * FRAME;
+    r1.from.store(from, Ordering::Release);
+    r2.from.store(from, Ordering::Release);
+    y.publish(5);
+    wait(
+        "both readers reach the claim",
+        Duration::from_secs(8),
+        || r1.position() >= at && r2.position() >= at,
+    );
+    assert_eq!((r1.position(), r2.position()), (at, at), "they stand at it");
+    r2.stand_at(at);
+
+    let until = |seconds: u64| {
+        std::thread::sleep(Duration::from_secs(seconds).saturating_sub(stopped.elapsed()));
+    };
+    match scene.then {
+        Then::WokenBefore => until(12),
+        Then::HeldAlone => until(17),
+        Then::WokenSoonAfter => {
+            until(16);
+            y.publish(5);
+            until(17);
+        }
+        Then::Killed => {
+            p.child.kill().expect("P is killed");
+            p.child.wait().expect("P has gone");
+            until(17);
+        }
+        Then::KilledLate => {
+            until(12);
+            p.child.kill().expect("P is killed");
+            p.child.wait().expect("P has gone");
+            until(18);
+        }
+        Then::WokenTermsLater => {
+            until(17);
+            let place = at + 3 * look.term_length();
+            r1.stand_at(place);
+            r2.stand_at(place);
+            while y.refused.is_none() && y.told.last().is_some_and(|sent| sent.0 < place + FRAME) {
+                y.publish(1);
+            }
+            wait(
+                "both readers reach the place",
+                Duration::from_secs(20),
+                || {
+                    [&r1, &r2]
+                        .iter()
+                        .all(|reader| reader.over() || reader.position() >= place)
+                },
+            );
+            said.push(format!(
+                "the place three terms later: {}",
+                if y.told.iter().any(|sent| sent.0 == place) {
+                    "taken by Y"
+                } else {
+                    "not reached"
+                }
+            ));
+        }
+    }
+    let mut told = Vec::new();
+    if !matches!(scene.then, Then::Killed | Then::KilledLate) {
+        if scene.place == Place::InsideAClaim {
+            p.say("finish");
+        } else {
+            p.say("stop");
+        }
+        if !alone {
+            signals.send("CONT", p.child.id());
+        }
+        said.push(format!("P woken after {:.1?}", stopped.elapsed()));
+        let end = p.hear();
+        if alone {
+            p.say("one");
+            assert_eq!(p.hear(), "ok", "P publishes again");
+        }
+        said.push(format!("P: {end}"));
+        told = p.told();
+        let mine = told.iter().find(|sent| sent.0 == at);
+        said.push(format!(
+            "P was told of its message at {at}: {}",
+            mine.is_some()
+        ));
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    r1.stand_at(i64::MAX);
+    r2.stand_at(i64::MAX);
+    y.publish(5);
+    said.push(format!("Y was refused: {:?}", y.refused));
+    told.extend(y.told.iter().copied());
+    told.sort_unstable();
+    let last = told.iter().map(|sent| sent.0).max().unwrap_or(0) + FRAME;
+    // A reader that has neither the last message nor a fault by then is judged as it is.
+    let deadline = Instant::now() + Duration::from_secs(35);
+    while Instant::now() < deadline
+        && ![&r1, &r2]
+            .iter()
+            .all(|reader| reader.over() || reader.position() >= last)
+    {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    std::thread::sleep(Duration::from_millis(200));
+
+    let replayed = recording.map(|recording| {
+        // The client may be the one that the driver ended nothing of: it is Y's.
+        let id = recording.recording_id();
+        let _ = client.stop_recording(id);
+        let reader = Reader::start("the recording", &near, IPC, REPLAYED);
+        reader.from.store(from, Ordering::Release);
+        let replay = client
+            .start_replay(id, 0, NULL_LENGTH, REPLAYED, IPC)
+            .expect("a replay");
+        wait("the replay ends", Duration::from_secs(20), || {
+            replay.ended().is_some() && reader.over()
+        });
+        reader
+    });
+    let mut seen = vec![&r1, &r2];
+    let locks: Vec<_> = {
+        seen.extend(replayed.as_ref());
+        seen.iter()
+            .map(|reader| (reader.name, reader.seen.lock().expect("seen")))
+            .collect()
+    };
+    for (name_of, seen) in &locks {
+        said.push(format!(
+            "{name_of}: {} messages from {from} on, to {}, faults {:?}",
+            seen.got.iter().filter(|got| got.at >= from).count(),
+            seen.position,
+            seen.faults
+        ));
+    }
+    // The recording stops with the stream or where it was stopped. That is not a fault a
+    // reader is told of, so a recording is judged against the readers alone.
+    let (first, rest) = locks.split_at(2);
+    let live: Vec<(&str, &Seen)> = first.iter().map(|(name, seen)| (*name, &**seen)).collect();
+    let mut wrong = judge(from, &told, &live);
+    for (name_of, seen) in rest {
+        for live in &live {
+            wrong.extend(
+                judge(from, &[], &[(name_of, seen), *live])
+                    .into_iter()
+                    .filter(|line| line.starts_with("TWO")),
+            );
+        }
+    }
+    let went_on = y.refused.is_none() && live.iter().all(|(_, seen)| seen.faults.is_empty());
+    // A publisher that lives and stands in a shared stream for longer than the timeout
+    // may end it; every other scene has to go on.
+    let may_end = matches!(scene.then, Then::WokenSoonAfter | Then::WokenTermsLater);
+    if !went_on && !may_end {
+        wrong.push("ENDED FOR NOTHING: the stream had to go on".to_string());
+    }
+    Ok(Outcome {
+        wrong,
+        said,
+        went_on,
+    })
+}
+
+// ---------------------------------------------------------------------------------------
+// Driver and clients held still together
+// ---------------------------------------------------------------------------------------
+
+/// The driver alone, for a scene that wakes it before its clients, or after them.
+fn driver() {
+    let dir = PathBuf::from(std::env::var(DIR).expect("a directory"));
+    let _driver = Driver::start(dir.join("near"), dir.join("log")).expect("a driver");
+    println!("ready");
+    let mut line = String::new();
+    let _ = std::io::stdin().read_line(&mut line);
+}
+
+/// P, Y and both readers in one process, and the driver with them unless it runs in one
+/// of its own, which the scenes below hold still with P inside a claim. It says what each
+/// was told.
+fn host(own_driver: bool) {
+    let dir = PathBuf::from(std::env::var(DIR).expect("a directory"));
+    let near = dir.join("near");
+    let _driver = own_driver.then(|| Driver::start(&near, dir.join("log")).expect("a driver"));
+    let r1 = Reader::start("R1", &near, IPC, STREAM);
+    let r2 = Reader::start("R2", &near, IPC, STREAM);
+    r1.from.store(0, Ordering::Release);
+    r2.from.store(0, Ordering::Release);
+    let mut p_client = Cavalry::connect_to(&near).expect("P connects");
+    let mut y_client = Cavalry::connect_to(&near).expect("Y connects");
+    let mut y = Writer {
+        publication: Some(y_client.add_publication(IPC, STREAM).expect("Y's")),
+        number: 0,
+        told: Vec::new(),
+        refused: None,
+    };
+    let mut p = p_client.add_publication(IPC, STREAM).expect("P's");
+    r1.joined();
+    r2.joined();
+    y.publish(5);
+    let mut told = Vec::new();
+    {
+        let mut claim = p.try_claim(BODY).expect("P's claim");
+        y.publish(5);
+        println!("held");
+        let mut line = String::new();
+        let _ = std::io::stdin().read_line(&mut line);
+        fill(claim.body(), P, 0);
+        told.push((claim.commit() - FRAME, P, 0));
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    y.publish(5);
+    std::thread::sleep(Duration::from_secs(1));
+    println!("Y was refused: {:?}", y.refused);
+    println!(
+        "P's client: {:?}, Y's: {:?}",
+        p_client.closed(),
+        y_client.closed()
+    );
+    told.extend(y.told.iter().copied());
+    let (one, two) = (r1.seen.lock().expect("seen"), r2.seen.lock().expect("seen"));
+    for (name_of, seen) in [("R1", &one), ("R2", &two)] {
+        println!(
+            "{name_of}: {} messages, to {}, faults {:?}",
+            seen.got.len(),
+            seen.position,
+            seen.faults
+        );
+    }
+    for line in judge(0, &told, &[("R1", &one), ("R2", &two)]) {
+        println!("wrong {line}");
+    }
+    println!("end");
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Wake {
+    /// Driver and clients are one process.
+    AsOne,
+    ClientsFirst,
+    DriverFirst,
+    /// One process, held three times for 6 s with a second between: each is shorter than
+    /// every timeout, and together they are longer than the unblock timeout.
+    ThreeShort,
+}
+
+fn play_together(name: &str, wake: Wake) -> Result<Outcome, String> {
+    let dir = TestDir::new(name);
+    let mut driver = matches!(wake, Wake::ClientsFirst | Wake::DriverFirst).then(|| {
+        let driver = Held::start("driver", &dir.0, IPC);
+        assert_eq!(driver.hear(), "ready");
+        driver
+    });
+    let role = if driver.is_some() { "clients" } else { "host" };
+    let mut host = Held::start(role, &dir.0, IPC);
+    if host.hear() != "held" {
+        return Err("the host did not come to the claim".to_string());
+    }
+    let mut signals = Signals::new();
+    signals.send("STOP", host.child.id());
+    if let Some(driver) = &driver {
+        signals.send("STOP", driver.child.id());
+    }
+    if wake == Wake::ThreeShort {
+        for _ in 0..2 {
+            std::thread::sleep(Duration::from_secs(6));
+            signals.send("CONT", host.child.id());
+            std::thread::sleep(Duration::from_secs(1));
+            signals.send("STOP", host.child.id());
+        }
+        std::thread::sleep(Duration::from_secs(6));
+    } else {
+        std::thread::sleep(Duration::from_secs(20));
+    }
+    let apart = Duration::from_millis(100);
+    match (wake, &driver) {
+        (Wake::ClientsFirst, Some(driver)) => {
+            signals.send("CONT", host.child.id());
+            std::thread::sleep(apart);
+            signals.send("CONT", driver.child.id());
+        }
+        (Wake::DriverFirst, Some(driver)) => {
+            signals.send("CONT", driver.child.id());
+            std::thread::sleep(apart);
+            signals.send("CONT", host.child.id());
+        }
+        _ => signals.send("CONT", host.child.id()),
+    }
+    // P's thread gets its turn a second after the host is back.
+    std::thread::sleep(Duration::from_secs(1));
+    host.say("finish");
+    let mut outcome = Outcome {
+        wrong: Vec::new(),
+        said: Vec::new(),
+        went_on: true,
+    };
+    loop {
+        let line = host.hear();
+        if line == "end" {
+            break;
+        }
+        match line.strip_prefix("wrong ") {
+            Some(wrong) => outcome.wrong.push(wrong.to_string()),
+            None => {
+                outcome.went_on &= !line.contains("Some(") && !line.contains("faults [(");
+                outcome.said.push(line);
+            }
+        }
+    }
+    if wake == Wake::ThreeShort && !outcome.went_on {
+        outcome
+            .wrong
+            .push("ENDED FOR NOTHING: the stream had to go on".to_string());
+    }
+    drop(host);
+    driver.take();
+    Ok(outcome)
+}
+
+// ---------------------------------------------------------------------------------------
+// A publisher alone on its stream, held still between two offers
+// ---------------------------------------------------------------------------------------
+
+/// `short` is the control: a stop of 6 s, under the client timeout of 10 s, after which
+/// everything P is told has to be read.
+fn play_alone(name: &str, exclusive: bool, short: bool) -> Result<Outcome, String> {
+    let dir = TestDir::new(name);
+    let (_near, near) = dir.driver("near");
+    let r1 = Reader::start("R1", &near, IPC, STREAM);
+    let role = if exclusive { "exclusive" } else { "publisher" };
+    let mut p = Held::start(role, &near, IPC);
+    assert_eq!(p.hear(), "ready");
+    r1.joined();
+    let log = std::fs::read_dir(near.join("publications"))
+        .expect("the logs")
+        .find_map(|entry| {
+            let name = entry.ok()?.file_name().into_string().ok()?;
+            name.strip_suffix(".logbuffer")?.parse().ok()
+        })
+        .expect("P's log");
+    let look = Look::new(&near, log);
+    let mut signals = Signals::new();
+    p.say("flood");
+    assert_eq!(p.hear(), "ok");
+    std::thread::sleep(Duration::from_millis(50));
+    let mut stops = 0;
+    let at = loop {
+        signals.send("STOP", p.child.id());
+        stops += 1;
+        std::thread::sleep(Duration::from_millis(3));
+        // A committed last claim: P stands between two offers, as far as a stranger sees.
+        if let Some((at, 1..)) = look.last_claim() {
+            break at;
+        }
+        if stops == STOPS {
+            return Err(format!("no stop fell between two offers in {stops}"));
+        }
+        signals.send("CONT", p.child.id());
+        std::thread::sleep(Duration::from_micros(700));
+    };
+    let stopped = Instant::now();
+    let from = at - 50 * FRAME;
+    r1.from.store(from, Ordering::Release);
+    wait("R1 reads everything", Duration::from_secs(8), || {
+        r1.position() >= at + FRAME
+    });
+    if !short {
+        wait("R1's image goes", Duration::from_secs(40), || r1.over());
+    }
+    let held = Duration::from_secs(if short { 6 } else { 12 });
+    std::thread::sleep(held.saturating_sub(stopped.elapsed()));
+    let mut said = vec![format!("P woken after {:.1?}", stopped.elapsed())];
+    signals.send("CONT", p.child.id());
+    std::thread::sleep(Duration::from_millis(500));
+    p.say("stop");
+    said.push(format!("P: {}", p.hear()));
+    let told = p.told();
+    let past = told.iter().filter(|sent| sent.0 > at).count();
+    said.push(format!("P was told {past} position(s) after it was woken"));
+    if short {
+        let last = told.last().map_or(0, |sent| sent.0) + FRAME;
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while Instant::now() < deadline && !r1.over() && r1.position() < last {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    let seen = r1.seen.lock().expect("seen");
+    said.push(format!(
+        "R1: read to {}, faults {:?}",
+        seen.position, seen.faults
+    ));
+    let mut wrong = judge(from, &told, &[("R1", &seen)]);
+    let went_on = !seen.gone && seen.faults.is_empty();
+    if short && (!went_on || past == 0) {
+        wrong.push("ENDED FOR NOTHING: the stream had to go on".to_string());
+    }
+    Ok(Outcome {
+        wrong,
+        said,
+        went_on,
+    })
+}
+
+/// P, alone on its stream, closes its client while it holds a claim, and commits `held`
+/// seconds later. Nobody is stopped. A client may be closed before its publications, and
+/// a claim that was taken can still be committed and is told a position.
+fn play_dropped(name: &str, exclusive: bool, held: u64) -> Result<Outcome, String> {
+    let dir = TestDir::new(name);
+    let (_near, near) = dir.driver("near");
+    let r1 = Reader::start("R1", &near, IPC, STREAM);
+    r1.from.store(0, Ordering::Release);
+    let role = if exclusive { "exclusive" } else { "publisher" };
+    let mut p = Held::start(role, &near, IPC);
+    assert_eq!(p.hear(), "ready");
+    r1.joined();
+    for _ in 0..3 {
+        p.say("one");
+        assert_eq!(p.hear(), "ok");
+    }
+    p.say("hold");
+    let mut said = vec![p.hear()];
+    p.say("drop the client");
+    assert_eq!(p.hear(), "dropped");
+    std::thread::sleep(Duration::from_secs(held));
+    p.say("finish");
+    assert_eq!(p.hear(), "ok");
+    let told = p.told();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < deadline && !r1.over() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let seen = r1.seen.lock().expect("seen");
+    said.push(format!("P was told {told:?}"));
+    said.push(format!(
+        "R1: {} messages, to {}, faults {:?}, gone {}",
+        seen.got.len(),
+        seen.position,
+        seen.faults,
+        seen.gone
+    ));
+    Ok(Outcome {
+        wrong: judge(0, &told, &[("R1", &seen)]),
+        said,
+        went_on: !seen.gone,
+    })
+}
+
+fn main() {
+    match std::env::var(ROLE).as_deref() {
+        Ok("publisher") => return publisher(false),
+        Ok("exclusive") => return publisher(true),
+        Ok("host") => return host(true),
+        Ok("clients") => return host(false),
+        Ok("driver") => return driver(),
+        _ => {}
+    }
+    fn scene(name: &str, place: Place, then: Then, over: Over) -> Scene {
+        Scene {
+            name: name.to_string(),
+            place,
+            then,
+            over,
+        }
+    }
+    use Over::{Ipc, Recorded, Udp};
+    use Place::{BeforeItsHeader, InsideAClaim};
+    use Then::{HeldAlone, Killed, KilledLate, WokenBefore, WokenSoonAfter, WokenTermsLater};
+    let scenes = [
+        scene("claim-woken-before", InsideAClaim, WokenBefore, Ipc),
+        scene("claim-woken-soon-after", InsideAClaim, WokenSoonAfter, Ipc),
+        scene(
+            "claim-woken-terms-later",
+            InsideAClaim,
+            WokenTermsLater,
+            Ipc,
+        ),
+        scene("claim-killed", InsideAClaim, Killed, Ipc),
+        scene("claim-killed-late", InsideAClaim, KilledLate, Ipc),
+        scene("claim-held-alone", InsideAClaim, HeldAlone, Ipc),
+        scene("claim-udp", InsideAClaim, WokenSoonAfter, Udp),
+        scene("claim-recorded", InsideAClaim, WokenSoonAfter, Recorded),
+        scene("header-woken-before", BeforeItsHeader, WokenBefore, Ipc),
+        scene(
+            "header-woken-soon-after",
+            BeforeItsHeader,
+            WokenSoonAfter,
+            Ipc,
+        ),
+        scene(
+            "header-woken-terms-later",
+            BeforeItsHeader,
+            WokenTermsLater,
+            Ipc,
+        ),
+        scene("header-killed", BeforeItsHeader, Killed, Ipc),
+    ];
+    const TOGETHER: [(&str, Wake); 7] = [
+        ("together-as-one-0", Wake::AsOne),
+        ("together-as-one-1", Wake::AsOne),
+        ("together-as-one-2", Wake::AsOne),
+        ("together-as-one-3", Wake::AsOne),
+        ("together-clients-first", Wake::ClientsFirst),
+        ("together-driver-first", Wake::DriverFirst),
+        ("together-three-short", Wake::ThreeShort),
+    ];
+    let (rounds, words): (Vec<String>, Vec<String>) = std::env::args()
+        .skip(1)
+        .filter(|word| !word.starts_with('-'))
+        .partition(|word| {
+            word.strip_prefix('x')
+                .is_some_and(|n| n.parse::<u32>().is_ok())
+        });
+    // `x10` among the words makes ten rounds of each scene.
+    let rounds: u32 = rounds
+        .first()
+        .map_or(1, |word| word[1..].parse().expect("rounds"));
+    // `w2` makes at most two rounds at a time, for a machine with few cores.
+    let (widths, words): (Vec<String>, Vec<String>) = words.into_iter().partition(|word| {
+        word.strip_prefix('w')
+            .is_some_and(|n| n.parse::<usize>().is_ok())
+    });
+    let wide: usize = widths
+        .first()
+        .map_or(6, |word| word[1..].parse().expect("a width"))
+        .max(1);
+    println!(
+        "at most {wide} round(s) at a time, on {} core(s), {}",
+        std::thread::available_parallelism().map_or(0, usize::from),
+        std::env::consts::OS
+    );
+    let chosen = |name: &str| words.is_empty() || words.iter().any(|word| name.contains(word));
+    // The ports are chosen on this thread, and a child may start on another: the one
+    // scene that needs a port runs in a batch of its own (`ports`, "What the rule does
+    // not cover").
+    let mut batches: Vec<Vec<&Scene>> = Vec::new();
+    let scenes: Vec<Scene> = scenes
+        .iter()
+        .filter(|scene| chosen(&scene.name))
+        .flat_map(|scene| {
+            (0..rounds).map(|round| Scene {
+                name: format!("{}-r{round}", scene.name),
+                ..scene.clone()
+            })
+        })
+        .collect();
+    for scene in &scenes {
+        match batches.last_mut() {
+            Some(batch)
+                if batch.len() < wide
+                    && scene.over != Udp
+                    && batch.iter().all(|it| it.over != Udp) =>
+            {
+                batch.push(scene);
+            }
+            _ => batches.push(vec![scene]),
+        }
+    }
+    let mut failed = 0;
+    let mut report = |name: &str, outcome: std::thread::Result<Result<Outcome, String>>| {
+        let (verdict, lines) = match outcome {
+            Ok(Ok(outcome)) => {
+                let verdict = if outcome.wrong.is_empty() {
+                    "green"
+                } else {
+                    "RED"
+                };
+                let mut lines = outcome.wrong;
+                lines.extend(outcome.said);
+                lines.push(format!("the stream went on: {}", outcome.went_on));
+                (verdict, lines)
+            }
+            Ok(Err(why)) => ("NOT MADE", vec![why]),
+            Err(_) => ("PANICKED", Vec::new()),
+        };
+        failed += usize::from(verdict != "green");
+        println!("SCENE {name}: {verdict}");
+        for line in lines {
+            println!("    {line}");
+        }
+    };
+    for batch in batches {
+        std::thread::scope(|scope| {
+            let running: Vec<_> = batch
+                .iter()
+                .map(|&scene| (scene.name.as_str(), scope.spawn(move || play(scene))))
+                .collect();
+            for (name, thread) in running {
+                report(name, thread.join());
+            }
+        });
+    }
+    let together: Vec<(String, Wake)> = TOGETHER
+        .into_iter()
+        .filter(|(name, _)| chosen(name))
+        .flat_map(|(name, wake)| (0..rounds).map(move |round| (format!("{name}-r{round}"), wake)))
+        .collect();
+    for batch in together.chunks(wide) {
+        std::thread::scope(|scope| {
+            let running: Vec<_> = batch
+                .iter()
+                .map(|(name, wake)| (name, scope.spawn(move || play_together(name, *wake))))
+                .collect();
+            for (name, thread) in running {
+                report(name, thread.join());
+            }
+        });
+    }
+    let dropped: Vec<(String, bool, u64)> = [
+        ("dropped-exclusive-soon", true, 3),
+        ("dropped-shared-soon", false, 3),
+        ("dropped-exclusive-later", true, 7),
+        ("dropped-shared-later", false, 7),
+    ]
+    .into_iter()
+    .filter(|(name, _, _)| chosen(name))
+    .flat_map(|(name, exclusive, held)| {
+        (0..rounds).map(move |round| (format!("{name}-r{round}"), exclusive, held))
+    })
+    .collect();
+    for batch in dropped.chunks(wide) {
+        std::thread::scope(|scope| {
+            let running: Vec<_> = batch
+                .iter()
+                .map(|(name, exclusive, held)| {
+                    (
+                        name,
+                        scope.spawn(move || play_dropped(name, *exclusive, *held)),
+                    )
+                })
+                .collect();
+            for (name, thread) in running {
+                report(name, thread.join());
+            }
+        });
+    }
+    // Ten rounds of each kind and four of its control, at most four at a time.
+    let mut alone: Vec<(String, bool, bool)> = Vec::new();
+    for (kind, exclusive) in [("shared", false), ("exclusive", true)] {
+        alone.extend((0..10).map(|n| (format!("alone-{kind}-{n}"), exclusive, false)));
+        alone.extend((0..4).map(|n| (format!("alone-control-{kind}-{n}"), exclusive, true)));
+    }
+    alone.retain(|(name, _, _)| chosen(name));
+    for batch in alone.chunks(wide.min(4)) {
+        std::thread::scope(|scope| {
+            let running: Vec<_> = batch
+                .iter()
+                .map(|(name, exclusive, short)| {
+                    (
+                        name,
+                        scope.spawn(move || play_alone(name, *exclusive, *short)),
+                    )
+                })
+                .collect();
+            for (name, thread) in running {
+                report(name, thread.join());
+            }
+        });
+    }
+    println!("{failed} scene(s) not green");
+    if failed > 0 {
+        std::process::exit(1);
+    }
+}

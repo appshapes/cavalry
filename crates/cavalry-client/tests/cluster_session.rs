@@ -183,6 +183,14 @@ impl Played {
         read(&seen)
     }
 
+    /// How many keepalives the session has sent up to now, one still on its way
+    /// included. A session sends inside its `poll`, its `offer` and its `close` alone,
+    /// so nothing more goes out while this waits for what has gone to arrive.
+    fn keepalives_sent(&self) -> usize {
+        std::thread::sleep(Duration::from_millis(100));
+        self.seen(|seen| seen.keepalives.len())
+    }
+
     fn stop(mut self) {
         self.stop.store(true, Ordering::Release);
         self.thread
@@ -680,13 +688,24 @@ fn a_new_leader_event_turns_the_session_and_a_closed_event_closes_it() {
         session.leader_member_id() == 2
     }));
     assert_eq!(session.leadership_term_id(), TERM + 1);
-    // The keepalive goes to the new leader with the new term, well inside the
-    // keepalive interval.
-    let turned = Instant::now();
-    assert!(poll_until(&mut session, &mut read, |_, _| {
-        world.played.seen(|seen| !seen.keepalives.is_empty())
-    }));
-    assert!(turned.elapsed() < Duration::from_millis(400));
+    // The keepalive goes to the new leader with the new term at once. A session sends
+    // inside a call alone, so the bound is a number of polls, 1 ms apart: a machine that
+    // stands still does not make the keepalive late. That it goes at once in a process of
+    // any age is held by the unit test
+    // `a_keepalive_asked_for_at_once_is_due_in_a_process_of_any_age`:
+    // this one shows a wait only while the process is younger than about 300 ms.
+    let mut polls = 0;
+    while polls < 200 && world.played.seen(|seen| seen.keepalives.is_empty()) {
+        session.poll(|_, _| {}, 10).expect("the session polls");
+        polls += 1;
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(
+        wait_until(Duration::from_secs(5), || {
+            world.played.seen(|seen| !seen.keepalives.is_empty())
+        }),
+        "no keepalive in {polls} polls after the new leader event"
+    );
     assert_eq!(world.played.seen(|seen| seen.keepalives[0]), (2, TERM + 1));
     session.offer(b"after").expect("taken");
     assert!(wait_until(Duration::from_secs(5), || {
@@ -725,7 +744,7 @@ fn a_new_leader_event_turns_the_session_and_a_closed_event_closes_it() {
     assert_eq!(session.closed(), Some("TIMEOUT"));
     assert_eq!(session.offer(b"too late"), Err(Offer::Closed));
     // A closed session sends no keepalive and, when it is closed, no session close.
-    let keepalives = world.played.seen(|seen| seen.keepalives.len());
+    let keepalives = world.played.keepalives_sent();
     let quiet = Instant::now();
     while quiet.elapsed() < Duration::from_millis(700) {
         session.poll(|_, _| {}, 10).expect("polls");
@@ -881,6 +900,7 @@ fn replies_left_unread_when_their_publication_went_are_reported_and_the_session_
 #[test]
 fn a_session_whose_leader_is_lost_and_not_replaced_closes_itself() {
     let mut world = World::start("no-leader", [Reply::Ok, Reply::Silent, Reply::Silent]);
+    let opened = Instant::now();
     let mut session = world.connect().expect("the session opens");
     let lost = Instant::now();
     world.played.send.send(Ask::DropEgress).expect("sent");
@@ -891,6 +911,7 @@ fn a_session_whose_leader_is_lost_and_not_replaced_closes_itself() {
         }),
         "the session was not closed in 60 s"
     );
+    let open = opened.elapsed();
     assert_eq!(session.closed(), Some("NO LEADER"));
     assert!(
         lost.elapsed() >= Duration::from_nanos(2 * HEARTBEAT_NS as u64),
@@ -898,7 +919,16 @@ fn a_session_whose_leader_is_lost_and_not_replaced_closes_itself() {
         lost.elapsed()
     );
     assert_eq!(session.offer(b"too late"), Err(Offer::Closed));
-    let keepalives = world.played.seen(|seen| seen.keepalives.len());
+    let keepalives = world.played.keepalives_sent();
+    // One each 500 ms while it was open, and never sooner. No least number: a session
+    // whose caller stood still from before the first was due until the wait was over
+    // closes with none sent, and is right. One that never sends is red in
+    // `a_session_opens_sends_reads_keeps_alive_and_closes`.
+    let most = open.as_millis() / 500;
+    assert!(
+        keepalives as u128 <= most,
+        "{keepalives} keepalives in {open:?}"
+    );
     let quiet = Instant::now();
     while quiet.elapsed() < Duration::from_millis(700) {
         session.poll(|_, _| {}, 10).expect("polls");

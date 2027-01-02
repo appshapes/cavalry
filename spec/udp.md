@@ -335,6 +335,13 @@ the sender position and L the sender limit:
    arrived, after a heartbeat interval without a data frame sent, a heartbeat; before
    it, only setup frames go, so that a receiver's ask for a setup is answered by a setup
    frame and not by more heartbeats.
+   The first heartbeat with EOS does not wait for the interval: it goes in the duty
+   cycle in which the closed publication's sender position reaches the end of stream
+   position, or in which the sender takes the close when the position is there already,
+   and those after it follow at the interval. This step comes before the end of the
+   linger is looked at, so that for a stream that was sent whole within its linger at
+   least one has been sent (ADR 0221). One that the socket refuses waits for the
+   interval, as step 2 says of every heartbeat.
 4. **Retransmit.** On a NAK for this publication whose term id and offset name a
    position in the resend window, from p − term length ÷ 2 − the longest message up to
    but not including p, the frames of the range it names, from the term, in datagrams
@@ -482,7 +489,19 @@ until the sender position reaches it. So no image is left waiting for frames tha
 not come, nothing is counted as sent that no receiver took, and what a receiver's image
 begins after is in the recording, for a replay (`spec/client-protocol.md`, "Commands",
 start replay; ADR 0098).
-After the publication is closed
+
+A publication whose tail the driver found damaged, or in which its cleaning met a frame of
+an impossible length (ADR 0237), is closed with an end that nobody knows
+(`spec/log-buffer.md`, "The driver", "Checks"). Its sender goes on for the linger as it did
+before the close: it sends what was committed as far as its limit lets it, answers NAKs,
+and sends heartbeats at the interval, none of them with EOS. At the end of the linger it
+sends no more. So a receiver is never told that such a stream ended whole: its image times
+out at the liveness timeout, counted in `image.timed_out` and not in `image.ended`, and a
+subscriber with no message left at its position is told `end-not-seen`, also one that read
+every message that was committed (`spec/client-protocol.md`, "An image that goes";
+ADR 0235).
+
+After a publication is closed
 it lingers for the linger timeout, sending heartbeats with EOS and answering NAKs; then
 its log is removed. On a channel with an endpoint a status message with the
 end-of-stream flag ends the linger when it arrives, since the one receiver it comes
@@ -509,6 +528,13 @@ send-setup flag is ignored and counted in `sender.status_messages_rejected`: a s
 then would create an image that ends at once, and the heartbeats with EOS already tell
 a receiver with no image that the stream is over. Before the sender position reaches
 it, a closed publication answers one as step 1 says, since frames are still to be sent.
+
+A datagram that arrives at a send endpoint and is no status message, NAK or RTT
+measurement that passes the checks of "What a reader rejects" is dropped and counted in
+`sender.dropped_frames`: a setup frame, a heartbeat and data are a receiver's. One of the
+three for a session and stream that no publication on the endpoint has is dropped and
+counted in `sender.dropped_unknown`. A few of those follow every close, since the receiver
+answers for a moment longer than the sender holds the publication (ADR 0235).
 
 ## The receiver
 
@@ -768,6 +794,8 @@ lands: the sender's and the endpoint's rows, the publication's connection and
 | `sender.naks_received`, `sender.naks_ignored` | a NAK arrives; one lies outside the resend window, or its term offset is not below the publication's term length or its range runs past it (ADR 0043) |
 | `sender.status_messages_received`, `sender.status_messages_rejected` | a status message arrives; one without the send-setup flag lies outside the window or its consumption term offset is not below the publication's term length (ADR 0043), or one with the flag asks a publication at its end of stream for a setup; an elicit the sender answers with a setup frame is not rejected |
 | `sender.rtt_replies_sent` | an RTT measurement is answered |
+| `sender.dropped_frames` | a send endpoint drops a datagram that fails a check of "What a reader rejects", or a frame that is a receiver's: a setup frame, a heartbeat or data (ADR 0235) |
+| `sender.dropped_unknown` | a send endpoint drops a status message, NAK or RTT measurement for a session and stream no publication on it has (ADR 0235) |
 | `sender.flow_control_receivers_timed_out` | a receiver is dropped from a `min` publication's table for no status message within the flow control receiver timeout; one dropped because its last status message carried end of stream is not counted (ADR 0054) |
 | `sender.flow_control_receivers_full` | a status message from a receiver a `min` publication's full table does not hold: accepted, not tracked |
 | `sender.position`, `sender.limit`, `sender.flow_control_receivers` | keyed as `publication.position` is: the sender position and the sender limit of one publication, and the receivers in its `min` table now, a closed publication's ended receivers among them until the linger ends (ADR 0056), 0 under `max` |
@@ -793,8 +821,8 @@ lands: the sender's and the endpoint's rows, the publication's connection and
 The publication's connection (`publication.connected`, `publication.disconnected`),
 the image's life (`image.created`, `image.ended`, `image.timed_out`,
 `image.unsubscribed`, `image.removed`) and the endpoint's (`channel.opened`,
-`channel.closed`) are state machines in `counters.toml`: 46 static counters in all on
-this page, the 17 under `sender`, the 20 under `receiver` and these nine.
+`channel.closed`) are state machines in `counters.toml`: 48 static counters in all on
+this page, the 19 under `sender`, the 20 under `receiver` and these nine.
 
 ## Values
 
@@ -836,8 +864,8 @@ timeouts"; ADR 0109).
 
 A reader is given a datagram and reads one control frame, or the data frames, from its
 start. It runs these checks in this order and reports the first that fails, by name;
-every rejection counts in `receiver.dropped_frames` or `receiver.rejected_datagrams`,
-and nothing from a rejected datagram is delivered.
+every rejection counts, at a receive endpoint in `receiver.dropped_frames` or
+`receiver.rejected_datagrams` and at a send endpoint in `sender.dropped_frames`, and nothing from a rejected datagram is delivered.
 
 | Reason | Check |
 | --- | --- |

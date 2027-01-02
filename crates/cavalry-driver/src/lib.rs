@@ -279,6 +279,7 @@ impl Driver {
             receiver_link,
         )?;
         conductor.record_recovery(&recovery)?;
+        conductor.publish_log_dir(&log_dir, log.identity()?)?;
         let replayer = replayer::Replayer::new(
             &log_dir,
             replayer_request_consumer,

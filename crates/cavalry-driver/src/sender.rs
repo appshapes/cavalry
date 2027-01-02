@@ -39,8 +39,8 @@ use cavalry_proto::udp::{
 };
 use cavalry_shm::counters::generated::{
     LOG_BUFFER_REJECTED_FRAME, LOG_BUFFER_REJECTED_POSITION, PUBLICATION_CONNECTED,
-    PUBLICATION_DISCONNECTED, RECEIVER_RECEIVE_FAILED, SENDER_BYTES_SENT,
-    SENDER_FLOW_CONTROL_LIMITED, SENDER_FLOW_CONTROL_RECEIVERS_FULL,
+    PUBLICATION_DISCONNECTED, RECEIVER_RECEIVE_FAILED, SENDER_BYTES_SENT, SENDER_DROPPED_FRAMES,
+    SENDER_DROPPED_UNKNOWN, SENDER_FLOW_CONTROL_LIMITED, SENDER_FLOW_CONTROL_RECEIVERS_FULL,
     SENDER_FLOW_CONTROL_RECEIVERS_TIMED_OUT, SENDER_FRAMES_SENT, SENDER_HEARTBEATS_SENT,
     SENDER_NAKS_IGNORED, SENDER_NAKS_RECEIVED, SENDER_RETRANSMIT_OVERFLOW, SENDER_RETRANSMITS_SENT,
     SENDER_RETRANSMITTED_BYTES, SENDER_RTT_REPLIES_SENT, SENDER_SEND_FAILED, SENDER_SETUPS_SENT,
@@ -185,7 +185,10 @@ pub(crate) enum Request {
     Close {
         /// The publication.
         registration_id: i64,
-        /// The end of stream position the conductor stored.
+        /// The end of stream position the conductor stored, or `NOT_ENDED` where the
+        /// publication's tail is damaged and nobody knows its end: what was committed
+        /// goes on being sent, no heartbeat carries EOS, and the linger ends it (ADR
+        /// 0235).
         end_of_stream_position: i64,
     },
     /// The linger of a closed publication ends now, as at its end (`spec/udp.md`, "The
@@ -258,6 +261,8 @@ pub(crate) struct Statics {
     status_messages_received: Counter,
     status_messages_rejected: Counter,
     rtt_replies_sent: Counter,
+    dropped_frames: Counter,
+    dropped_unknown: Counter,
     flow_control_receivers_timed_out: Counter,
     flow_control_receivers_full: Counter,
     publication_connected: Counter,
@@ -288,6 +293,8 @@ impl Statics {
             status_messages_received: counter(SENDER_STATUS_MESSAGES_RECEIVED)?,
             status_messages_rejected: counter(SENDER_STATUS_MESSAGES_REJECTED)?,
             rtt_replies_sent: counter(SENDER_RTT_REPLIES_SENT)?,
+            dropped_frames: counter(SENDER_DROPPED_FRAMES)?,
+            dropped_unknown: counter(SENDER_DROPPED_UNKNOWN)?,
             flow_control_receivers_timed_out: counter(SENDER_FLOW_CONTROL_RECEIVERS_TIMED_OUT)?,
             flow_control_receivers_full: counter(SENDER_FLOW_CONTROL_RECEIVERS_FULL)?,
             publication_connected: counter(PUBLICATION_CONNECTED)?,
@@ -360,8 +367,13 @@ struct Live {
     last_status_message_at: i64,
     /// When a data frame or a heartbeat last went: the heartbeat clock.
     last_sent_at: i64,
+    /// A heartbeat with EOS has gone since the closed publication's sender position last
+    /// reached the end of stream position: the first goes at once, the next wait for the
+    /// heartbeat interval (ADR 0221).
+    end_told: bool,
     retransmit: Option<Retransmit>,
-    /// The end of stream position once the publication is closed, and when it was.
+    /// The end of stream position once the publication is closed, `NOT_ENDED` where
+    /// nobody knows it (ADR 0235), and when it was closed.
     closing: Option<(i64, i64)>,
     /// A status message with the end of stream flag arrived after the close, on a
     /// channel with an endpoint; never set on a control channel, whose publication
@@ -950,6 +962,7 @@ impl Sender {
                     last_setup_at: now.saturating_sub(spec::nanos(SETUP_INTERVAL)),
                     last_status_message_at: now,
                     last_sent_at: now,
+                    end_told: false,
                     retransmit: None,
                     closing: None,
                     end_of_stream_acknowledged: false,
@@ -1058,9 +1071,10 @@ impl Sender {
                     self.on_rtt_measurement(index, measurement, datagram);
                 }
                 // A setup frame, a heartbeat or data at a send endpoint, or a frame this
-                // version does not read: nothing of it is a sender's business.
+                // version does not read: dropped and counted, as the receiver does with a
+                // frame that is not for its side.
                 Ok(ControlFrame::Setup(_) | ControlFrame::Heartbeat(_) | ControlFrame::Data)
-                | Err(_) => {}
+                | Err(_) => self.statics.dropped_frames.increment(),
             }
         }
         count
@@ -1082,6 +1096,7 @@ impl Sender {
     /// a channel with an endpoint and not on a control channel (ADR 0054).
     fn on_status_message(&mut self, endpoint_index: usize, message: StatusMessage, now: i64) {
         let Some(index) = self.find(endpoint_index, message.session_id, message.stream_id) else {
+            self.statics.dropped_unknown.increment();
             return;
         };
         let control = self
@@ -1152,6 +1167,9 @@ impl Sender {
                 }
                 live.sender_position = position;
                 live.position.store_release(position);
+                // One burst can take it to the end again in this cycle, before the
+                // heartbeat step looks: the end is to be told again (ADR 0221).
+                live.end_told = false;
                 live.sender_limit = position;
                 live.limit.store_release(position);
                 live.limited = false;
@@ -1247,6 +1265,7 @@ impl Sender {
     /// outstanding range is dropped silently, one for another range is counted.
     fn on_nak(&mut self, endpoint_index: usize, nak: Nak) {
         let Some(index) = self.find(endpoint_index, nak.session_id, nak.stream_id) else {
+            self.statics.dropped_unknown.increment();
             return;
         };
         self.statics.naks_received.increment();
@@ -1298,15 +1317,18 @@ impl Sender {
         measurement: RttMeasurement,
         datagram: usize,
     ) {
-        if !measurement.is_probe()
-            || self
-                .find(
-                    endpoint_index,
-                    measurement.session_id,
-                    measurement.stream_id,
-                )
-                .is_none()
+        if self
+            .find(
+                endpoint_index,
+                measurement.session_id,
+                measurement.stream_id,
+            )
+            .is_none()
         {
+            self.statics.dropped_unknown.increment();
+            return;
+        }
+        if !measurement.is_probe() {
             return;
         }
         let bytes = measurement.answer().to_bytes();
@@ -1517,12 +1539,16 @@ impl Sender {
         }
 
         // 4. A heartbeat after the heartbeat interval without a data frame, once the
-        //    publication has its first status message; with EOS once closed and drained.
-        if live.answered && now.saturating_sub(live.last_sent_at) >= spec::nanos(HEARTBEAT_INTERVAL)
+        //    publication has its first status message; with EOS once closed and drained,
+        //    the first of those at once, since the linger can end below before the
+        //    interval has passed (ADR 0221).
+        let drained = live
+            .closing
+            .is_some_and(|(end, _)| live.sender_position >= end);
+        if live.answered
+            && ((drained && !live.end_told)
+                || now.saturating_sub(live.last_sent_at) >= spec::nanos(HEARTBEAT_INTERVAL))
         {
-            let drained = live
-                .closing
-                .is_some_and(|(end, _)| live.sender_position >= end);
             let frame = Heartbeat {
                 flags: if drained {
                     HEARTBEAT_FLAGS | END_OF_STREAM_FLAG
@@ -1543,6 +1569,7 @@ impl Sender {
                 &statics.heartbeats_sent,
             );
             live.last_sent_at = now;
+            live.end_told = drained;
             work += 1;
         }
 

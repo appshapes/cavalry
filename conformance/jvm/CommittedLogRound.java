@@ -235,13 +235,15 @@ public final class CommittedLogRound {
         log.close();
         log.close(); // idempotent
 
-        // A log whose own image faults (ADR 0080). The log's replay plays into a log buffer of
-        // its own, the one file that appears under the member's `publications/` when the log is
-        // opened. Before any poll of the log, the round changes one byte of the entry the
-        // replay wrote there, its frame's version, to one no reader accepts (spec/frame.md,
-        // "What a reader rejects"). The poll that reads the frame returns -1 with the fault,
-        // once; fault() answers it until the next poll; and faulted() answers it from that
-        // poll on, the same code, session and position, whatever is polled after.
+        // A log whose own image faults (ADR 0080). The log's replay plays into a log buffer
+        // of its own, the one file that appears under the member's `publications/` when the
+        // log is opened. Before any poll of the log, the round changes the term id of the
+        // entry the replay wrote there to the one three terms on, which is what a partition
+        // holds when the log went on without its reader (spec/log-buffer.md, "A reader the
+        // driver no longer counts"; ADR 0232). The poll that reads the frame returns -1
+        // with the fault, once; fault() answers it until the next poll; and faulted()
+        // answers it from that poll on, the same code, session and position, whatever is
+        // polled after.
         Path publications = Path.of(memberDir, "publications");
         Set<String> before = names(publications);
         CommittedLog damaged = openLog(client, 0);
@@ -268,8 +270,12 @@ public final class CommittedLogRound {
                 }
                 Thread.sleep(IDLE_MILLIS);
             }
-            replayLog.seek(4);
-            replayLog.write(9); // the frame's version byte
+            ByteBuffer termId = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN);
+            replayLog.seek(20);
+            replayLog.readFully(termId.array());
+            termId.putInt(0, termId.getInt(0) + 3);
+            replayLog.seek(20);
+            replayLog.write(termId.array());
         }
         List<Long> delivered = new ArrayList<>();
         EntryHandler counted = (body, header, position) -> delivered.add(position);

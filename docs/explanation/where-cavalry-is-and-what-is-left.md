@@ -282,11 +282,10 @@ found on 2027-01-01 and 2027-01-02.
   cost committed entries later, when another member is stopped. [Before you stop a
   member](../how-to/run-a-cluster.md#before-you-stop-a-member) has what to ask first.
   Work item 856 is to have the member see it. Never do any of these to a member's log
-  directory. `cavalry record` refuses the first two where it can see that the log is a
-  member's. It does not see it on a driver that records into a member's log directory
-  without running as that member, when the command reads another directory. Seldom, it
-  can take an older log directory of the member for the one it runs on. And nothing
-  refuses a program that calls the client's functions itself. [Free room on a member's
+  directory. `cavalry record` refuses the first two, and the delete, in the log directory
+  that its driver records into. Nothing refuses a program that calls the client's
+  functions itself, and the command has no part in files that somebody removes by hand
+  or in an older copy that is put back. [Free room on a member's
   disk](../how-to/run-a-cluster.md#free-room-on-a-members-disk) has what to do instead.
 - **After a follower stops, a cluster can commit nothing for up to 5 s.** The leader
   waits 5 s from the last sign of life of a follower or a standby, whether it was

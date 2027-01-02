@@ -1148,7 +1148,7 @@ position and one of two reasons (ADR 0220):
 | Reason | What happened | What the program does |
 | --- | --- | --- |
 | `unread` | messages from the position on were in the image, or its publisher is known to have written them, and they were not read. The publisher may have sent more than arrived | the publication closed, or its publisher went silent, while the subscriber was behind: read faster, or close a publication once its subscribers have answered; a recording of the stream, if there is one, has the rest from the position |
-| `end-not-seen` | everything up to the position was read, no message stands there, and no end of the stream was seen, so the publisher may have sent more. Over UDP a message that arrived behind a gap is not delivered | the publisher's host, its driver or the network went away; the publisher removed this host from its destinations; the publication closed with messages unsent; or it closed whole and its end did not arrive in time, and then nothing is missing. `cavalry doctor` on both hosts |
+| `end-not-seen` | everything up to the position was read, no message stands there, and no end of the stream was seen, so the publisher may have sent more. Over UDP a message that arrived behind a gap is not delivered | the publisher's host, its driver or the network went away; the publisher removed this host from its destinations; the publication closed with messages unsent; a client damaged the publication's log, and its driver closed it, on this host too; or it closed whole and its end did not arrive in time, and then nothing is missing. `cavalry doctor` on both hosts |
 
 Each image is reported once. The subscription, its other images and its client go on,
 and the program polls on. A subscription's own close reports nothing of its images. Once
@@ -1240,7 +1240,7 @@ values and keeps 100 and above for its own (`spec/c-abi.md`, "Error codes").
 | Timeout | Value | Measured by | Meaning |
 | --- | --- | --- | --- |
 | heartbeat interval | 1 s | the driver | how often it stores its epoch clock in the consumer heartbeat; it stores it at once after a step of the host's clock as well (below) |
-| driver timeout | 10 s | a client | a consumer heartbeat older than this is `driver-timeout`; the client closes |
+| driver timeout | 10 s | a client | a consumer heartbeat that has not changed for this long is `driver-timeout`, and the client closes; to a reader that looks once, one that is older than this (below) |
 | keepalive interval | 500 ms | a client | how often it sends `client keepalive` when it has sent nothing else |
 | client liveness timeout | 10 s | the driver | a client whose last command is older than this, on both of the driver's clocks (below), is timed out |
 | response timeout | 10 s | a client | an add or remove command unanswered for this long is reported to the caller as lost; the command may have been `unblocked` (`spec/command-ring.md`) or rejected before it was decoded |
@@ -1266,10 +1266,11 @@ Every timeout of the table is measured between two readings of the measuring
 process's nano clock, with two exceptions, each because another process's clock is in
 it:
 
-- The driver timeout compares the readings of two processes, so it is measured on the
-  epoch clock: a client, `cavalry doctor` and a starting driver that finds no `pid`
-  ("The driver directory") each take their own epoch clock less the consumer
-  heartbeat.
+- The driver timeout is measured on the epoch clock by a reader that looks once: a
+  client that connects, `cavalry doctor`, and a starting driver that finds no `pid`
+  ("The driver directory"). Each compares the readings of two processes, its own epoch
+  clock less the consumer heartbeat. An open client, which looks again and again,
+  measures it on its nano clock ("How an open client judges its driver", below).
 - The client liveness timeout is measured on both of the driver's clocks. The driver
   notes both when it reads a client's command, and times the client out when its last
   command is older than the timeout on the nano clock and on the epoch clock. The nano
@@ -1282,21 +1283,53 @@ interval of its nano clock, and again on the first duty cycle that finds its epo
 clock a heartbeat interval or more from the value it last stored, forward or back. It
 reads its epoch clock for this on every duty cycle.
 
+**How an open client judges its driver** (ADR 0226). A driver that runs stores a new
+value at least once per heartbeat interval, so a value that stands still is a driver
+that stopped, whatever the clocks of the two processes say. The client's conductor
+loads the heartbeat on every cycle and keeps two things: the value, and for how long it
+has seen it, on its nano clock.
+
+- A value other than the one it saw last, higher or lower, begins that time at 0.
+- The same value adds the time since the look before, and one heartbeat interval at
+  most. A process that was frozen together with its driver, as a container can be, finds
+  the old value at its first look and a long time on its clock, and must not take its
+  driver for one that stopped.
+- The first value begins with its age at the connect, as the client measured it there.
+- More than the driver timeout is `driver-timeout`. −1 is `driver-closed` at once.
+
+A command uses the same two: the clock reading it hands to the claim on the command ring
+(`spec/command-ring.md`, "Claim, commit and abort", step 1) is the heartbeat plus the
+time the conductor has seen it, or the heartbeat itself when the conductor has not seen
+that value yet. So no command is refused with `driver-timeout` while the client stays
+open.
+
+The conductor looks at least once a millisecond when it is idle, and about three times a
+second where its system ends a park late (ADR 0177). So a driver that stopped is found
+the driver timeout after its last heartbeat. A client whose looks are more than a
+heartbeat interval apart finds it at the eleventh look after the one that first saw the
+value, so after eleven times the gap. A client that was itself stopped while its driver
+went finds it within the driver timeout of running again.
+
 So a step of the host's clock, forward or back, by a time service or by hand, moves
 no interval: it times out no client, withdraws no image, ends no linger early, delays
 no recording's sync and allocates no freed counter's record early. A step back makes
 one thing later, as it always has: a client that stopped sending is timed out the
 length of the step later.
 
-What a step does to the driver timeout lasts until the driver's next duty cycle, which
-stores the heartbeat again. In that time, after a step forward of F the heartbeat
-reads F older than it is. A client that loads it then, with F above the driver timeout
-less the heartbeat's age, reports `driver-timeout` and closes, and `cavalry doctor`
-reports a driver that stopped. A driver that starts then is not misled, since it goes
-by the lock ("The driver directory"), except about a driver of an earlier version,
-which holds none. After a step back of B the heartbeat reads B newer than it is, so a
-driver that stopped before it stored the stepped clock is found B later than the
-driver timeout. Once the driver has stored the stepped clock, a reader that took its
+A step closes no open client either: after its connect, a client takes no age from the
+epoch clock.
+
+What a step does to a reader that looks once lasts until the driver's next duty cycle,
+which stores the heartbeat again. In that time, after a step forward of F the heartbeat
+reads F older than it is. With F above the driver timeout less the heartbeat's age, a
+client that connects then is refused with `driver-timeout`, and `cavalry doctor`
+reports a driver that stopped; a second try is right. A driver that starts then is not
+misled, since it goes by the lock ("The driver directory"), except about a driver of an
+earlier version, which holds none. After a step back of B the heartbeat reads B newer
+than it is, so such a reader takes a driver that stopped before it stored the stepped
+clock for one that runs, up to B later than the driver timeout. A client that connects
+to it then finds it the driver timeout after its connect. Once the driver has stored
+the stepped clock, a reader that took its
 own epoch clock before the step and loads the heartbeat after that store reads the
 heartbeat as B older than it is, and with B above the driver timeout it reports
 `driver-timeout`. That window is the time between the reader's clock read and its
@@ -1356,16 +1389,28 @@ set that owner's word.
   removed subscription, a client keeps the subscription's registration id until it
   has read the driver's answer to its `remove subscription`, `operation success` or
   an error: the driver announces nothing for the subscription after that answer. An
-  `add subscription` whose answer the client never read leaves the driver with a
-  subscription that the client does not know, and the records of its images are held
-  until the client has gone.
+  `add subscription` that the client stopped waiting for, at the response timeout, may
+  still be registered by the driver. The client keeps its registration id until it reads
+  the driver's answer to the add. An error ends it there. After `subscription ready` the
+  client sends `remove subscription`, and from then on the subscription is a removed one
+  (ADR 0236).
 
 A client sends `remove subscription` and `remove counter` after the handles they
 concern are given up. A client that is closed sends neither, nor `remove publication`:
 the driver removed everything of it when it closed or was timed out, and drops a
 command that names a client that has gone ("The driver directory"). A client that
 finds itself closed between the look and the command sends a command that the driver
-drops. It stores nothing into a record and lets no record go. A handle on a record belongs to one thread at a time, and is not
+drops. It stores nothing into a record and lets no record go.
+
+A `remove subscription` or a `remove publication` that finds no room on the command ring is
+sent when there is room. An `add publication` or an `add exclusive publication` that the
+client stopped waiting for, or whose log it could not open, is removed once the driver has
+answered that it is ready (ADR 0236). Until the driver has read such a remove, the
+publication does not end for its subscribers, and the subscription holds its publishers back
+as one that reads nothing. A `remove counter` that finds no room is not sent again: the
+counter stays until the client closes.
+
+A handle on a record belongs to one thread at a time, and is not
 copied. A caller of the C ABI that uses a handle from a second thread while the first
 closes it has broken that, and the fault is the caller's (`spec/c-abi.md`). So has a
 process that the client's process forked and that closes, drops or polls what it
@@ -1425,8 +1470,8 @@ left ("The driver directory"), and makes it again, empty. A client of that earli
 driver that is stopped still holds a lock, on a file that no longer has a name, a
 handle on a directory that is gone, and mappings of that driver's three files, which
 have no name either: it can store into nothing of the driver that started, and it
-makes and removes nothing there. Continued, it finds its own ring's heartbeat older
-than the driver timeout and closes. `counters.held`,
+makes and removes nothing there. Continued, it finds that its own ring's heartbeat no
+longer changes, and closes within the driver timeout. `counters.held`,
 `counters.retired` and `client.without_lock` are counters of the new file and begin
 at 0.
 
