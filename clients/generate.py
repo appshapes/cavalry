@@ -1127,11 +1127,17 @@ class Header:
 
 
 class Image:
-    """One of a subscription's images, valid until the subscription's next poll or close."""
+    """One of a subscription's images, good until the subscription's next poll or close.
+    After that `position` and `is_end_of_stream` raise `CavalryError` with
+    `CAVALRY_ERR_NULL`, before the ABI is called, since the library may have freed what they
+    read; take the image again after the poll. The constants are this object's own copy and
+    stay readable (README, "What it must never do")."""
 
-    def __init__(self, abi, pointer):
+    def __init__(self, abi, pointer, subscription):
         self._abi = abi
         self._pointer = pointer
+        self._subscription = subscription
+        self._listing = subscription._listing
         constants = _abi.cavalry_image_constants_t()
         _check(abi, "cavalry_image_constants", abi.cavalry_image_constants(pointer, ctypes.byref(constants)))
         self.source_identity = constants.source_identity.decode()
@@ -1140,11 +1146,24 @@ class Image:
         self.initial_term_id = constants.initial_term_id
         self.position_bits_to_shift = constants.position_bits_to_shift
 
+    def _kept(self, function):
+        return CavalryError(
+            function,
+            _abi.CAVALRY_ERR_NULL,
+            "the image was taken before its subscription's last poll or close, and is good only until then; "
+            "take it again from the subscription after the poll. See "
+            "clients/python/README.md#what-it-must-never-do",
+        )
+
     def position(self):
+        if self._subscription._listing is not self._listing:
+            raise self._kept("cavalry_image_position")
         return self._abi.cavalry_image_position(self._pointer)
 
     @property
     def is_end_of_stream(self):
+        if self._subscription._listing is not self._listing:
+            raise self._kept("cavalry_image_is_end_of_stream")
         return self._abi.cavalry_image_is_end_of_stream(self._pointer)
 
 
@@ -1164,6 +1183,9 @@ class Subscription:
         self._pending = None
         self._interrupt = None
         self._raised = 0
+        # What the images taken since the last poll share, None when none was taken: a poll
+        # and the close drop it, and an image that holds another one is refused (`Image`).
+        self._listing = None
         self._trampoline = _abi.cavalry_fragment_handler_t(self._on_fragment)
         constants = _abi.cavalry_subscription_constants_t()
         _check(abi, "cavalry_subscription_constants", abi.cavalry_subscription_constants(handle, ctypes.byref(constants)))
@@ -1209,6 +1231,7 @@ class Subscription:
             fragment_limit = _size(fragment_limit, "fragment_limit")
         if self._handler is not None:
             return self._abi.cavalry_subscription_poll(self._handle, self._trampoline, None, fragment_limit)
+        self._listing = None
         self._handler = handler
         try:
             fragments = self._abi.cavalry_subscription_poll(self._handle, self._trampoline, None, fragment_limit)
@@ -1246,13 +1269,15 @@ class Subscription:
         as every integer argument is (README, "What it must never do")."""
         pointer = self._abi.cavalry_subscription_image_at_index(self._handle, index)
         if pointer:
-            return Image(self._abi, pointer)
+            if self._listing is None:
+                self._listing = object()
+            return Image(self._abi, pointer, self)
         if self.image_count() < 0:
             raise _error(self._abi, "cavalry_subscription_image_count")
         return None
 
     def images(self):
-        """Every image, valid until the next poll or close. Where the ABI refuses the
+        """Every image, good until the next poll or close (`Image`). Where the ABI refuses the
         count, from inside a handler of this subscription's own poll or after this
         subscription's own `close()`, it raises `CavalryError` with the ABI's code,
         `CAVALRY_ERR_POLLING` or `CAVALRY_ERR_NULL`: a refusal is no empty list (README,
@@ -1272,6 +1297,7 @@ class Subscription:
 
     def close(self):
         if self._handle is not None:
+            self._listing = None
             _check(self._abi, "cavalry_subscription_close", self._abi.cavalry_subscription_close(self._handle))
             self._handle = None
 

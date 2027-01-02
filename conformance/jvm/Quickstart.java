@@ -472,6 +472,8 @@ public final class Quickstart {
             fail(name + ": after the poll the subscription lists " + subscription.images().size() + " images and counts "
                 + subscription.imageCount() + ", with an image at index 0 and none past the count expected");
         }
+        Image keptImage = subscription.imageAt(0);
+        goodImage(name, "an image just taken", keptImage);
 
         position = claimOrFail(name, publication, 16);
         MemorySegment first = publication.claim();
@@ -544,8 +546,15 @@ public final class Quickstart {
             if (passed(until)) fail(name + ": message 18 did not arrive in 10 s after the refused close");
         }
         if (!received.equals(List.of(16, 17, 18))) fail(name + ": received " + received + "; expected messages 16, 17 and 18, the last after the refused close");
+        // An image is good until its subscription's next poll or close (spec/c-abi.md,
+        // "Lifetimes"; work item 922): the polls since ended the one kept above, and the close
+        // ends the last.
+        Image lastImage = subscription.imageAt(0);
+        goodImage(name, "an image taken after the polls", lastImage);
+        refusedImage(name, "after the polls and a new list", keptImage);
         subscription.close();
         if (!subscription.isClosed()) fail(name + ": the close after the poll left the subscription open");
+        refusedImage(name, "after the subscription's close", lastImage);
         subscription.close(); // idempotent
         again.close();
         // After a close the wrapper hands the ABI a null handle, which it refuses with
@@ -593,7 +602,40 @@ public final class Quickstart {
             + " from inside the handler threw CavalryException with ERR_POLLING, kept the subscription open for message 18, and"
             + " the close after the poll closed it; after the closes, poll and tryClaim were refused by the ABI with ERR_NULL"
             + " and commit with ERR_NO_CLAIM, and the subscription's image count was -1 and the list of images and the"
-            + " image at an index each threw CavalryException with ERR_NULL");
+            + " image at an index each threw CavalryException with ERR_NULL; an image kept past a poll and a new list, and"
+            + " one kept past the close, threw CavalryException with ERR_NULL and the client's own words for both of its"
+            + " reads");
+    }
+
+    /** Both reads of an image that is good: each answers. */
+    static void goodImage(String name, String what, Image image) {
+        long position = image.position();
+        image.isEndOfStream();
+        if (position < 0) {
+            fail(name + ": " + what + " is at " + position + "; expected a position");
+        }
+    }
+
+    /** Both reads of an image that was kept too long: each throws the client's own
+     * CavalryException, whose words are not the library's, so the library was not called. */
+    static void refusedImage(String name, String when, Image image) {
+        refusedRead(name, when, "cavalry_image_position", image::position);
+        refusedRead(name, when, "cavalry_image_is_end_of_stream", image::isEndOfStream);
+    }
+
+    static void refusedRead(String name, String when, String fn, java.util.function.Supplier<Object> read) {
+        String gave;
+        try {
+            gave = "answered " + read.get();
+        } catch (CavalryException refusal) {
+            if (refusal.function().equals(fn) && refusal.code() == Abi.ERR_NULL
+                && refusal.abiMessage().startsWith("the image was taken before ")) {
+                return;
+            }
+            gave = "threw " + refusal;
+        }
+        fail(name + ": " + fn + " of a kept image, " + when + ", " + gave
+            + "; expected the client's CavalryException with ERR_NULL");
     }
 
     static List<Integer> range(int from, int to) {

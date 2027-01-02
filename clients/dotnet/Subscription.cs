@@ -25,6 +25,7 @@ public sealed unsafe class Subscription : IDisposable
     private readonly Header header = new();
     private FragmentHandler? handler;
     private bool polling;
+    private long listing;
     private int raised;
     private Exception? first;
     private readonly string channel;
@@ -54,6 +55,10 @@ public sealed unsafe class Subscription : IDisposable
     public long RegistrationId => registrationId;
     public int StreamId => streamId;
 
+    /// <summary>The count of polls and closes, which an image was taken under: an image that was
+    /// taken under another is refused (<see cref="Image"/>).</summary>
+    internal long Listing => listing;
+
     /// <summary>Delivers up to <paramref name="fragmentLimit"/> fragments to the handler: one ABI
     /// call, the count it returned (or -1, with <see cref="Abi.Errcode"/> saying why:
     /// <see cref="Abi.ERR_POLLING"/> for a poll from inside a handler of this subscription,
@@ -71,6 +76,7 @@ public sealed unsafe class Subscription : IDisposable
         {
             return Abi.cavalry_subscription_poll(handle, &OnFragment, GCHandle.ToIntPtr(self), (nuint) fragmentLimit);
         }
+        listing++;
         this.handler = handler;
         polling = true;
         raised = 0;
@@ -153,7 +159,7 @@ public sealed unsafe class Subscription : IDisposable
         nint pointer = Abi.cavalry_subscription_image_at_index(handle, (nuint) index);
         if (pointer != 0)
         {
-            return new Image(pointer);
+            return new Image(pointer, this);
         }
         if (ImageCount() < 0)
         {
@@ -162,7 +168,7 @@ public sealed unsafe class Subscription : IDisposable
         return null;
     }
 
-    /// <summary>Every image, valid until the next poll or close. Where the ABI refuses the
+    /// <summary>Every image, good until the next poll or close. Where the ABI refuses the
     /// count, from inside a handler of this subscription's own poll or after this
     /// subscription's own <c>Close()</c>, it throws <see cref="CavalryException"/> with the
     /// ABI's code, <see cref="Abi.ERR_POLLING"/> or <see cref="Abi.ERR_NULL"/>: a refusal is
@@ -210,6 +216,7 @@ public sealed unsafe class Subscription : IDisposable
         {
             return;
         }
+        listing++;
         int result = Abi.cavalry_subscription_close(handle);
         if (result != 0)
         {

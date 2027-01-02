@@ -33,6 +33,7 @@ public final class Subscription implements AutoCloseable {
     private final Header header;
     private FragmentHandler handler;
     private boolean polling;
+    private long listing;
     private int raised;
     private Throwable first;
     private final String channel;
@@ -92,6 +93,7 @@ public final class Subscription implements AutoCloseable {
                 throw Abi.failed("cavalry_subscription_poll", t);
             }
         }
+        listing++;
         this.handler = handler;
         polling = true;
         raised = 0;
@@ -146,6 +148,12 @@ public final class Subscription implements AutoCloseable {
         }
     }
 
+    /** The count of polls and closes, which an image was taken under: an image that was taken
+     * under another is refused ({@link Image}). */
+    long listing() {
+        return listing;
+    }
+
     /** How many images the subscription has, or -1 where the ABI refuses the call: from
      * inside a handler of this subscription's own poll, with {@link Abi#ERR_POLLING} as
      * the thread's error, and after this subscription's own {@code close()}, with
@@ -177,7 +185,7 @@ public final class Subscription implements AutoCloseable {
             throw Abi.failed("cavalry_subscription_image_at_index", t);
         }
         if (pointer.address() != 0) {
-            return new Image(pointer);
+            return new Image(pointer, this);
         }
         if (imageCount() < 0) {
             throw Abi.lastError("cavalry_subscription_image_count");
@@ -185,7 +193,7 @@ public final class Subscription implements AutoCloseable {
         return null;
     }
 
-    /** Every image, valid until the next poll or close. Where the ABI refuses the count,
+    /** Every image, good until the next poll or close. Where the ABI refuses the count,
      * from inside a handler of this subscription's own poll or after this subscription's
      * own {@code close()}, it throws {@link CavalryException} with the ABI's code,
      * {@link Abi#ERR_POLLING} or {@link Abi#ERR_NULL}: a refusal is no empty list (README,
@@ -237,6 +245,7 @@ public final class Subscription implements AutoCloseable {
         if (handle.address() == 0) {
             return;
         }
+        listing++;
         int result;
         try {
             result = (int) Abi.cavalry_subscription_close.invokeExact(handle);

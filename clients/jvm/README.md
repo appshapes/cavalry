@@ -471,6 +471,13 @@ that runs every call above beside three members.
   after a close hands the ABI a null handle, as the Python and Go clients
   do, and the ABI refuses it with `Abi.ERR_NULL`: a poll answers -1, a claim
   `PUBLICATION_ERROR`, never a delivery and never a frame.
+- Never read an image that a program kept too long. An `Image` is good until its
+  subscription's next `poll` or its `close()`, since the library may free what the image
+  reads once its subscription lists other images (`spec/c-abi.md`, "Lifetimes"). After
+  that `image.position()` and `image.isEndOfStream()` throw `CavalryException` with
+  `Abi.ERR_NULL`, before the ABI is called. Take the image again from
+  `subscription.images()` after the `poll`. Its session id, its source and its other
+  constants are the object's own copy and stay readable.
 - Never read a refusal as an answer. A `poll` from inside a handler of the same
   subscription returns −1 with `Abi.ERR_POLLING`, and the poll in progress goes on.
   `subscription.imageCount()` returns −1 there, and `subscription.images()` and

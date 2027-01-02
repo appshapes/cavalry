@@ -1151,6 +1151,7 @@ public sealed unsafe class Subscription : IDisposable
     private readonly Header header = new();
     private FragmentHandler? handler;
     private bool polling;
+    private long listing;
     private int raised;
     private Exception? first;
     private readonly string channel;
@@ -1180,6 +1181,10 @@ public sealed unsafe class Subscription : IDisposable
     public long RegistrationId => registrationId;
     public int StreamId => streamId;
 
+    /// <summary>The count of polls and closes, which an image was taken under: an image that was
+    /// taken under another is refused (<see cref="Image"/>).</summary>
+    internal long Listing => listing;
+
     /// <summary>Delivers up to <paramref name="fragmentLimit"/> fragments to the handler: one ABI
     /// call, the count it returned (or -1, with <see cref="Abi.Errcode"/> saying why:
     /// <see cref="Abi.ERR_POLLING"/> for a poll from inside a handler of this subscription,
@@ -1197,6 +1202,7 @@ public sealed unsafe class Subscription : IDisposable
         {
             return Abi.cavalry_subscription_poll(handle, &OnFragment, GCHandle.ToIntPtr(self), (nuint) fragmentLimit);
         }
+        listing++;
         this.handler = handler;
         polling = true;
         raised = 0;
@@ -1279,7 +1285,7 @@ public sealed unsafe class Subscription : IDisposable
         nint pointer = Abi.cavalry_subscription_image_at_index(handle, (nuint) index);
         if (pointer != 0)
         {
-            return new Image(pointer);
+            return new Image(pointer, this);
         }
         if (ImageCount() < 0)
         {
@@ -1288,7 +1294,7 @@ public sealed unsafe class Subscription : IDisposable
         return null;
     }
 
-    /// <summary>Every image, valid until the next poll or close. Where the ABI refuses the
+    /// <summary>Every image, good until the next poll or close. Where the ABI refuses the
     /// count, from inside a handler of this subscription's own poll or after this
     /// subscription's own <c>Close()</c>, it throws <see cref="CavalryException"/> with the
     /// ABI's code, <see cref="Abi.ERR_POLLING"/> or <see cref="Abi.ERR_NULL"/>: a refusal is
@@ -1336,6 +1342,7 @@ public sealed unsafe class Subscription : IDisposable
         {
             return;
         }
+        listing++;
         int result = Abi.cavalry_subscription_close(handle);
         if (result != 0)
         {
@@ -2436,19 +2443,28 @@ using System;
 
 namespace Cavalry;
 
-/// <summary>One of a subscription's images, valid until the subscription's next poll or close.</summary>
+/// <summary>One of a subscription's images, good until the subscription's next poll or close.
+/// After that <see cref="Position"/> and <see cref="IsEndOfStream"/> throw
+/// <see cref="CavalryException"/> with <see cref="Abi.ERR_NULL"/>, before the ABI is called,
+/// since the library may have freed what they read: take the image again after the poll. The
+/// constants are this object's own copy and stay readable (README, "What it must never
+/// do").</summary>
 public sealed class Image
 {
     private readonly nint pointer;
+    private readonly Subscription subscription;
+    private readonly long listing;
     private readonly string sourceIdentity;
     private readonly long correlationId;
     private readonly long positionBitsToShift;
     private readonly int sessionId;
     private readonly int initialTermId;
 
-    internal Image(nint pointer)
+    internal Image(nint pointer, Subscription subscription)
     {
         this.pointer = pointer;
+        this.subscription = subscription;
+        listing = subscription.Listing;
         Abi.cavalry_image_constants_t k = default;
         Abi.Check("cavalry_image_constants", Abi.cavalry_image_constants(pointer, ref k));
         sourceIdentity = Abi.String(k.source_identity) ?? "";
@@ -2464,15 +2480,27 @@ public sealed class Image
     public int SessionId => sessionId;
     public int InitialTermId => initialTermId;
 
+    private void RefuseKept(string fn)
+    {
+        if (subscription.Listing != listing)
+        {
+            throw new CavalryException(fn, Abi.ERR_NULL, "the image was taken before its subscription's last poll or"
+                + " close, and is good only until then; take it again from the subscription after the poll. See"
+                + " clients/dotnet/README.md#what-it-must-never-do");
+        }
+    }
+
     /// <summary>The image's position.</summary>
     public long Position()
     {
+        RefuseKept("cavalry_image_position");
         return Abi.cavalry_image_position(pointer);
     }
 
     /// <summary>Whether the image's publisher has ended the stream.</summary>
     public bool IsEndOfStream()
     {
+        RefuseKept("cavalry_image_is_end_of_stream");
         return Abi.cavalry_image_is_end_of_stream(pointer);
     }
 }

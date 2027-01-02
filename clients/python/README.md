@@ -492,6 +492,13 @@ is the task from its start.
   struct names"). A reply's values and an entry's values are no pointer into the
   log: `reply` and `entry` are the one struct the session or the service keeps,
   rewritten for the next reply or entry, so copy a field out to keep it.
+- Never read an image that a program kept too long. An `Image` is good until its
+  subscription's next `poll` or its `close()`, since the library may free what the image
+  reads once its subscription lists other images (`spec/c-abi.md`, "Lifetimes"). After
+  that `image.position()` and `image.is_end_of_stream` raise `CavalryError` with
+  `CAVALRY_ERR_NULL`, before the ABI is called. Take the image again from
+  `subscription.images()` after the `poll`. Its session id, its source and its other
+  constants are the object's own copy and stay readable.
 - Never let a call the ABI refuses change a claim or a poll (`spec/c-abi.md`, "Calls
   during a claim or a poll"). A `try_claim` while a claim is outstanding returns
   `cavalry.ERROR` with `CAVALRY_ERR_CLAIM_OUTSTANDING`, and `publication.claim` stays

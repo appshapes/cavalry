@@ -562,6 +562,8 @@ public static class Quickstart
             Fail(name + ": after the poll the subscription lists " + subscription.Images().Count + " images and counts "
                 + subscription.ImageCount() + ", with an image at index 0 and none past the count expected");
         }
+        Image keptImage = subscription.ImageAt(0)!;
+        GoodImage(name, "an image just taken", keptImage);
 
         claimed = ClaimOrFail(name, publication, 16);
         Span<byte> first = publication.Claim;
@@ -644,8 +646,15 @@ public static class Quickstart
             if (Passed(until)) Fail(name + ": message 18 did not arrive in 10 s after the refused close");
         }
         if (!SameList(received, Range(16, 19))) Fail(name + ": received " + Show(received) + "; expected messages 16, 17 and 18, the last after the refused close");
+        // An image is good until its subscription's next poll or close (spec/c-abi.md,
+        // "Lifetimes"; work item 922): the polls since ended the one kept above, and the close
+        // ends the last.
+        Image lastImage = subscription.ImageAt(0)!;
+        GoodImage(name, "an image taken after the polls", lastImage);
+        RefusedImage(name, "after the polls and a new list", keptImage);
         subscription.Close();
         if (!subscription.IsClosed()) Fail(name + ": the close after the poll left the subscription open");
+        RefusedImage(name, "after the subscription's close", lastImage);
         subscription.Close(); // idempotent
         again.Close();
         // After a close the wrapper hands the ABI a null handle, which it refuses with
@@ -698,7 +707,49 @@ public static class Quickstart
             + " from inside the handler threw CavalryException with ERR_POLLING, kept the subscription open for message 18, and"
             + " the close after the poll closed it; after the closes, Poll and TryClaim were refused by the ABI with ERR_NULL"
             + " and Commit with ERR_NO_CLAIM, and the subscription's image count was -1 and the list of images and the"
-            + " image at an index each threw CavalryException with ERR_NULL");
+            + " image at an index each threw CavalryException with ERR_NULL; an image kept past a poll and a new list, and"
+            + " one kept past the close, threw CavalryException with ERR_NULL and the client's own words for both of its"
+            + " reads");
+    }
+
+    /// <summary>Both reads of an image that is good: each answers.</summary>
+    static void GoodImage(string name, string what, Image image)
+    {
+        long position = image.Position();
+        image.IsEndOfStream();
+        if (position < 0)
+        {
+            Fail(name + ": " + what + " is at " + position + "; expected a position");
+        }
+    }
+
+    /// <summary>Both reads of an image that was kept too long: each throws the client's own
+    /// CavalryException, whose words are not the library's, so the library was not
+    /// called.</summary>
+    static void RefusedImage(string name, string when, Image image)
+    {
+        RefusedRead(name, when, "cavalry_image_position", () => image.Position());
+        RefusedRead(name, when, "cavalry_image_is_end_of_stream", () => image.IsEndOfStream());
+    }
+
+    static void RefusedRead(string name, string when, string fn, Func<object> read)
+    {
+        string gave;
+        try
+        {
+            gave = "answered " + read();
+        }
+        catch (CavalryException refusal)
+        {
+            if (refusal.Function == fn && refusal.Code == Abi.ERR_NULL
+                && refusal.AbiMessage.StartsWith("the image was taken before ", StringComparison.Ordinal))
+            {
+                return;
+            }
+            gave = "threw " + refusal;
+        }
+        Fail(name + ": " + fn + " of a kept image, " + when + ", " + gave
+            + "; expected the client's CavalryException with ERR_NULL");
     }
 
     /// <summary>Checks, on stream 1005, that a reserved value beyond 2^53 and the smallest long

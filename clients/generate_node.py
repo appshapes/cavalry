@@ -1903,9 +1903,15 @@ class Header {
 }
 
 class Image {
-  /** One of a subscription's images, valid until the subscription's next poll or close. */
-  constructor(pointer) {
+  /** One of a subscription's images, good until the subscription's next poll or close. After
+   * that `position` and `isEndOfStream` throw `CavalryError` with CAVALRY_ERR_NULL, before the
+   * ABI is called, since the library may have freed what they read; take the image again after
+   * the poll. The constants are this object's own copy and stay readable (README, "What it must
+   * never do"). */
+  constructor(pointer, subscription) {
     this.pointer = pointer;
+    this._subscription = subscription;
+    this._listing = subscription._listing;
     const c = new Struct("cavalry_image_constants_t");
     check("cavalry_image_constants", addon.cavalry_image_constants(pointer, c.buffer));
     this.sourceIdentity = c.string("source_identity");
@@ -1914,8 +1920,19 @@ class Image {
     this.sessionId = c.int32("session_id");
     this.initialTermId = c.int32("initial_term_id");
   }
-  position() { return addon.cavalry_image_position(this.pointer); }
-  get isEndOfStream() { return addon.cavalry_image_is_end_of_stream(this.pointer); }
+  _kept(fn) {
+    return new CavalryError(fn, constants.CAVALRY_ERR_NULL,
+      "the image was taken before its subscription's last poll or close, and is good only until then; " +
+      "take it again from the subscription after the poll. See clients/node/README.md#what-it-must-never-do");
+  }
+  position() {
+    if (this._subscription._listing !== this._listing) throw this._kept("cavalry_image_position");
+    return addon.cavalry_image_position(this.pointer);
+  }
+  get isEndOfStream() {
+    if (this._subscription._listing !== this._listing) throw this._kept("cavalry_image_is_end_of_stream");
+    return addon.cavalry_image_is_end_of_stream(this.pointer);
+  }
 }
 
 class Subscription {
@@ -1929,6 +1946,9 @@ class Subscription {
     this._header = new Header(null);
     this._state = addon.registerSubscription(this._header);
     this._header._state = this._state;
+    // What the images taken since the last poll share, null when none was taken: a poll and the
+    // close drop it, and an image that holds another one is refused (`Image`).
+    this._listing = null;
     const c = new Struct("cavalry_subscription_constants_t");
     check("cavalry_subscription_constants", addon.cavalry_subscription_constants(handle, c.buffer));
     this.channel = c.string("channel");
@@ -1937,6 +1957,7 @@ class Subscription {
   }
   /** One ABI call; the handler's exception, if any, is thrown after it returns. */
   poll(handler, fragmentLimit) {
+    this._listing = null;
     const result = addon.poll(this._state, this.handle, handler, fragmentLimit);
     if (typeof result === "number") return result;
     throw new HandlerError(result[0], result[1], result[2], result[3]);
@@ -1958,11 +1979,14 @@ class Subscription {
    * count is asked: its refusal is the answer. */
   imageAtIndex(index) {
     const pointer = addon.cavalry_subscription_image_at_index(this.handle, index);
-    if (pointer !== null) return new Image(pointer);
+    if (pointer !== null) {
+      if (this._listing === null) this._listing = {};
+      return new Image(pointer, this);
+    }
     if (this.imageCount() < 0) throw error("cavalry_subscription_image_count");
     return null;
   }
-  /** Every image, valid until the next poll or close. Where the ABI refuses the count, from
+  /** Every image, good until the next poll or close. Where the ABI refuses the count, from
    * inside a handler of this subscription's own poll or after this subscription's own
    * `close()`, it throws `CavalryError` with the ABI's code, CAVALRY_ERR_POLLING or
    * CAVALRY_ERR_NULL: a refusal is no empty array (README, "What it must never do"). */
@@ -1978,7 +2002,9 @@ class Subscription {
   /** Close the subscription. From inside a handler of its own poll the ABI refuses the close,
    * which throws CavalryError with CAVALRY_ERR_POLLING and leaves the subscription open. */
   close() {
-    if (this.handle !== null) closeHandle(this, "cavalry_subscription_close");
+    if (this.handle === null) return;
+    this._listing = null;
+    closeHandle(this, "cavalry_subscription_close");
   }
 }
 
@@ -2630,6 +2656,9 @@ export class Header {
   readonly reservedValue: bigint | undefined;
 }
 
+/** One of a subscription's images, good until the subscription's next poll or close. After that
+ * `position` and `isEndOfStream` throw `CavalryError` with CAVALRY_ERR_NULL: take the image again
+ * after the poll. The constants stay readable (README, "What it must never do"). */
 export class Image {
   readonly sourceIdentity: string;
   readonly correlationId: number;
@@ -2656,7 +2685,7 @@ export class Subscription {
    * own `close()`, it throws `CavalryError` with the ABI's code, CAVALRY_ERR_POLLING or
    * CAVALRY_ERR_NULL, as `images` does: null is never a refusal. */
   imageAtIndex(index: number | bigint): Image | null;
-  /** Every image, valid until the next poll or close. Where the ABI refuses the count, from
+  /** Every image, good until the next poll or close. Where the ABI refuses the count, from
    * inside a handler of this subscription's own poll or after this subscription's own
    * `close()`, it throws `CavalryError` with the ABI's code, CAVALRY_ERR_POLLING or
    * CAVALRY_ERR_NULL: a refusal is no empty array (README, "What it must never do"). */

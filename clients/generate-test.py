@@ -2590,7 +2590,10 @@ class NodePackage(unittest.TestCase):
                       "  }\n", index)
         self.assertIn("  imageAtIndex(index) {\n"
                       "    const pointer = addon.cavalry_subscription_image_at_index(this.handle, index);\n"
-                      "    if (pointer !== null) return new Image(pointer);\n"
+                      "    if (pointer !== null) {\n"
+                      "      if (this._listing === null) this._listing = {};\n"
+                      "      return new Image(pointer, this);\n"
+                      "    }\n"
                       "    if (this.imageCount() < 0) throw error(\"cavalry_subscription_image_count\");\n"
                       "    return null;\n"
                       "  }\n", index)
@@ -4222,7 +4225,7 @@ class JvmPackage(unittest.TestCase):
         self.assertEqual(source.count("new ArrayList<>("), 1)
         at = source.split("    public Image imageAt(int index) {\n", 1)[1].split("\n    }\n", 1)[0]
         self.assertTrue(at.endswith("        if (pointer.address() != 0) {\n"
-                                    "            return new Image(pointer);\n"
+                                    "            return new Image(pointer, this);\n"
                                     "        }\n"
                                     "        if (imageCount() < 0) {\n"
                                     "            throw Abi.lastError(\"cavalry_subscription_image_count\");\n"
@@ -4625,7 +4628,7 @@ class DotnetPackage(unittest.TestCase):
         at = source.split("    public Image? ImageAt(int index)\n    {\n", 1)[1].split("\n    }\n", 1)[0]
         self.assertTrue(at.endswith("        if (pointer != 0)\n"
                                     "        {\n"
-                                    "            return new Image(pointer);\n"
+                                    "            return new Image(pointer, this);\n"
                                     "        }\n"
                                     "        if (ImageCount() < 0)\n"
                                     "        {\n"
