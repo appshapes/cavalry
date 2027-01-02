@@ -30,6 +30,9 @@ use cavalry_log::recordings::RecordingsFile;
 use cavalry_log::terms::TermsFile;
 use cavalry_proto::cluster::LOG_STREAM_ID;
 use cavalry_raft::{ConsensusModule, ElectionState, RaftError, Role};
+use cavalry_shm::counters::CountersReader;
+use cavalry_shm::counters::generated::CLUSTER_LOG_RECORDINGS_TURNED_AWAY;
+use cavalry_shm::counters::layout::State;
 use cavalry_shm::log::LogBuffers;
 
 mod ports;
@@ -410,10 +413,32 @@ impl KilledLeader {
             .collect()
     }
 
+    /// The largest value of member 1's `cluster.log_recordings_turned_away` in the
+    /// driver's counters file (ADR 0231). Each run of the member whose client the driver
+    /// holds has a counter of its own there, under the same member id: the killed run's
+    /// stays until the client liveness timeout, and reads 0, since that run turned no
+    /// recording away. So the largest is the new run's.
+    fn turned_away(&self) -> i64 {
+        let reader = CountersReader::open(&self.driver_dir).expect("the counters file opens");
+        let key = 1i32.to_le_bytes();
+        (0..reader.capacity())
+            .filter_map(|id| {
+                let record = reader.record(id).expect("a record")?;
+                let member_1 = record.state() == State::Allocated
+                    && record.type_id() == CLUSTER_LOG_RECORDINGS_TURNED_AWAY.0
+                    && record.key().starts_with(&key);
+                // A counter the driver frees between the two reads is passed over.
+                member_1.then(|| reader.read_acquire(id).ok()).flatten()
+            })
+            .max()
+            .expect("member 1 has a counter of the recordings it turned away")
+    }
+
     /// Runs `voter` until it has led, offered [`ENTRIES`] entries and committed them, and
     /// its standby holds them. Then its log is whole: it is made by the recording it holds,
-    /// which begins where the killed run's ended and is of another publication. And it
-    /// starts once more on its log directory. Returns when it led, after the kill.
+    /// which begins where the killed run's ended and is of another publication, and it has
+    /// counted at least one recording it turned away. And it starts once more on its log
+    /// directory. Returns when it led, after the kill.
     fn commits_and_starts_once_more(&self, mut voter: ConsensusModule) -> Duration {
         let began = Instant::now();
         let (mut led, mut offered) = (None, 0);
@@ -452,6 +477,11 @@ impl KilledLeader {
         assert!(
             session != killed_run && start == end,
             "the leader holds recording {held} of {recordings:?}"
+        );
+        let turned_away = self.turned_away();
+        assert!(
+            turned_away >= 1,
+            "the leader counted {turned_away} recordings turned away, of {recordings:?}"
         );
         voter.close().expect("the voter closes");
         self.start_again().close().expect("the voter closes again");
@@ -500,8 +530,8 @@ fn a_leader_that_was_killed_in_a_claim_commits_nothing_it_does_not_hold() {
 /// The bound of what a leader turns away, 16 recordings. A process adds [`EARLIER`]
 /// publications of the voter's log, as so many killed runs would leave, and is killed. The
 /// voter leads, turns 16 recordings away and asks for no more: its step fails with an error
-/// that says what to do, and its driver starts no recording more, however often the step is
-/// tried. Once the driver has removed the publications, at the client liveness timeout, the
+/// that says what to do, its driver starts no recording more, however often the step is
+/// tried, and `cluster.log_recordings_turned_away` reads 16. Once the driver has removed the publications, at the client liveness timeout, the
 /// step goes through.
 #[test]
 fn a_leader_that_turned_sixteen_recordings_away_waits_for_the_client_liveness_timeout() {
@@ -546,6 +576,13 @@ fn a_leader_that_turned_sixteen_recordings_away_waits_for_the_client_liveness_ti
         cluster.recordings().len(),
         1 + 16,
         "the killed run's recording, and those turned away"
+    );
+    // The counters are stored before the step's fault is returned, so the failed step's
+    // own count is there.
+    assert_eq!(
+        cluster.turned_away(),
+        16,
+        "cluster.log_recordings_turned_away while the step fails"
     );
     let led = cluster.commits_and_starts_once_more(voter);
     assert!(led > Duration::from_secs(8), "{led:?}");
