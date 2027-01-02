@@ -340,8 +340,6 @@ struct World {
     other_lock: Option<File>,
     /// The holder itself adds the publication again, and died with that command.
     own_last: bool,
-    /// What the count of streams ended over a claim was after a join that raised it.
-    at_a_join: i64,
     inside: Option<Rc<Inside>>,
     /// What a publisher said inside the driver and is not heard yet.
     said: VecDeque<Event>,
@@ -411,7 +409,6 @@ impl World {
             other_says: 200,
             other_lock: None,
             own_last: false,
-            at_a_join: 0,
             inside: None,
             said: VecDeque::new(),
         };
@@ -498,11 +495,93 @@ impl World {
     }
 
     fn joined(&mut self) {
-        let over_claim = self.h.conductor.statics.publication_closed_over_claim.get();
-        if over_claim > self.over_claim {
+        if self.h.conductor.statics.publication_closed_over_claim.get() > self.over_claim {
             say!(self, "a join ended the stream");
-            self.at_a_join = over_claim;
+            self.see_words();
+            self.by_the_letter(true);
         }
+    }
+
+    /// Each publisher's word as its slot has it now, and since when.
+    fn see_words(&mut self) {
+        let words: Vec<(usize, i64, i64)> = self
+            .log
+            .publishers()
+            .map(|slot| (slot.index, slot.client_id, slot.word))
+            .collect();
+        for actor in self.actors.iter_mut().filter(|actor| !actor.gone) {
+            let word = words
+                .iter()
+                .find(|(slot, client, _)| Some(*slot) == actor.slot && *client == actor.client)
+                .map_or(NO_WORD, |&(_, _, word)| word);
+            if actor.slot_since.is_none() && actor.slot.is_some() {
+                actor.slot_since = Some(self.now);
+            }
+            if word != actor.word {
+                actor.word = word;
+                actor.word_since = self.now;
+            }
+        }
+    }
+
+    /// A stream that was ended over a claim since this was asked last is held to the letter.
+    fn by_the_letter(&mut self, at_a_join: bool) {
+        // By the letter: one that lives at this look, as its lock says, and that has stood
+        // at one and the same place in all fifteen.
+        let over_claim = self.h.conductor.statics.publication_closed_over_claim.get();
+        if over_claim > self.over_claim
+            && !self.slotless
+            && !self.actors.iter().any(|actor| {
+                !actor.gone
+                    && actor.died.is_none()
+                    && actor.word != NO_WORD
+                    && self.now - actor.word_since >= 13 * SECOND
+            })
+        {
+            let lives = |actor: &&Actor| !actor.gone && actor.died.is_none();
+            let what = if self.own_last {
+                OWN
+            } else if at_a_join {
+                MOVED_ON
+            } else if self.actors.iter().filter(lives).any(|actor| {
+                let until = actor.slot_since.unwrap_or(self.now);
+                self.now - actor.added >= 13 * SECOND && until >= self.now
+            }) {
+                JOINING
+            } else if self.actors.iter().filter(lives).any(|actor| actor.late) {
+                LATE
+            } else {
+                "a stream was ended over a claim, and nobody that lives stood there in all \
+                 fifteen looks"
+            };
+            self.bad.insert(what.into());
+            for actor in &self.actors {
+                let state = format!(
+                    "{}, client {}{}, slot {}, {}{}",
+                    match actor.died {
+                        _ if actor.gone => "handle dropped".into(),
+                        None => "lives".into(),
+                        Some(at) => format!("died {} s ago", (self.now - at) / SECOND),
+                    },
+                    if actor.client_removed { "gone" } else { "there" },
+                    if actor.late { " before its slot" } else { "" },
+                    if actor.slot.is_some() && !actor.gone { "taken" } else { "none" },
+                    if actor.word == NO_WORD {
+                        "stands nowhere".into()
+                    } else {
+                        format!("its word there for {} s", (self.now - actor.word_since) / SECOND)
+                    },
+                    if actor.at == Some("slot take") { ", before its slot" } else { "" },
+                );
+                let twins = self.actors.iter().filter(|other| other.client == actor.client).count() > 1;
+                self.causes.insert(format!(
+                    "{}{}: {state}",
+                    self.actors.iter().position(|it| std::ptr::eq(it, actor)).unwrap_or(0) + 1,
+                    if twins { " (one of two of a client)" } else { "" }
+                ));
+            }
+        }
+        self.over_claim = over_claim;
     }
 
     /// A subscriber joins.
@@ -744,28 +823,12 @@ impl World {
     fn pass(&mut self, time: i64) {
         self.now += time;
         self.h.now = self.now;
-        let words: Vec<(usize, i64, i64)> = self
-            .log
-            .publishers()
-            .map(|slot| (slot.index, slot.client_id, slot.word))
-            .collect();
         let had_end = self.log.end_of_stream_position() != NOT_ENDED;
+        self.see_words();
         for who in 0..self.actors.len() {
             let actor = &self.actors[who];
             if !actor.gone {
-                let word = words
-                    .iter()
-                    .find(|(slot, client, _)| Some(*slot) == actor.slot && *client == actor.client)
-                    .map_or(NO_WORD, |&(_, _, word)| word);
-                if self.actors[who].slot_since.is_none()
-                    && self.actors[who].slot.is_some()
-                {
-                    self.actors[who].slot_since = Some(self.now);
-                }
-                if word != self.actors[who].word {
-                    self.actors[who].word = word;
-                    self.actors[who].word_since = self.now;
-                }
+                let word = actor.word;
                 let actor = &self.actors[who];
                 let stands = if self.exclusive {
                     (actor.at != Some("rests")).then_some(actor.since)
@@ -828,62 +891,7 @@ impl World {
             say!(self, "THE STREAM ENDED");
         }
         self.ended |= !self.open();
-        // By the letter: one that lives at this look, as its lock says, and that has stood
-        // at one and the same place in all fifteen.
-        let over_claim = self.h.conductor.statics.publication_closed_over_claim.get();
-        if over_claim > self.over_claim
-            && !self.slotless
-            && !self.actors.iter().any(|actor| {
-                !actor.gone
-                    && actor.died.is_none()
-                    && actor.word != NO_WORD
-                    && self.now - actor.word_since >= 13 * SECOND
-            })
-        {
-            let lives = |actor: &&Actor| !actor.gone && actor.died.is_none();
-            let what = if self.own_last {
-                OWN
-            } else if self.at_a_join == over_claim {
-                MOVED_ON
-            } else if self.actors.iter().filter(lives).any(|actor| {
-                let until = actor.slot_since.unwrap_or(self.now);
-                self.now - actor.added >= 13 * SECOND && until >= self.now
-            }) {
-                JOINING
-            } else if self.actors.iter().filter(lives).any(|actor| actor.late) {
-                LATE
-            } else {
-                "a stream was ended over a claim, and nobody that lives stood there in all \
-                 fifteen looks"
-            };
-            self.bad.insert(what.into());
-            for actor in &self.actors {
-                let state = format!(
-                    "{}, client {}{}, slot {}, {}{}",
-                    match actor.died {
-                        _ if actor.gone => "handle dropped".into(),
-                        None => "lives".into(),
-                        Some(at) => format!("died {} s ago", (self.now - at) / SECOND),
-                    },
-                    if actor.client_removed { "gone" } else { "there" },
-                    if actor.late { " before its slot" } else { "" },
-                    if words.iter().any(|(slot, client, _)| Some(*slot) == actor.slot && *client == actor.client) { "taken" } else { "none" },
-                    if actor.word == NO_WORD {
-                        "stands nowhere".into()
-                    } else {
-                        format!("its word there for {} s", (self.now - actor.word_since) / SECOND)
-                    },
-                    if actor.at == Some("slot take") { ", before its slot" } else { "" },
-                );
-                let twins = self.actors.iter().filter(|other| other.client == actor.client).count() > 1;
-                self.causes.insert(format!(
-                    "{}{}: {state}",
-                    self.actors.iter().position(|it| std::ptr::eq(it, actor)).unwrap_or(0) + 1,
-                    if twins { " (one of two of a client)" } else { "" }
-                ));
-            }
-        }
-        self.over_claim = over_claim;
+        self.by_the_letter(false);
         let unblocked = self.h.conductor.statics.publication_unblocked.get();
         if unblocked > self.unblocked && !self.died && unblocked > self.forgot {
             self.bad
@@ -1795,6 +1803,7 @@ fn join_past(
             .h
             .conductor
             .add_publication(1, 62, STREAM, IPC_CHANNEL, false, world.now);
+        world.joined();
     } else if world.open() {
         say!(world, "another one joins");
         world.share();
