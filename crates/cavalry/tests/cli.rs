@@ -2146,3 +2146,331 @@ fn snapshot_asks_the_leader_names_it_beside_a_follower_and_finds_no_member_on_a_
     terminate(run);
     let _ = std::fs::remove_dir_all(format!("{}-log", plain.arg()));
 }
+
+/// Every command of Cavalry that `text` prints between backquotes, as its arguments.
+fn printed_commands(text: &str) -> Vec<Vec<String>> {
+    text.split('`')
+        .skip(1)
+        .step_by(2)
+        .filter_map(|command| command.strip_prefix("cavalry "))
+        .map(|arguments| arguments.split_whitespace().map(str::to_string).collect())
+        .collect()
+}
+
+/// A shell whose own driver directory and default log directory are `own`'s, and whose
+/// environment names cluster member `member` of `members`, when one is given: `args` typed
+/// into it.
+fn typed(own: &TestDir, member: Option<(&str, usize)>, args: &[String]) -> Command {
+    let mut command = cavalry();
+    command
+        .env("CAVALRY_DIR", own.0.join("driver"))
+        .env_remove("CAVALRY_LOG_DIR")
+        .env("XDG_DATA_HOME", own.0.join("data"))
+        .args(args);
+    if let Some((members, id)) = member {
+        command
+            .env("CAVALRY_CLUSTER_MEMBERS", members)
+            .env("CAVALRY_CLUSTER_MEMBER_ID", id.to_string());
+    }
+    command
+}
+
+fn said(out: &std::process::Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+/// A members string of three, on ports of its own.
+fn three_members() -> String {
+    let ports = loopback_ports(15);
+    (0..3)
+        .map(|member| {
+            let endpoints: Vec<String> = ports[member * 5..member * 5 + 5]
+                .iter()
+                .map(|port| format!("127.0.0.1:{port}"))
+                .collect();
+            format!("{member},{}", endpoints.join(","))
+        })
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
+/// Member `id` of `members`, started as the page on running a cluster starts it: its two
+/// directories by their flags.
+fn start_member_on(members: &str, id: usize, dir: &Path, log: &Path) -> Child {
+    let mut run = cavalry()
+        .arg("run")
+        .arg("--dir")
+        .arg(dir)
+        .arg("--log-dir")
+        .arg(log)
+        .env("CAVALRY_CLUSTER_MEMBERS", members)
+        .env("CAVALRY_CLUSTER_MEMBER_ID", id.to_string())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run starts");
+    wait_until_running(&mut run, || {
+        let mut doctor = cavalry();
+        doctor.arg("doctor").arg("--dir").arg(dir);
+        doctor
+    });
+    run
+}
+
+fn until(what: &str, seconds: u64, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    while !done() {
+        assert!(Instant::now() < deadline, "{what} within {seconds} s");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// `cavalry doctor` prints the command that starts a driver again for one that closed. Typed
+/// as printed, in the shell that names a cluster member and whose own directories are others,
+/// it starts the member on the log directory that the member had (work item 941). Printed
+/// with no directory, it started the member on an empty log there, and the cluster then
+/// committed an entry that neither of the logs holds which its members went back to.
+#[test]
+fn the_start_that_doctor_prints_starts_a_member_on_the_log_it_had() {
+    let members = three_members();
+    let dirs: Vec<TestDir> = (0..3)
+        .map(|member| TestDir::new(&format!("941-run-{member}")))
+        .collect();
+    let own = TestDir::new("941-run-shell");
+    let driver = |member: usize| dirs[member].0.join("driver");
+    let log = |member: usize| dirs[member].0.join("log");
+    let mut runs = Runs(
+        (0..3)
+            .map(|member| start_member_on(&members, member, &driver(member), &log(member)))
+            .collect(),
+    );
+    let closed = |dir: &Path| cluster_counter(dir, CLUSTER_ELECTION_STATE) == Some(17);
+    until("the first election closes", 60, || {
+        (0..3).all(|member| closed(&driver(member)))
+    });
+    let stopped = (0..3)
+        .find(|member| cluster_counter(&driver(*member), CLUSTER_ROLE) != Some(2))
+        .expect("a follower");
+
+    terminate(runs.0.remove(stopped));
+    let doctor = cavalry()
+        .arg("doctor")
+        .arg("--dir")
+        .arg(driver(stopped))
+        .output()
+        .expect("doctor runs");
+    let text = said(&doctor);
+    let run = printed_commands(&text)
+        .into_iter()
+        .find(|command| command[0] == "run")
+        .unwrap_or_else(|| panic!("doctor prints a run: {text}"));
+    runs.0.push(
+        typed(&own, Some((&members, stopped)), &run)
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("run starts"),
+    );
+    let elsewhere = own.0.join("driver");
+    until("the member runs", 60, || {
+        closed(&driver(stopped)) || closed(&elsewhere)
+    });
+    assert!(
+        !elsewhere.exists() && !own.0.join("data").exists(),
+        "`cavalry {}` started member {stopped} on the shell's own directories",
+        run.join(" ")
+    );
+    let again = cavalry()
+        .arg("doctor")
+        .arg("--dir")
+        .arg(driver(stopped))
+        .output()
+        .expect("doctor runs");
+    let text = said(&again);
+    assert!(
+        text.contains(&format!(
+            "the driver records into {}",
+            log(stopped).display()
+        )),
+        "{text}"
+    );
+}
+
+/// Draft, work item 941: what the printed command leads to, with every log looked at. A member that was started with its directories as flags has
+/// stopped. `cavalry doctor --dir <its driver directory>` says to start a driver with
+/// `cavalry run`. Typed as printed in the shell that names the member, it is to start the
+/// member on the log directory it has, or not at all.
+#[test]
+fn the_run_that_doctor_prints_starts_a_member_on_no_other_log() {
+    let members = three_members();
+    let dirs: Vec<TestDir> = (0..3)
+        .map(|member| TestDir::new(&format!("941-long-{member}")))
+        .collect();
+    let own = TestDir::new("941-long-shell");
+    let driver = |member: usize| dirs[member].0.join("driver");
+    let log = |member: usize| dirs[member].0.join("log");
+    let mut runs: Vec<Option<Child>> = (0..3)
+        .map(|member| {
+            Some(start_member_on(
+                &members,
+                member,
+                &driver(member),
+                &log(member),
+            ))
+        })
+        .collect();
+    let closed = |dir: &Path| cluster_counter(dir, CLUSTER_ELECTION_STATE) == Some(17);
+    until("the first election closes", 60, || {
+        (0..3).all(|m| closed(&driver(m)))
+    });
+    let leader = (0..3)
+        .find(|m| cluster_counter(&driver(*m), CLUSTER_ROLE) == Some(2))
+        .expect("a leader");
+    let (stopped, third) = ((leader + 1) % 3, (leader + 2) % 3);
+
+    terminate(runs[stopped].take().expect("runs"));
+    let doctor = cavalry()
+        .arg("doctor")
+        .arg("--dir")
+        .arg(driver(stopped))
+        .output()
+        .expect("doctor runs");
+    let text = said(&doctor);
+    let run = printed_commands(&text)
+        .into_iter()
+        .find(|command| command[0] == "run")
+        .unwrap_or_else(|| panic!("doctor prints a run: {text}"));
+    eprintln!("doctor printed: cavalry {}", run.join(" "));
+
+    let mut again = typed(&own, Some((&members, stopped)), &run)
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run starts");
+    let elsewhere = own.0.join("driver");
+    until("the member runs somewhere, or its start ended", 30, || {
+        closed(&elsewhere)
+            || closed(&driver(stopped))
+            || again.try_wait().expect("try_wait").is_some()
+    });
+    if !closed(&elsewhere) {
+        let _ = again.kill();
+        let _ = again.wait();
+        for run in runs.into_iter().flatten() {
+            terminate(run);
+        }
+        return;
+    }
+    let second = own.0.join("data").join("cavalry").join("log");
+    eprintln!(
+        "member {stopped} runs in {} on the log directory {}, whose terms file is there: {}; \
+         the log it had is in {}",
+        elsewhere.display(),
+        second.display(),
+        second.join("cluster-terms").exists() || second.read_dir().is_ok(),
+        log(stopped).display()
+    );
+
+    // What that leads to. The third member stops; the leader and the member on its second
+    // log commit an entry, the one that a request for a snapshot makes.
+    terminate(runs[third].take().expect("runs"));
+    let before = cluster_counter(&driver(leader), "cluster.commit_position").expect("a commit");
+    let asked = cavalry()
+        .arg("snapshot")
+        .arg("--dir")
+        .arg(driver(leader))
+        .output()
+        .expect("snapshot runs");
+    eprintln!("with the third member stopped: {}", said(&asked).trim());
+    assert!(asked.status.success(), "{}", said(&asked));
+    let committed = cluster_counter(&driver(leader), "cluster.commit_position").expect("a commit");
+    until("the member on its second log has the entry", 10, || {
+        cluster_counter(&elsewhere, "cluster.commit_position") == Some(committed)
+    });
+    // The entry, by what follows its frame's header: the frame is copied from log to log with
+    // another session id, and the entry with its instant is not changed.
+    let first = std::fs::read(log(leader).join("0-0.rec")).expect("the leader's log");
+    let (from, to) = (before as usize, committed as usize);
+    let length = u32::from_le_bytes(first[from..from + 4].try_into().expect("a length")) as usize;
+    assert!(from + length <= to, "{from} + {length} <= {to}");
+    let entry = first[from + 32..from + length].to_vec();
+    let holds = |directory: &Path| {
+        std::fs::read_dir(directory)
+            .expect("a log directory")
+            .filter_map(|file| file.ok().map(|file| file.path()))
+            .filter(|path| path.extension().is_some_and(|extension| extension == "rec"))
+            .filter(|path| {
+                let bytes = std::fs::read(path).expect("a recording");
+                bytes[..bytes.len().min(1 << 16)]
+                    .windows(entry.len())
+                    .any(|window| window == entry)
+            })
+            .map(|path| {
+                path.file_name()
+                    .expect("a name")
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect::<Vec<_>>()
+    };
+    let logs = |when: &str| {
+        eprintln!(
+            "the recordings that hold the entry, {when}: the old leader's log {:?}, member \
+             {stopped}'s first log {:?}, its second log {:?}, member {third}'s log {:?}",
+            holds(&log(leader)),
+            holds(&log(stopped)),
+            holds(&second),
+            holds(&log(third))
+        );
+    };
+    logs("once it was committed");
+    // The leader's host is lost. The person sees the second log and starts the member where
+    // it was before, and the third member starts again.
+    terminate(runs[leader].take().expect("runs"));
+    terminate(again);
+    let back = start_member_on(&members, stopped, &driver(stopped), &log(stopped));
+    let other = start_member_on(&members, third, &driver(third), &log(third));
+    // A member whose first election has not closed canvasses for 60 s before it goes on
+    // without the members that it has not heard (`spec/cluster.md`, startup canvass timeout).
+    let mut lost = None;
+    let deadline = Instant::now() + Duration::from_secs(150);
+    while Instant::now() < deadline {
+        let leads = [stopped, third]
+            .into_iter()
+            .find(|m| closed(&driver(*m)) && cluster_counter(&driver(*m), CLUSTER_ROLE) == Some(2));
+        if let Some(leads) = leads {
+            let now = cluster_counter(&driver(leads), "cluster.commit_position");
+            lost = Some((leads, now));
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    eprintln!(
+        "committed before: {committed}; then, with the old leader gone, (leader, its commit \
+         position): {lost:?}"
+    );
+    logs("with the new leader");
+    // The old leader's host comes back, and its member starts on its own log.
+    let old = start_member_on(&members, leader, &driver(leader), &log(leader));
+    let deadline = Instant::now() + Duration::from_secs(90);
+    while Instant::now() < deadline && !closed(&driver(leader)) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_secs(3));
+    eprintln!(
+        "the old leader is back: (member, election closed, role, commit position) {:?}",
+        [leader, stopped, third].map(|m| (
+            m,
+            closed(&driver(m)),
+            cluster_counter(&driver(m), CLUSTER_ROLE),
+            cluster_counter(&driver(m), "cluster.commit_position")
+        ))
+    );
+    logs("with the old leader back");
+    terminate(old);
+    terminate(back);
+    terminate(other);
+    logs("with every member stopped");
+    panic!("the printed command started member {stopped} on another log directory than its own");
+}
