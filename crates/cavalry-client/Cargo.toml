@@ -53,6 +53,10 @@ nix = { version = "0.32", default-features = false, features = ["socket"] }
 name = "reallocation_counted"
 harness = false
 
+[[test]]
+name = "publisher_held_still"
+harness = false
+
 # Inherits unsafe_code = "deny" (CLAUDE.md, "Unsafe").
 [lints]
 workspace = true
