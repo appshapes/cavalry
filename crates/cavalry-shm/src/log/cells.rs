@@ -127,6 +127,14 @@ pub(crate) struct ActiveTermCountCells {
 unsafe impl Sync for ActiveTermCountCells {}
 
 impl ActiveTermCountCells {
+    #[cfg(all(test, loom))]
+    fn zeroed() -> Self {
+        Self {
+            count: AtomicI32::new(0),
+            reserved: UnsafeCell::new([0; SLOT_LENGTH - 4]),
+        }
+    }
+
     /// The active term count, with an acquire load.
     pub(crate) fn load(&self) -> i32 {
         self.count.load(Ordering::Acquire)
@@ -975,5 +983,174 @@ mod loom_tests {
             );
             assert_eq!(cells.load(), Tail::pack(-5, 96));
         });
+    }
+
+    // A publisher's store between two loads of one look of the driver (ADR 0233). Each model
+    // is given the rule that it goes without: it holds with every rule, and fails without
+    // any one of them.
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Without {
+        Nothing,
+        /// The publisher adds and then stores its word.
+        WordBeforeAdd,
+        /// The driver does not load the place again after the proof.
+        SecondLook,
+        /// It loads it again, and then asks for the proof.
+        ProofFirst,
+        /// The driver loads the word and then closes the tail.
+        CloseBeforeWord,
+    }
+
+    /// The length of an exclusive frame, and what stands behind it: the next frame's word,
+    /// or at the term's end the active term count.
+    fn exclusive_look(at_the_end: bool, without: Without) {
+        loom::model(move || {
+            let places = Arc::new([FrameCells::zeroed(), FrameCells::zeroed()]);
+            let count = Arc::new(ActiveTermCountCells::zeroed());
+            count.store(0);
+            let publisher = {
+                let (places, count) = (Arc::clone(&places), Arc::clone(&count));
+                thread::spawn(move || {
+                    let default = fields().default_frame_header();
+                    for (index, place) in places.iter().enumerate() {
+                        if index == 1 && at_the_end {
+                            assert!(count.compare_exchange(0, 1));
+                        }
+                        let claimed = layout::claim_header(&default, index as u32 * 64, 40, -5, 0);
+                        place.claim(&claimed);
+                        place.publish(layout::frame_word(&layout::committed_header(&claimed)));
+                    }
+                })
+            };
+            let proof = || {
+                if at_the_end {
+                    count.load() > 0
+                } else {
+                    places[1].word() != 0
+                }
+            };
+            let word = places[0].word();
+            let (left, again);
+            match without {
+                Without::SecondLook => {
+                    left = proof();
+                    again = word;
+                }
+                Without::ProofFirst => {
+                    again = places[0].word();
+                    left = proof();
+                }
+                _ => {
+                    left = proof();
+                    again = places[0].word();
+                }
+            }
+            assert!(
+                layout::frame_word_length(word) >= 0 || !left || again != word,
+                "a frame in use would be padded"
+            );
+            publisher.join().unwrap();
+        });
+    }
+
+    #[test]
+    fn an_exclusive_look_inside_a_term_with_every_rule() {
+        exclusive_look(false, Without::Nothing);
+    }
+    #[test]
+    fn an_exclusive_look_at_a_terms_end_with_every_rule() {
+        exclusive_look(true, Without::Nothing);
+    }
+    #[test]
+    #[should_panic(expected = "a frame in use would be padded")]
+    fn an_exclusive_look_inside_a_term_without_the_second_look() {
+        exclusive_look(false, Without::SecondLook);
+    }
+    #[test]
+    #[should_panic(expected = "a frame in use would be padded")]
+    fn an_exclusive_look_inside_a_term_with_the_second_look_before_the_proof() {
+        exclusive_look(false, Without::ProofFirst);
+    }
+    #[test]
+    #[should_panic(expected = "a frame in use would be padded")]
+    fn an_exclusive_look_at_a_terms_end_without_the_second_look() {
+        exclusive_look(true, Without::SecondLook);
+    }
+    #[test]
+    #[should_panic(expected = "a frame in use would be padded")]
+    fn an_exclusive_look_at_a_terms_end_with_the_second_look_before_the_proof() {
+        exclusive_look(true, Without::ProofFirst);
+    }
+
+    /// The end of a shared log: the driver closes the tail and then loads the word.
+    fn closed_end(without: Without) {
+        const TERM: u32 = 128;
+        loom::model(move || {
+            let tail = Arc::new(TailCells::zeroed());
+            tail.store(Tail::pack(-5, 0));
+            let slot = Arc::new(PublisherCells::empty());
+            let places = Arc::new([FrameCells::zeroed(), FrameCells::zeroed()]);
+            assert!(slot.take(7));
+            let publisher = {
+                let (tail, slot, places) =
+                    (Arc::clone(&tail), Arc::clone(&slot), Arc::clone(&places));
+                thread::spawn(move || {
+                    for index in 0..2i64 {
+                        let at = if without == Without::WordBeforeAdd {
+                            let at = tail.fetch_add(64).raw_term_offset();
+                            slot.enter(index * 64);
+                            at
+                        } else {
+                            slot.enter(index * 64);
+                            tail.fetch_add(64).raw_term_offset()
+                        };
+                        if at < TERM {
+                            let claimed = layout::claim_header(
+                                &fields().default_frame_header(),
+                                at,
+                                40,
+                                -5,
+                                0,
+                            );
+                            let place = &places[at as usize / 64];
+                            place.claim(&claimed);
+                            place.publish(layout::frame_word(&layout::committed_header(&claimed)));
+                        }
+                        slot.leave();
+                    }
+                })
+            };
+            let (end, word);
+            if without == Without::CloseBeforeWord {
+                word = slot.word();
+                end = tail.fetch_add(TERM).raw_term_offset().min(TERM);
+            } else {
+                end = tail.fetch_add(TERM).raw_term_offset().min(TERM);
+                word = slot.word();
+            }
+            if word == NO_CLAIM {
+                for at in (0..end).step_by(64) {
+                    let length = layout::frame_word_length(places[at as usize / 64].word());
+                    assert!(length > 0, "the end is past an open place");
+                }
+            }
+            publisher.join().unwrap();
+        });
+    }
+
+    #[test]
+    fn an_end_with_every_rule() {
+        closed_end(Without::Nothing);
+    }
+    #[test]
+    #[should_panic(expected = "the end is past an open place")]
+    fn an_end_without_the_close_before_the_word() {
+        closed_end(Without::CloseBeforeWord);
+    }
+    #[test]
+    #[should_panic(expected = "the end is past an open place")]
+    fn an_end_without_the_word_before_the_add() {
+        closed_end(Without::WordBeforeAdd);
     }
 }
