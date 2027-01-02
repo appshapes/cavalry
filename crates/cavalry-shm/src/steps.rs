@@ -27,6 +27,24 @@ pub fn broken(rule: &str) -> bool {
     BROKEN.with(Cell::get).split(" and ").any(|without| without == rule)
 }
 
+thread_local! {
+    static FAILING: Cell<u32> = const { Cell::new(0) };
+}
+
+/// The next `tries` of a client's lock that would take it fail.
+pub fn set_failing(tries: u32) {
+    FAILING.with(|cell| cell.set(tries));
+}
+
+/// Whether this try of a lock fails.
+pub fn fails() -> bool {
+    FAILING.with(|cell| {
+        let left = cell.get();
+        cell.set(left.saturating_sub(1));
+        left > 0
+    })
+}
+
 /// The stop.
 pub fn step(name: &'static str, wrong: bool) {
     HOOK.with(|cell| {

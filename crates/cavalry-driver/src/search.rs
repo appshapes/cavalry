@@ -343,6 +343,8 @@ struct World {
     inside: Option<Rc<Inside>>,
     /// What a publisher said inside the driver and is not heard yet.
     said: VecDeque<Event>,
+    /// The driver runs its whole duty cycle and gives clients up by its own clock.
+    whole: bool,
 }
 
 thread_local! {
@@ -411,6 +413,7 @@ impl World {
             own_last: false,
             inside: None,
             said: VecDeque::new(),
+            whole: false,
         };
         world.join();
         world.h.conductor.keep_publications(now);
@@ -847,7 +850,8 @@ impl World {
             // The driver gives a client up that has said nothing for ten seconds.
             let actor = &self.actors[who];
             let (client, died) = (actor.client, actor.died);
-            if died.is_some_and(|at| self.now - at >= 10 * SECOND)
+            if !self.whole
+                && died.is_some_and(|at| self.now - at >= 10 * SECOND)
                 && self.h.conductor.clients.iter().any(|known| known.id == client)
             {
                 self.actors[who].client_removed = false;
@@ -855,8 +859,12 @@ impl World {
             }
         }
         self.driving(true);
-        self.h.conductor.try_locks(self.now);
-        self.h.conductor.keep_publications(self.now);
+        if self.whole {
+            self.whole_cycle();
+        } else {
+            self.h.conductor.try_locks(self.now);
+            self.h.conductor.keep_publications(self.now);
+        }
         self.driving(false);
         if let Some(index) = self.index() {
             let limit = self.h.conductor.publications[index].limit.get();
@@ -958,6 +966,38 @@ impl World {
                 }
             }
             image.position.store_release(reader.reader.position());
+        }
+    }
+
+    /// The driver's own duty cycle. Each client that lives says so each time, and one that
+    /// died has said so last when it died.
+    fn whole_cycle(&mut self) {
+        let dead: Vec<i64> = self
+            .actors
+            .iter()
+            .filter(|actor| actor.died.is_some())
+            .map(|actor| actor.client)
+            .collect();
+        let living: Vec<i64> = self
+            .h
+            .conductor
+            .clients
+            .iter()
+            .map(|client| client.id)
+            .filter(|client| !dead.contains(client))
+            .collect();
+        for client in living {
+            self.h.conductor.touch_client(client, self.now);
+        }
+        self.h.conductor.duty_cycle(self.now);
+        for actor in self.actors.iter_mut().filter(|actor| !actor.gone) {
+            if !actor.client_removed
+                && !self.h.conductor.clients.iter().any(|known| known.id == actor.client)
+            {
+                actor.client_removed = true;
+                actor.late = actor.slot.is_none();
+                actor.removed_at = Some(self.now);
+            }
         }
     }
 
@@ -2222,6 +2262,7 @@ orders! {
     order_the_second_look EXCLUSIVE false "the second look"
     order_the_second_look_and_the_place_again EXCLUSIVE true
         "the second look and the place again before the padding"
+    order_the_proof_alone EXCLUSIVE false "the proof before the second look"
     order_the_proof_and_the_place_again EXCLUSIVE true
         "the proof before the second look and the place again before the padding"
 }
@@ -2295,6 +2336,94 @@ fn a_join_after_the_holder_went_on() {
         println!("went on:   {times} x {fault}; first: {example}");
     }
     assert_eq!(red, 0);
+}
+
+/// One hangs in a claim and its process is killed then, while another goes on: the claim is
+/// padded, whenever the kill falls and whatever the driver does first in a cycle, the last
+/// look or the client's end by its timeout. The driver runs its own whole cycle here.
+/// With `tries`, its first so many tries of the dead one's lock after the kill fail.
+fn killed_while_hung(what: &str, cycle: i64, tries: u32) -> usize {
+    let mut found: BTreeMap<String, (usize, String)> = BTreeMap::new();
+    let (mut runs, mut red) = (0, 0);
+    for hung in (0..32).map(|half| half * SECOND / 2) {
+        for off in 0..5 {
+            for talks_at in [0, 1, 3] {
+                let name = format!("hung-{:?}", std::thread::current().id());
+                let mut world = World::new(&name, false, "");
+                world.add(192, 0, vec![Op::Claim(100, After::Commit)], false);
+                while world.actors[0].at != Some("in the claim") {
+                    world.step(0);
+                    world.pass(SECOND / 500);
+                }
+                world.share();
+                world.whole = true;
+                // The looks begin at the first cycle that finds the claim, and the kill
+                // and the other one's messages fall at every place between two of them.
+                let killed = hung + off * cycle;
+                let mut passed = 0;
+                let mut talked = 0;
+                let mut spare = None;
+                while passed < 32 * SECOND {
+                    if passed >= killed && world.actors[0].died.is_none() {
+                        world.kill(0);
+                        if tries > 0 {
+                            steps::set_failing(tries);
+                            spare = Some(());
+                        }
+                    }
+                    if passed >= talked * SECOND + talks_at * cycle {
+                        world.talk();
+                        talked += 1;
+                    }
+                    world.pass(cycle);
+                    passed += cycle;
+                }
+                if spare.is_some() {
+                    steps::set_failing(0);
+                }
+                let case = format!(
+                    "killed after {} ms, cycles of {} ms, a message at {talks_at}",
+                    killed / (SECOND / 1_000),
+                    cycle / (SECOND / 1_000)
+                );
+                if !world.open() {
+                    world.bad.insert("the stream was ended, and its holder was dead".into());
+                } else if world.unblocked == 0 {
+                    world.bad.insert("the claim of the dead one was not padded".into());
+                }
+                runs += 1;
+                let bad = world.findings();
+                red += usize::from(!bad.is_empty());
+                for fault in bad {
+                    found.entry(fault).or_insert((0, case.clone())).0 += 1;
+                }
+            }
+        }
+    }
+    println!("{what}: {runs} runs, {red} red");
+    for (fault, (times, example)) in found {
+        println!("{what}:   {times} x {fault}; first: {example}");
+    }
+    red
+}
+
+#[test]
+fn killed_while_hung_in_cycles_of_100_ms() {
+    assert_eq!(killed_while_hung("hung, 100 ms", SECOND / 10, 0), 0);
+}
+
+#[test]
+fn killed_while_hung_in_cycles_of_20_ms() {
+    assert_eq!(killed_while_hung("hung, 20 ms", SECOND / 50, 0), 0);
+}
+
+/// What one try of the lock that fails does, though nobody holds it any more.
+#[test]
+fn killed_while_hung_and_a_try_of_the_lock_fails() {
+    for tries in [1, 2, 3] {
+        let what = format!("hung, {tries} failed");
+        killed_while_hung(&what, SECOND / 10, tries);
+    }
 }
 
 /// Schedules to read, step by step.
