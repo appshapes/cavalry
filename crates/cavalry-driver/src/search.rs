@@ -2090,11 +2090,19 @@ const EXCLUSIVE_CLOSES: Part = Part {
     during: CLOSES,
     ops: &[1, 2],
 };
+/// At a join the driver reads only once its looks are counted, at a holder that lives.
 const JOINS: Part = Part {
     exclusive: false,
-    beside_dead: true,
-    during: &[During::Join(3), During::Join(16)],
+    beside_dead: false,
+    during: &[During::Join(16), During::Join(20)],
     ops: &[1, 2],
+};
+/// The last look and the close of a client fall together, beside one that died.
+const LATE_CLOSES: Part = Part {
+    exclusive: false,
+    beside_dead: true,
+    during: &[During::Close(14), During::Close(15)],
+    ops: &[0, 1],
 };
 
 /// Every step of the driver in one look, close or join, and several numbers of steps that
@@ -2154,6 +2162,7 @@ fn inside(what: &str, parts: &[Part], broken: &'static str, first: bool) -> usiz
     for (fault, (times, example)) in found {
         println!("{what}:   {times} x {fault}; first: {example}");
     }
+    assert!(runs > 0, "{what}: the driver has no step there");
     red
 }
 
@@ -2175,6 +2184,7 @@ insides! {
     inside_a_close SHARED_CLOSES
     inside_a_close_of_an_exclusive_one EXCLUSIVE_CLOSES
     inside_a_join JOINS
+    inside_a_late_close LATE_CLOSES
 }
 
 /// The driver's reads in another order, or one of them left out: is a fault found?
@@ -2195,7 +2205,7 @@ macro_rules! orders {
 // the word and the place, and the second look at an exclusive one, are each held twice:
 // it takes both guards out to lose a message.
 orders! {
-    order_the_tail_before_the_word BESIDE_ONE_THAT_DIED true "the tail before the word"
+    order_the_tail_before_the_word LATE_CLOSES true "the tail before the word"
     order_the_close_before_the_word SHARED_CLOSES true "the close before the word"
     order_the_place_again_alone BESIDE_ONE_THAT_DIED false "the place again before the padding"
     order_the_place_again_exclusive EXCLUSIVE false "the place again before the padding"
