@@ -17,12 +17,13 @@ const BATCH: usize = 250;
 const ROUNDS: usize = 8_000;
 const WARM: usize = 800;
 
-const WAYS: [&str; 5] = [
+const WAYS: [&str; 6] = [
     "today: two stores",
     "A, the commit alone",
     "A in full: two swaps",
     "C: two swaps and a load",
     "B: two stores more",
+    "D: B, and A's commit",
 ];
 
 #[repr(C, align(64))]
@@ -48,7 +49,7 @@ fn committed(round_trip: i64) -> u64 {
 
 #[inline(always)]
 fn publish<const WAY: usize>(shared: &Shared, mine: &Line, tag: u64, n: usize) -> bool {
-    if WAY == 4 {
+    if WAY == 4 || WAY == 5 {
         mine.0.store(shared.tail.0.load(Acquire), Relaxed);
     }
     let at = shared.tail.0.fetch_add(FRAME, AcqRel) / FRAME;
@@ -82,7 +83,7 @@ fn publish<const WAY: usize>(shared: &Shared, mine: &Line, tag: u64, n: usize) -
             .compare_exchange(claimed, committed(at), Release, Relaxed)
             .is_ok()
     };
-    if WAY == 4 {
+    if WAY == 4 || WAY == 5 {
         mine.0.store(i64::MAX, Release);
     }
     done
@@ -101,9 +102,9 @@ fn batch<const WAY: usize>(shared: &Shared, mine: &Line, tag: u64, paced: bool) 
     begin.elapsed().as_nanos() as f64 / BATCH as f64
 }
 
-fn publisher(shared: &Shared, gate: &Barrier, tag: u64, paced: bool) -> [Vec<f64>; 5] {
+fn publisher(shared: &Shared, gate: &Barrier, tag: u64, paced: bool) -> [Vec<f64>; 6] {
     let mine = Line(AtomicI64::new(i64::MAX));
-    let mut times: [Vec<f64>; 5] = Default::default();
+    let mut times: [Vec<f64>; 6] = Default::default();
     for round in 0..WARM + ROUNDS {
         for step in 0..WAYS.len() {
             let way = (round + step) % WAYS.len();
@@ -113,7 +114,8 @@ fn publisher(shared: &Shared, gate: &Barrier, tag: u64, paced: bool) -> [Vec<f64
                 1 => batch::<1>(shared, &mine, tag, paced),
                 2 => batch::<2>(shared, &mine, tag, paced),
                 3 => batch::<3>(shared, &mine, tag, paced),
-                _ => batch::<4>(shared, &mine, tag, paced),
+                4 => batch::<4>(shared, &mine, tag, paced),
+                _ => batch::<5>(shared, &mine, tag, paced),
             };
             if round >= WARM {
                 times[way].push(ns);
@@ -152,7 +154,7 @@ fn measure(publishers: usize, reader: bool) {
     };
     let gate = Barrier::new(publishers);
     let (shared, gate) = (&shared, &gate);
-    let times: Vec<[Vec<f64>; 5]> = std::thread::scope(|scope| {
+    let times: Vec<[Vec<f64>; 6]> = std::thread::scope(|scope| {
         if reader {
             scope.spawn(move || read_all(shared));
         }
