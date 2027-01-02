@@ -1,0 +1,212 @@
+//! Work item 918: what a claim and a commit cost on a shared publication in each of the
+//! ways that the decision record weighs. It compares the ways on one machine and is no
+//! measure of Cavalry: it has a ring of its own, no driver, no limit and no mapping.
+//!
+//! `cargo test --release -p cavalry-shm --test ways_of_a_commit -- --ignored --nocapture`
+#![allow(missing_docs)]
+
+use std::hint::{black_box, spin_loop};
+use std::sync::Barrier;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::*};
+use std::time::Instant;
+
+const SLOTS: usize = 4096;
+const FRAME: i64 = 64;
+/// Messages in one timed batch: many, so that the clock's own cost does not show.
+const BATCH: usize = 250;
+const ROUNDS: usize = 8_000;
+const WARM: usize = 800;
+
+const WAYS: [&str; 5] = [
+    "today: two stores",
+    "A, the commit alone",
+    "A in full: two swaps",
+    "C: two swaps and a load",
+    "B: two stores more",
+];
+
+#[repr(C, align(64))]
+struct Frame {
+    word: AtomicU64,
+    rest: [AtomicU64; 7],
+}
+
+#[repr(C, align(128))]
+struct Line(AtomicI64);
+
+struct Shared {
+    frames: Vec<Frame>,
+    tail: Line,
+    active: Line,
+    read: Line,
+    stop: AtomicBool,
+}
+
+fn committed(round_trip: i64) -> u64 {
+    (round_trip as u32 as u64) << 32 | FRAME as u64
+}
+
+#[inline(always)]
+fn publish<const WAY: usize>(shared: &Shared, mine: &Line, tag: u64, n: usize) -> bool {
+    if WAY == 4 {
+        mine.0.store(shared.tail.0.load(Acquire), Relaxed);
+    }
+    let at = shared.tail.0.fetch_add(FRAME, AcqRel) / FRAME;
+    let frame = &shared.frames[at as usize % SLOTS];
+    let claimed = tag << 32 | u64::from((-FRAME as i32) as u32);
+    if WAY == 2 || WAY == 3 {
+        // What the round before left stands for the 0 of a cleaned place.
+        let clean = committed(at - SLOTS as i64);
+        if frame
+            .word
+            .compare_exchange(clean, claimed, AcqRel, Relaxed)
+            .is_err()
+        {
+            return false;
+        }
+        if WAY == 3 && shared.active.0.load(Acquire) != 0 {
+            return false;
+        }
+    } else {
+        frame.word.store(claimed, Release);
+    }
+    for (i, cell) in frame.rest.iter().enumerate() {
+        cell.store((n + i) as u64, Relaxed);
+    }
+    let done = if WAY == 0 || WAY == 4 {
+        frame.word.store(committed(at), Release);
+        true
+    } else {
+        frame
+            .word
+            .compare_exchange(claimed, committed(at), Release, Relaxed)
+            .is_ok()
+    };
+    if WAY == 4 {
+        mine.0.store(i64::MAX, Release);
+    }
+    done
+}
+
+fn batch<const WAY: usize>(shared: &Shared, mine: &Line, tag: u64, paced: bool) -> f64 {
+    if paced {
+        while shared.tail.0.load(Relaxed) / FRAME - shared.read.0.load(Acquire) > SLOTS as i64 / 4 {
+            spin_loop();
+        }
+    }
+    let begin = Instant::now();
+    for n in 0..BATCH {
+        assert!(publish::<WAY>(shared, mine, tag, black_box(n)));
+    }
+    begin.elapsed().as_nanos() as f64 / BATCH as f64
+}
+
+fn publisher(shared: &Shared, gate: &Barrier, tag: u64, paced: bool) -> [Vec<f64>; 5] {
+    let mine = Line(AtomicI64::new(i64::MAX));
+    let mut times: [Vec<f64>; 5] = Default::default();
+    for round in 0..WARM + ROUNDS {
+        for step in 0..WAYS.len() {
+            let way = (round + step) % WAYS.len();
+            gate.wait();
+            let ns = match way {
+                0 => batch::<0>(shared, &mine, tag, paced),
+                1 => batch::<1>(shared, &mine, tag, paced),
+                2 => batch::<2>(shared, &mine, tag, paced),
+                3 => batch::<3>(shared, &mine, tag, paced),
+                _ => batch::<4>(shared, &mine, tag, paced),
+            };
+            if round >= WARM {
+                times[way].push(ns);
+            }
+        }
+    }
+    times
+}
+
+fn read_all(shared: &Shared) {
+    let mut at = 0;
+    while !shared.stop.load(Relaxed) {
+        let frame = &shared.frames[at as usize % SLOTS];
+        if frame.word.load(Acquire) == committed(at) {
+            black_box(frame.rest[3].load(Relaxed));
+            at += 1;
+            shared.read.0.store(at, Release);
+        } else {
+            spin_loop();
+        }
+    }
+}
+
+fn measure(publishers: usize, reader: bool) {
+    let shared = Shared {
+        frames: (0..SLOTS as i64)
+            .map(|at| Frame {
+                word: AtomicU64::new(committed(at - SLOTS as i64)),
+                rest: Default::default(),
+            })
+            .collect(),
+        tail: Line(AtomicI64::new(0)),
+        active: Line(AtomicI64::new(0)),
+        read: Line(AtomicI64::new(0)),
+        stop: AtomicBool::new(false),
+    };
+    let gate = Barrier::new(publishers);
+    let (shared, gate) = (&shared, &gate);
+    let times: Vec<[Vec<f64>; 5]> = std::thread::scope(|scope| {
+        if reader {
+            scope.spawn(move || read_all(shared));
+        }
+        let threads: Vec<_> = (0..publishers as u64)
+            .map(|p| scope.spawn(move || publisher(shared, gate, 7 + p, reader)))
+            .collect();
+        let times = threads.into_iter().map(|t| t.join().unwrap()).collect();
+        shared.stop.store(true, Relaxed);
+        times
+    });
+    println!(
+        "{publishers} publisher(s), {}",
+        if reader {
+            "a reader spins on the next word"
+        } else {
+            "no reader"
+        }
+    );
+    for (way, name) in WAYS.iter().enumerate() {
+        let mut ns: Vec<f64> = times.iter().flat_map(|t| t[way].iter().copied()).collect();
+        ns.sort_by(f64::total_cmp);
+        let at = |p: f64| ns[((ns.len() - 1) as f64 * p) as usize];
+        println!(
+            "  {name:<24} p10 {:6.1}  p50 {:6.1}  p90 {:6.1}  p99 {:7.1}  ns a message, {} batches of {BATCH}",
+            at(0.1),
+            at(0.5),
+            at(0.9),
+            at(0.99),
+            ns.len()
+        );
+    }
+}
+
+/// Prints and judges nothing: the decision record reads the numbers.
+#[test]
+#[ignore = "a comparison for work item 918, which prints and asserts no time"]
+fn the_ways_side_by_side() {
+    let processor = std::fs::read_to_string("/proc/cpuinfo")
+        .ok()
+        .and_then(|text| {
+            text.lines()
+                .find(|line| line.starts_with("model name"))
+                .map(str::to_owned)
+        });
+    println!(
+        "{} {}, {}, {} processors, threads not pinned",
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        processor.unwrap_or_default(),
+        std::thread::available_parallelism().map_or(0, usize::from)
+    );
+    for publishers in [1, 2] {
+        for reader in [false, true] {
+            measure(publishers, reader);
+        }
+    }
+}
