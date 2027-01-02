@@ -110,7 +110,9 @@ commit path runs per message.
   list that begins above that position, or whose newest 1,024 recordings do, is a
   log the member cannot start on (ADR 0130). The module counts what its list did in four
   counters: `cluster.log_recordings_listed`, `cluster.log_recordings_unsynced`,
-  `cluster.log_recordings_forgotten` and `cluster.truncations_finished`. It does
+  `cluster.log_recordings_forgotten` and `cluster.truncations_finished`. A fifth,
+  `cluster.log_recordings_turned_away`, counts the recordings of an earlier run's log
+  publication that a new leader was given in place of its own's (ADR 0231). It does
   not tell a member whose host lost power from one whose process was ended, and
   needs not: the driver's recovery cuts every recording a crash left live to the
   position it had synced, so the log a member starts on holds no frame past what it
@@ -154,8 +156,9 @@ commit path runs per message.
   holds no peer's version (ADR 0137),
   `cluster.append_position`, `cluster.commit_position`, `cluster.messages_rejected`,
   `cluster.log_recording_id`, the recording that holds its log, which its service
-  replays, the four counts of its list of its log's recordings (ADR 0108), and the
-  twenty-two counts of `Counts::by_counter`. The
+  replays, the four counts of its list of its log's recordings (ADR 0108),
+  `cluster.log_recordings_turned_away` (ADR 0231), and the twenty-two counts of
+  `Counts::by_counter`. The
   counters of sessions in `spec/cluster.md`, "Counters", are `Sessions`'s, eight
   with the gauge, stored each cycle with the others (ADR 0116), and the counter of
   the service's version comes with that feature. One thread calls `do_work()`; the leader's process appends
