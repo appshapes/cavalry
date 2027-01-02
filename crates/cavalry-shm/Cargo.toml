@@ -51,7 +51,7 @@ serde_json = "1"
 # `cfg(cavalry_unchecked)` by `just bench-unchecked` alone, to measure the checks (ADR 0010).
 [lints.rust]
 unsafe_code = "allow"
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)", "cfg(cavalry_unchecked)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)", "cfg(cavalry_unchecked)", "cfg(cavalry_steps)"] }
 
 # Read by `just lint`. A data-plane crate gets the lock, async and dependency rules
 # from CLAUDE.md, "Data plane", and every dependency it takes must be listed here.

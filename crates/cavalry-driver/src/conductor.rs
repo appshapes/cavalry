@@ -90,6 +90,17 @@ use crate::socket::{ReceiveSocket, SendSocket};
 use crate::spec;
 use crate::watch::{WakeDue, Watched};
 
+/// Whether the search goes without a rule; never in a build without it.
+macro_rules! broken {
+    ($rule:expr) => {{
+        #[cfg(cavalry_steps)]
+        let broken = cavalry_shm::steps::broken($rule);
+        #[cfg(not(cavalry_steps))]
+        let broken = false;
+        broken
+    }};
+}
+
 /// The docs anchor an error event's message names.
 const ERRORS_DOC: &str = cavalry_proto::doc_url!("reference/client-protocol", "error-codes");
 /// The docs anchor an `add counter` of a type that is not a client's names: the page
@@ -1077,9 +1088,12 @@ impl Publication {
         self.claim_looks.holders &= look.holders;
         let unslotted = !self.exclusive && self.has_unslotted();
         self.claim_looks.unslotted &= unslotted;
+        if broken!("fifteen looks at a slot") {
+            self.claim_looks.unslotted = unslotted;
+        }
         // A publication that closed with its end has nobody left that could write.
         let nobody = self.closing.is_some();
-        if self.claim_looks.count < spec::CLAIM_LOOKS && !nobody {
+        if self.claim_looks.count < spec::CLAIM_LOOKS && !nobody && !broken!("fifteen looks") {
             return Verdict::Wait;
         }
         let pad_to = if nobody {
@@ -1088,7 +1102,11 @@ impl Publication {
             // That one frame: what stands behind it has its own proof to give.
             look.left
         } else if look.holders == 0 && !unslotted {
-            Some(look.lowest.min(claimed_to))
+            if broken!("the lowest word") {
+                Some(claimed_to)
+            } else {
+                Some(look.lowest.min(claimed_to))
+            }
         } else if self.claim_looks.holders == 0 && !self.claim_looks.unslotted {
             // Somebody may stand at or below the place now and did not before: a
             // publisher that is moving, or one that is joining. Look again.
@@ -1154,6 +1172,9 @@ impl Publication {
 
     /// Whether a publisher is there, or was, that has no slot and may still write.
     fn has_unslotted(&self) -> bool {
+        if broken!("no slot") {
+            return false;
+        }
         self.unslotted_for_good
             || !self.unslotted_gone.is_empty()
             || self
@@ -1166,6 +1187,9 @@ impl Publication {
     /// has, in a shared log, whose tail the driver has closed; and anywhere in an
     /// exclusive one.
     fn may_be_written(&self) -> bool {
+        if broken!("the end waits") {
+            return false;
+        }
         self.has_unslotted()
             || self
                 .log
@@ -4431,6 +4455,9 @@ impl Conductor {
         let mut end = publication.sound_end();
         if !publication.exclusive {
             end = end.and_then(|least| {
+                if broken!("the tail is closed") {
+                    return Some(least);
+                }
                 publication
                     .log
                     .close_tail()
@@ -5966,6 +5993,7 @@ impl Conductor {
                 self.try_client_lock(&self.client_gone_path(client_id)),
                 LockTry::Taken
             );
+        let dead = dead || broken!("the lock");
         if dead {
             self.forget_publishers_of(client_id);
         }
@@ -6307,7 +6335,9 @@ impl Conductor {
         let waiting = open_claim.unwrap_or(rest);
         if producer <= waiting {
             publication.stalled = None;
-            publication.claim_looks = ClaimLooks::none();
+            if !broken!("a new count") {
+                publication.claim_looks = ClaimLooks::none();
+            }
             return moved;
         }
         match publication.stalled {
@@ -6363,6 +6393,8 @@ impl Conductor {
                     .sound_producer_position()
                     .is_some_and(|to| publication.log.look(place, to).is_ok_and(|look| look.open))
             });
+        // Both halves of the mend: the count that is taken back, and the look here.
+        let held = held || (broken!("a new count") && publication.claim_looks.counted);
         if !held {
             return false;
         }
@@ -6388,6 +6420,9 @@ impl Conductor {
     /// knows runs out.
     fn give_up_dead_holders(&mut self, index: usize, joins: Option<i64>, now: i64) -> bool {
         let mut dead = false;
+        if broken!("a dead holder's lock") {
+            return false;
+        }
         for client_id in self.publications[index].may_hold_the_claim() {
             if Some(client_id) == joins {
                 continue;
@@ -23446,3 +23481,7 @@ mod held {
         assert_eq!(h.counter(COUNTERS_RETIRED), 0);
     }
 }
+
+#[cfg(all(test, cavalry_steps))]
+#[path = "search.rs"]
+mod search;
