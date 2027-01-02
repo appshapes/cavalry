@@ -1576,25 +1576,44 @@ mod loom_tests {
         qa_two_turn_the_log(false);
     }
 
-    /// Row 10: a reader that finds the end finds every place below it committed.
-    fn qa_a_reader_at_the_end(asks: bool) {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Ends {
+        AsWritten,
+        /// The end is stored with nobody asked.
+        WithoutAsking,
+        /// The publisher takes its claim back before it commits.
+        WordBeforeCommit,
+    }
+
+    /// Row 10: a reader that finds the end of a shared log finds every place below it
+    /// committed. The publisher's record has a value, and a release word.
+    fn qa_a_reader_at_the_end(form: Ends) {
         const TERM: u32 = 128;
         loom::model(move || {
             let stream = Arc::new(qa_stream());
             let tail = Arc::new(TailCells::zeroed());
             tail.store(Tail::pack(-5, 0));
-            let slot = Arc::new(PublisherCells::empty());
+            let value = Arc::new(AtomicI64::new(-1));
+            let released = Arc::new(AtomicI64::new(0));
             let place = Arc::new(FrameCells::zeroed());
-            assert!(slot.take(7, 7));
             let publisher = {
-                let (tail, slot, place) =
-                    (Arc::clone(&tail), Arc::clone(&slot), Arc::clone(&place));
+                let (tail, value, released, place) = (
+                    Arc::clone(&tail),
+                    Arc::clone(&value),
+                    Arc::clone(&released),
+                    Arc::clone(&place),
+                );
                 thread::spawn(move || {
-                    slot.enter(0);
-                    if tail.fetch_add(64).raw_term_offset() < TERM {
+                    value.store(0, Ordering::Release);
+                    let given = tail.fetch_add(64).raw_term_offset() < TERM;
+                    if form == Ends::WordBeforeCommit {
+                        value.store(-1, Ordering::Release);
+                    }
+                    if given {
                         qa_write(&place, 0);
                     }
-                    slot.leave();
+                    value.store(-1, Ordering::Release);
+                    released.store(1, Ordering::Release);
                 })
             };
             let reader = {
@@ -1608,7 +1627,10 @@ mod loom_tests {
                 })
             };
             let end = tail.fetch_add(TERM).raw_term_offset().min(TERM);
-            if !asks || slot.word() == NO_CLAIM {
+            if form == Ends::WithoutAsking
+                || value.load(Ordering::Acquire) == -1
+                || released.load(Ordering::Acquire) == 1
+            {
                 stream.set_end_of_stream_position(end.into());
             }
             publisher.join().unwrap();
@@ -1618,13 +1640,19 @@ mod loom_tests {
 
     #[test]
     fn qa_a_reader_that_finds_the_end_finds_what_is_below_it() {
-        qa_a_reader_at_the_end(true);
+        qa_a_reader_at_the_end(Ends::AsWritten);
     }
 
     #[test]
     #[should_panic(expected = "a reader finds an open place below the end")]
     fn qa_a_reader_that_finds_an_end_that_did_not_wait() {
-        qa_a_reader_at_the_end(false);
+        qa_a_reader_at_the_end(Ends::WithoutAsking);
+    }
+
+    #[test]
+    #[should_panic(expected = "a reader finds an open place below the end")]
+    fn qa_a_reader_at_an_end_beside_a_claim_taken_back_too_early() {
+        qa_a_reader_at_the_end(Ends::WordBeforeCommit);
     }
 
     /// Row 11: a publisher that asks for its position takes no closed tail for one.
