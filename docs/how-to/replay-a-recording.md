@@ -28,7 +28,7 @@ another recording there, and step 4 sends that one to the other host.
 1. Play the whole recording back, from its start to its extent:
 
    ```sh
-   cargo run --release -p cavalry -- replay --dir <driver directory> --recording <id> --from 0
+   cargo run --release -p cavalry -- replay --dir <driver directory> --recording <id> --from start
    ```
 
    You will see one line per message, the message's position in the recording and its
@@ -72,7 +72,7 @@ another recording there, and step 4 sends that one to the other host.
 
    ```sh
    cargo run --release -p cavalry -- replay --dir <driver directory> --recording <id> \
-       --from 0 --follow
+       --from start --follow
    ```
 
    The command prints what the recorder has synced, waits for more, and ends when the

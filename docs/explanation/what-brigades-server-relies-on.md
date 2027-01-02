@@ -128,6 +128,35 @@ left and 1 MiB where d265af82 wrote alone.
 reconnect under an append, the three sentences above that name a kill, and a kill
 after a term's padding. Each test says in its first comment what it holds.
 
+### What closes a client for sure
+
+Besides its own `close` and a fault, three things close an open client each time. A test
+that needs a closed client brings about one of them. Cavalry's tests hold each:
+
+- **Its driver closes.** The client is closed with the reason `driver-closed`. The test
+  is `a_driver_that_closes_closes_the_client` in `crates/cavalry-client/tests/client.rs`.
+- **Its driver stops, and the client runs on.** The driver's heartbeat then keeps one
+  value. The client closes itself with `driver-timeout` once it has seen that value for
+  more than 10 s. The test is
+  `an_open_client_finds_a_driver_that_stopped_ten_seconds_after_its_last_heartbeat` in
+  `crates/cavalry-client/tests/clock_step.rs`.
+- **The client is silent for more than 10 s, and its driver runs on.** The driver drops
+  the client and tells it, and the client is closed with `client-timeout`. Two tests hold
+  the two halves: `a_silent_client_is_timed_out_and_told` in
+  `crates/cavalry-driver/tests/driver.rs` the driver's, and
+  `client_timeout_for_this_client_closes_it` in `crates/cavalry-client/src/conductor.rs`
+  the client's.
+
+Two things do not close a client for sure:
+
+- **A heartbeat that looks old.** While the driver goes on changing it, the client stays
+  open, whatever time the heartbeat shows
+  ([ADR 0226](../decisions/0226-judge-an-open-clients-driver-by-a-heartbeat-that-stopped-changing.md)).
+  The test is `a_step_of_the_hosts_clock_closes_no_client_and_loses_no_command` in
+  `clock_step.rs`.
+- **A stall of the driver and the client together.** It can close the client, and need
+  not. "A start beside an earlier client that the driver still has", below, says why.
+
 ## The log directory the server keeps
 
 A server's log directory outlives the build that wrote it. The two servers in
