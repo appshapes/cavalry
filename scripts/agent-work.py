@@ -9,20 +9,25 @@ a person reads such work first, whatever name the commit has that brought it the
 
 The authors of a branch's own commits do not tell: a session can squash the work of
 another pull request, or copy it as a patch, into a commit of its own. So this searches by
-content, and in every pull request there has been. It fetches `master` and the head of
-each pull request from origin, into `refs/agent-work/` of this repository, takes every
-line that a commit of an app's added in any of them, and prints those that stand in the
-commit's tree and nowhere in `master`'s, by commit and file.
+content, in every pull request there has been and in every branch on origin. It fetches
+them with `master` into `refs/agent-work/` of this repository, takes every line that a
+commit of an app's added in any of them, and prints those that stand in the commit's tree
+and that `master` has not, by commit and file. What `master` had where the commit left it
+has landed too, and is left out.
 
-An app is an author whose name or email holds `[bot]`.
+A commit is an app's when `[bot]` stands in the name or the email of its author or of its
+committer: an app that amends a person's commit leaves the person as its author.
 
 What it cannot see, so that its silence is a sign and no proof:
 - a line that somebody changed after the app wrote it, if only by a space within it;
 - a line under 12 characters without its margins, which too many files hold by chance;
-- what an app took away, and a file that is not text;
-- work that was never in a pull request and is not in the commit's own history.
+- a line that `master` has in any file, which an app put in a new place;
+- what an app took away, and where a symbolic link leads;
+- work that is on no branch of origin and in no pull request as it stands now: one that
+  was pushed over since, or that somebody was handed in another way.
 
-It can also name a line that a person wrote first and an app moved. Read what it prints.
+It can also name a line that stands there by chance, or that a person wrote first and an
+app moved. Read what it prints.
 
 Exits 0 when it found none, 1 when it found some, 2 when it could not look.
 
@@ -33,7 +38,8 @@ import subprocess
 import sys
 
 SHORTEST = 12
-HEADS = "refs/agent-work/pull"
+WORK = "refs/agent-work/origin"
+PULLS = f"{WORK}/pull"
 MASTER = "refs/agent-work/master"
 MARK = "\x01commit "
 
@@ -47,15 +53,12 @@ def git(*arguments):
     return done.stdout.decode("utf-8", "surrogateescape")
 
 
-def is_app(name, email):
-    """Whether an author is an app on GitHub and not a person."""
-    return "[bot]" in name or "[bot]" in email
-
-
 def lines_of(tree):
-    """Every line of a tree's text files that is long enough to tell, without its
-    margins."""
-    text = git("grep", "-h", "-I", "-e", "", tree, "--", ":/")
+    """Every line of a tree's files that is long enough to tell, without its margins.
+    Each option here takes the place of a setting of the user's or of an attribute of a
+    file's that would change what is printed, and make the search find nothing."""
+    text = git("grep", "-h", "--text", "--no-line-number", "--no-column", "--no-color",
+               "--no-heading", "--no-break", "--basic-regexp", "-e", "", tree, "--", ":/")
     return {line.strip() for line in text.split("\n") if len(line.strip()) >= SHORTEST}
 
 
@@ -66,8 +69,8 @@ def work_of_apps(log, candidates):
     commit, path, in_hunk = None, None, False
     for line in log.split("\n"):
         if line.startswith(MARK):
-            sha, name, email, date, subject = line[len(MARK):].split("\x02", 4)
-            commit = (sha, name, date, subject) if is_app(name, email) else None
+            sha, name, date, people, subject = line[len(MARK):].split("\x02", 4)
+            commit = (sha, name, date, subject) if "[bot]" in people else None
             path, in_hunk = None, False
         elif commit is None:
             continue
@@ -90,15 +93,16 @@ def look(commit, remote="origin"):
     """The work of apps' in a commit's tree that is not on `master`."""
     tree = git("rev-parse", "--verify", f"{commit}^{{commit}}").strip()
     git("fetch", "--quiet", "--no-tags", remote, f"+refs/heads/master:{MASTER}",
-        f"+refs/pull/*/head:{HEADS}/*")
-    if not git("for-each-ref", "--count=1", HEADS).strip():
+        f"+refs/heads/*:{WORK}/heads/*", f"+refs/pull/*/head:{PULLS}/*")
+    if not git("for-each-ref", "--count=1", PULLS).strip():
         raise RuntimeError(f"{remote} gave no pull request: name GitHub's repository as the "
                            "second argument")
-    candidates = lines_of(tree) - lines_of(MASTER)
-    form = f"--format={MARK}%H%x02%an%x02%ae%x02%ad%x02%s"
-    log = git("log", "-p", "--remerge-diff", "--no-color", "--no-ext-diff", "--unified=0",
-              "--date=short", "--author=\\[bot\\]", form, tree, f"--glob={HEADS}/*",
-              "--not", MASTER)
+    left_master_at = git("merge-base", tree, MASTER).strip()
+    candidates = lines_of(tree) - lines_of(MASTER) - lines_of(left_master_at)
+    form = f"--format={MARK}%H%x02%an%x02%ad%x02%an %ae %cn %ce%x02%s"
+    log = git("log", "-p", "--remerge-diff", "--text", "--no-textconv", "--no-ext-diff",
+              "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--unified=0",
+              "--date=short", form, tree, f"--glob={WORK}/*", "--not", MASTER)
     return tree, work_of_apps(log, candidates)
 
 
@@ -111,7 +115,7 @@ def main(arguments):
         tree, found = look(*(arguments or ["HEAD"]))
     except (RuntimeError, OSError) as error:
         print(f"agent-work: could not look: {error}", file=sys.stderr)
-        print("agent-work: give a commit that is in this repository, and as the second "
+        print("agent-work: start no run on this. Give a commit that is in this repository, and as the second "
               "argument GitHub's repository where `origin` is another", file=sys.stderr)
         return 2
     if not found:
@@ -123,7 +127,8 @@ def main(arguments):
             print(f"  {path}: {len(lines)} lines, the first: {lines[0][:80]!r}")
     total = len({line for files in found.values() for lines in files.values() for line in lines})
     print(f"agent-work: {tree[:8]} holds {total} lines that an app wrote and master has not, "
-          f"from {len(found)} commits: a person reads them before this runs on `kip` (ADR 0228)")
+          f"from {len(found)} commits: a person reads those before this runs on `kip`, and "
+          "the work item says who read which (ADR 0228)")
     return 1
 
 

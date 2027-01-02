@@ -64,8 +64,8 @@ session's. This record does:
   0183, Decision 7). GitHub keeps the list of who has write access, and no app is in it:
   neither the agent on GitHub nor Dependabot is a team member.
 - **What decides is who wrote the lines,** and not whose name a commit carries. A line
-  that an app's commit added in any pull request is that app's until it is on `master`,
-  under whatever name it stands later. A branch is a session's when its tree holds no
+  that an app's commit added is that app's until it is on `master`, under whatever name
+  it stands later. A branch is a session's when its tree holds no
   such line.
 
 **How that is checked, before every start:** by content, in the tree that is to run.
@@ -75,14 +75,24 @@ session's. This record does:
 python3 scripts/agent-work.py <commit>
 ```
 
-It takes every line that an app's commit added in any pull request there has been, and
-names the commits and files whose lines stand in the tree and not on `master`. It exits
-0 when there are none, 1 when there are some and 2 when it could not look. On 1 a person
-reads those commits first. A single short line can be the same by chance: whoever starts
-the run reads what is named, and says on the work item why that line is no work of an
-app's. **Its silence is a sign and no proof.** It does not know a line that somebody
-changed after the app wrote it, it leaves out lines under 12 characters, and it does not
-see what an app took away.
+It takes every line that an app's commit added, in any pull request there has been and on
+any branch of origin, and names the commits and files whose lines stand in the tree and
+not on `master`. Its exit code says what follows:
+
+- **0, none:** the run may start, once the accounts below are looked at.
+- **1, some:** a person reads those commits first, and the work item says who read which,
+  since the script goes on naming them. Lines can also stand there by chance: whoever
+  starts the run reads what is named, and says on the work item why those lines are no
+  work of an app's.
+- **2, it could not look:** no run starts.
+
+**Its silence is a sign and no proof.** It does not see:
+
+- a line that somebody changed after the app wrote it, or one under 12 characters;
+- a line that `master` has in any file, which an app put in a new place;
+- what an app took away, and where a symbolic link leads;
+- work that is on no branch of origin and in no pull request as it stands now, one that
+  was pushed over since among them.
 
 **The accounts are looked at too,** since they show an app's commit on the branch itself,
 one that only took lines away included. GitHub finds a commit's account from the email
@@ -177,18 +187,24 @@ The workflow holds none of these terms by itself, and the alternatives below say
   commands above printed `github-actions[bot]` for the agent's branch
   `claude/pr-78-20261031-1307`, and for this ADR's branch, before the agent's fix of its
   review, the one account with write access alone.
-- **The agent's work did run on `kip` unread, in the first night of the owner's
-  decision.** Two commits of the agent's on pull request 451, `0166430d` and `0d782e0a`,
-  changed test code. Other changes were built on that pull request's work, so the lines
-  came into their branches in commits with a session's name. Six runs had them, from
-  2027-01-01 23:13 to 2027-01-02 00:47 UTC: 53214691139, 53216310444, 53216625296,
-  53219228322, 53220804455 and 53223578944. The session that started two of them had said
-  that they held none. The owner was told and asked whether the results count and who
-  reads the two commits.
-- `scripts/agent-work.py` names both commits in the trees of all six runs, and neither in
-  the trees of pull requests 483 and 485, which ran on `kip` the same night.
-  `scripts/agent-work-test.py` holds the case: an agent's line that a person's commit
-  carried to another branch is found.
+- **The agent's work was on `kip` unread in seven runs of the first night of the owner's
+  decision,** from 2027-01-01 23:13 to 2027-01-02 00:47 UTC. Each time it came in commits
+  with a session's name, from a pull request that the change was built on.
+  - Six runs had `0166430d` and `0d782e0a` of pull request 451, which changed test code:
+    53214691139, 53216310444, 53216625296, 53219228322, 53220804455 and 53223578944.
+  - Run 53218005752 had `bed099de` and `36f64f3d` of pull request 482, which merged 21
+    minutes after the run was started. None of that code ran: it was in the bench, which
+    the run did not build, and in comments.
+
+  Two sessions had said of their own runs that they held none of the agent's work. The
+  owner was told of the six and asked whether the results count and who reads the two
+  commits.
+- `scripts/agent-work.py` names the two commits of 451 in the trees of all six runs, and
+  the two of 482 in the seventh's. It names nothing in the trees of pull requests 483 and
+  485, which ran on `kip` the same night. In the six it also names four lines of two older
+  commits, which stand there by chance. `scripts/agent-work-test.py` holds the case: an
+  agent's line that a person's commit carried to another branch is found, and no setting
+  of the user's git makes the search silent.
 
 ## Consequences
 

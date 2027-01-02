@@ -15,6 +15,7 @@ from pathlib import Path
 SCRIPT = Path(__file__).resolve().parent / "agent-work.py"
 AGENT = ("claude[bot]", "41898282+claude[bot]@users.noreply.github.com")
 PERSON = ("A Person", "person@example.com")
+NO_SETTINGS = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
 WRITTEN = "let clock = Clock::build(&dir, 3)?;"
 
 
@@ -35,10 +36,14 @@ class AgentWork(unittest.TestCase):
     def git(self, *arguments, author=PERSON):
         """Runs git in the checkout as an author, with no configuration of the machine's."""
         names = {"GIT_AUTHOR_NAME": author[0], "GIT_AUTHOR_EMAIL": author[1],
-                 "GIT_COMMITTER_NAME": author[0], "GIT_COMMITTER_EMAIL": author[1],
-                 "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
+                 "GIT_COMMITTER_NAME": author[0], "GIT_COMMITTER_EMAIL": author[1]}
         subprocess.run(["git", *arguments], cwd=self.here, check=True,
-                       capture_output=True, env={**os.environ, **names})
+                       capture_output=True, env={**os.environ, **NO_SETTINGS, **names})
+
+    def carry_over(self, path="tests/moved.rs"):
+        """A session's commit, on a branch of its own, with the agent's line in it."""
+        self.git("switch", "-q", "-c", "another", "master")
+        self.commit(PERSON, path, f"{WRITTEN}\n", "2: Take the clock along")
 
     def commit(self, author, path, text, subject):
         """Writes a file and commits it as its author."""
@@ -58,15 +63,15 @@ class AgentWork(unittest.TestCase):
     def look(self, *arguments, folder="."):
         """The script's exit code and everything it said."""
         done = subprocess.run([sys.executable, str(SCRIPT), *arguments],
-                              cwd=self.here / folder, capture_output=True, text=True)
+                              cwd=self.here / folder, capture_output=True, text=True,
+                              env={**os.environ, **NO_SETTINGS})
         return done.returncode, done.stdout + done.stderr
 
     def test_work_that_a_session_carried_over_under_its_own_name_is_found(self):
         """The case of 2027-01-02: the agent's fix of one pull request, in a commit of a
         session's on another branch."""
         self.pull_request(1, AGENT, f"use clock;\n    {WRITTEN}\n")
-        self.git("switch", "-q", "-c", "another")
-        self.commit(PERSON, "tests/moved.rs", f"{WRITTEN}\n", "2: Take the clock along")
+        self.carry_over()
         code, said = self.look()
         self.assertEqual(code, 1, said)
         self.assertIn("1: Show the clock", said)
@@ -75,10 +80,59 @@ class AgentWork(unittest.TestCase):
 
     def test_it_looks_at_the_whole_tree_from_a_folder_below_the_top(self):
         self.pull_request(1, AGENT, f"{WRITTEN}\n")
-        self.git("switch", "-q", "-c", "another")
-        self.commit(PERSON, "tests/moved.rs", f"{WRITTEN}\n", "2: Take the clock along")
+        self.carry_over()
         code, said = self.look(folder="src")
         self.assertEqual(code, 1, said)
+
+    def test_no_setting_of_the_users_makes_it_silent(self):
+        """Each of these changes what `git grep` or `git log` prints."""
+        self.pull_request(1, AGENT, f"{WRITTEN}\n")
+        self.carry_over()
+        for name, value in (("grep.lineNumber", "true"), ("grep.column", "true"),
+                            ("grep.patternType", "fixed"), ("color.ui", "always"),
+                            ("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true"),
+                            ("log.showSignature", "true"), ("log.diffMerges", "off")):
+            with self.subTest(name):
+                self.git("config", name, value)
+                code, said = self.look()
+                self.git("config", "--unset", name)
+                self.assertEqual(code, 1, said)
+                self.assertIn("  tests/clock.rs: 1 lines", said)
+
+    def test_a_file_that_an_attribute_calls_binary_is_looked_at(self):
+        self.pull_request(1, AGENT, f"{WRITTEN}\n")
+        self.carry_over()
+        self.commit(PERSON, ".gitattributes", "*.rs binary\n", "2: Hide the sources")
+        code, said = self.look()
+        self.assertEqual(code, 1, said)
+
+    def test_the_agents_work_that_is_on_a_branch_alone_is_found(self):
+        self.pull_request(1, PERSON, "let nothing = of_the_agents();\n")
+        self.git("switch", "-q", "-c", "agents", "master")
+        self.commit(AGENT, "tests/clock.rs", f"{WRITTEN}\n", "3: Show the clock")
+        self.git("push", "-q", "origin", "agents")
+        self.carry_over()
+        code, said = self.look()
+        self.assertEqual(code, 1, said)
+
+    def test_a_persons_commit_that_the_agent_amended_is_found(self):
+        self.pull_request(1, PERSON, "let nothing = of_the_agents();\n")
+        self.git("switch", "-q", "-c", "another", "master")
+        self.commit(PERSON, "tests/clock.rs", "let clock = none_yet();\n", "2: Begin")
+        (self.here / "tests" / "clock.rs").write_text(f"{WRITTEN}\n", encoding="utf-8")
+        self.git("commit", "-q", "-a", "--amend", "--no-edit", author=AGENT)
+        code, said = self.look()
+        self.assertEqual(code, 1, said)
+
+    def test_work_that_landed_and_was_replaced_on_master_since_is_not_named(self):
+        """A branch that was cut while the lines stood on `master` still has them."""
+        self.pull_request(1, AGENT, f"{WRITTEN}\n")
+        self.commit(PERSON, "tests/clock.rs", f"{WRITTEN}\n", "1: Show the clock (#1)")
+        self.git("branch", "another")
+        self.commit(PERSON, "tests/clock.rs", "let clock = a_better_one();\n", "3: Mend it")
+        self.git("push", "-q", "origin", "master")
+        code, said = self.look("another")
+        self.assertEqual(code, 0, said)
 
     def test_the_agents_own_commit_on_a_branch_is_found_before_it_has_a_pull_request(self):
         self.pull_request(1, PERSON, "let nothing = of_the_agents();\n")

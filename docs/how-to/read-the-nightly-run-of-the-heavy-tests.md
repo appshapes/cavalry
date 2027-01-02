@@ -196,14 +196,16 @@ python3 scripts/agent-work.py <commit>
 ```
 
 - **Exit 0,** `holds no line that an app wrote and master has not`: go on to the accounts
-  below. Its silence is a sign and no proof: it does not know a line that somebody changed
-  after the app wrote it, it leaves out lines under 12 characters, and it does not see
-  what an app took away.
-- **Exit 1:** it names the app's commits and the files that hold their lines. A person
-  reads those commits before the branch runs. When all it names is a short line that
-  anybody could have written, say so on the work item and go on.
-- **Exit 2:** it could not look. Where `origin` is another clone, give this repository's
-  address on GitHub as the second argument.
+  below. Its silence is a sign and no proof. The head of the script lists what it cannot
+  see, a line that somebody changed after the app wrote it among them.
+- **Exit 1:** it names the app's commits and the files that hold their lines. Start no run
+  until a person has read those commits, and write on the work item who read which: the
+  script goes on naming them. Lines can also stand there by chance, as an old line of the
+  agent's that somebody wrote again. Then write on the work item which lines they are and
+  why they are no work of an app's, and go on.
+- **Exit 2:** it could not look. Start no run. Fetch the commit when this clone does not
+  have it. Where `origin` is another clone, give this repository's address on GitHub as
+  the second argument.
 
 Then look at the accounts that wrote the branch's own commits:
 
