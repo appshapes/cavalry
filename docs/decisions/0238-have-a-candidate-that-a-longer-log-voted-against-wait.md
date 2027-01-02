@@ -44,6 +44,16 @@ began their wait before it read the vote against, or a message's way later, so t
 canvass before it asks them again. L then hears them and stands, and no voter's log is
 ahead of it.
 
+**Where a request arrives late, the next rounds end it.** A voter that reads the request
+after the candidate has read the vote against begins its wait later than the candidate
+does, and the next request can reach it before its wait is over. The candidate's next
+request leaves after its wait and a delay of up to 500 ms, drawn anew each round. So a
+voter whose request came less than 500 ms after that vote canvasses in some round, and one
+such voter is enough in a cluster of five: L, A and it are a quorum. Where requests come
+later than that each time, a vote hardly arrives within the candidate's own ballot of 1 s,
+and no candidate wins there with or without this rule. This is by reasoning; the search
+below delays messages in a third of its seeds, and no seed stood still for it.
+
 The wait is one election's: a member that begins again at init does not have it. In the
 wait the member canvasses, votes and follows a leader as any member in canvass does.
 
