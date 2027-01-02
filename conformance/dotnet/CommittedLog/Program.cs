@@ -262,13 +262,15 @@ public static class CommittedLogRound
         log.Close();
         log.Close(); // idempotent
 
-        // A log whose own image faults (ADR 0080). The log's replay plays into a log buffer of
-        // its own, the one file that appears under the member's `publications/` when the log is
-        // opened. Before any poll of the log, the round changes one byte of the entry the
-        // replay wrote there, its frame's version, to one no reader accepts (spec/frame.md,
-        // "What a reader rejects"). The poll that reads the frame returns -1 with the fault,
-        // once; GetFault() answers it until the next poll; and Faulted() answers it from that
-        // poll on, the same code, session and position, whatever is polled after.
+        // A log whose own image faults (ADR 0080). The log's replay plays into a log buffer
+        // of its own, the one file that appears under the member's `publications/` when the
+        // log is opened. Before any poll of the log, the round changes the term id of the
+        // entry the replay wrote there to the one three terms on, which is what a partition
+        // holds when the log went on without its reader (spec/log-buffer.md, "A reader the
+        // driver no longer counts"; ADR 0232). The poll that reads the frame returns -1
+        // with the fault, once; GetFault() answers it until the next poll; and Faulted()
+        // answers it from that poll on, the same code, session and position, whatever is
+        // polled after.
         string publications = Path.Combine(memberDir, "publications");
         var before = new HashSet<string>(Directory.GetFiles(publications));
         CommittedLog damaged = OpenLog(client, 0);
@@ -302,7 +304,11 @@ public static class CommittedLogRound
                 }
                 Thread.Sleep(IDLE_MILLISECONDS);
             }
-            RandomAccess.Write(replayLog, new byte[] { 9 }, 4); // the frame's version byte
+            var termId = new byte[4];
+            RandomAccess.Read(replayLog, termId, 20);
+            BinaryPrimitives.WriteInt32LittleEndian(termId,
+                unchecked(BinaryPrimitives.ReadInt32LittleEndian(termId) + 3));
+            RandomAccess.Write(replayLog, termId, 20);
         }
         var delivered = new List<long>();
         until = Deadline();
