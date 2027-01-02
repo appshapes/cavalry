@@ -32,6 +32,15 @@
 //!   reader has everything and its image goes, and P goes on. Whatever P is told from
 //!   then on has to be in what the reader got, or the reader was told a fault.
 //!
+//! - **Inside a message in three fragments, alone on its stream** (`fragments-`): P
+//!   offers such messages without rest and is stopped at a moment of chance. This program
+//!   looks at the last three frames in the log: the last message's first fragment is not
+//!   committed (`-first-`), or it is and a later one is not (`-later-`). Any other stop
+//!   does not count. Each fragment names itself, so each is judged as a message is.
+//!   With `-thread-` this program sends P's client keepalive while P is stopped, as P's
+//!   conductor would if one thread alone stood still; with `-process-` nobody does, and
+//!   the driver gives P up after the client timeout.
+//!
 //! A program with no test harness, since it starts itself again. `cargo test -p
 //! cavalry-client --test publisher_held_still -- <words>` runs the scenes whose names
 //! hold one of the words, at most four at a time.
@@ -50,6 +59,9 @@ use std::time::{Duration, Instant};
 
 use cavalry_client::{Cavalry, Fault, NULL_LENGTH, Offer, Publication};
 use cavalry_driver::Driver;
+use cavalry_proto::client_protocol::Command as ClientCommand;
+use cavalry_shm::clock::epoch_time;
+use cavalry_shm::command_ring::{CommandRing, Producer};
 use cavalry_shm::log::LogBuffers;
 
 #[path = "../../cavalry-raft/tests/ports/mod.rs"]
@@ -108,6 +120,16 @@ fn publish(publication: &mut Publication, writer: u64, number: u64) -> Result<i6
     let mut claim = publication.try_claim(BODY)?;
     fill(claim.body(), writer, number);
     Ok(claim.commit() - FRAME)
+}
+
+/// Publishes one message of three full fragments, each of which names itself as a message
+/// does, and returns where its first stands.
+fn publish_three(publication: &mut Publication, writer: u64, number: u64) -> Result<i64, Offer> {
+    let mut message = [0; 3 * BODY];
+    for (piece, number) in message.chunks_mut(BODY).zip(number..) {
+        fill(piece, writer, number);
+    }
+    Ok(publication.offer(&message)? - 3 * FRAME)
 }
 
 /// The same, tried again while nothing but time is in the way.
@@ -189,21 +211,31 @@ fn publisher(exclusive: bool) {
                 number += 1;
                 println!("ok");
             }
-            "flood" => {
+            "flood" | "flood three" => {
+                let pieces = if line == "flood three" { 3 } else { 1 };
+                let mut offers = 0u32;
                 println!("ok");
                 // Everything that is not the claim is a moment in which a stop misses.
                 let mut closed = None;
                 loop {
-                    if number % 64 == 0 && input.try_recv().is_ok() {
+                    offers = offers.wrapping_add(1);
+                    if offers % 64 == 0 && input.try_recv().is_ok() {
                         break;
                     }
-                    match publish(&mut publication, P, number) {
+                    let sent = if pieces == 3 {
+                        publish_three(&mut publication, P, number)
+                    } else {
+                        publish(&mut publication, P, number)
+                    };
+                    match sent {
                         Ok(at) => {
-                            if told.len() == 200_000 {
-                                told.pop_front();
+                            for piece in 0..pieces {
+                                if told.len() == 200_000 {
+                                    told.pop_front();
+                                }
+                                told.push_back((at + piece * FRAME, number));
+                                number += 1;
                             }
-                            told.push_back((at, number));
-                            number += 1;
                         }
                         Err(Offer::BackPressured | Offer::AdminAction | Offer::NotConnected) => {
                             if input.try_recv().is_ok() {
@@ -700,6 +732,65 @@ impl Look {
             self.log.positions().position(tail.term_id(), offset as u32),
             i32::from_le_bytes(length),
         ))
+    }
+}
+
+impl Look {
+    /// Where the last message of three fragments begins, and its frames' length words.
+    fn last_three(&self) -> Option<(i64, [i32; 3])> {
+        let partition = usize::try_from(self.log.active_term_count() % 3).ok()?;
+        let tail = self.log.tail(partition);
+        let (end, term_length) = (i64::from(tail.raw_term_offset()), self.term_length());
+        if end < 3 * FRAME || end > term_length {
+            return None;
+        }
+        let begin = end - 3 * FRAME;
+        let mut lengths = [0; 3];
+        for (length, piece) in lengths.iter_mut().zip(0..) {
+            let mut word = [0; 4];
+            let at = partition as i64 * term_length + begin + piece * FRAME;
+            self.file.read_exact_at(&mut word, at as u64).ok()?;
+            *length = i32::from_le_bytes(word);
+        }
+        Some((
+            self.log.positions().position(tail.term_id(), begin as u32),
+            lengths,
+        ))
+    }
+}
+
+/// The ids of the clients whose lock files are in a driver's directory.
+fn clients(dir: &Path) -> Vec<i64> {
+    std::fs::read_dir(dir.join("clients"))
+        .expect("the clients")
+        .filter_map(|entry| {
+            let name = entry.ok()?.file_name().into_string().ok()?;
+            name.strip_suffix(".lock")?.parse().ok()
+        })
+        .collect()
+}
+
+/// Sends the keepalive of a client whose process is stopped.
+struct Alive {
+    producer: Producer,
+    client_id: i64,
+}
+
+impl Alive {
+    fn say(&mut self) {
+        let keepalive = ClientCommand::ClientKeepalive {
+            client_id: self.client_id,
+            correlation_id: self.producer.next_correlation_id(),
+        };
+        let mut scratch = [0; 64];
+        let length = keepalive.write(&mut scratch).expect("a keepalive");
+        self.producer
+            .write(
+                keepalive.command_type() as i32,
+                &scratch[..length],
+                epoch_time(),
+            )
+            .expect("the keepalive is sent");
     }
 }
 
@@ -1240,6 +1331,139 @@ fn play_alone(name: &str, exclusive: bool, short: bool) -> Result<Outcome, Strin
     })
 }
 
+/// P, alone on its stream, is stopped for 17 s inside a message of three fragments.
+fn play_fragments(
+    name: &str,
+    exclusive: bool,
+    first: bool,
+    thread_alone: bool,
+) -> Result<Outcome, String> {
+    let dir = TestDir::new(name);
+    let (_near, near) = dir.driver("near");
+    let r1 = Reader::start("R1", &near, IPC, STREAM);
+    let before = clients(&near);
+    let role = if exclusive { "exclusive" } else { "publisher" };
+    let mut p = Held::start(role, &near, IPC);
+    assert_eq!(p.hear(), "ready");
+    r1.joined();
+    let mine: Vec<i64> = clients(&near)
+        .into_iter()
+        .filter(|id| !before.contains(id))
+        .collect();
+    assert_eq!(mine.len(), 1, "P is one client");
+    let mut alive = thread_alone.then(|| Alive {
+        producer: CommandRing::open(&near, true)
+            .expect("the ring")
+            .producer(Duration::from_secs(10))
+            .expect("a producer"),
+        client_id: mine[0],
+    });
+    let log = std::fs::read_dir(near.join("publications"))
+        .expect("the logs")
+        .find_map(|entry| {
+            let name = entry.ok()?.file_name().into_string().ok()?;
+            name.strip_suffix(".logbuffer")?.parse().ok()
+        })
+        .expect("P's log");
+    let look = Look::new(&near, log);
+    let mut signals = Signals::new();
+    p.say("flood three");
+    assert_eq!(p.hear(), "ok");
+    std::thread::sleep(Duration::from_millis(50));
+    let wanted = |lengths: &[i32; 3]| {
+        if first {
+            lengths[0] <= 0
+        } else {
+            lengths[0] > 0 && lengths[2] <= 0
+        }
+    };
+    let (mut stops, mut chance) = (0, 0x2545_F491_4F6C_DD1Du64);
+    let (begin, lengths) = loop {
+        chance ^= chance << 13;
+        chance ^= chance >> 7;
+        chance ^= chance << 17;
+        std::thread::sleep(Duration::from_micros(chance % 300));
+        signals.send("STOP", p.child.id());
+        stops += 1;
+        std::thread::sleep(Duration::from_micros(300));
+        if look
+            .last_three()
+            .is_some_and(|(_, lengths)| wanted(&lengths))
+        {
+            // The stop may still have been on its way.
+            std::thread::sleep(Duration::from_millis(3));
+            if let Some((begin, lengths)) = look.last_three()
+                && wanted(&lengths)
+            {
+                break (begin, lengths);
+            }
+        }
+        if stops == STOPS {
+            return Err(format!("no stop fell inside the message in {stops}"));
+        }
+        signals.send("CONT", p.child.id());
+    };
+    let stopped = Instant::now();
+    let committed = lengths.iter().take_while(|&&length| length > 0).count() as i64;
+    let at = begin + committed * FRAME;
+    let from = begin - 50 * FRAME;
+    r1.from.store(from, Ordering::Release);
+    let mut said = vec![format!(
+        "{stops} stops; the message at {begin}, its length words {lengths:?}; the first \
+         that is not committed at {at}"
+    )];
+    wait("R1 reaches the place", Duration::from_secs(8), || {
+        r1.position() >= at
+    });
+    assert_eq!(r1.position(), at, "it stands at it");
+    let mut passed = None;
+    while stopped.elapsed() < Duration::from_secs(17) {
+        if let Some(alive) = &mut alive {
+            alive.say();
+        }
+        if passed.is_none() && r1.position() > at {
+            passed = Some(stopped.elapsed());
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    said.push(format!("R1 passed the place while P stood: {passed:.1?}"));
+    signals.send("CONT", p.child.id());
+    std::thread::sleep(Duration::from_millis(500));
+    p.say("stop");
+    said.push(format!("P: {}", p.hear()));
+    let told = p.told();
+    said.push(format!(
+        "P was told of the message: {}, and of {} fragment(s) after it",
+        told.iter().any(|sent| sent.0 == begin),
+        told.iter()
+            .filter(|sent| sent.0 >= begin + 3 * FRAME)
+            .count()
+    ));
+    let last = told.last().map_or(0, |sent| sent.0) + FRAME;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < deadline && !r1.over() && r1.position() < last {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let seen = r1.seen.lock().expect("seen");
+    let pieces = (0..3)
+        .filter(|piece| seen.got.iter().any(|got| got.at == begin + piece * FRAME))
+        .count();
+    said.push(format!(
+        "R1: {pieces} of the message's 3 fragments, read to {}, faults {:?}, gone {}",
+        seen.position, seen.faults, seen.gone
+    ));
+    let mut wrong = judge(from, &told, &[("R1", &seen)]);
+    let went_on = !seen.gone && seen.faults.is_empty();
+    if thread_alone && !went_on {
+        wrong.push("ENDED FOR NOTHING: the stream had to go on".to_string());
+    }
+    Ok(Outcome {
+        wrong,
+        said,
+        went_on,
+    })
+}
+
 /// P, alone on its stream, closes its client while it holds a claim, and commits `held`
 /// seconds later. Nobody is stopped. A client may be closed before its publications, and
 /// a claim that was taken can still be committed and is told a position.
@@ -1464,6 +1688,37 @@ fn main() {
                     (
                         name,
                         scope.spawn(move || play_dropped(name, *exclusive, *held)),
+                    )
+                })
+                .collect();
+            for (name, thread) in running {
+                report(name, thread.join());
+            }
+        });
+    }
+    let mut fragments: Vec<(String, bool, bool, bool)> = Vec::new();
+    for (kind, exclusive) in [("exclusive", true), ("shared", false)] {
+        for (place, first) in [("first", true), ("later", false)] {
+            for (who, thread_alone) in [("thread", true), ("process", false)] {
+                let name = format!("fragments-{kind}-{place}-{who}");
+                if chosen(&name) {
+                    fragments.extend(
+                        (0..rounds)
+                            .map(|n| (format!("{name}-r{n}"), exclusive, first, thread_alone)),
+                    );
+                }
+            }
+        }
+    }
+    for batch in fragments.chunks(wide) {
+        std::thread::scope(|scope| {
+            let running: Vec<_> = batch
+                .iter()
+                .map(|(name, exclusive, first, thread_alone)| {
+                    (
+                        name,
+                        scope
+                            .spawn(move || play_fragments(name, *exclusive, *first, *thread_alone)),
                     )
                 })
                 .collect();
