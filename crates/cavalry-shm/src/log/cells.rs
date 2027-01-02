@@ -89,18 +89,21 @@ impl TailCells {
 
     /// The tail, with an acquire load.
     pub(crate) fn load(&self) -> Tail {
+        crate::step!("tail load");
         Tail(self.tail.load(Ordering::Acquire))
     }
 
     /// Stores the tail with a release store: the exclusive publisher after a claim, and
     /// the creator at initialisation.
     pub(crate) fn store(&self, tail: Tail) {
+        crate::step!("tail store");
         self.tail.store(tail.0, Ordering::Release);
     }
 
     /// The concurrent publisher's reservation: adds `aligned_length` and returns the
     /// tail before the add, which is the claim's term id and offset.
     pub(crate) fn fetch_add(&self, aligned_length: u32) -> Tail {
+        crate::step!("tail add");
         Tail(
             self.tail
                 .fetch_add(i64::from(aligned_length), Ordering::AcqRel),
@@ -109,6 +112,7 @@ impl TailCells {
 
     /// Rotation's compare-and-swap: `expected` to `next`, or the value found.
     pub(crate) fn compare_exchange(&self, expected: Tail, next: Tail) -> Result<Tail, Tail> {
+        crate::step!("next tail swap");
         self.tail
             .compare_exchange(expected.0, next.0, Ordering::AcqRel, Ordering::Acquire)
             .map(Tail)
@@ -137,6 +141,7 @@ impl ActiveTermCountCells {
 
     /// The active term count, with an acquire load.
     pub(crate) fn load(&self) -> i32 {
+        crate::step!("term count load");
         self.count.load(Ordering::Acquire)
     }
 
@@ -149,6 +154,7 @@ impl ActiveTermCountCells {
 
     /// Rotation's compare-and-swap of the count: `expected` to `next`.
     pub(crate) fn compare_exchange(&self, expected: i32, next: i32) -> bool {
+        crate::step!("term count swap");
         self.count
             .compare_exchange(expected, next, Ordering::AcqRel, Ordering::Acquire)
             .is_ok()
@@ -194,6 +200,7 @@ impl StreamCells {
 
     /// "Is connected" as it stands, for a claim: 0, 1 or [`ENDED`].
     pub(crate) fn state(&self) -> i32 {
+        crate::step!("ended load");
         self.is_connected.load(Ordering::Acquire)
     }
 
@@ -235,6 +242,7 @@ impl PublisherCells {
     /// The registration comes last: whoever finds it finds a slot that says where its
     /// publisher may write, from its first claim on.
     pub(crate) fn take(&self, client_id: i64, registration_id: i64) -> bool {
+        crate::step!("slot take");
         let taken = self
             .client
             .compare_exchange(
@@ -246,6 +254,7 @@ impl PublisherCells {
             .is_ok();
         if taken {
             self.leave();
+            crate::step!("slot named");
             self.registration
                 .store(registration_id.wrapping_add(1), Ordering::Release);
         }
@@ -257,6 +266,7 @@ impl PublisherCells {
     pub(crate) fn empty_it(&self) {
         self.leave();
         self.registration.store(0, Ordering::Release);
+        crate::step!("slot empty");
         self.client.store(0, Ordering::Release);
     }
 
@@ -282,12 +292,14 @@ impl PublisherCells {
     /// it finds the commit of the claim before it too.
     #[inline(always)]
     pub(crate) fn enter(&self, position: i64) {
+        crate::step!("word");
         self.word.store(position, Ordering::Release);
     }
 
     /// The publisher has made the last store of its claim.
     #[inline(always)]
     pub(crate) fn leave(&self) {
+        crate::step!("no word");
         self.word.store(NO_CLAIM, Ordering::Release);
     }
 
@@ -340,8 +352,13 @@ impl FrameCells {
     /// the frame length negated. The first eight bytes go in one release store, then
     /// the other 24 as plain stores.
     pub(crate) fn claim(&self, header: &[u8; FRAME_HEADER_LENGTH]) {
+        crate::step!("claim", self.word.load(Ordering::Acquire) != 0);
         self.word
             .store(layout::frame_word(header), Ordering::Release);
+        crate::step!(
+            "header",
+            self.word.load(Ordering::Acquire) != layout::frame_word(header)
+        );
         let mut rest = [0u8; FRAME_HEADER_LENGTH - 8];
         rest.copy_from_slice(&header[8..]);
         // SAFETY: the word stored above holds a negative length, so a reader that loads
@@ -365,6 +382,11 @@ impl FrameCells {
     /// Step 5 of a claim, commit or abort: the committed or aborted word, with a release
     /// store that publishes the header and the body.
     pub(crate) fn publish(&self, word: u64) {
+        crate::step!(
+            "commit",
+            layout::frame_word_length(self.word.load(Ordering::Acquire))
+                != -layout::frame_word_length(word)
+        );
         self.word.store(word, Ordering::Release);
     }
 

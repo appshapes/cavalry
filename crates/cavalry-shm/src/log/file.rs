@@ -796,11 +796,16 @@ impl LogBuffers {
             .iter()
             .enumerate()
             .filter_map(|(index, cells)| {
-                cells.client_id().map(|client_id| PublisherSlot {
-                    index,
-                    client_id,
-                    registration_id: cells.registration_id(),
-                    word: cells.word(),
+                cells.client_id().map(|client_id| {
+                    crate::step!("driver: word");
+                    let registration_id = cells.registration_id();
+                    crate::step!("driver: registration");
+                    PublisherSlot {
+                        index,
+                        client_id,
+                        registration_id,
+                        word: cells.word(),
+                    }
                 })
             })
     }
@@ -833,29 +838,55 @@ impl LogBuffers {
         }
         let mut holders = 0u32;
         let mut lowest = NO_CLAIM;
+        crate::step!("driver: words");
+        let early = crate::broken!("the word before the place").then(|| {
+            let word = self
+                .mapped
+                .frame(positions.partition_of(place), positions.term_offset_of(place))
+                .word();
+            crate::step!("driver: words after the place");
+            word
+        });
         for publisher in self.publishers() {
             lowest = lowest.min(publisher.word);
             if publisher.word <= place {
                 holders |= 1 << publisher.index;
             }
         }
-        between_two_reads();
+        let claimed_to = if crate::broken!("the tail before the word") {
+            self.producer_position()?
+        } else {
+            claimed_to
+        };
         let frame = self.mapped.frame(
             positions.partition_of(place),
             positions.term_offset_of(place),
         );
-        let word = frame.word();
-        between_two_reads();
+        crate::step!("driver: place");
+        let word = early.unwrap_or_else(|| frame.word());
         let length = layout::frame_word_length(word);
         // The place is loaded once more after the proof: its publisher may have committed
         // and gone on between the two.
         let left = (length < 0 && self.mapped.fields.log_type() == LogType::Exclusive)
-            .then(|| self.end_with_a_store_behind(place, length.unsigned_abs()))
+            .then(|| {
+                if crate::broken!("a store behind") {
+                    let end = place + i64::from(aligned_length(length.unsigned_abs()));
+                    return (end < claimed_to).then_some(end);
+                }
+                if crate::broken!("the proof before the second look") && frame.word() != word {
+                    return None;
+                }
+                crate::step!("driver: behind the place");
+                self.end_with_a_store_behind(place, length.unsigned_abs())
+            })
             .flatten()
             .filter(|_| {
-                between_two_reads();
-                frame.word() == word
+                crate::step!("driver: place again");
+                crate::broken!("the second look")
+                    || crate::broken!("the proof before the second look")
+                    || frame.word() == word
             });
+        crate::step!("driver: looked");
         Ok(Look {
             open: claimed_to > place && length <= 0,
             left,
@@ -912,6 +943,7 @@ impl LogBuffers {
         let mut offset = positions.term_offset_of(from);
         let mut padded = 0;
         while offset < until {
+            crate::step!("driver: place to pad");
             let length = word(offset);
             let magnitude = length.unsigned_abs();
             let left = term_length - offset;
@@ -930,7 +962,10 @@ impl LogBuffers {
             } else {
                 magnitude
             };
-            if length <= 0 {
+            // The look found the first place open, and it is loaded again just above.
+            let unread = offset == positions.term_offset_of(from)
+                && crate::broken!("the place again before the padding");
+            if length <= 0 || unread {
                 let padding = Padding {
                     term_offset: offset,
                     frame_length,
@@ -1248,7 +1283,7 @@ impl TermAppender {
         // Before the limit, whose counter the driver gives to another publication once
         // this stream is gone, and before the tail, which the driver closes.
         let state = self.mapped.meta().stream.state();
-        if state == ENDED {
+        if state == ENDED && !crate::broken!("ended is read") {
             return Err(ClaimError::Closed);
         }
         let (term_count, tail) = match self.active() {
@@ -1260,9 +1295,16 @@ impl TermAppender {
         // Before the add, and only for a claim that is allowed: a publisher that waits at
         // the limit stands in nobody's way.
         if let Some(cells) = publisher(&self.mapped, self.slot) {
-            cells.enter(position);
+            if !crate::broken!("word before the add") {
+                cells.enter(position);
+            }
         }
         let before = self.reserve(term_count, aligned);
+        if let Some(cells) = publisher(&self.mapped, self.slot)
+            && crate::broken!("word before the add")
+        {
+            cells.enter(position);
+        }
         let partition = Positions::partition_of_count(term_count);
         match layout::after_reserve(&positions, term_count, before, aligned) {
             Reserved::Fits {
@@ -1395,6 +1437,9 @@ impl TermAppender {
                 .body_mut(partition, term_offset, frame_length)
                 .copy_from_slice(&remaining[..take]);
             frame.publish(layout::frame_word(&layout::committed_header(&header)));
+            if crate::broken!("word until the last fragment") {
+                self.leave();
+            }
             remaining = &remaining[take..];
             term_offset += aligned_length(frame_length);
             flags = Flags::NONE;
@@ -1437,6 +1482,11 @@ impl BufferClaim<'_> {
     /// The claim's last store, and after it the publisher's word.
     #[inline(always)]
     fn publish(&mut self, header: &[u8; FRAME_HEADER_LENGTH]) {
+        if let Some(cells) = self.slot
+            && crate::broken!("word until the commit")
+        {
+            cells.leave();
+        }
         self.frame.publish(layout::frame_word(header));
         if let Some(cells) = self.slot {
             cells.leave();
