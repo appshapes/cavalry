@@ -357,9 +357,9 @@ pub enum RaftError {
         /// What was asked.
         what: &'static str,
     },
-    /// The member leads, and its driver still holds the log publications of earlier runs
-    /// of it, more than the 16 whose recordings the member holds while it asks for that of
-    /// its own (ADR 0231). Nothing is appended.
+    /// The member leads, and its driver still holds the log publications of 16 or more
+    /// earlier runs of it: the member holds the recordings of 16, the most it holds while
+    /// it asks for that of its own, and asks for no more (ADR 0231). Nothing is appended.
     EarlierPublications {
         /// How many recordings of them it holds.
         held: usize,
@@ -769,7 +769,7 @@ impl core::fmt::Display for RaftError {
             RaftError::EarlierPublications { held } => write!(
                 f,
                 "member stopped ({reason}): this member leads, and its driver holds the log \
-                 publications of more than {held} earlier runs of it, each of a process that \
+                 publications of {held} or more earlier runs of it, each of a process that \
                  was killed less than 10 s ago, so the member does not reach the recording of \
                  its own and appends nothing. Call do_work again, which tries it again: the \
                  driver removes each 10 s after its process ended. If this repeats, find what \

@@ -1270,8 +1270,8 @@ directories](#after-a-quorum-has-lost-its-log-directories) first.
   it for a moment. If it stays, look for `WARN recording-write-failed` and check the disk of
   the log directory. Then read [Before you stop a member](#before-you-stop-a-member), and
   start this member again on its log directory.
-- `member stopped (earlier-publications)`: this member leads, and its process was killed more
-  than 16 times in the last 10 s while it led. Its driver still holds the log publications
+- `member stopped (earlier-publications)`: this member leads, and its process was killed 16
+  or more times in the last 10 s while it led. Its driver still holds the log publications
   of those runs, and the member waits until the driver has removed them. Call `do_work`
   again. If it repeats, find what kills the process. Only a program that embeds a member as a
   client of a driver in another process can meet this, and not `cavalry run`, which holds both

@@ -89,7 +89,7 @@ no follower has recorded up to that position.
 
 - A leader killed and started again leads as soon as before. Each recording it turns away
   costs one request more, and one empty recording in the driver's catalog.
-- A member that is killed more than 16 times within 10 s, leading each time, waits for the
+- A member that is killed 16 or more times within 10 s, leading each time, waits for the
   client liveness timeout.
 - A `start recording` that named its publication would make this rule unnecessary. Revisit
   it when the client protocol's version moves.
