@@ -2770,6 +2770,8 @@ that a reader of a counters file knows which transition it saw.
 | `cluster.elections` | an election begun, from init |
 | `cluster.terms_led` | a term the member began to lead, on entering leader log replication: `cluster.role` going to leader |
 | `cluster.leader_quorum_losses` | a leader whose active members fell below a quorum, once each time they fall: the election's leader holds an election, which in leader log replication and leader ready is its election failed, counted in `cluster.elections_failed` too (ADR 0082) |
+| `cluster.images_beyond_bound` | an image announced on a subscription that the member polls in its duty cycle and that held 256, which is not read ("Values"; ADR 0223). The member's read of its own committed log, and the load of a snapshot at its start, pass over another replay's image and count nothing |
+| `cluster.images_gone` | an image whose log the driver had removed before the member could open it, its publisher having left while the member was held up; counted where the one above is (ADR 0223) |
 | `cluster.log_images_lost` | a follower whose image of its leader's log was no longer available, so that it held an election |
 | `cluster.elections_failed` | an election that failed in a state and began again at init |
 | `cluster.elections_closed` | an election that closed: leader ready to closed, the term's first entry appended, or follower ready to closed, the append position sent |
@@ -2864,6 +2866,7 @@ that a reader of a counters file knows which transition it saw.
 | keepalive interval | 500 ms: how often a client sends session keepalive when it has sent nothing else, `spec/client-protocol.md`'s keepalive interval; and how long a service tries again a reply that a session's response channel does not take, before it drops it ("The service", "Replies") |
 | session connect timeout | 5 s: how long a client waits for the session event answering its connect |
 | sessions | at most 10 open or connecting; an eleventh connect is refused with `concurrent session limit` |
+| images of one endpoint | at most 256 that a member reads at one time, the bound of one subscription (`CAVALRY_MAX_IMAGES` of `spec/c-abi.md`, "Constants"). A publication beyond them, to the ingress endpoint nearly always, is not read: it is connected, and its publisher's offers are refused as back-pressured once its window is full. The member goes on with the 256 and counts it in `cluster.images_beyond_bound`. The publisher closes it and adds it again once fewer are there (ADR 0223) |
 | pending answers | at most 10 redirects or refusals a member has yet to send; a connect beyond them is dropped unanswered and counted |
 | live-add window | the lesser of term length ÷ 4 and 1,048,576 bytes: how close to the leader's position a catching-up follower adds its live subscription |
 | cluster time | milliseconds since 1970-01-01T00:00:00Z, the leader's wall clock, time unit 0 |

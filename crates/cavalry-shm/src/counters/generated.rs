@@ -638,6 +638,12 @@ pub const CLIENT_WITHOUT_LOCK: CounterId = CounterId(210);
 /// `client_protocol.dropped_command`, a static counter: Commands the driver dropped because the client they named had gone: it had closed or been timed out and the driver had not finished with it, or the driver could take its lock when it read its first command. Nobody is registered for such a command and nothing is answered. A client that was stopped past the client liveness timeout sends one when it is continued, before it reads its client timeout, and a client that ends just after it wrote a command leaves one. Such a client's lock file is removed when the driver drops its first command; when 256 clients have gone and the driver has finished with none of them, the file stays until the driver starts again (spec/client-protocol.md, The driver directory).
 pub const CLIENT_PROTOCOL_DROPPED_COMMAND: CounterId = CounterId(211);
 
+/// `cluster.images_beyond_bound`, a client counter: Images one cluster member was announced on a subscription that held 256 images, the most one holds, nearly always that on its ingress endpoint: the publication is not read, and the member goes on with those it holds (spec/cluster.md, Values, and Counters; ADR 0223); key: member id (i32), little-endian; label text: the member id in decimal.
+pub const CLUSTER_IMAGES_BEYOND_BOUND: CounterId = CounterId(221);
+
+/// `cluster.images_gone`, a client counter: Images one cluster member was announced and could not read, since the driver had removed the image's log before the member's client opened it: the publisher left, and the client was held up for more than 1 s (spec/cluster.md, Counters; ADR 0223); key: member id (i32), little-endian; label text: the member id in decimal.
+pub const CLUSTER_IMAGES_GONE: CounterId = CounterId(222);
+
 /// Every entry of `counters.toml`, in the file's order.
 pub const COUNTERS: &[CounterDef] = &[
     CounterDef {
@@ -2441,5 +2447,29 @@ pub const COUNTERS: &[CounterDef] = &[
         scope: Scope::Static,
         doc: "Commands the driver dropped because the client they named had gone: it had closed or been timed out and the driver had not finished with it, or the driver could take its lock when it read its first command. Nobody is registered for such a command and nothing is answered. A client that was stopped past the client liveness timeout sends one when it is continued, before it reads its client timeout, and a client that ends just after it wrote a command leaves one. Such a client's lock file is removed when the driver drops its first command; when 256 clients have gone and the driver has finished with none of them, the file stays until the driver starts again (spec/client-protocol.md, The driver directory).",
         doctor: "",
+    },
+    CounterDef {
+        id: CLUSTER_IMAGES_BEYOND_BOUND,
+        name: "cluster.images_beyond_bound",
+        kind: Kind::Counter,
+        scope: Scope::Client,
+        doc: "Images one cluster member was announced on a subscription that held 256 images, the most one holds, nearly always that on its ingress endpoint: the publication is not read, and the member goes on with those it holds (spec/cluster.md, Values, and Counters; ADR 0223); key: member id (i32), little-endian; label text: the member id in decimal.",
+        doctor: concat!(
+            "More than 256 publications reached one of this member's endpoints at one time, nearly always its ingress endpoint. Each beyond the 256 says that it is connected and is never read: a client behind it gets no answer, and a connect times out. A cluster has at most 10 sessions, so look for a program that adds publications without closing them, or for a few hundred programs that connect at one moment, each of which holds one to every member, and let only the cluster's own programs reach the ingress ports. Once fewer than 256 are there, close such a publication and add it again. The count does not fall until the member starts again: see ",
+            cavalry_proto::doc_url!("how-to/run-a-cluster"),
+            ", When it does not work."
+        ),
+    },
+    CounterDef {
+        id: CLUSTER_IMAGES_GONE,
+        name: "cluster.images_gone",
+        kind: Kind::Counter,
+        scope: Scope::Client,
+        doc: "Images one cluster member was announced and could not read, since the driver had removed the image's log before the member's client opened it: the publisher left, and the client was held up for more than 1 s (spec/cluster.md, Counters; ADR 0223); key: member id (i32), little-endian; label text: the member id in decimal.",
+        doctor: concat!(
+            "This member's process was held up for more than 1 s while a peer or a cluster client left. Nothing committed is lost. A client whose connect was in that image has to connect again. Look for what holds the process up, as `cavalry doctor` does for CPU throttling on this host. The count does not fall until the member starts again: see ",
+            cavalry_proto::doc_url!("how-to/run-a-cluster"),
+            ", When it does not work."
+        ),
     },
 ];

@@ -346,6 +346,24 @@ evidence. The first two were known on 2026-12-31, and the others were found on 2
   messages were in it and had no answer. A program that sends a message again sends it
   with the same id, and its service gives its answer again and does not apply it
   again.
+- **A member reads at most 256 publications on its ingress endpoint at one time.** One
+  beyond them says that it is connected, and nobody reads it. The member goes on, and
+  `cavalry doctor` prints `WARN cluster.images_beyond_bound` for it. A cluster has at
+  most 10 sessions, but each program that is trying to connect holds one publication to
+  every member. So a few hundred programs that connect at one moment pass the bound too.
+  Do not have that many connect at one moment, and let only the cluster's own programs
+  reach the ingress ports. While 256 publications that nobody closes hold the endpoint,
+  no new client reaches that member. Three more things are by the code, and no run shows
+  them. A program whose publication the leader does not read fails its connect after 20
+  s, and can connect again once fewer are there. A session that was opened in the crowd
+  can have a publication that a follower never reads: if that follower leads later, the
+  session is closed after 10 s, and the program connects again. And a burst of more than
+  64 publications during one duty cycle that is held up, by a slow disk or a throttled
+  CPU, closes the member's client, and `cavalry run` gives the member up after 10 s. At
+  the fastest rate run on one Mac, 64 came in about 41 ms. Start that member again.
+  Before the mend of work item 887, a leader was given up in this way in a run on one
+  Mac, and another member led when the test looked, 26 s after the burst. Work item 890
+  is to mend the rest.
 
 The steps, where there are any, are in
 [Run a cluster of three members](../how-to/run-a-cluster.md#when-it-does-not-work).
