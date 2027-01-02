@@ -1622,7 +1622,7 @@ mod loom_tests {
     }
 
     #[test]
-    #[should_panic]
+    #[should_panic(expected = "a reader finds an open place below the end")]
     fn qa_a_reader_that_finds_an_end_that_did_not_wait() {
         qa_a_reader_at_the_end(false);
     }
