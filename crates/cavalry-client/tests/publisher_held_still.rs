@@ -380,6 +380,23 @@ impl Signals {
     }
 }
 
+/// Whether a process that was sent `SIGSTOP` has stopped: a signal is on its way for a
+/// while on a busy machine, and what the process does until then is no stop.
+fn stands(process: u32) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
+        let state = Command::new("ps")
+            .args(["-o", "state=", "-p", &process.to_string()])
+            .output()
+            .expect("ps runs");
+        if state.stdout.trim_ascii_start().starts_with(b"T") {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    false
+}
+
 impl Drop for Signals {
     fn drop(&mut self) {
         let _ = self.child.kill();
@@ -661,6 +678,9 @@ enum Then {
     Killed,
     /// Killed 12 s later, when the driver has timed its client out.
     KilledLate,
+    /// Its process runs on and one thread of it stands in the claim, and the process is
+    /// killed after so many seconds: the driver gives the client up 10 s after that.
+    HungThenKilled(u64),
     /// Its process runs on and one thread of it is held for 17 s, with no other publisher
     /// on the stream.
     HeldAlone,
@@ -901,8 +921,9 @@ fn play(scene: &Scene) -> Result<Outcome, String> {
         Place::InsideAClaim => {
             p.say("hold");
             let held = p.hear();
-            if !alone {
+            if !alone && !matches!(scene.then, Then::HungThenKilled(_)) {
                 signals.send("STOP", p.child.id());
+                assert!(stands(p.child.id()), "P stands");
             }
             held.strip_prefix("held ")
                 .expect("where P stands")
@@ -925,8 +946,7 @@ fn play(scene: &Scene) -> Result<Outcome, String> {
                 match look.last_claim() {
                     Some((at, 0)) => {
                         // The stop may still have been on its way.
-                        std::thread::sleep(Duration::from_millis(3));
-                        if look.last_claim() == Some((at, 0)) {
+                        if stands(p.child.id()) && look.last_claim() == Some((at, 0)) {
                             found = Some(at);
                         }
                     }
@@ -970,6 +990,16 @@ fn play(scene: &Scene) -> Result<Outcome, String> {
             p.child.wait().expect("P has gone");
             until(17);
         }
+        Then::HungThenKilled(seconds) => {
+            until(seconds);
+            p.child.kill().expect("P is killed");
+            p.child.wait().expect("P has gone");
+            for second in seconds + 1..=seconds + 16 {
+                until(second);
+                y.publish(1);
+            }
+            said.push(format!("P hung for {seconds} s and was killed then"));
+        }
         Then::KilledLate => {
             until(12);
             p.child.kill().expect("P is killed");
@@ -1004,7 +1034,10 @@ fn play(scene: &Scene) -> Result<Outcome, String> {
         }
     }
     let mut told = Vec::new();
-    if !matches!(scene.then, Then::Killed | Then::KilledLate) {
+    if !matches!(
+        scene.then,
+        Then::Killed | Then::KilledLate | Then::HungThenKilled(_)
+    ) {
         if scene.place == Place::InsideAClaim {
             p.say("finish");
         } else {
@@ -1290,7 +1323,10 @@ fn play_alone(name: &str, exclusive: bool, short: bool) -> Result<Outcome, Strin
         stops += 1;
         std::thread::sleep(Duration::from_millis(3));
         // A committed last claim: P stands between two offers, as far as a stranger sees.
-        if let Some((at, 1..)) = look.last_claim() {
+        if matches!(look.last_claim(), Some((_, 1..)))
+            && stands(p.child.id())
+            && let Some((at, 1..)) = look.last_claim()
+        {
             break at;
         }
         if stops == STOPS {
@@ -1402,8 +1438,8 @@ fn play_fragments(
             .is_some_and(|(_, lengths)| wanted(&lengths))
         {
             // The stop may still have been on its way.
-            std::thread::sleep(Duration::from_millis(3));
-            if let Some((begin, lengths)) = look.last_three()
+            if stands(p.child.id())
+                && let Some((begin, lengths)) = look.last_three()
                 && wanted(&lengths)
             {
                 break (begin, lengths);
@@ -1556,7 +1592,9 @@ fn main() {
     }
     use Over::{Ipc, Recorded, Udp};
     use Place::{BeforeItsHeader, InsideAClaim};
-    use Then::{HeldAlone, Killed, KilledLate, WokenBefore, WokenSoonAfter, WokenTermsLater};
+    use Then::{
+        HeldAlone, HungThenKilled, Killed, KilledLate, WokenBefore, WokenSoonAfter, WokenTermsLater,
+    };
     let scenes = [
         scene("claim-woken-before", InsideAClaim, WokenBefore, Ipc),
         scene("claim-woken-soon-after", InsideAClaim, WokenSoonAfter, Ipc),
@@ -1568,6 +1606,8 @@ fn main() {
         ),
         scene("claim-killed", InsideAClaim, Killed, Ipc),
         scene("claim-killed-late", InsideAClaim, KilledLate, Ipc),
+        scene("claim-hung-3-killed", InsideAClaim, HungThenKilled(3), Ipc),
+        scene("claim-hung-7-killed", InsideAClaim, HungThenKilled(7), Ipc),
         scene("claim-held-alone", InsideAClaim, HeldAlone, Ipc),
         scene("claim-udp", InsideAClaim, WokenSoonAfter, Udp),
         scene("claim-recorded", InsideAClaim, WokenSoonAfter, Recorded),
