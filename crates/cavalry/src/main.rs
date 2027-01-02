@@ -1113,19 +1113,23 @@ fn record(config: &Config, named: Option<&Path>, action: RecordAction) -> ExitCo
             return ExitCode::FAILURE;
         }
     };
+    // From the root, so that the stop that a start prints can be typed in any shell.
+    let driver_dir =
+        std::path::absolute(client.dir()).unwrap_or_else(|_| client.dir().to_path_buf());
     let outcome = match action {
         RecordAction::Start { stream_id, channel } => client
             .start_recording(&channel, stream_id)
             .map(|recording| {
                 println!(
                     "recording {} started: stream {} session {} on {}, position {}, synced {}; \
-                         `cavalry record --stop {}` stops it, and doctor lists it",
+                         `cavalry record --dir {} --stop {}` stops it, and doctor lists it",
                     recording.recording_id(),
                     recording.stream_id(),
                     recording.session_id(),
                     recording.channel(),
                     recording.position(),
                     recording.synced_position(),
+                    driver_dir.display(),
                     recording.recording_id()
                 );
             }),
