@@ -82,6 +82,9 @@ const JOINING: &str = "ended over a claim: one that lives was joining, without i
 const LATE: &str = "ended over a claim: one that lives took its slot after its client had gone, \
                     and is counted as one without";
 
+/// A join ended the stream, and nobody that lives stood there then: the holder that the looks
+/// had counted had moved on, and the next look would have padded what was left.
+const MOVED_ON: &str = "ended over a claim at a join: nobody that lives stood there any more";
 /// The same, where the holder is dead and its own last command joined the stream.
 const OWN: &str = "ended over a claim: its holder was dead, and its own last command joined it";
 
@@ -284,6 +287,8 @@ struct World {
     other_lock: Option<File>,
     /// The holder itself adds the publication again, and died with that command.
     own_last: bool,
+    /// What the count of streams ended over a claim was after a join that raised it.
+    at_a_join: i64,
 }
 
 thread_local! {
@@ -350,6 +355,7 @@ impl World {
             other_says: 200,
             other_lock: None,
             own_last: false,
+            at_a_join: 0,
         };
         world.join();
         world.h.conductor.keep_publications(now);
@@ -386,6 +392,14 @@ impl World {
             bad.insert(format!("[{}]", causes.join("; ")));
         }
         bad
+    }
+
+    fn joined(&mut self) {
+        let over_claim = self.h.conductor.statics.publication_closed_over_claim.get();
+        if over_claim > self.over_claim {
+            say!(self, "a join ended the stream");
+            self.at_a_join = over_claim;
+        }
     }
 
     /// A subscriber joins.
@@ -430,6 +444,7 @@ impl World {
                 false,
                 self.now,
             );
+            self.joined();
             if !self.open() {
                 return;
             }
@@ -686,6 +701,8 @@ impl World {
             let lives = |actor: &&Actor| !actor.gone && actor.died.is_none();
             let what = if self.own_last {
                 OWN
+            } else if self.at_a_join == over_claim {
+                MOVED_ON
             } else if self.actors.iter().filter(lives).any(|actor| {
                 let until = actor.slot_since.unwrap_or(self.now);
                 self.now - actor.added >= 13 * SECOND && until >= self.now
@@ -793,6 +810,7 @@ impl World {
         self.h
             .conductor
             .add_publication(OTHER, 61, STREAM, IPC_CHANNEL, false, self.now);
+        self.joined();
         self.other = Some(self.log.appender_of(OTHER).expect("an appender"));
     }
 
