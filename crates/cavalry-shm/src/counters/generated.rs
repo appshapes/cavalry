@@ -650,6 +650,9 @@ pub const CLUSTER_COMMITTED_BYTES_GIVEN_UP: CounterId = CounterId(223);
 /// `cluster.log_recordings_turned_away`, a client counter: Recordings that one cluster member turned away as it began to lead: its driver started each of the log publication of an earlier run of the member, whose process was killed less than the client timeout before, in place of the member's own (spec/cluster.md, The log; ADR 0231); key: member id (i32), little-endian; label text: the member id in decimal.
 pub const CLUSTER_LOG_RECORDINGS_TURNED_AWAY: CounterId = CounterId(224);
 
+/// `log.directory`, a instance gauge: 1 from the driver's start: which log directory the driver records into, so that a command that reads the directory reads that one (ADR 0234); key: the device number (u64) and the inode number (u64) of the directory's catalog file, little-endian, as the driver's host gives them, by which a reader checks that a path leads to this catalog; label text: the directory's absolute path, or no text, and no space after the name, where the path is over 110 bytes or not UTF-8.
+pub const LOG_DIRECTORY: CounterId = CounterId(225);
+
 /// `client.rejected_frames`, a client counter: Reads of one client's subscriptions that failed, each of which ended its image with a fault to the program: a frame that a check of spec/frame.md rejected, or a log that was cleaned or written again while the handler ran (spec/log-buffer.md, A reader the driver no longer counts; ADR 0232). The client's conductor adds this counter at the first such read and not before, so most clients have none, and stores the count with a release store; key: client id (i64), little-endian. The driver frees the counter when the client closes or is timed out, and a client that was timed out can add none: client.timed_out is the count of those.
 pub const CLIENT_REJECTED_FRAMES: CounterId = CounterId(228);
 
@@ -2511,6 +2514,14 @@ pub const COUNTERS: &[CounterDef] = &[
         scope: Scope::Client,
         doc: "Recordings that one cluster member turned away as it began to lead: its driver started each of the log publication of an earlier run of the member, whose process was killed less than the client timeout before, in place of the member's own (spec/cluster.md, The log; ADR 0231); key: member id (i32), little-endian; label text: the member id in decimal.",
         doctor: "This member's process was killed while it led and was started again within 10 s, beside a driver that ran on. The member asked again until it had the recording of its own log, so there is nothing to act on. If the count rises at each start, find what kills the member's process: each kill of a leader is an election. The count does not fall until the member starts again.",
+    },
+    CounterDef {
+        id: LOG_DIRECTORY,
+        name: "log.directory",
+        kind: Kind::Gauge,
+        scope: Scope::Instance,
+        doc: "1 from the driver's start: which log directory the driver records into, so that a command that reads the directory reads that one (ADR 0234); key: the device number (u64) and the inode number (u64) of the directory's catalog file, little-endian, as the driver's host gives them, by which a reader checks that a path leads to this catalog; label text: the directory's absolute path, or no text, and no space after the name, where the path is over 110 bytes or not UTF-8.",
+        doctor: "`cavalry doctor` prints the directory, and warns when the one it was told to read, by --log-dir or CAVALRY_LOG_DIR, is another (log-directory-of-driver).",
     },
     CounterDef {
         id: CLIENT_REJECTED_FRAMES,
