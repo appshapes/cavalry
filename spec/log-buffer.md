@@ -368,6 +368,22 @@ limit and the cleaning in the same way (`spec/udp.md`, "The sender"; ADR 0041, A
   other bytes with plain stores, and then stores 0 in the first eight bytes again with a
   release store, so a reader that loads a frame length of 0 never sees a half-cleaned
   frame. The clean position becomes the end of the range.
+
+  It cleans no claim that is open. The consumer position can pass one: a subscriber joins
+  at the producer position, as a recording does that is the publication's first reader,
+  and is then the slowest, or the only one. The claim's publisher can write into its place
+  until it commits. So before it cleans, the driver goes from frame to frame, from the end
+  of the last frame it found committed. It loads each frame length with an acquire load,
+  and cleans nothing from the first place on that is below the consumer position and whose
+  length is negative or 0. A length of 0 there is a claim whose header is not written yet,
+  and not a place that nobody claimed: the consumer position is at or below a tail that the
+  driver or a reader has loaded, and every place below a tail has been claimed. For the
+  limit the claim then counts as one more reader that stands at it: the other publishers
+  can go on for a window past it, and are then told `back pressured`, as if the earlier
+  subscriber still stood there. A claim at which the cleaning has stood for one second
+  adds one to `publication.cleaning_held`, once. A length that no frame can have at its
+  place adds one to `log_buffer.rejected_frame`, and the driver closes the publication as
+  for a tail outside its bound, with the same end ("Checks"; ADR 0237).
 - **Unblocking.** A publisher that claimed and died, or never committed, leaves a frame
   length that is negative or 0 at the consumer position while the producer position is
   beyond it or the active term count is beyond the consumer position's term count. When
@@ -380,6 +396,12 @@ limit and the cleaning in the same way (`spec/udp.md`, "The sender"; ADR 0041, A
   frame covers the rest of the term and the driver rotates. If the consumer position is
   the first byte of the term after the active one, the driver only rotates. Each unblock
   adds one to `publication.unblocked`.
+
+  An open claim that the cleaning stands at is unblocked by the same rule, at its own
+  offset, when the cleaning has stood there for the unblock timeout. It comes before the
+  consumer position, which is past it. The publishers can be two terms further on, and the
+  tail of the claim's partition then names a later term. The claim's own term is full, so a
+  length of 0 is scanned to the end of the term (ADR 0237).
 - **Closing.** When the publication is closed it loads the producer position afresh
   and stores it in the end of stream position with a release store, and removes the
   file once every subscriber has reached that position or the publication's linger has
@@ -425,7 +447,8 @@ subscriber's position and the publisher on its limit, the one exception to the c
 file's relaxed rule (ADR 0013). A recording's `recording.position` and
 `recording.synced_position` are the client protocol page's, keyed by the recording id;
 the driver loads `recording.position` with an acquire load before it cleans, as it loads a
-subscriber's position. `publication.unblocked` and the three `log_buffer.rejected_*`
+subscriber's position. `publication.unblocked`, `publication.cleaning_held` and the three
+`log_buffer.rejected_*`
 counters are static.
 
 `client.rejected_frames` counts the reads of one client's subscriptions that failed, for
