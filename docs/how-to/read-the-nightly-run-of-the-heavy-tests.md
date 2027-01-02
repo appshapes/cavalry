@@ -219,7 +219,74 @@ that an agent wrote only after a person has read its diff.
   temporary directory, which the runner empties before and after every job. `df -h
   /home/runner/actions-runner/_work` on `kip` prints what is left; the soak's volume
   is another one and is not the tests' to use
-  ([Set up a soak host](set-up-a-soak-host.md)).
+  ([Set up a soak host](set-up-a-soak-host.md)). A test with three members takes up to
+  3 GiB while it runs, because a driver on Linux reserves the whole of each log buffer,
+  and four run at a time.
+- **`cluster_faults` ends with `no test was begun`.** The same line says why. Where it
+  names a directory and what is free, there is less room than its tests can take, 23 GiB
+  for four at a time: free some, as for the entry above. Where it says that the directory
+  is in memory, the runner's `TMPDIR` is not on a disk. Where it names `setpriv`, the
+  package `util-linux` is missing or too old, and no member would end with a run that is
+  killed.
+- **`cluster_faults` ends with `NOT ALL MADE`, and names `a_leader_with_no_room` and
+  `a_follower_with_no_room`.** No test failed, but the host refused these two the small
+  disk that they fill, so the run is red every night until it gives them one:
+  [Give the two no-room tests their small disk](#give-the-two-no-room-tests-their-small-disk).
 - **Every cluster test fails at once, with waits that ran out.** Something else is
   taking `kip`'s processors or its disk. `uptime` there prints the load: the soak
   alone is about 1.5. Find what runs, and start the night again when it has ended.
+
+## Give the two no-room tests their small disk
+
+Two tests of `cluster_faults` fill a small disk of their own: 64 MiB of memory, mounted in
+a user namespace, which the kernel removes with the last process in it. Ubuntu 24.04 and
+later refuse an ordinary user such a namespace, and the runner's user has no `sudo`.
+So a host that runs these tests has one file more, an AppArmor profile that allows the
+namespace to this one program and to what it starts. Do this once on a new host, and
+again when the program's path has moved.
+
+1. Read where the runner builds the program. The log of a `heavy` run has the line
+   `Running tests/cluster_faults.rs (target/debug/...)`, and that path is below the
+   runner's checkout, `/home/runner/actions-runner/_work/cavalry/cavalry`. It is cargo's
+   to choose: a new Rust release can move it, and so can a change of the runner's work
+   directory.
+
+2. Write the profile on the host, as `/etc/apparmor.d/cavalry-cluster-faults`, with that
+   path and a `*` in place of each hash. This is the one on `kip`, for Ubuntu 26.04
+   and Rust 1.101 (`ls /etc/apparmor.d/abi` prints the versions that another release has):
+
+   ```text
+   abi <abi/5.0>,
+   include <tunables/global>
+
+   profile cavalry-cluster-faults /home/runner/actions-runner/_work/cavalry/cavalry/target/debug/build/cavalry/*/out/cluster_faults-* flags=(unconfined) {
+     userns,
+   }
+   ```
+
+   It confines nothing, and gives the program a name that may make a namespace. Leave
+   Ubuntu's own switch, `kernel.apparmor_restrict_unprivileged_userns`, at 1: at 0 every
+   program of every user may make one. The profile is no fence against the runner's own
+   jobs, since a job can write a program at that path.
+
+3. Check the file, and then load it alone. No restart is needed, and Ubuntu loads the
+   directory again at each start:
+
+   ```sh
+   # ignore: run on the host, not in this repository
+   sudo apparmor_parser --skip-kernel-load --skip-cache /etc/apparmor.d/cavalry-cluster-faults
+   sudo apparmor_parser --replace /etc/apparmor.d/cavalry-cluster-faults
+   ```
+
+4. Show both halves. On the host, `unshare --user --map-root-user true` is still refused,
+   with `Operation not permitted`. And the two tests pass there:
+
+   ```sh
+   # ignore: needs gh signed in, with write access
+   gh workflow run heavy.yml -f arguments='-p cavalry --test cluster_faults -- no_room'
+   ```
+
+   Only the run of the tests shows that the path is right.
+
+To undo it, run `sudo apparmor_parser --remove /etc/apparmor.d/cavalry-cluster-faults` and
+delete the file.

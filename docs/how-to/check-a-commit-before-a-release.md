@@ -122,6 +122,35 @@ Why the gates are divided so is
   twenty times, `scripts/test-times.sh 20 -p <crate> --test <name>`
   ([Run a test many times in a row](run-a-test-many-times.md)). Twenty of twenty is
   the load's fault; one failure is a fault to fix before the release.
+- **`just test` was killed, and `cavalry run` processes or disk images of
+  `cluster_faults` are left on the Mac.** Its next run ends and detaches them, and
+  names each. To do it by hand:
+  1. List the processes and the disk images. Each names a directory
+     `cavalry-faults-<number>-...`. Another run that goes on now has some there too.
+
+     ```sh
+     # ignore: lists what runs of cluster_faults have on this Mac
+     ps axww | grep cavalry-faults-
+     hdiutil info
+     ```
+
+  2. For each number, ask whether its run has ended, with `ps -ww -o command= -p
+     <number>`. Without `-ww` the line is cut at the width of the terminal, and a run that
+     goes on can look ended. When it prints nothing, or a line with no `cluster_faults` in
+     it, the run has ended, and what has this number is left over. **Leave everything of a
+     run that goes on.**
+  3. End each process that is left over by its own process id, the first number of its
+     line, and then detach each image that is left over by its device, such as
+     `/dev/disk4`. A member that the test had held does not end on `kill`. When a process
+     is still listed after ten seconds, end it with `kill -KILL`.
+
+     ```sh
+     # ignore: ends processes and detaches disk images that a killed run left
+     kill <process id>
+     kill -KILL <process id>
+     hdiutil detach <device>
+     ```
+
 - **`heavy (kip)` fails.** Read it as
   [Read the nightly run of the heavy tests](read-the-nightly-run-of-the-heavy-tests.md)
   says, from step 2. The release waits for the fix.
