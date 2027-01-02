@@ -154,7 +154,7 @@ The client API implementation, re-exported by the `cavalry` crate. Data plane.
 - Holds a session with a cluster: `Cavalry::connect_cluster(members,
   response_channel)` takes the members string the cluster was started with and a
   channel of this client's host, `cavalry:udp?endpoint=<host:port>`, for the cluster's
-  answers. A member the string marks `standby` is asked as any other is, and
+  answers, one that no other open session uses (ADR 0230). A member the string marks `standby` is asked as any other is, and
   redirects as a follower does (ADR 0134). It asks one member after another, follows a redirect to the leader, and
   returns a `ClusterSession` once the leader has opened the session, or a
   `ClusterError` that says what to do: the leader's refusal with its reason, a
@@ -377,7 +377,9 @@ The client API implementation, re-exported by the `cavalry` crate. Data plane.
   stream_id, channel)` asks the driver for a replay onto a stream a subscription of this
   or any client reads as any stream, its image's positions the recording's, and returns
   a `Replay` whose `position()` reads the replayer's counter and whose `ended()` says
-  where and why it ended once `replay stopped` has arrived; `Cavalry::stop_replay(id)`,
+  where and why it ended once `replay stopped` has arrived. Between the end and that
+  event `position()` is the last one read, and never the value of the counter that the
+  driver gave the record to. `Cavalry::stop_replay(id)`,
   or `Replay::stop(&mut client)`, ends it from any client, and dropping the handle stops
   nothing (ADR 0030). `Image::position_of(&header)` is a frame's position in the
   recording, and `Image::positions()` the same arithmetic as a value a handler holds; a
@@ -503,7 +505,7 @@ Running it prints one line, such as `received "hello" from session -1716223105`.
 directory with no driver is refused with what to do:
 
 ```text
-client refused (not-found): no driver at /tmp/nowhere; start one with `cavalry run`, or set CAVALRY_DIR to the directory of the driver to use; see https://appshapes.github.io/cavalry/0.1.0/reference/client-protocol.html#the-driver-directory
+client refused (not-found): no driver at /tmp/nowhere; set CAVALRY_DIR to the directory of the driver to use, or start one with `cavalry run --dir /tmp/nowhere --log-dir <its log directory>`. A first driver needs no --log-dir; never start a cluster member on another log directory than it had; see https://appshapes.github.io/cavalry/0.1.0/how-to/run-the-driver.html#start-a-driver-again
 ```
 
 ## What to read next

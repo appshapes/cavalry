@@ -10,8 +10,9 @@ offset and session id checked against spec/frame.md; waits for the recording to 
 the stream's end and stops it; checks where a handler's exception goes, that `offer`
 refuses what is not bytes and that a view or a header kept past its call fails in Python,
 on stream 1003 (`edges`); does the same 1,000 over `cavalry:udp` on the loopback; and replays the recording onto stream 2001, each frame at
-the position the recording holds it at, with the end reported. Every wait is bounded at
-10 s, and a wait that runs out says how far it got. It exits 1 with the function, the code
+the position the recording holds it at, with the end reported; and checks what a subscriber
+is told when its stream goes without an end, on stream 1010 (`images_that_go`). Every wait
+is bounded, at 10 s but for an image's going, and a wait that runs out says how far it got. It exits 1 with the function, the code
 and `cavalry_errmsg` when a call failed, or with the code's name when a result code did.
 
 Then the report, printed and never gated, from two rounds that check nothing else. The
@@ -48,6 +49,8 @@ BODY = 64
 STREAM = 1001
 REPLAY_STREAM = 2001
 WAIT_SECONDS = 10.0
+# An image goes a linger of 5 s after its stream ended (spec/client-protocol.md).
+GOING_SECONDS = 30.0
 CODE_NAMES = {
     cavalry.NOT_CONNECTED: "NOT_CONNECTED", cavalry.BACK_PRESSURED: "BACK_PRESSURED",
     cavalry.ADMIN_ACTION: "ADMIN_ACTION", cavalry.CLOSED: "CLOSED",
@@ -151,10 +154,10 @@ def refused(name, position, sent, until, total=MESSAGES):
              f"{CODE_NAMES.get(position, position)} ({position})")
 
 
-def poll_or_fail(name, subscription, handler, received, total=MESSAGES):
-    """One poll of up to 16 fragments: the count, or a failure with the subscription's
+def poll_or_fail(name, subscription, handler, received, total=MESSAGES, limit=16):
+    """One poll of up to `limit` fragments: the count, or a failure with the subscription's
     fault, saying how far the round got."""
-    count = subscription.poll(handler, 16)
+    count = subscription.poll(handler, limit)
     if count < 0:
         code, session_id, position = subscription.fault()
         fail(f"{name}: poll stopped on fault {code} of session {session_id} at position {position} after {received} of "
@@ -587,6 +590,108 @@ def free_udp_port():
         return s.getsockname()[1]
 
 
+def damage_the_tail(path):
+    """Writes an impossible tail into the log of a publication that is open and still: a term
+    id that fits no term (spec/log-buffer.md, "Tail counters"). The metadata page is the
+    file's last 4,096 bytes; tail counter 0 is the active one while the first term is."""
+    with open(path, "r+b", buffering=0) as log:
+        page = os.fstat(log.fileno()).st_size - 4096
+        magic, term_count = os.pread(log.fileno(), 8, page), os.pread(log.fileno(), 4, page + 512)
+        if magic != b"CVLYLOGB" or term_count != bytes(4):
+            fail(f"images that go: {path} has the magic {magic!r} and the active term count {term_count!r}; expected a "
+                 f"log in its first term")
+        tail = int.from_bytes(os.pread(log.fileno(), 8, page + 128), "little")
+        os.pwrite(log.fileno(), ((tail + (7 << 32)) % 2 ** 64).to_bytes(8, "little"), page + 128)
+
+
+def told(who, subscription, limit):
+    """Polls with `limit` until a poll stops on a fault, and returns what the subscriber was
+    told, in the words a program acts on. An image that is gone after a poll with no fault
+    was read to its end (spec/client-protocol.md, "An image that goes"): here it was not."""
+    def unexpected(body, header):
+        fail(f"images that go: {who} was handed a message of {len(body)} bytes; expected none")
+
+    until = time.monotonic() + GOING_SECONDS
+    while subscription.poll(unexpected, limit) >= 0:
+        if subscription.image_count() == 0:
+            fail(f"images that go: {who} was told nothing when its image went, as of a stream that was read to its end")
+        if time.monotonic() > until:
+            fail(f"images that go: {who}'s image did not go in {GOING_SECONDS:.0f} s")
+        time.sleep(0.001)
+    code, session_id, position = subscription.fault()
+    if code == _abi.CAVALRY_ERR_FAULT_IMAGE_END_NOT_SEEN:
+        reason = "all read, no end seen"
+    elif code == _abi.CAVALRY_ERR_FAULT_IMAGE_UNREAD:
+        reason = "messages left unread"
+    else:
+        reason = f"fault {code}"
+    # Once: the next poll stops on nothing, and the image is out of the subscription.
+    again, fault, images = subscription.poll(unexpected, limit), subscription.fault(), subscription.image_count()
+    if again != 0 or fault[0] != 0 or images != 0:
+        fail(f"images that go: {who}'s poll after the fault returned {again} with the fault {fault} and {images} "
+             f"image(s); expected 0, no fault and no image")
+    return f"{reason}, session {session_id}, position {position}"
+
+
+def images_that_go(client):
+    """What a subscriber is told when its image goes and its stream did not end whole
+    (spec/client-protocol.md, "An image that goes"; work item 929): 125 when it had read every
+    message and no end was seen, 124 when messages were left unread. The round makes both with
+    one damaged tail, since the driver tells no end of such a stream: one subscriber has read
+    all three messages and the other the first alone. The driver withdraws the images a
+    linger of 5 s after it found the tail."""
+    name = "images that go"
+    read, other = [], []
+    publications = os.path.join(client.dir, "publications")
+    reader = client.add_subscription("cavalry:ipc", STREAM + 9)
+    behind = client.add_subscription("cavalry:ipc", STREAM + 9)
+    other_sub = client.add_subscription("cavalry:ipc", STREAM + 10)
+    other_pub = client.add_publication("cavalry:ipc", STREAM + 10)
+    before = set(os.listdir(publications))
+    publication = client.add_publication("cavalry:ipc", STREAM + 9)
+    logs = sorted(set(os.listdir(publications)) - before)
+    if len(logs) != 1:
+        fail(f"{name}: adding a publication made {logs} under {publications}; expected one log")
+    ends = [offer_or_fail(name, publication, bytes([i]) * BODY, i) for i in range(3)]
+
+    def index(body, header):
+        read.append((body[0], header.values().session_id))
+
+    for who, subscription, limit, expected in (("the reader", reader, 16, [0, 1, 2]), ("the one behind", behind, 1, [0])):
+        read.clear()
+        until = deadline()
+        while len(read) < len(expected):
+            poll_or_fail(name, subscription, index, len(read), len(expected), limit)
+            if time.monotonic() > until:
+                fail(f"{name}: {who} read {len(read)} of {len(expected)} in {WAIT_SECONDS:.0f} s")
+        if [i for i, _ in read] != expected:
+            fail(f"{name}: {who} read {read}; expected the messages {expected}")
+    session_id = read[0][1]
+
+    damage_the_tail(os.path.join(publications, logs[0]))
+    # The one behind is asked second and with a limit of 0, which applies what the driver
+    # said and reads nothing: a poll that read on would read the two messages it has left.
+    for who, subscription, limit, expected in (
+            ("the reader", reader, 16, f"all read, no end seen, session {session_id}, position {ends[2]}"),
+            ("the one behind", behind, 0, f"messages left unread, session {session_id}, position {ends[0]}")):
+        was = told(who, subscription, limit)
+        if was != expected:
+            fail(f"{name}: {who} was told: {was}; expected: {expected}")
+
+    # The client and its other streams go on.
+    offer_or_fail(name, other_pub, bytes([9]) * BODY, 0)
+    until = deadline()
+    while not other:
+        poll_or_fail(name, other_sub, lambda body, header: other.append(body[0]), 0, 1)
+        if time.monotonic() > until:
+            fail(f"{name}: a message on another stream did not arrive in {WAIT_SECONDS:.0f} s")
+    for handle in (publication, reader, behind, other_pub, other_sub):
+        handle.close()
+    print(f"conformance/python: {name}: after a damaged tail the subscriber that had read all three messages was told "
+          f"CAVALRY_ERR_FAULT_IMAGE_END_NOT_SEEN at position {ends[2]}, and the one that had read one of them "
+          f"CAVALRY_ERR_FAULT_IMAGE_UNREAD at position {ends[0]}, each once; another stream of the client went on")
+
+
 def main():
     # The load-time check (spec/c-abi.md, "Versions and what a reader rejects"): a package
     # whose CAVALRY_ABI_VERSION is not the library's fails in `load`, before any other
@@ -741,6 +846,8 @@ def main():
         if client.committed_log(0) is not None:
             fail("a driver that hosts no cluster member gave a committed log")
         print("conformance/python: no committed log on a driver that hosts no cluster member")
+
+        images_that_go(client)
 
     # The report, never gated: the laptop's or the runner's cost of this side of the
     # boundary (clients/python/README.md, "The runtime's side").

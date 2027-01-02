@@ -37,24 +37,33 @@ delete it. What the files hold is
 
 ## Steps
 
+Each command below names the driver with `--dir <driver directory>`. Put your driver's
+directory there. It is the path after `driver started on` in the line that `cavalry run`
+printed when it started. **Keep `--dir` in every command.** Without it a command goes to
+the driver of `CAVALRY_DIR`, or of the default directory when that variable is not set. If
+that is another driver, the same id names another recording there, and the command stops,
+cuts or deletes that one.
+
 1. Start the recording, naming the stream:
 
    ```sh
-   cargo run --release -p cavalry -- record 1001
+   cargo run --release -p cavalry -- record --dir <driver directory> 1001
    ```
 
    You will see `recording 0 started: stream 1001 session <session> on cavalry:ipc,
-   position <p>, synced <q>; cavalry record --stop 0 stops it, and doctor lists it`, and
-   the command exits: the recording is the driver's, not the command's. The recording id
-   is the slot in the catalog, never reused. When several publications are live on the
-   stream, one concurrent and some exclusive, each `record` records the next one, the
-   lowest registration id first; when every one is recorded the command is refused with
-   error code 22, naming the recording.
+   position <p>, synced <q>; cavalry record --dir <the driver's directory> --stop 0
+   stops it, and doctor lists it`, and the command exits: the recording is the driver's,
+   not the command's. The number after `recording` is the recording's id, 0 here. **Put
+   your own recording's id in the place of `<id>` in the steps below.** The id is the slot
+   in the catalog, never reused. When
+   several publications are live on the stream, one concurrent and some exclusive, each
+   `record` records the next one, the lowest registration id first; when every one is
+   recorded the command is refused with error code 22, naming the recording.
 
 2. Watch it:
 
    ```sh
-   just doctor
+   cargo run --release -p cavalry -- doctor --dir <driver directory>
    ```
 
    The report has a `note recording` line, `recording 0 of stream 1001 session
@@ -73,10 +82,10 @@ delete it. What the files hold is
 3. Stop it:
 
    ```sh
-   cargo run --release -p cavalry -- record --stop 0
+   cargo run --release -p cavalry -- record --dir <driver directory> --stop <id>
    ```
 
-   You will see `recording 0 stopped`. The catalog holds the stop position, every
+   You will see `recording <id> stopped`. The catalog holds the stop position, every
    client hears `recording stopped`, and `doctor` no longer lists the recording. A
    recording also stops by itself when its publication closes, once the recorder has
    written up to the end of stream.
@@ -88,7 +97,7 @@ delete it. What the files hold is
    [Delete a member's older snapshots](run-a-cluster.md#delete-a-members-older-snapshots)
    says. `cavalry record` refuses the rest where it can see that the recording is a member's,
    and not everywhere. [Run a cluster of three
-   members](run-a-cluster.md#what-cavalry-record-refuses) has the four ways that nothing
+   members](run-a-cluster.md#what-cavalry-record-refuses) has the two ways that nothing
    refuses.
 
    **A program of yours that stops, cuts or deletes recordings** does it only to those that
@@ -99,26 +108,29 @@ delete it. What the files hold is
    program that records much a driver and a log directory of its own.
 
    ```sh
-   cargo run --release -p cavalry -- record --truncate 0 --to 2026-10-29T09:36:00Z
+   cargo run --release -p cavalry -- record --dir <driver directory> --truncate <id> \
+       --to 2026-10-29T09:36:00Z
    ```
 
-   You will see `recording 0 truncated to <position>`: the driver resolved the instant
+   You will see `recording <id> truncated to <position>`: the driver resolved the instant
    through the recording's time index to the first position written after it, removed
    the segment files past that position, cut the one holding it so the bytes past it
    are zero, cut the time index, and moved the stop there. A position in place of the
    instant (`--to 3200`) is taken as given: a multiple of 32 at which a frame begins,
-   from the recording's retained position to its stop. An instant needs `--log-dir`
-   on a host with no default log directory. A replay of the recording now ends at the
+   from the recording's retained position to its stop. The command reads the log
+   directory of the driver it sends to, which that driver names, so it needs no
+   `--log-dir`. A replay of the recording now ends at the
    new stop.
 
 5. Purge the segment files before a point, when the disk is wanted back:
 
    ```sh
-   cargo run --release -p cavalry -- record --purge 0 --before 2026-10-29T09:36:00Z
+   cargo run --release -p cavalry -- record --dir <driver directory> --purge <id> \
+       --before 2026-10-29T09:36:00Z
    ```
 
    You will see `--before resolved to position <p>; purging before the segment base
-   <b>` and `recording 0 purged before <b>`: the instant resolved to the position
+   <b>` and `recording <id> purged before <b>`: the instant resolved to the position
    recorded at it, which is almost never a segment base, so the command rounded it
    down to the segment base at or before it and sent that, so that no byte recorded
    after the instant goes. The driver wrote the base as the recording's retained
@@ -133,10 +145,10 @@ delete it. What the files hold is
 6. Delete it, when none of it is wanted:
 
    ```sh
-   cargo run --release -p cavalry -- record --delete 0
+   cargo run --release -p cavalry -- record --dir <driver directory> --delete <id>
    ```
 
-   You will see `recording 0 deleted`: every file of the recording is gone and its
+   You will see `recording <id> deleted`: every file of the recording is gone and its
    catalog slot reads deleted, which no command reads again; the id is never reused.
 
 From a program, the same six steps are `client.start_recording("cavalry:ipc", 1001)?`,
@@ -180,17 +192,20 @@ a program that polls `synced_position()` in a loop of its own
 
 ## How to verify it worked
 
-- `ls -l ~/.local/share/cavalry/log` lists `catalog`, `0-0.rec` and `0.idx`; the first
-  bytes of `0-0.rec` are the stream's frames as the publisher wrote them, header and
-  body, so a position in the recording is a position in the stream.
-- `just doctor` after the stop lists no recording and reports no `recording-*` finding.
-- After step 4, `cavalry replay --recording 0 --from start` ends at the new stop; after
-  step 5, `ls -l ~/.local/share/cavalry/log` no longer lists the segment files before
-  the base you purged, and a replay from a position before it is refused with error 23;
-  after step 6, the directory holds no `0-*.rec` and no `0.idx`, and `cavalry record
-  --delete 0` again is refused with error 21, whose message says the slot is deleted.
-- `cavalry record --stop 0` a second time prints `recording 0 stopped` again: a stop of
-  a stopped recording is success with nothing written.
+- `ls -l` on the driver's log directory, the path after `recording into` in the line that
+  `cavalry run` printed, lists `catalog`, and for the recording with the id 0 `0-0.rec`
+  and `0.idx`; the first bytes of `0-0.rec` are the stream's frames as the publisher wrote
+  them, header and body, so a position in the recording is a position in the stream.
+- `cavalry doctor --dir <driver directory>` after the stop lists no recording and reports
+  no `recording-*` finding.
+- After step 4, `cavalry replay --dir <driver directory> --recording <id> --from start`
+  ends at the new stop; after step 5, `ls -l` on the log directory no longer lists the
+  segment files before the base you purged, and a replay from a position before it is
+  refused with error 23; after step 6, the directory holds no `<id>-*.rec` and no
+  `<id>.idx`, and the command of step 6 again is refused with error 21, whose message says
+  the slot is deleted.
+- The command of step 3 a second time prints `recording <id> stopped` again: a stop of a
+  stopped recording is success with nothing written.
 
 ## When it does not work
 
@@ -243,17 +258,41 @@ a program that polls `synced_position()` in a loop of its own
   not at a frame of the recording between its retained position and its stop, or not
   a segment base above the retained position; the message names both. An instant that
   resolves before the retained position means an earlier purge already took it.
+- `<path> is not the log directory the driver records into`: `--log-dir` or
+  `CAVALRY_LOG_DIR` names another directory. Nothing was sent. An instant read there
+  would be a position of another recording with the same id, and the driver would cut its
+  own at it
+  ([ADR 0234](../decisions/0234-have-the-driver-name-its-log-directory-in-a-counter.md)).
+  Leave out the flag and unset the variable: the command then reads the driver's own
+  directory. **A recording id or a position that you read in the other directory names
+  another recording in the driver's own,** so look the recording up first: run `cavalry
+  doctor --dir <driver directory>` without `--log-dir`, or take the id that `cavalry
+  record` printed when it started the recording. `cavalry doctor` prints the driver's log
+  directory as `log-directory-of-driver`, and warns when it was given another. Where it says that the
+  path is too long, give both commands the driver's directory with `--log-dir`.
+- `that path does not lead to the driver's catalog from here`: the driver runs in another
+  container, or its log directory was moved. Run the command where the driver runs, or name
+  the directory with `--log-dir` by its path where you are.
+- `the path of the driver's log directory is too long for the driver to say`: the path is
+  over 110 bytes, or is not UTF-8. Name the directory with `--log-dir`. The command checks
+  that it is the driver's.
+- `the driver does not say which log directory it records into`: the driver is still
+  starting, or is from before this command. Give the command again. When the message comes
+  again, use the `cavalry` command of the driver's version, or start the driver with this
+  version.
 - `cavalry record: --stop 0 was not sent`, or another of the four: the recording is part
   of a cluster member's log or holds its newest snapshot, or the command cannot tell
   whether it does, and the message says which. A member whose log was cut by command can vote without entries it has
-  acknowledged, and then entries that the cluster answered are lost. When the message
-  asks for `--log-dir`, name the log directory that `cavalry run` records into on this
-  host: a driver tells no client where it is. To free room on a member's disk, do as
+  acknowledged, and then entries that the cluster answered are lost. To free room on a member's disk, do as
   [Free room on a member's disk](run-a-cluster.md#free-room-on-a-members-disk) says.
 - `error 12 (storage space)` from `--truncate`, `--purge` or `--delete`: a file could
   not be read, cut or removed; the message names it, and the driver has repaired the
   recording's catalog slot from what its files hold. Fix the directory's permissions
   or disk, and send the command again.
+- **The commands that `cavalry doctor` prints to stop, purge or delete a recording name
+  the driver that it read, with `--dir`,** so you can type them as printed from any shell.
+  Keep that `--dir` when you change one: without it the command goes to your shell's own
+  driver, where the same id is another recording.
 - `log-directory-space` in `doctor --log-dir`: the log directory's filesystem has under
   a tenth free. The finding names the stopped recording whose segment files a purge
   frees the most of, and the `cavalry record --purge` and `--delete` commands that

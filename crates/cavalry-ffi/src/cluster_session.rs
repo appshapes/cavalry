@@ -104,6 +104,10 @@ fn polling(function: &str) {
 /// `_REFUSED`, `_VERSION` or `_CONNECT_TIMEOUT`, a fault's code, or the client's or
 /// the driver's code (`spec/c-abi.md`; ADR 0122).
 ///
+/// Give each open session a `response_channel` of its own: two sessions with two
+/// clusters on one channel take each other's replies, and nothing refuses the second
+/// one (ADR 0230).
+///
 /// # Safety
 ///
 /// `session` is null or writable; `client` is null or a live client handle not in use

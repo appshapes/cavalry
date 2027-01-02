@@ -482,19 +482,27 @@ pub fn plan_claim(
 }
 
 /// The unblock arithmetic (`spec/command-ring.md`, "Unblocking") from the `head` and
-/// `tail` the driver loaded, with `load_word` the acquire load of the record word at an
-/// index: the padding record to write, or `None` when nothing is blocked or when a gap
-/// of zeros ends at the tail's index, which the next claim will bound.
+/// `tail` the driver loaded and its `mark`, with `load_word` the acquire load of the record
+/// word at an index: the padding record to write, or `None` when nothing is blocked or when
+/// a gap of zeros ends at the tail's index, which the next claim will bound. Every claim
+/// below the `mark` is older than the unblock timeout: no padding reaches past it, and a
+/// mark that is not past the head unblocks nothing.
 /// [`CommandRingError::Tail`] for a tail outside its bound,
 /// [`CommandRingError::Record`] for a stale claim outside the record bounds.
 pub fn plan_unblock(
     capacity: u32,
     head: i64,
     tail: i64,
+    mark: i64,
     mut load_word: impl FnMut(u32) -> u64,
 ) -> Result<Option<PaddingRecord>, CommandRingError> {
     check_tail(capacity, tail, head)?;
     if head == tail {
+        return Ok(None);
+    }
+    // How far past the head every claim is old; nothing is where the mark is not past it.
+    let old = u32::try_from(mark.saturating_sub(head).min(i64::from(capacity))).unwrap_or(0);
+    if old == 0 {
         return Ok(None);
     }
     let mask = i64::from(capacity - 1);
@@ -536,9 +544,10 @@ pub fn plan_unblock(
             return Ok(None);
         }
     }
+    // A claim past the mark may be a moment old, of a client about to store its word.
     Ok(Some(PaddingRecord {
         index: consumer,
-        length: index - consumer,
+        length: (index - consumer).min(old),
     }))
 }
 
@@ -702,29 +711,44 @@ mod tests {
                 ring::record_word(length, if length == 0 { 0 } else { 1 })
             }
         };
-        assert_eq!(plan_unblock(4096, 0, 0, words(&[])).unwrap(), None);
+        assert_eq!(plan_unblock(4096, 0, 0, 0, words(&[])).unwrap(), None);
         assert_eq!(
-            plan_unblock(4096, 0, 24, words(&[-24])).unwrap(),
+            plan_unblock(4096, 0, 24, 24, words(&[-24])).unwrap(),
             Some(PaddingRecord {
                 index: 0,
                 length: 24
             })
         );
         assert_eq!(
-            plan_unblock(4096, 0, 48, words(&[0, 0, 0, -24])).unwrap(),
+            plan_unblock(4096, 0, 48, 48, words(&[0, 0, 0, -24])).unwrap(),
             Some(PaddingRecord {
                 index: 0,
                 length: 24
             })
         );
-        assert_eq!(plan_unblock(4096, 0, 24, words(&[24])).unwrap(), None);
         assert_eq!(
-            plan_unblock(4096, 0, 24, words(&[0, 0, 0])).unwrap(),
+            plan_unblock(4096, 0, 72, 24, words(&[0, 0, 0, 0, 0, 0, -24])).unwrap(),
+            Some(PaddingRecord {
+                index: 0,
+                length: 24
+            }),
+            "the claim past the mark is not covered"
+        );
+        for mark in [-8, 0] {
+            assert_eq!(
+                plan_unblock(4096, 0, 24, mark, words(&[-24])).unwrap(),
+                None,
+                "no claim at the head is known to be old"
+            );
+        }
+        assert_eq!(plan_unblock(4096, 0, 24, 24, words(&[24])).unwrap(), None);
+        assert_eq!(
+            plan_unblock(4096, 0, 24, 24, words(&[0, 0, 0])).unwrap(),
             None,
             "a gap to the tail's index waits for the next claim"
         );
         assert_eq!(
-            plan_unblock(4096, 4080, 4120, words(&[0, 0])).unwrap(),
+            plan_unblock(4096, 4080, 4120, 4120, words(&[0, 0])).unwrap(),
             Some(PaddingRecord {
                 index: 4080,
                 length: 16
@@ -732,7 +756,9 @@ mod tests {
             "a gap to the end of the ring is covered"
         );
         assert_eq!(
-            plan_unblock(4096, 24, 0, words(&[])).unwrap_err().reason(),
+            plan_unblock(4096, 24, 0, 0, words(&[]))
+                .unwrap_err()
+                .reason(),
             "tail"
         );
     }

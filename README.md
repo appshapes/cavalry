@@ -106,7 +106,7 @@ target/release/cavalry run &            # one driver per host; Ctrl-C or SIGTERM
 target/release/examples/quickstart      # records the stream, publishes 1,000 messages and reads them back, then the same over UDP
 target/release/cavalry replay --recording 0 --from 0 | tail -2   # the id the program printed; the last message and the summary
 target/release/cavalry doctor           # explains the driver from its counters; exit 0
-kill -TERM %1                           # the driver closes and leaves its directory for doctor
+kill -TERM $!                           # the driver closes and leaves its directory for doctor
 ```
 
 The program is [`crates/cavalry/examples/quickstart.rs`](crates/cavalry/examples/quickstart.rs),

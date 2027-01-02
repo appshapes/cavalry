@@ -226,7 +226,8 @@ fn unblock_vector(name: &str, vector: &Value) {
         .map(|l| i32::try_from(l.as_i64().unwrap()).unwrap())
         .collect();
     let consumer = (head.max(0) as u64 & u64::from(capacity - 1)) as u32;
-    let result = plan_unblock(capacity, head, int(inputs, "tail"), |index| {
+    let (tail, mark) = (int(inputs, "tail"), int(inputs, "mark"));
+    let result = plan_unblock(capacity, head, tail, mark, |index| {
         let step = index.saturating_sub(consumer) as usize / 8;
         let length = lengths.get(step).copied().unwrap_or(0);
         RecordHeader::new(length, if length == 0 { 0 } else { PADDING_TYPE }).word()

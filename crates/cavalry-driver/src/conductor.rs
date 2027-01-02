@@ -28,7 +28,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use cavalry_log::dir::Recovery;
+use cavalry_log::dir::{CatalogIdentity, Recovery};
 
 use cavalry_proto::channel::{Channel, ChannelError, FlowControl, PublicationPosition, UdpChannel};
 use cavalry_proto::client_protocol::{
@@ -54,13 +54,14 @@ use cavalry_shm::counters::generated::{
     CLIENT_PROTOCOL_REJECTED_COMMAND, CLIENT_TIMED_OUT, COMMAND_RING_REJECTED_RECORD,
     COMMAND_RING_REJECTED_TAIL, COMMAND_RING_UNBLOCKED, CONDUCTOR_IDLE_STRATEGY,
     DRIVER_LOG_CREATE_FAILED, DRIVER_REGISTRY_FULL, IMAGE_HWM_POSITION, IMAGE_REBUILD_POSITION,
-    IMAGE_REMOVED, LOG_BUFFER_REJECTED_POSITION, LOG_BUFFER_REJECTED_TAIL,
-    PUBLICATION_ADD_DEFERRED, PUBLICATION_ADD_DEFERRED_TIMED_OUT, PUBLICATION_ADD_DEFERRED_WAITING,
-    PUBLICATION_LIMIT, PUBLICATION_POSITION, PUBLICATION_UNBLOCKED, RECORDING_ARMED,
-    RECORDING_ARMED_DROPPED, RECORDING_ARMED_FAILED, RECORDING_ARMED_STARTED, RECORDING_BYTES,
-    RECORDING_CATALOG_FULL, RECORDING_CATALOG_TRUNCATED, RECORDING_CUT_TO_SYNCED,
-    RECORDING_DELETED, RECORDING_FILES_REMOVED, RECORDING_INDEX_REWRITTEN, RECORDING_INVALIDATED,
-    RECORDING_POSITION, RECORDING_RECOVERED, RECORDING_RETENTION_FAILED, RECORDING_SLOT_DROPPED,
+    IMAGE_REMOVED, LOG_BUFFER_REJECTED_FRAME, LOG_BUFFER_REJECTED_POSITION,
+    LOG_BUFFER_REJECTED_TAIL, PUBLICATION_ADD_DEFERRED, PUBLICATION_ADD_DEFERRED_TIMED_OUT,
+    PUBLICATION_ADD_DEFERRED_WAITING, PUBLICATION_CLEANING_HELD, PUBLICATION_LIMIT,
+    PUBLICATION_POSITION, PUBLICATION_UNBLOCKED, RECORDING_ARMED, RECORDING_ARMED_DROPPED,
+    RECORDING_ARMED_FAILED, RECORDING_ARMED_STARTED, RECORDING_BYTES, RECORDING_CATALOG_FULL,
+    RECORDING_CATALOG_TRUNCATED, RECORDING_CUT_TO_SYNCED, RECORDING_DELETED,
+    RECORDING_FILES_REMOVED, RECORDING_INDEX_REWRITTEN, RECORDING_INVALIDATED, RECORDING_POSITION,
+    RECORDING_RECOVERED, RECORDING_RETENTION_FAILED, RECORDING_SLOT_DROPPED,
     RECORDING_START_FAILED, RECORDING_STARTED, RECORDING_STOPPED, RECORDING_SYNCED_POSITION,
     RECORDING_TRUNCATED, REPLAY_ENDED, REPLAY_FAILED, REPLAY_NOT_CONNECTED, REPLAY_POSITION,
     REPLAY_START_FAILED, REPLAY_STARTED, REPLAY_STOPPED, SENDER_BYTES_UNSENT,
@@ -70,9 +71,11 @@ use cavalry_shm::counters::generated::{
 };
 use cavalry_shm::counters::generated::{
     CLIENT_PROTOCOL_DROPPED_COMMAND, CLIENT_WITHOUT_LOCK, COUNTERS_HELD, COUNTERS_RETIRED,
+    LOG_DIRECTORY,
 };
+use cavalry_shm::counters::layout::MAX_LABEL_LENGTH;
 use cavalry_shm::counters::{Counter, CounterId, CountersError, CountersFile, Scope};
-use cavalry_shm::log::layout as log_layout;
+use cavalry_shm::log::layout::{self as log_layout, NOT_ENDED};
 use cavalry_shm::log::{HeaderFields, LogBuffers, LogType, UnblockOutcome as LogUnblock};
 use cavalry_shm::spsc;
 
@@ -787,6 +790,11 @@ struct Client {
     id: i64,
     last_seen: i64,
     last_seen_epoch: i64,
+    /// The command ring's producer position when the client's time ran out. The client is
+    /// timed out once the ring is read to here, since a command of its own can lie before
+    /// it, behind a claim that another client left (`spec/client-protocol.md`, "Liveness
+    /// and timeouts"; ADR 0240). `None` while its time runs.
+    read_to: Option<i64>,
     /// Whether the client held its lock, `clients/<client id>.lock`, at its first
     /// command: what lets the driver learn, once the client has gone, that nothing of
     /// it can store into a counter (`spec/client-protocol.md`, "The records a client
@@ -894,6 +902,9 @@ struct Publication {
     consumer_position: i64,
     /// Up to where the log is zero behind the consumer position.
     clean_position: i64,
+    /// Up to where the cleaning has found every frame committed: the end of a frame, at
+    /// or past the clean position (ADR 0237).
+    committed_position: i64,
     /// The limit last stored.
     last_limit: i64,
     /// The connected flag as last stored to the log header: raised in the limit pass
@@ -904,10 +915,18 @@ struct Publication {
     /// at most once per [`spec::PRODUCER_POSITION_INTERVAL`] (ADR 0022, ADR 0032).
     producer: i64,
     producer_loaded_at: i64,
-    /// The consumer position that has not moved, and since when.
+    /// The consumer position, or the open claim below it that the cleaning stands at,
+    /// that has not moved, and since when. Once the publication ended with no end known,
+    /// its recording's position instead.
     stalled: Option<(i64, i64)>,
-    /// The end of stream position and when it was stored.
+    /// The open claim last counted in `publication.cleaning_held`: each counts once.
+    held_at: Option<i64>,
+    /// The end of stream position, `NOT_ENDED` where nobody knows it (ADR 0235), and when
+    /// the publication ended.
     closing: Option<(i64, i64)>,
+    /// Whether this publication's tail was found damaged, which is counted once for it
+    /// (`spec/log-buffer.md`, "The driver", "Checks"; ADR 0235).
+    tail_damaged: bool,
     /// Whether `unavailable image` has gone to its images: once, when every subscriber
     /// has reached the end of stream or the linger has passed, which may be before the
     /// log is removed (ADR 0078).
@@ -916,6 +935,47 @@ struct Publication {
     /// What a `cavalry:udp` publication carries beside: its endpoint and what the
     /// sender has told the conductor (ADR 0041); `None` for `cavalry:ipc`.
     udp: Option<UdpPublication>,
+}
+
+impl Publication {
+    /// The producer position, loaded now, or `None` where the tail is damaged
+    /// (`spec/log-buffer.md`, "The driver", "Checks"; ADR 0235): its term id is not the
+    /// active term's, or the position is below one that the driver has loaded before or
+    /// that its sender has reached. A sound tail never goes back. A tail found damaged
+    /// stays so, also when its publisher has stored a sound one over it since: what was
+    /// claimed in between is not known.
+    fn sound_producer_position(&self) -> Option<i64> {
+        // The sender's position first: it follows frames that were claimed, so a tail
+        // that is loaded after it is not below it.
+        let sent = self
+            .udp
+            .as_ref()
+            .map_or(0, |udp| udp.sender_position.load_acquire());
+        let position = self.log.producer_position().ok()?;
+        (!self.tail_damaged && position >= self.producer.max(sent)).then_some(position)
+    }
+
+    /// Where the stream ends, or `None` where the tail is damaged. A tail that was
+    /// lowered since the driver last looked can pass
+    /// [`Publication::sound_producer_position`]; a committed frame stands at it then. So
+    /// can one behind a publisher that is still at work, after the load. That tail has
+    /// gone past the frame, so it is loaded once more (ADR 0235).
+    fn sound_end(&self) -> Option<i64> {
+        let end = self.sound_producer_position()?;
+        if !self.holds_a_frame_at(end) {
+            return Some(end);
+        }
+        self.sound_producer_position().filter(|&again| again > end)
+    }
+
+    /// Whether a frame is committed at `position`. One that fails its check is none: a
+    /// reader stops there, and behind a term's last position it is a frame of an
+    /// earlier term that is not cleaned yet.
+    fn holds_a_frame_at(&self, position: i64) -> bool {
+        self.log
+            .reader(position)
+            .is_ok_and(|reader| reader.block(1).is_ok_and(|block| !block.is_empty()))
+    }
 }
 
 /// The recording whose position the sender follows for a publication on a channel that
@@ -1410,6 +1470,8 @@ struct Statics {
     command_ring_rejected_record: Counter,
     log_buffer_rejected_position: Counter,
     log_buffer_rejected_tail: Counter,
+    log_buffer_rejected_frame: Counter,
+    publication_cleaning_held: Counter,
     recording_started: Counter,
     recording_stopped: Counter,
     recording_truncated: Counter,
@@ -1458,6 +1520,8 @@ impl Statics {
             command_ring_rejected_record: get(COMMAND_RING_REJECTED_RECORD)?,
             log_buffer_rejected_position: get(LOG_BUFFER_REJECTED_POSITION)?,
             log_buffer_rejected_tail: get(LOG_BUFFER_REJECTED_TAIL)?,
+            log_buffer_rejected_frame: get(LOG_BUFFER_REJECTED_FRAME)?,
+            publication_cleaning_held: get(PUBLICATION_CLEANING_HELD)?,
             recording_started: get(RECORDING_STARTED)?,
             recording_stopped: get(RECORDING_STOPPED)?,
             recording_truncated: get(RECORDING_TRUNCATED)?,
@@ -1628,6 +1692,9 @@ pub(crate) struct Conductor {
     /// start timestamp.
     epoch: EpochClock,
     ring_corrupt: bool,
+    /// Whether the last duty cycle found that nothing committed lies unread in the command
+    /// ring, though its tail is beyond its head ([`RingUnblock::NothingSent`]).
+    ring_nothing_sent: bool,
     pending: Vec<Pending>,
     /// How many of `pending` the last read filled.
     pending_count: usize,
@@ -1637,6 +1704,28 @@ pub(crate) struct Conductor {
     // mappings stay the driver's.
     _ring: CommandRing,
     _broadcast: BroadcastBuffer,
+}
+
+/// Why `command` cuts nothing of a live recording, and the stop to send first. The stop
+/// names this driver, whose directory is `dir`, from the root: without it the command
+/// reaches the driver of the shell it is typed in, where the same id is another
+/// recording (work item 930). An error's message has at most [`MAX_STRING_LENGTH`] bytes
+/// and a longer one is cut, so a path that does not fit whole is not begun, and its place
+/// says what goes there. The C ABI keeps less of a message (`spec/c-abi.md`, "The
+/// message"), so the directory comes before the stop: no cut leaves the stop without it.
+fn live_recording_refusal(dir: &Path, recording_id: i64, command: &str) -> String {
+    let refusal = |driver: &str| {
+        format!(
+            "recording {recording_id} is live or stopping; stop it with `cavalry record --dir \
+             {driver} --stop {recording_id}` and wait for `recording stopped`, then send \
+             {command} again; see {ERRORS_DOC}"
+        )
+    };
+    std::path::absolute(dir)
+        .ok()
+        .and_then(|dir| dir.to_str().map(refusal))
+        .filter(|message| message.len() <= MAX_STRING_LENGTH)
+        .unwrap_or_else(|| refusal("<this driver's directory>"))
 }
 
 impl Conductor {
@@ -1732,6 +1821,7 @@ impl Conductor {
             heartbeat_stored,
             epoch,
             ring_corrupt: false,
+            ring_nothing_sent: false,
             pending: (0..COMMANDS_PER_CYCLE).map(|_| Pending::new()).collect(),
             pending_count: 0,
             scratch: vec![0u8; scratch_length],
@@ -1810,6 +1900,27 @@ impl Conductor {
         )?;
         set(RECORDING_FILES_REMOVED, recovery.files_removed)?;
         set(RECORDING_CUT_TO_SYNCED, recovery.cut_to_synced)
+    }
+
+    /// Publishes which log directory this driver records into, in the `log.directory`
+    /// counter: the catalog's identity as the key and the path as the label's text, which
+    /// a path over the label's room, or one that is not UTF-8, is left out of whole, since
+    /// a part of a path names another directory (ADR 0234).
+    pub(crate) fn publish_log_dir(
+        &mut self,
+        log_dir: &Path,
+        catalog: CatalogIdentity,
+    ) -> Result<(), CountersError> {
+        const NAME: &str = "log.directory";
+        let label = std::path::absolute(log_dir)
+            .ok()
+            .and_then(|path| path.to_str().map(|path| format!("{NAME} {path}")))
+            .filter(|label| label.len() <= MAX_LABEL_LENGTH)
+            .unwrap_or_else(|| NAME.to_string());
+        self.counters
+            .allocate(LOG_DIRECTORY, &catalog.to_key(), &label)?
+            .set(1);
+        Ok(())
     }
 
     /// The conductor's loop: duty cycles until `stop`, then −1 in the heartbeat.
@@ -1967,8 +2078,10 @@ impl Conductor {
         if self.ring_corrupt {
             return 0;
         }
-        match self.consumer.unblock(now) {
-            Ok(RingUnblock::NoAction) => 0,
+        let outcome = self.consumer.unblock(now);
+        self.ring_nothing_sent = matches!(outcome, Ok(RingUnblock::NothingSent));
+        match outcome {
+            Ok(RingUnblock::NoAction | RingUnblock::NothingSent) => 0,
             Ok(RingUnblock::Unblocked { .. }) => {
                 self.statics.command_ring_unblocked.increment();
                 1
@@ -2514,6 +2627,7 @@ impl Conductor {
             id: client_id,
             last_seen: now,
             last_seen_epoch,
+            read_to: None,
             locks,
         });
         Touch::Known
@@ -2918,12 +3032,15 @@ impl Conductor {
             registrations: vec![registration],
             consumer_position: join_position,
             clean_position: join_position,
+            committed_position: join_position,
             last_limit: join_position,
             connected_flag: false,
             producer: join_position,
             producer_loaded_at: now,
             stalled: None,
+            held_at: None,
             closing: None,
+            tail_damaged: false,
             withdrawn: false,
             log_file_name,
             udp: None,
@@ -3374,12 +3491,15 @@ impl Conductor {
             registrations: vec![registration],
             consumer_position: start_position,
             clean_position: start_position,
+            committed_position: start_position,
             last_limit: start_position,
             connected_flag: false,
             producer: start_position,
             producer_loaded_at: now,
             stalled: None,
+            held_at: None,
             closing: None,
+            tail_damaged: false,
             withdrawn: false,
             log_file_name,
             udp: Some(UdpPublication {
@@ -4029,29 +4149,114 @@ impl Conductor {
         self.registration_count = self
             .registration_count
             .saturating_sub(before - publication.registrations.len());
-        let mut close = None;
-        if publication.registrations.is_empty() && publication.closing.is_none() {
-            let end = publication
-                .log
-                .producer_position()
-                .unwrap_or(publication.consumer_position);
-            let _ = publication.log.set_end_of_stream_position(end);
-            publication.closing = Some((end, now));
-            if let Some(udp) = &mut publication.udp
-                && !udp.close_sent
-            {
-                udp.close_sent = true;
-                close = Some((publication.registration_id, end));
-            }
+        if publication.registrations.is_empty() {
+            self.close_publication(index, now);
         }
+    }
+
+    /// Closes the publication at `index`, unless it is closed already: the end of stream
+    /// position is stored and the linger starts. The end is the producer position, loaded
+    /// afresh. With a damaged tail nobody knows it, and the publication is ended without
+    /// one (ADR 0235).
+    fn close_publication(&mut self, index: usize, now: i64) {
+        let publication = &mut self.publications[index];
+        if publication.closing.is_some() {
+            return;
+        }
+        let end = publication.sound_end();
+        if end.is_none() {
+            self.count_damaged_tail(index);
+        }
+        self.end_publication(index, now, end.unwrap_or(NOT_ENDED));
+    }
+
+    /// Ends the publication at `index` at `end`, and looks at no tail. With `NOT_ENDED`
+    /// nobody is told an end, on this host or another: what was committed can still be
+    /// read and is still sent for the linger, and a subscriber that loses the image is
+    /// told that it saw no end (ADR 0220, ADR 0235). The recordings of such a
+    /// publication are stopped by [`Conductor::stop_recording_without_end`].
+    fn end_publication(&mut self, index: usize, now: i64, end: i64) {
+        let publication = &mut self.publications[index];
+        if end == NOT_ENDED {
+            // From here on it is the recording's clock. An ordinary close leaves it: a
+            // claim whose publisher died is unblocked at its time in the linger too.
+            publication.stalled = None;
+        } else {
+            let _ = publication.log.set_end_of_stream_position(end);
+        }
+        publication.closing = Some((end, now));
+        let registration_id = publication.registration_id;
         // Over UDP the sender lingers the publication: what is left goes, heartbeats
         // carry EOS, NAKs are answered, and its reply ends the close (ADR 0041).
-        if let Some((registration_id, end_of_stream_position)) = close {
+        let close = match &mut publication.udp {
+            Some(udp) if !udp.close_sent => {
+                udp.close_sent = true;
+                true
+            }
+            _ => false,
+        };
+        if close {
             self.sender_request(sender::Request::Close {
                 registration_id,
-                end_of_stream_position,
+                end_of_stream_position: end,
             });
         }
+    }
+
+    /// Counts that the tail of the publication at `index` is damaged, once for the
+    /// publication however often it is found.
+    fn count_damaged_tail(&mut self, index: usize) {
+        if let Some(publication) = self.publications.get_mut(index)
+            && !publication.tail_damaged
+        {
+            publication.tail_damaged = true;
+            self.statics.log_buffer_rejected_tail.increment();
+        }
+    }
+
+    /// Stops the recording of the publication at `index`, which ended with no end known
+    /// (ADR 0235). The recorder stops by itself at an end of stream position, and there
+    /// is none. What was committed is to be in the recording, so it is stopped only once
+    /// it has stood still for the linger with no committed frame at its position. A
+    /// recorder that is slow is waited for, as at an ordinary close; one that fails
+    /// stops by itself. Returns whether the stop was asked for.
+    fn stop_recording_without_end(&mut self, index: usize, now: i64) -> bool {
+        let publication = &mut self.publications[index];
+        let Some(entry) = self
+            .recordings
+            .iter_mut()
+            .find(|entry| entry.publication_id == publication.registration_id)
+        else {
+            return false;
+        };
+        if entry.stop_requested || entry.state != RecordingState::Live {
+            return false;
+        }
+        let Some(recording_id) = entry.recording_id else {
+            return false;
+        };
+        let position = entry
+            .position
+            .as_ref()
+            .map_or(entry.start_position, Counter::load_acquire);
+        let waits = publication.holds_a_frame_at(position);
+        match publication.stalled {
+            Some((at, since)) if at == position && !waits => {
+                if now.saturating_sub(since) < spec::nanos(spec::PUBLICATION_LINGER) {
+                    return false;
+                }
+            }
+            _ => {
+                publication.stalled = Some((position, now));
+                return false;
+            }
+        }
+        entry.stop_requested = true;
+        self.request(Request::Stop {
+            recording_id,
+            correlation_id: None,
+        });
+        true
     }
 
     fn add_subscription(
@@ -5476,18 +5681,30 @@ impl Conductor {
     }
 
     /// Times out every client whose last command is older than the liveness timeout, on
-    /// the nano clock and on the epoch clock both ([`Client`]).
+    /// the nano clock and on the epoch clock both ([`Client`]), once the command ring is
+    /// read to where its tail was when the client's time ran out: what the client sent can
+    /// lie there unread (ADR 0240). A ring that is read no more, or that holds nothing
+    /// committed, has nothing of it to wait for.
     fn time_out_clients(&mut self, now: i64) -> usize {
         let timeout = spec::nanos(spec::CLIENT_LIVENESS_TIMEOUT);
         let epoch_now = self.epoch.at(now);
+        let nothing_unread = self.ring_corrupt || self.ring_nothing_sent;
+        let consumer = &self.consumer;
         let stale: Vec<i64> = self
             .clients
-            .iter()
-            .filter(|client| {
-                now.saturating_sub(client.last_seen) > timeout
-                    && epoch_now.saturating_sub(client.last_seen_epoch) > timeout
+            .iter_mut()
+            .filter_map(|client| {
+                let silent = now.saturating_sub(client.last_seen) > timeout
+                    && epoch_now.saturating_sub(client.last_seen_epoch) > timeout;
+                if !silent {
+                    client.read_to = None;
+                    return None;
+                }
+                let read_to = *client
+                    .read_to
+                    .get_or_insert_with(|| consumer.producer_position());
+                (nothing_unread || consumer.consumer_position() >= read_to).then_some(client.id)
             })
-            .map(|client| client.id)
             .collect();
         for client_id in &stale {
             self.remove_client(*client_id, now);
@@ -5555,6 +5772,11 @@ impl Conductor {
                 self.send(&Event::ClientTimeout { client_id });
             }
         }
+        // A publication that ended with no end known is kept no further: its limit and its
+        // cleaning stand, and its recording's stop and its close are left.
+        if matches!(self.publications[index].closing, Some((NOT_ENDED, _))) {
+            return self.stop_recording_without_end(index, now);
+        }
         // The recorder's position, one more reader the limit and the cleaning respect:
         // its counter once attached, the start position until then (ADR 0025).
         let recording_floor = self
@@ -5577,36 +5799,24 @@ impl Conductor {
         let due = now.saturating_sub(publication.producer_loaded_at)
             >= spec::nanos(spec::PRODUCER_POSITION_INTERVAL);
         if due {
-            match publication.log.producer_position() {
-                Ok(position) => {
+            match publication.sound_producer_position() {
+                Some(position) => {
                     publication.producer = position;
                     publication.producer_loaded_at = now;
                 }
-                Err(_) => {
-                    self.statics.log_buffer_rejected_tail.increment();
-                    if publication.closing.is_none() {
-                        let end = publication.consumer_position;
-                        let _ = publication.log.set_end_of_stream_position(end);
-                        publication.closing = Some((end, now));
-                        let registrations = publication.registrations.len();
-                        publication.registrations.clear();
-                        self.registration_count =
-                            self.registration_count.saturating_sub(registrations);
-                        let registration_id = publication.registration_id;
-                        if let Some(udp) = &mut publication.udp
-                            && !udp.close_sent
-                        {
-                            udp.close_sent = true;
-                            self.sender_request(sender::Request::Close {
-                                registration_id,
-                                end_of_stream_position: end,
-                            });
-                        }
-                    }
+                // Damaged after an ordinary close: its end is stored already.
+                None if publication.closing.is_some() => {
+                    publication.producer_loaded_at = now;
+                    self.count_damaged_tail(index);
+                }
+                None => {
+                    self.count_damaged_tail(index);
+                    self.close_damaged(index, now);
                     return true;
                 }
             }
         }
+        let publication = &mut self.publications[index];
         let producer = publication.producer;
         let mut moved = false;
         if publication.position.get() != producer {
@@ -5667,14 +5877,50 @@ impl Conductor {
             }
         };
         // Cleaning behind the slowest subscriber, one term at a time; a clean that does
-        // not advance is not work.
-        if publication.clean_position < clean_to
-            && let Ok(cleaned) = publication.log.clean(publication.clean_position, clean_to)
-            && cleaned > publication.clean_position
-        {
-            publication.clean_position = cleaned;
-            moved = true;
+        // not advance is not work. It goes from frame to frame and never past one that is
+        // not committed: the consumer position passes a claim that is still open when a
+        // subscriber or a recording joins at the producer position and becomes the
+        // slowest, or the only one, and the claim's publisher can write there until it
+        // commits (ADR 0237). `open_claim` is that place, once the cleaning stands at it.
+        let mut open_claim = None;
+        if publication.clean_position < clean_to {
+            let term_length = i64::from(publication.log.positions().term_length());
+            let term_begins = publication.clean_position - publication.clean_position % term_length;
+            let goal = clean_to.min(term_begins + term_length);
+            match publication
+                .log
+                .committed_to(publication.committed_position, goal)
+            {
+                Ok(committed) => publication.committed_position = committed,
+                Err(_) if publication.closing.is_none() => {
+                    self.statics.log_buffer_rejected_frame.increment();
+                    self.close_damaged(index, now);
+                    return true;
+                }
+                Err(_) => {}
+            }
+            let committed = publication.committed_position;
+            if let Ok(cleaned) = publication
+                .log
+                .clean(publication.clean_position, goal.min(committed))
+                && cleaned > publication.clean_position
+            {
+                publication.clean_position = cleaned;
+                moved = true;
+            }
+            if committed < goal {
+                open_claim = Some(committed);
+            }
         }
+        // For the limit an open claim is one more reader, which stands at it: the other
+        // publishers go on for a window past it and are then told back pressured, as if
+        // the subscriber that stood there were still there. They have to go on that far:
+        // a claim whose publisher died before its header is unblocked by the frame that
+        // somebody commits behind it.
+        let (consumer, clean_to) = match open_claim {
+            Some(claim) => (consumer.min(claim), clean_to.min(claim)),
+            None => (consumer, clean_to),
+        };
         // The limit: consumer + window once cleaned, raised in steps of window ÷ 8; the
         // resting position alone with neither a subscriber nor a recording, or over UDP
         // with no receiver, so the publisher is told not connected. The window is the
@@ -5724,27 +5970,51 @@ impl Conductor {
         }
         // Unblocking: a reader's position stalled for the timeout with the producer
         // beyond it: the consumer position, or over UDP the sender position, whose
-        // sender a blocked claim stops wherever a recorder stands.
-        if producer > rest {
+        // sender a blocked claim stops wherever a recorder stands. An open claim that the
+        // cleaning stands at comes first: it is below them all.
+        let waiting = open_claim.unwrap_or(rest);
+        if producer > waiting {
             match publication.stalled {
-                Some((stalled_at, since)) if stalled_at == rest => {
-                    if now.saturating_sub(since) >= spec::nanos(spec::PUBLICATION_UNBLOCK_TIMEOUT) {
-                        match publication.log.unblock(rest) {
+                Some((stalled_at, since)) if stalled_at == waiting => {
+                    let stood = now.saturating_sub(since);
+                    if open_claim.is_some()
+                        && publication.held_at != open_claim
+                        && stood >= spec::nanos(spec::CLEANING_HELD_AFTER)
+                    {
+                        publication.held_at = open_claim;
+                        self.statics.publication_cleaning_held.increment();
+                    }
+                    if stood >= spec::nanos(spec::PUBLICATION_UNBLOCK_TIMEOUT) {
+                        match publication.log.unblock(waiting) {
                             Ok(LogUnblock::Unblocked | LogUnblock::UnblockedToEnd) => {
                                 self.statics.publication_unblocked.increment();
                             }
                             Ok(LogUnblock::Rotated | LogUnblock::NoAction) | Err(_) => {}
                         }
-                        publication.stalled = Some((rest, now));
+                        publication.stalled = Some((waiting, now));
                         moved = true;
                     }
                 }
-                _ => publication.stalled = Some((rest, now)),
+                _ => publication.stalled = Some((waiting, now)),
             }
         } else {
             publication.stalled = None;
         }
         moved
+    }
+
+    /// Closes the publication at `index`, whose log holds a tail or a frame that no
+    /// publisher writes (`spec/log-buffer.md`, "Checks"), with no end known, and lets its
+    /// publishers go (ADR 0235, ADR 0237). Nothing on one that is closing already.
+    fn close_damaged(&mut self, index: usize, now: i64) {
+        let publication = &mut self.publications[index];
+        if publication.closing.is_some() {
+            return;
+        }
+        let registrations = publication.registrations.len();
+        publication.registrations.clear();
+        self.registration_count = self.registration_count.saturating_sub(registrations);
+        self.end_publication(index, now, NOT_ENDED);
     }
 
     /// Closes the publication at `index` once every subscriber has reached the end of
@@ -6159,7 +6429,7 @@ impl Conductor {
         let start_position = match publication.log.producer_position() {
             Ok(position) => position,
             Err(error) => {
-                self.statics.log_buffer_rejected_tail.increment();
+                self.count_damaged_tail(index);
                 self.send_error(correlation_id, ErrorCode::GenericError, &format!("{error}"));
                 return;
             }
@@ -6386,17 +6656,18 @@ impl Conductor {
             return;
         }
         let (start_position, reader, header, session_id, source_identity) = {
-            let Some(publication) = self
+            let Some(index) = self
                 .publications
                 .iter()
-                .find(|publication| publication.registration_id == registration_id)
+                .position(|publication| publication.registration_id == registration_id)
             else {
                 return;
             };
+            let publication = &self.publications[index];
             let start_position = match publication.log.producer_position() {
                 Ok(position) => position,
                 Err(error) => {
-                    self.statics.log_buffer_rejected_tail.increment();
+                    self.count_damaged_tail(index);
                     self.send_error(correlation_id, ErrorCode::GenericError, &format!("{error}"));
                     return;
                 }
@@ -7751,12 +8022,15 @@ impl Conductor {
             registrations: Vec::new(),
             consumer_position: start_position,
             clean_position: start_position,
+            committed_position: start_position,
             last_limit: start_position,
             connected_flag: false,
             producer: start_position,
             producer_loaded_at: now,
             stalled: None,
+            held_at: None,
             closing: None,
+            tail_damaged: false,
             withdrawn: false,
             log_file_name,
             udp,
@@ -8058,12 +8332,7 @@ impl Conductor {
             self.send_error(
                 correlation_id,
                 ErrorCode::RecordingBusy,
-                &format!(
-                    "recording {recording_id} is live or stopping; stop it with `cavalry record \
-                     --stop {recording_id}` and wait for `recording stopped`, then send {} \
-                     again; see {ERRORS_DOC}",
-                    command.name()
-                ),
+                &live_recording_refusal(&self.dir, recording_id, command.name()),
             );
             return;
         }
@@ -13859,6 +14128,205 @@ mod recording {
         drop(appender);
     }
 
+    /// Writes `change` of the first term's tail into the log of publication 2, as a
+    /// client that breaks the rules can: the tail counters' page is the file's last.
+    fn write_the_tail(h: &Harness, change: impl Fn(i64) -> i64) {
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(h.dir.path().join("publications/2.logbuffer"))
+            .expect("the log opens");
+        let at = file.metadata().expect("the length").len() - 4096 + 128;
+        let mut tail = [0u8; 8];
+        file.read_exact_at(&mut tail, at).expect("the tail");
+        let tail = change(i64::from_le_bytes(tail));
+        file.write_all_at(&tail.to_le_bytes(), at)
+            .expect("the tail is written");
+    }
+
+    /// A recording whose publication ended with no end known has what was committed (ADR
+    /// 0235): however long the recorder is held up, it is not stopped while a committed
+    /// frame stands at its position. More waits here than the recorder writes before a
+    /// stop it is asked for, 1 MiB.
+    #[test]
+    fn a_recorder_held_up_over_a_damaged_tail_still_records_what_was_committed() {
+        let mut h = Harness::new("recorder-held-up");
+        let now = h.now;
+        h.conductor.add_publication(1, 2, 7, IPC_CHANNEL, true, now);
+        h.conductor.start_recording(3, 7, IPC_CHANNEL, now);
+        h.cycle();
+        h.cycle();
+        assert_eq!(h.conductor.recordings[0].state, RecordingState::Live);
+        let limit = h.conductor.publications[0].limit.get();
+        let mut appender = h.conductor.publications[0]
+            .log
+            .appender()
+            .expect("an appender");
+        while appender.offer(&[9; 1000], limit, 0).is_ok() {}
+        let committed = appender.position().expect("the position");
+        assert!(committed > 2 * spec::RECORDER_BLOCK_LIMIT as i64);
+
+        write_the_tail(&h, |tail| tail.wrapping_add(7 << 32));
+        for _ in 0..20 {
+            h.now += spec::nanos(spec::PUBLICATION_LINGER);
+            h.conductor.duty_cycle(h.now);
+        }
+        assert_eq!(h.counter(LOG_BUFFER_REJECTED_TAIL), 1);
+        assert!(
+            !h.conductor.recordings[0].stop_requested,
+            "committed frames wait for the recorder"
+        );
+
+        for _ in 0..1000 {
+            h.cycle();
+        }
+        h.now += spec::nanos(spec::PUBLICATION_LINGER);
+        h.cycle();
+        h.cycle();
+        assert!(h.conductor.recordings.is_empty(), "the recording stopped");
+        let (stop, _) = fold_recording(&h.log_dir, 0);
+        assert_eq!(stop, committed);
+    }
+
+    /// A tail whose term id is right and whose offset is below a position the driver has
+    /// loaded is damaged too, wherever the driver meets it: in its duty cycle, and at a
+    /// close that comes first (ADR 0235). No end is stored, and it is counted once.
+    #[test]
+    fn a_tail_that_went_back_is_damaged() {
+        for close_first in [false, true] {
+            let mut h = Harness::new(&format!("tail-went-back-{close_first}"));
+            let now = h.now;
+            h.conductor.add_publication(1, 2, 7, IPC_CHANNEL, true, now);
+            h.conductor.add_subscription(4, 5, 7, IPC_CHANNEL, now);
+            h.cycle();
+            let limit = h.conductor.publications[0].limit.get();
+            let mut appender = h.conductor.publications[0]
+                .log
+                .appender()
+                .expect("an appender");
+            for _ in 0..10 {
+                appender.offer(&[9; 32], limit, 0).expect("offered");
+            }
+            h.now += 10 * MS;
+            h.conductor.duty_cycle(h.now);
+            assert_eq!(h.conductor.publications[0].producer, 640);
+
+            write_the_tail(&h, |tail| tail - 64);
+            if close_first {
+                h.conductor.close_publication(0, h.now);
+            } else {
+                h.now += 10 * MS;
+                h.conductor.duty_cycle(h.now);
+            }
+            let publication = &h.conductor.publications[0];
+            assert!(matches!(publication.closing, Some((NOT_ENDED, _))));
+            assert_eq!(publication.log.end_of_stream_position(), NOT_ENDED);
+            for _ in 0..10 {
+                h.cycle();
+            }
+            assert_eq!(h.counter(LOG_BUFFER_REJECTED_TAIL), 1);
+        }
+    }
+
+    /// A tail that was lowered since the driver last looked, and that the publication is
+    /// closed with: a committed frame stands at it, so it is no end (ADR 0235). The sound
+    /// tail is the control.
+    #[test]
+    fn a_tail_that_went_back_unseen_is_found_at_the_close() {
+        for (lowered, end) in [(0, 640), (64, NOT_ENDED)] {
+            let mut h = Harness::new(&format!("tail-went-back-unseen-{lowered}"));
+            let now = h.now;
+            h.conductor.add_publication(1, 2, 7, IPC_CHANNEL, true, now);
+            h.conductor.add_subscription(4, 5, 7, IPC_CHANNEL, now);
+            h.cycle();
+            let limit = h.conductor.publications[0].limit.get();
+            let mut appender = h.conductor.publications[0]
+                .log
+                .appender()
+                .expect("an appender");
+            for _ in 0..10 {
+                appender.offer(&[9; 32], limit, 0).expect("offered");
+            }
+            assert_eq!(h.conductor.publications[0].producer, 0, "not looked yet");
+            write_the_tail(&h, |tail| tail - lowered);
+            h.conductor.close_publication(0, h.now);
+            assert_eq!(
+                h.conductor.publications[0].log.end_of_stream_position(),
+                end
+            );
+            assert_eq!(h.counter(LOG_BUFFER_REJECTED_TAIL), i64::from(lowered != 0));
+        }
+    }
+
+    /// A sound close exactly on a term's end, where the next term's place still holds the
+    /// frames of an earlier one: they are no frames of this position, and the stream keeps
+    /// its end (ADR 0232, ADR 0235). The publisher here passes the limit, which keeps a
+    /// real one to terms that were cleaned, so that the old frames are there at all.
+    #[test]
+    fn a_sound_close_on_a_terms_end_keeps_its_end_over_an_earlier_terms_frames() {
+        let term = i64::from(cavalry_shm::log::layout::MIN_TERM_LENGTH);
+        let mut h = Harness::new("close-on-a-terms-end");
+        h.conductor.term_length = cavalry_shm::log::layout::MIN_TERM_LENGTH;
+        let now = h.now;
+        h.conductor.add_publication(1, 2, 7, IPC_CHANNEL, true, now);
+        let mut appender = h.conductor.publications[0]
+            .log
+            .appender()
+            .expect("an appender");
+        while appender.position().expect("the position") < 3 * term {
+            match appender.offer(&[9; 32], i64::MAX, 0) {
+                Ok(_) | Err(ClaimError::AdminAction) => {}
+                Err(error) => panic!("{error}"),
+            }
+        }
+        // Position 3 terms is the place of position 0, whose frame is still there.
+        let log = &h.conductor.publications[0].log;
+        let first = log.reader(0).expect("a reader");
+        assert!(!first.block(1).expect("the first frame").is_empty());
+        assert!(log.reader(3 * term).expect("a reader").block(1).is_err());
+        h.conductor.close_publication(0, now);
+        let log = &h.conductor.publications[0].log;
+        assert_eq!(log.end_of_stream_position(), 3 * term);
+        assert_eq!(h.counter(LOG_BUFFER_REJECTED_TAIL), 0);
+    }
+
+    /// A publisher dies in a claim, another commits behind it and closes the publication
+    /// 12 s later. The claim is unblocked 15 s after the stream stood still, within the
+    /// linger, so that the readers get what is behind it: a close does not begin the time
+    /// again (`spec/log-buffer.md`, "The driver", "Unblocking").
+    #[test]
+    fn a_close_leaves_a_dead_publishers_claim_its_time() {
+        let mut h = Harness::new("close-over-a-claim");
+        let now = h.now;
+        h.conductor
+            .add_publication(1, 2, 7, IPC_CHANNEL, false, now);
+        h.conductor.add_subscription(4, 5, 7, IPC_CHANNEL, now);
+        h.conductor.keep_publications(now);
+        let limit = h.conductor.publications[0].limit.get();
+        let log = &h.conductor.publications[0].log;
+        let (mut dead, mut other) = (
+            log.appender().expect("an appender"),
+            log.appender().expect("an appender"),
+        );
+        std::mem::forget(dead.try_claim(64, limit).expect("the claim"));
+        other.offer(&[1; 32], limit, 0).expect("one behind it");
+
+        let stood = now + spec::nanos(spec::PRODUCER_POSITION_INTERVAL);
+        h.conductor.keep_publications(stood);
+        let after = |seconds| stood + spec::nanos(Duration::from_secs(seconds));
+        h.conductor.keep_publications(after(12));
+        h.conductor.close_publication(0, after(12));
+        h.conductor.keep_publications(after(14));
+        assert_eq!(h.counter(PUBLICATION_UNBLOCKED), 0);
+        h.conductor.keep_publications(after(15));
+        assert_eq!(h.counter(PUBLICATION_UNBLOCKED), 1);
+        let publication = &h.conductor.publications[0];
+        let reader = publication.log.reader(0).expect("a reader");
+        let claim = reader.block(1).expect("a frame").end();
+        assert!(publication.holds_a_frame_at(claim), "the message behind it");
+        assert_eq!(publication.closing.map(|(end, _)| end), Some(claim + 64));
+    }
+
     /// The recordings registry at capacity (invariant 3): live publications are at
     /// most 1024, so the registry fills only through recordings of closed publications
     /// still with the recorder; the 1025th start recording is code 10 and counted. The
@@ -14587,6 +15055,264 @@ mod replay {
         assert_eq!(publication.limit.get(), limit + window);
         assert!(publication.log.is_connected());
         drop(appender);
+    }
+
+    /// A shared publication with an open claim of 96 bytes at 64, which the one
+    /// subscriber stood at, and a second publisher. The subscriber left, and `next`, a
+    /// subscription or a recording, begins at the producer position, 224, past the claim
+    /// (ADR 0237).
+    fn begun_past_an_open_claim(
+        test: &str,
+        next: impl FnOnce(&mut Conductor, i64),
+    ) -> (
+        Harness,
+        cavalry_shm::log::TermAppender,
+        cavalry_shm::log::TermAppender,
+    ) {
+        let mut h = Harness::new(test);
+        h.conductor.term_length = cavalry_shm::log::layout::MIN_TERM_LENGTH;
+        let now = h.now;
+        h.conductor
+            .add_publication(CLIENT, 2, STREAM, IPC_CHANNEL, false, now);
+        h.conductor
+            .add_subscription(CLIENT, 3, STREAM, IPC_CHANNEL, now);
+        h.conductor.keep_publications(now);
+        let publication = &h.conductor.publications[0];
+        let limit = publication.limit.get();
+        let appender = || publication.log.appender().expect("an appender");
+        let (mut held, mut other) = (appender(), appender());
+        other.offer(&[1; 32], limit, 0).expect("the first message");
+        std::mem::forget(held.try_claim(64, limit).expect("the claim"));
+        other.offer(&[1; 32], limit, 0).expect("one behind it");
+        h.conductor.images[0].position.store_release(64);
+        h.conductor.keep_publications(now);
+        h.conductor.remove_subscription(CLIENT, 4, 3, now);
+        next(&mut h.conductor, now);
+        // Late enough for the producer position to be loaded again.
+        h.now += spec::nanos(spec::PRODUCER_POSITION_INTERVAL);
+        h.conductor.keep_publications(h.now);
+        (h, held, other)
+    }
+
+    /// [`begun_past_an_open_claim`] with a subscriber.
+    fn joined_past_an_open_claim(
+        test: &str,
+    ) -> (
+        Harness,
+        cavalry_shm::log::TermAppender,
+        cavalry_shm::log::TermAppender,
+    ) {
+        begun_past_an_open_claim(test, |conductor, now| {
+            conductor.add_subscription(CLIENT, 5, STREAM, IPC_CHANNEL, now);
+            assert_eq!(conductor.images[0].position.get(), 224, "past the claim");
+        })
+    }
+
+    /// Offers and reads up to three terms, the subscriber at the producer position all the
+    /// while, until offers were refused over five passes. Returns where it came to.
+    fn run_on(h: &mut Harness, appender: &mut cavalry_shm::log::TermAppender, now: i64) -> i64 {
+        let until = appender.position().expect("a position")
+            + 3 * i64::from(cavalry_shm::log::layout::MIN_TERM_LENGTH);
+        let mut refused = 0;
+        loop {
+            // A claim that is written over leads the cleaning to what is no frame.
+            let Some(publication) = h.conductor.publications.first() else {
+                panic!("the driver closed the stream as damaged");
+            };
+            let limit = publication.limit.get();
+            let taken = match appender.offer(&[7; 32], limit, 0) {
+                Ok(_) | Err(ClaimError::AdminAction) => true,
+                Err(ClaimError::BackPressured | ClaimError::NotConnected) => false,
+                Err(error) => panic!("{error}"),
+            };
+            refused = if taken { 0 } else { refused + 1 };
+            let position = appender.position().expect("a position");
+            if refused == 6 || position >= until {
+                return position;
+            }
+            h.conductor.images[0].position.store_release(position);
+            h.conductor.keep_publications(now);
+        }
+    }
+
+    /// The file of the one publication's log.
+    fn log_file(h: &Harness) -> PathBuf {
+        h.dir.path().join(log_layout::file_name(
+            h.conductor.publications[0].registration_id,
+        ))
+    }
+
+    /// The bytes of the claim's place in the log's file.
+    fn place_of_the_claim(h: &Harness) -> Vec<u8> {
+        std::fs::read(log_file(h)).expect("the log")[64..160].to_vec()
+    }
+
+    /// The limit stays within a window of the open claim that the cleaning stands at (ADR
+    /// 0237): the other publisher is refused before any of its messages can take a place
+    /// that was not cleaned, and the claim's bytes are as its publisher left them. The
+    /// claim is counted once, after a second. When the publisher commits, the stream goes
+    /// on.
+    #[test]
+    fn the_limit_waits_while_the_cleaning_stands_at_an_open_claim() {
+        let (mut h, _held, mut other) = joined_past_an_open_claim("open-claim-limit");
+        let (now, second) = (h.now, spec::nanos(Duration::from_secs(1)));
+        let before = place_of_the_claim(&h);
+        let limit = h.conductor.publications[0].limit.get();
+        let came = run_on(&mut h, &mut other, now);
+        // The last one began below the limit.
+        assert!(came < limit + 64, "refused at the limit, not at {came}");
+        let held = |h: &Harness| h.conductor.statics.publication_cleaning_held.get();
+        h.conductor.keep_publications(now + second - 1);
+        assert_eq!(held(&h), 0, "not yet a second");
+        for later in [1, 2, 14] {
+            h.conductor.keep_publications(now + later * second);
+            let publication = &h.conductor.publications[0];
+            assert_eq!(publication.clean_position, 64, "the cleaning stands there");
+            assert_eq!(publication.limit.get(), limit, "and the limit with it");
+            assert_eq!(held(&h), 1, "counted once");
+        }
+        assert_eq!(place_of_the_claim(&h), before, "nobody wrote there");
+
+        // Its commit, as the claim's publisher makes it: the length as a positive number.
+        let file = std::fs::File::options()
+            .write(true)
+            .open(log_file(&h))
+            .expect("the log");
+        std::os::unix::fs::FileExt::write_all_at(&file, &96i32.to_le_bytes(), 64)
+            .expect("the commit");
+        let from = other.position().expect("a position");
+        let came = run_on(&mut h, &mut other, now + 14 * second);
+        let term = i64::from(cavalry_shm::log::layout::MIN_TERM_LENGTH);
+        assert!(came >= from + 3 * term, "the stream went on to {came}");
+        assert_eq!(h.conductor.statics.publication_unblocked.get(), 0);
+    }
+
+    /// A claim that is never committed is unblocked where the cleaning stands, as it is
+    /// where a subscriber stands: after the unblock timeout, counted, and the stream goes
+    /// on. So is one whose publisher died before it wrote the header, whose length is 0.
+    #[test]
+    fn an_open_claim_that_only_the_cleaning_waits_for_is_unblocked() {
+        for header in [true, false] {
+            let (mut h, _held, mut other) =
+                joined_past_an_open_claim(&format!("open-claim-unblocked-{header}"));
+            if !header {
+                let log = &h.conductor.publications[0].log;
+                assert_eq!(log.clean(64, 160).expect("cleans"), 160, "no header");
+            }
+            let (now, timeout) = (h.now, spec::nanos(spec::PUBLICATION_UNBLOCK_TIMEOUT));
+            h.conductor.keep_publications(now + timeout - 1);
+            assert_eq!(h.conductor.statics.publication_unblocked.get(), 0);
+            h.conductor.keep_publications(now + timeout);
+            assert_eq!(h.conductor.statics.publication_unblocked.get(), 1);
+            let from = other.position().expect("a position");
+            let came = run_on(&mut h, &mut other, now + timeout);
+            let term = i64::from(cavalry_shm::log::layout::MIN_TERM_LENGTH);
+            assert!(came >= from + 3 * term, "the stream went on to {came}");
+            assert_eq!(h.conductor.statics.publication_unblocked.get(), 1);
+        }
+    }
+
+    /// The claim's publisher died before it wrote the header, nobody has claimed behind it,
+    /// and the stream had no subscriber for a moment, so the limit was lowered to the claim.
+    /// The next subscriber connects the stream again: the limit rises to a window past the
+    /// claim, a message goes behind it, and that is what the unblocking needs. Without it
+    /// the stream would stand for good (ADR 0237).
+    #[test]
+    fn a_claim_without_a_header_or_a_later_frame_holds_the_stream_for_the_timeout_alone() {
+        let mut h = Harness::new("open-claim-alone");
+        h.conductor.term_length = cavalry_shm::log::layout::MIN_TERM_LENGTH;
+        let interval = spec::nanos(spec::PRODUCER_POSITION_INTERVAL);
+        let mut now = h.now;
+        h.conductor
+            .add_publication(CLIENT, 2, STREAM, IPC_CHANNEL, false, now);
+        h.conductor
+            .add_subscription(CLIENT, 3, STREAM, IPC_CHANNEL, now);
+        h.conductor.keep_publications(now);
+        let log = &h.conductor.publications[0].log;
+        let appender = || log.appender().expect("an appender");
+        let (mut dead, mut other) = (appender(), appender());
+        let window = h.conductor.publications[0].limit.get();
+        other.offer(&[1; 32], window, 0).expect("the first message");
+        std::mem::forget(dead.try_claim(64, window).expect("the claim"));
+        assert_eq!(log.clean(64, 160).expect("cleans"), 160, "no header");
+        h.conductor.images[0].position.store_release(64);
+        h.conductor.keep_publications(now);
+        h.conductor.remove_subscription(CLIENT, 4, 3, now);
+        h.conductor.keep_publications(now);
+        assert_eq!(h.conductor.publications[0].limit.get(), 64, "lowered");
+
+        now += interval;
+        h.conductor
+            .add_subscription(CLIENT, 5, STREAM, IPC_CHANNEL, now);
+        h.conductor.keep_publications(now);
+        let publication = &h.conductor.publications[0];
+        assert_eq!(publication.clean_position, 64);
+        assert_eq!(
+            publication.limit.get(),
+            64 + window,
+            "a window past the claim"
+        );
+        assert!(publication.log.is_connected());
+        let came = run_on(&mut h, &mut other, now);
+        assert!(came < 64 + window + 64, "and no further than {came}");
+        let limit = h.conductor.publications[0].limit.get();
+        assert!(matches!(
+            other.offer(&[7; 32], limit, 0),
+            Err(ClaimError::BackPressured)
+        ));
+        now += spec::nanos(spec::PUBLICATION_UNBLOCK_TIMEOUT);
+        h.conductor.keep_publications(now);
+        assert_eq!(h.conductor.statics.publication_unblocked.get(), 1);
+        let after = run_on(&mut h, &mut other, now);
+        let term = i64::from(cavalry_shm::log::layout::MIN_TERM_LENGTH);
+        assert!(after >= came + 3 * term, "the stream went on to {after}");
+    }
+
+    /// A recording that is the first reader begins at the producer position, past an open
+    /// claim, as a subscriber does.
+    #[test]
+    fn a_recording_that_begins_past_an_open_claim_cleans_nothing_of_it() {
+        let (mut h, _held, _other) =
+            begun_past_an_open_claim("open-claim-recording", |conductor, now| {
+                conductor.start_recording(7, STREAM, IPC_CHANNEL, now);
+                assert_eq!(conductor.recordings[0].start_position, 224);
+            });
+        for _ in 0..3 {
+            let now = h.now;
+            h.conductor.keep_publications(now);
+        }
+        assert!(h.conductor.images.is_empty(), "the recording reads alone");
+        assert_eq!(h.conductor.publications[0].clean_position, 64);
+    }
+
+    /// A frame whose length is impossible, below a joined subscriber's position, closes
+    /// the publication, as an impossible tail does: nothing tells where the next frame
+    /// begins. It is counted once. No end is stored, since nothing tells it either (ADR
+    /// 0235).
+    #[test]
+    fn a_frame_with_an_impossible_length_met_by_the_cleaning_closes_the_publication() {
+        for length in [31i32, -31, 65_536, i32::MIN] {
+            let (mut h, _held, _other) =
+                joined_past_an_open_claim(&format!("open-claim-damaged{length}"));
+            let file = std::fs::File::options()
+                .write(true)
+                .open(log_file(&h))
+                .expect("the log");
+            std::os::unix::fs::FileExt::write_all_at(&file, &length.to_le_bytes(), 64)
+                .expect("the damage");
+            let now = h.now;
+            for _ in 0..3 {
+                h.conductor.keep_publications(now);
+            }
+            assert_eq!(h.conductor.statics.log_buffer_rejected_frame.get(), 1);
+            let publication = &h.conductor.publications[0];
+            assert!(
+                matches!(publication.closing, Some((NOT_ENDED, _))),
+                "length {length}"
+            );
+            assert_eq!(publication.log.end_of_stream_position(), NOT_ENDED);
+            assert_eq!(publication.clean_position, 64);
+        }
     }
 
     /// On a disconnect the flag falls in the commands pass, before the limit lowers
@@ -16962,6 +17688,44 @@ mod replay {
         let (code, _) = wait_answer(&mut h, 21).expect_err("deleted once");
         assert_eq!(code, 21);
         drop(appender);
+    }
+
+    /// The stop in the refusal names the driver's directory whole, up to the longest that
+    /// an error's message has room for, and past it not at all: a path that was cut would
+    /// name another directory (work item 930).
+    #[test]
+    fn the_stop_in_a_refusal_names_the_driver_whole_or_not_at_all() {
+        let refusal = |length: usize| {
+            let dir = format!("/{}", "d".repeat(length - 1));
+            let message = live_recording_refusal(Path::new(&dir), 7, "purge segments");
+            (message, format!("`cavalry record --dir {dir} --stop 7`"))
+        };
+        let (short, stop) = refusal(20);
+        assert!(short.contains(&stop), "{short}");
+        // The longest path that fits fills an error's message to its last byte.
+        let longest = 20 + MAX_STRING_LENGTH - short.len();
+        let (message, stop) = refusal(longest);
+        assert_eq!(message.len(), MAX_STRING_LENGTH);
+        assert!(message.contains(&stop), "{message}");
+        // One byte more, and the message is whole with no path in it.
+        let (message, _) = refusal(longest + 1);
+        assert!(
+            message.contains("`cavalry record --dir <this driver's directory> --stop 7`"),
+            "{message}"
+        );
+        assert!(message.ends_with(ERRORS_DOC), "{message}");
+        assert!(!message.contains("ddd"), "{message}");
+        // Cut after any byte, the message never leaves the stop without the directory.
+        let (short, stop) = refusal(20);
+        let begin = short.find("cavalry record").expect("the command");
+        let dir = stop.split(' ').nth(3).expect("the directory");
+        for end in begin..=short.len() {
+            let left = &short[begin..end];
+            assert!(
+                !left.contains("--s") || left.contains(&format!("--dir {dir} ")),
+                "cut after {end} bytes: {left}"
+            );
+        }
     }
 
     /// Every refusal with its spec code (invariant 6): 21 for an id past the catalog,
@@ -21290,10 +22054,12 @@ mod clocks {
 mod held {
     use std::fs::File;
 
+    use cavalry_shm::command_ring::Producer;
     use cavalry_shm::counters::CountersWriter;
     use cavalry_shm::counters::generated::{
-        CLIENT_PROTOCOL_DROPPED_COMMAND, CLIENT_WITHOUT_LOCK, CLUSTER_COMMIT_POSITION,
-        COUNTERS_ALLOCATED, COUNTERS_ALLOCATION_FAILED, COUNTERS_HELD, COUNTERS_RETIRED,
+        CLIENT_PROTOCOL_DROPPED_COMMAND, CLIENT_TIMED_OUT, CLIENT_WITHOUT_LOCK,
+        CLUSTER_COMMIT_POSITION, COMMAND_RING_UNBLOCKED, COUNTERS_ALLOCATED,
+        COUNTERS_ALLOCATION_FAILED, COUNTERS_HELD, COUNTERS_RETIRED,
     };
 
     use super::recording::Harness;
@@ -21678,6 +22444,289 @@ mod held {
         assert!(h.conductor.gone.is_empty());
         assert_eq!(h.counter(COUNTERS_HELD), 0);
         assert_eq!(h.counter(COUNTERS_RETIRED), 0);
+    }
+
+    /// Keepalives of `client_id` on the command ring, as the client writes them, for the
+    /// driver to read.
+    fn send(producer: &mut Producer, client_id: i64, now: i64) {
+        let (type_id, bytes, length) = keepalive_bytes(client_id);
+        producer
+            .write(type_id, &bytes[..length], now)
+            .expect("written");
+    }
+
+    /// A claim that `client_id` never commits, as one that is killed leaves it.
+    fn leave_a_claim(producer: &mut Producer, client_id: i64, now: i64) {
+        let (type_id, _, length) = keepalive_bytes(client_id);
+        std::mem::forget(producer.try_claim(type_id, length, now).expect("a claim"));
+    }
+
+    fn keepalive_bytes(client_id: i64) -> (i32, [u8; 64], usize) {
+        let command = Command::ClientKeepalive {
+            client_id,
+            correlation_id: 1_000 + client_id,
+        };
+        let mut bytes = [0u8; 64];
+        let length = command.write(&mut bytes).expect("a keepalive");
+        (command.command_type() as i32, bytes, length)
+    }
+
+    /// Writes `value` in the command ring's file at `offset`.
+    fn patch_ring(h: &Harness, offset: u64, value: &[u8]) {
+        use std::os::unix::fs::FileExt;
+        File::options()
+            .write(true)
+            .open(
+                h.dir
+                    .path()
+                    .join(cavalry_shm::command_ring::layout::FILE_NAME),
+            )
+            .expect("the ring's file")
+            .write_all_at(value, offset)
+            .expect("written");
+    }
+
+    /// Moves the ring's tail by one record and writes nothing more: a client that is
+    /// killed between the two stores of a claim.
+    fn leave_a_moved_tail(h: &Harness) {
+        use cavalry_shm::command_ring::layout::TAIL_POSITION_OFFSET;
+        let tail = h.conductor.consumer.producer_position() + 24;
+        patch_ring(
+            h,
+            u64::from(spec::COMMAND_RING_CAPACITY) + TAIL_POSITION_OFFSET as u64,
+            &tail.to_le_bytes(),
+        );
+    }
+
+    fn producer(h: &Harness) -> Producer {
+        CommandRing::open(h.dir.path(), true)
+            .expect("the ring")
+            .producer(spec::DRIVER_TIMEOUT)
+            .expect("a producer")
+    }
+
+    fn living(h: &Harness) -> Vec<i64> {
+        h.conductor.clients.iter().map(|client| client.id).collect()
+    }
+
+    /// Runs the driver for `ticks` tenths of a second, in which `senders` send a
+    /// keepalive each half second. Returns the tenth, counted from the call, in which a
+    /// client was given up, for each.
+    fn run(h: &mut Harness, producer: &mut Producer, ticks: i64, senders: &[i64]) -> Vec<i64> {
+        let mut given_up = Vec::new();
+        for tick in 1..=ticks {
+            h.now += 100 * MS;
+            let now = h.now;
+            if tick % 5 == 0 {
+                for client_id in senders {
+                    send(producer, *client_id, now);
+                }
+            }
+            let before = h.conductor.clients.len();
+            h.conductor.duty_cycle(now);
+            for _ in h.conductor.clients.len()..before {
+                given_up.push(tick);
+            }
+        }
+        given_up
+    }
+
+    /// A client is killed between claiming a command and committing it, at second 7 of two
+    /// others, which send a keepalive every 500 ms behind it. The driver reads none of them
+    /// until it has unblocked the ring, 10 s later, and their time runs out before that. It
+    /// gives up the one that died, and no other (ADR 0240).
+    #[test]
+    fn a_client_that_dies_in_a_command_ends_no_other_client() {
+        let mut h = Harness::new("ring-dead-claim");
+        let mut ring = producer(&h);
+        assert_eq!(run(&mut h, &mut ring, 69, &[7, 8, 9]), []);
+        let now = h.now;
+        leave_a_claim(&mut ring, 7, now);
+        let given_up = run(&mut h, &mut ring, 400, &[8, 9]);
+        assert_eq!(living(&h), [8, 9], "the two that live; {given_up:?}");
+        assert_eq!(h.counter(CLIENT_TIMED_OUT), 1);
+        assert_eq!(h.counter(COMMAND_RING_UNBLOCKED), 1);
+    }
+
+    /// Many clients are killed together, each inside a command, as when a container is
+    /// stopped. All of them are given up, and the one that lives is not.
+    #[test]
+    fn clients_that_die_together_in_their_commands_end_no_other_client() {
+        let mut h = Harness::new("ring-many-dead-claims");
+        let mut ring = producer(&h);
+        let dying: Vec<i64> = (100..140).collect();
+        for client_id in dying.iter().chain(&[8]) {
+            let now = h.now;
+            send(&mut ring, *client_id, now);
+        }
+        assert_eq!(run(&mut h, &mut ring, 20, &[8]), []);
+        assert_eq!(h.conductor.clients.len(), 41);
+        for client_id in &dying {
+            let now = h.now;
+            leave_a_claim(&mut ring, *client_id, now);
+        }
+        let given_up = run(&mut h, &mut ring, 300, &[8]);
+        assert_eq!(living(&h), [8], "{given_up:?}");
+        assert_eq!(given_up.len(), 40);
+        assert!(
+            *given_up.last().expect("some") <= 150,
+            "one unblock timeout for all the claims, and not one for each: {given_up:?}"
+        );
+        assert_eq!(h.counter(COMMAND_RING_UNBLOCKED), 40);
+    }
+
+    /// The bound of `spec/client-protocol.md`, "Liveness and timeouts": a client that
+    /// ended is given up at most 30 s after its last command was read, its own timeout and
+    /// two unblock timeouts. Here is the worst case: a claim is left just before its time
+    /// runs out, and a second one just after the driver has made its mark at the first.
+    #[test]
+    fn a_client_that_ended_is_given_up_within_thirty_seconds() {
+        let mut h = Harness::new("ring-bound");
+        let mut ring = producer(&h);
+        let now = h.now;
+        send(&mut ring, 7, now);
+        assert_eq!(
+            run(&mut h, &mut ring, 1, &[]),
+            [],
+            "its last command is read"
+        );
+        assert_eq!(living(&h), [7]);
+        assert_eq!(run(&mut h, &mut ring, 98, &[]), []);
+        let now = h.now;
+        leave_a_claim(&mut ring, 8, now);
+        assert_eq!(run(&mut h, &mut ring, 1, &[]), [], "the mark is made");
+        let now = h.now;
+        leave_a_claim(&mut ring, 9, now);
+        // 9.9 s are gone.
+        let given_up = run(&mut h, &mut ring, 400, &[]);
+        assert_eq!(living(&h), []);
+        assert!(
+            (198..=202).contains(&given_up[0]),
+            "30 s, give or take the test's tenths: {given_up:?}"
+        );
+    }
+
+    /// Every client died, and the last one between the two stores of its claim. Nobody
+    /// claims behind it, so the head never reaches the tail, and the clients are given up
+    /// all the same.
+    #[test]
+    fn clients_that_all_died_are_given_up_behind_a_tail_with_no_claim() {
+        let mut h = Harness::new("ring-moved-tail");
+        let mut ring = producer(&h);
+        assert_eq!(run(&mut h, &mut ring, 20, &[7, 8]), []);
+        leave_a_moved_tail(&h);
+        let given_up = run(&mut h, &mut ring, 110, &[]);
+        assert_eq!(living(&h), [], "{given_up:?}");
+        assert_eq!(h.counter(COMMAND_RING_UNBLOCKED), 0, "nothing was written");
+    }
+
+    /// The same moved tail, beside a client that lives: its next keepalive bounds the gap.
+    #[test]
+    fn a_tail_with_no_claim_ends_no_client_that_lives() {
+        let mut h = Harness::new("ring-moved-tail-living");
+        let mut ring = producer(&h);
+        assert_eq!(run(&mut h, &mut ring, 20, &[7, 8]), []);
+        leave_a_moved_tail(&h);
+        let given_up = run(&mut h, &mut ring, 400, &[8]);
+        assert_eq!(living(&h), [8], "{given_up:?}");
+        // It is not one that was given up and then registered again by its next keepalive.
+        assert_eq!(
+            h.counter(CLIENT_TIMED_OUT),
+            1,
+            "client 7 alone: {given_up:?}"
+        );
+        assert_eq!(h.counter(COMMAND_RING_UNBLOCKED), 1);
+    }
+
+    /// A ring that is never empty keeps no client that ended: the driver waits for what
+    /// the ring held when the client's time ran out, and for nothing that came after.
+    #[test]
+    fn a_ring_that_is_never_empty_keeps_no_client_that_ended() {
+        let mut h = Harness::new("ring-never-empty");
+        let mut ring = producer(&h);
+        let now = h.now;
+        send(&mut ring, 7, now);
+        let mut given_up = None;
+        for tick in 1..=150i64 {
+            h.now += 100 * MS;
+            let now = h.now;
+            // More in each cycle than a cycle reads, so the backlog grows.
+            for _ in 0..COMMANDS_PER_CYCLE + 4 {
+                send(&mut ring, 8, now);
+            }
+            h.conductor.duty_cycle(now);
+            assert!(ring_size(&h) > 0, "never empty");
+            if given_up.is_none() && !living(&h).contains(&7) {
+                given_up = Some(tick);
+            }
+        }
+        let given_up = given_up.expect("given up");
+        assert!((101..=135).contains(&given_up), "{given_up}");
+        assert_eq!(living(&h), [8]);
+    }
+
+    fn ring_size(h: &Harness) -> i64 {
+        h.conductor.consumer.producer_position() - h.conductor.consumer.consumer_position()
+    }
+
+    /// The driver's host was busy, and a client's keepalive lies behind more commands than
+    /// one cycle reads when its time runs out. It is heard first.
+    #[test]
+    fn a_keepalive_behind_more_commands_than_a_cycle_reads_is_heard() {
+        let mut h = Harness::new("ring-backlog");
+        let mut ring = producer(&h);
+        let now = h.now;
+        send(&mut ring, 7, now);
+        send(&mut ring, 8, now);
+        assert_eq!(run(&mut h, &mut ring, 1, &[]), []);
+        h.now += spec::nanos(spec::CLIENT_LIVENESS_TIMEOUT) + MS;
+        let now = h.now;
+        for _ in 0..3 * COMMANDS_PER_CYCLE {
+            send(&mut ring, 8, now);
+        }
+        send(&mut ring, 7, now);
+        for _ in 0..5 {
+            h.conductor.duty_cycle(now);
+        }
+        assert_eq!(living(&h), [7, 8]);
+        assert_eq!(h.counter(CLIENT_TIMED_OUT), 0);
+    }
+
+    /// A client that lives stood still inside a command for longer than the unblock
+    /// timeout, and goes on: its command is refused, it is given up as one that was silent
+    /// for that long, and no other client is.
+    #[test]
+    fn a_client_that_stood_still_in_a_command_is_told_when_it_goes_on() {
+        let mut h = Harness::new("ring-stood-still");
+        let mut ring = producer(&h);
+        let mut stopped = producer(&h);
+        assert_eq!(run(&mut h, &mut ring, 20, &[7, 8]), []);
+        let (type_id, _, length) = keepalive_bytes(7);
+        let claim = stopped.try_claim(type_id, length, h.now).expect("a claim");
+        run(&mut h, &mut ring, 150, &[8]);
+        assert_eq!(living(&h), [8]);
+        assert!(matches!(
+            claim.commit(),
+            Err(CommandRingError::Unblocked { .. })
+        ));
+        run(&mut h, &mut ring, 50, &[8]);
+        assert_eq!(living(&h), [8]);
+        assert_eq!(h.counter(CLIENT_TIMED_OUT), 1);
+    }
+
+    /// A ring that the driver found corrupt is read no more, so there is nothing to wait
+    /// for: a client whose time is out is given up at once.
+    #[test]
+    fn a_corrupt_ring_keeps_no_client_that_ended() {
+        let mut h = Harness::new("ring-corrupt-timeout");
+        let mut ring = producer(&h);
+        assert_eq!(run(&mut h, &mut ring, 5, &[7]), []);
+        let now = h.now;
+        leave_a_claim(&mut ring, 7, now);
+        h.conductor.ring_corrupt = true;
+        let given_up = run(&mut h, &mut ring, 110, &[]);
+        assert_eq!(living(&h), []);
+        assert_eq!(given_up, [101]);
     }
 
     /// The driver takes a gone client's lock while a command the client wrote is still

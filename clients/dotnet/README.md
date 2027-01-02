@@ -140,7 +140,11 @@ beside the leader (`spec/cluster.md`, "Sessions"). `client.ConnectCluster(member
 responseChannel)` opens one and returns a `ClusterSession`. `members` is the members
 string the cluster's members were started with (`docs/how-to/run-a-cluster.md`), and
 `responseChannel` a channel of this host for the cluster's answers,
-`cavalry:udp?endpoint=<host>:<port>`. The call returns once the leader has opened the
+`cavalry:udp?endpoint=<host>:<port>`. Give each open session a response channel of its
+own: two sessions with two clusters on one channel take each other's replies, and nothing
+refuses the second
+([ADR 0230](../../docs/decisions/0230-give-each-cluster-session-a-response-channel-of-its-own.md)).
+The call returns once the leader has opened the
 session and waits for that for 20 s at most; it throws `CavalryException` with
 `Abi.ERR_CLUSTER_MEMBERS`, `ERR_CLUSTER_REFUSED`, `ERR_CLUSTER_VERSION` or
 `ERR_CLUSTER_CONNECT_TIMEOUT`.
@@ -544,7 +548,7 @@ cargo build --release -p cavalry --bin cavalry   # the driver
 cargo build --release -p cavalry-ffi --lib       # libcavalry_ffi, which Abi loads
 target/release/cavalry run &                     # one driver per host
 dotnet run --project clients/dotnet/example      # builds the library and the program, then runs it
-kill -TERM %1
+kill -TERM $!
 ```
 
 ```csharp

@@ -45,7 +45,8 @@ use cavalry_proto::cluster::{
     INGRESS_STREAM_ID, LOG_RECORDINGS_FILE_PREFIX, LOG_RECORDINGS_TMP_SUFFIX, LOG_REPLAY_STREAM_ID,
     LOG_STREAM_ID, LogRecording, LogRecordingsError, MAX_LOG_RECORDINGS_LENGTH, MAX_MEMBERS,
     MAX_TIMER_EVENTS_PER_DUTY_CYCLE, MembersError, Message, PROTOCOL_VERSION,
-    SERVICE_SNAPSHOT_STREAM_ID, SNAPSHOT_STREAM_ID, Stream, parse_members, write_log_recordings,
+    SERVICE_SNAPSHOT_STREAM_ID, SNAPSHOT_STREAM_ID, Stream, TURNED_AWAY_RECORDINGS, parse_members,
+    write_log_recordings,
 };
 use cavalry_proto::udp::UDP_TERM_LENGTH;
 use cavalry_shm::counters::CounterId;
@@ -106,11 +107,6 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(1);
 /// How many of the recordings of the log it has stopped a member keeps for replays:
 /// the last this many, the oldest forgotten when one more stops (ADR 0091).
 const KEPT_RECORDINGS: usize = 1024;
-
-/// How many recordings of earlier runs' log publications a member that leads holds while it
-/// asks for the recording of its own ([`Io::add_log`]; ADR 0231). Each is of a run of this
-/// member whose process was killed within the client liveness timeout, 10 s.
-const TURNED_AWAY_RECORDINGS: usize = 16;
 /// No sync asked for yet: no position a recording has written.
 const NO_SYNC_ASKED: i64 = -1;
 /// The snapshot interval: how far a leader's log grows past the last cluster action
@@ -772,9 +768,10 @@ impl core::fmt::Display for RaftError {
                 f,
                 "member stopped ({reason}): this member leads, and its driver holds the log \
                  publications of {held} or more earlier runs of it, each of a process that \
-                 was killed less than 10 s ago, so the member does not reach the recording of \
+                 was killed a short time ago, so the member does not reach the recording of \
                  its own and appends nothing. Call do_work again, which tries it again: the \
-                 driver removes each 10 s after its process ended. If this repeats, find what \
+                 driver removes each 10 s after its process ended, or up to 30 s after it where \
+                 a client was killed inside a command. If this repeats, find what \
                  kills the member's process again and again; see {DOC_LOG}"
             ),
             RaftError::StopTimeout { recording_id } => write!(

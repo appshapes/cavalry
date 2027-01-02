@@ -426,6 +426,207 @@ fn a_live_claim_is_never_unblocked_before_the_timeout() {
     );
 }
 
+/// A host's processes are killed together and leave many claims at once (ADR 0240). They
+/// are all as old, so they cost one unblock timeout together. A claim made after that
+/// moment has a whole timeout of its own, and what is in the ring at any moment is read or
+/// padded within two.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn claims_left_at_one_moment_cost_one_timeout_together() {
+    const LEFT: usize = 100;
+    let dir = Dir::new("many-claims");
+    let ring = CommandRing::create(dir.path(), C).unwrap();
+    let mut consumer = ring.consumer(TIMEOUT).unwrap();
+    let mut producer = CommandRing::open(dir.path(), true)
+        .unwrap()
+        .producer(TIMEOUT)
+        .unwrap();
+    let start = now();
+    let timeout = TIMEOUT.as_nanos() as i64;
+
+    for _ in 0..LEFT {
+        std::mem::forget(producer.try_claim(2, 8, now()).unwrap());
+    }
+    assert_eq!(consumer.unblock(start).unwrap(), UnblockOutcome::NoAction);
+    // After the mark: a command of a client that lives, and one more claim.
+    producer.write(3, b"living", now()).unwrap();
+    std::mem::forget(producer.try_claim(4, 8, now()).unwrap());
+    producer.write(5, b"behind", now()).unwrap();
+
+    let mut seen = Vec::new();
+    let mut cycle = |at: i64| {
+        let outcome = consumer.unblock(at).unwrap();
+        consumer.read(16, |type_id, _| seen.push(type_id)).unwrap();
+        (outcome, seen.clone())
+    };
+    assert_eq!(
+        cycle(start + timeout - 1),
+        (UnblockOutcome::NoAction, vec![])
+    );
+    for left in 0..LEFT {
+        let (outcome, _) = cycle(start + timeout);
+        assert!(
+            matches!(outcome, UnblockOutcome::Unblocked { length: 16, .. }),
+            "claim {left}: {outcome:?}"
+        );
+    }
+    // The living client's command is read at once, and the later claim stops the head.
+    assert_eq!(cycle(start + timeout), (UnblockOutcome::NoAction, vec![3]));
+    assert_eq!(
+        cycle(start + 2 * timeout - 1),
+        (UnblockOutcome::NoAction, vec![3]),
+        "the later claim has a whole timeout from the new mark"
+    );
+    let (outcome, seen) = cycle(start + 2 * timeout);
+    assert!(matches!(
+        outcome,
+        UnblockOutcome::Unblocked { length: 16, .. }
+    ));
+    assert_eq!(seen, vec![3, 5]);
+    assert_eq!(ring.size(), 0);
+}
+
+/// A client moved the tail and died before it stored its claim word, and nobody claimed
+/// behind it. The driver writes nothing there, and its answer says that nothing committed
+/// is unread. The next claim bounds the gap.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_tail_moved_with_no_claim_word_is_nothing_sent() {
+    let dir = Dir::new("nothing-sent");
+    let ring = CommandRing::create(dir.path(), C).unwrap();
+    let mut consumer = ring.consumer(TIMEOUT).unwrap();
+    let start = now();
+    let timeout = TIMEOUT.as_nanos() as i64;
+    patch(
+        &dir,
+        u64::from(C) + TAIL_POSITION_OFFSET as u64,
+        &24i64.to_le_bytes(),
+    );
+
+    assert_eq!(consumer.unblock(start).unwrap(), UnblockOutcome::NoAction);
+    assert_eq!(
+        consumer.unblock(start + timeout - 1).unwrap(),
+        UnblockOutcome::NoAction,
+        "not before the timeout"
+    );
+    assert_eq!(
+        consumer.unblock(start + timeout).unwrap(),
+        UnblockOutcome::NothingSent
+    );
+    assert_eq!(ring.consumer_position(), 0, "nothing was written or read");
+
+    let mut producer = CommandRing::open(dir.path(), true)
+        .unwrap()
+        .producer(TIMEOUT)
+        .unwrap();
+    producer.write(3, b"after", now()).unwrap();
+    assert_eq!(
+        consumer.unblock(start + timeout).unwrap(),
+        UnblockOutcome::Unblocked {
+            index: 0,
+            length: 24
+        }
+    );
+    let mut seen = Vec::new();
+    consumer.read(16, |type_id, _| seen.push(type_id)).unwrap();
+    assert_eq!(seen, vec![3]);
+    assert_eq!(ring.size(), 0);
+}
+
+/// A client that lives has moved the tail a moment ago, behind a dead client's place with
+/// no claim word, and a third one has committed behind both. The unblock of the dead one's
+/// place does not reach over the living one's: it ends at the mark.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_padding_covers_no_claim_past_the_mark() {
+    let dir = Dir::new("past-the-mark");
+    let ring = CommandRing::create(dir.path(), C).unwrap();
+    let mut consumer = ring.consumer(TIMEOUT).unwrap();
+    let mut third = CommandRing::open(dir.path(), true)
+        .unwrap()
+        .producer(TIMEOUT)
+        .unwrap();
+    let start = now();
+    let timeout = TIMEOUT.as_nanos() as i64;
+    let tail = u64::from(C) + TAIL_POSITION_OFFSET as u64;
+
+    patch(&dir, tail, &24i64.to_le_bytes());
+    assert_eq!(consumer.unblock(start).unwrap(), UnblockOutcome::NoAction);
+    patch(&dir, tail, &48i64.to_le_bytes());
+    third.write(3, b"third", now()).unwrap();
+    assert_eq!(
+        consumer.unblock(start + timeout).unwrap(),
+        UnblockOutcome::Unblocked {
+            index: 0,
+            length: 24
+        }
+    );
+    let read = consumer.read(16, |_, _| panic!("not yet")).unwrap();
+    assert_eq!((read.bytes, read.stop), (24, ReadStop::Unclaimed));
+    assert_eq!(
+        consumer.unblock(start + timeout).unwrap(),
+        UnblockOutcome::NoAction,
+        "the living client's place has a timeout of its own"
+    );
+
+    // It stores its claim, its message and its commit.
+    patch(&dir, 24 + 8, b"sixteen bytes!!!");
+    patch(&dir, 24, &RecordHeader::new(24, 2).encode());
+    let mut seen = Vec::new();
+    consumer.read(16, |type_id, _| seen.push(type_id)).unwrap();
+    assert_eq!(seen, vec![2, 3]);
+    assert_eq!(ring.size(), 0);
+}
+
+/// **A known fault, held here as it is today: work item 957.** What a client stored behind
+/// the head stays there, and one lap later it stands in the way of the others. The test
+/// writes the late client's stores itself, since no test can stop a process between two
+/// instructions. The mend of 957 turns this around.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_record_behind_the_head_corrupts_the_ring_a_lap_later() {
+    let dir = Dir::new("a-lap-later");
+    let ring = CommandRing::create(dir.path(), C).unwrap();
+    let mut consumer = ring.consumer(TIMEOUT).unwrap();
+    let mut other = CommandRing::open(dir.path(), true)
+        .unwrap()
+        .producer(TIMEOUT)
+        .unwrap();
+    let start = now();
+    let timeout = TIMEOUT.as_nanos() as i64;
+    let message = [0x5A; 16];
+
+    // The late client has moved the tail for a message of 100 bytes and stands still.
+    patch(
+        &dir,
+        u64::from(C) + TAIL_POSITION_OFFSET as u64,
+        &112i64.to_le_bytes(),
+    );
+    other.write(3, &message, now()).unwrap();
+    consumer.unblock(start).unwrap();
+    assert!(matches!(
+        consumer.unblock(start + timeout).unwrap(),
+        UnblockOutcome::Unblocked { length: 112, .. }
+    ));
+    let read = consumer.read(16, |_, _| {}).unwrap();
+    assert_eq!(read.messages, 1, "the other client's");
+
+    // It goes on. Each word that it stores over is 0, so nothing refuses it.
+    patch(&dir, 8, &[0xA5; 100]);
+    patch(&dir, 0, &RecordHeader::new(108, 2).encode());
+
+    let mut late = 0;
+    let corrupt = (0..C / 24 + 8).find_map(|_| {
+        let _ = other.write(3, &message, now());
+        consumer
+            .read(16, |type_id, _| late += i32::from(type_id == 2))
+            .err()
+    });
+    assert_eq!(late, 1, "read as a new command, a lap late");
+    let corrupt = corrupt.expect("the ring is corrupt for every client");
+    assert_eq!(corrupt.reason(), "record");
+}
+
 #[test]
 #[cfg_attr(miri, ignore)]
 fn a_ring_has_one_consumer_and_only_its_creator_hands_it_out() {

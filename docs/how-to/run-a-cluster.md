@@ -85,6 +85,15 @@ committed once a quorum, two of three, has it on disk.
   member on a new log directory. That gives up everything the cluster has committed:
   the new cluster holds none of it. Keep the old log directories, which hold the only
   copies, and never start a member of the new cluster on one of them.
+- Before a new cluster starts at the addresses of an old one: every client of the old
+  cluster stopped, and 40 s passed since the last one ended. A client that still holds a
+  session of the old cluster can write into a session of the new one, since no message
+  between them names the cluster
+  ([ADR 0230](../decisions/0230-give-each-cluster-session-a-response-channel-of-its-own.md)).
+  A driver can send what a client that was killed had offered for up to 35 s
+  ([ADR 0240](../decisions/0240-give-up-no-client-that-was-not-heard.md)).
+  Where a client's host was suspended or its clock was set back in those 40 s, stop that
+  host's driver too before you start the new cluster.
 
 ## Steps
 
@@ -176,6 +185,9 @@ committed once a quorum, two of three, has it on disk.
    ```sh
    rm -rf /tmp/cavalry-member-0 /tmp/cavalry-member-0-log /tmp/cavalry-member-1 /tmp/cavalry-member-1-log /tmp/cavalry-member-2 /tmp/cavalry-member-2-log
    ```
+
+   The command removes the six directories of step 3 with every recording in them. Another
+   cluster on this host that was made at the same paths loses its log too.
 
    Without the `rm`, the members start again on the log they kept, as step 7
    shows, and the positions below are higher. Stop the leader that `doctor` names.
@@ -395,7 +407,8 @@ directories](#after-a-quorum-has-lost-its-log-directories) first.
     begins, take this choice and leave this member running: it gives up nothing that the
     cluster has committed.
   - Start the cluster again as a new cluster, to have three members: stop every member,
-    give every member a new log directory, and start them together. That gives up
+    give every member a new log directory, stop the old cluster's clients as
+    "Prerequisites" says, and start the members together. That gives up
     everything the cluster has committed: the new cluster holds none of it. Keep the
     old log directories, which hold the only copies, and never start a member of the
     new cluster on one of them.
@@ -497,7 +510,8 @@ directories](#after-a-quorum-has-lost-its-log-directories) first.
     Do not run the `rm` of step 6, which removes the log. A new cluster gives up
     everything the cluster has committed: it holds none of it. Keep the old log
     directories, which hold the only copies, and never start a member of the new cluster
-    on one of them. From then on, start each member with its new command.
+    on one of them. Stop the old cluster's clients first, as "Prerequisites" says. From
+    then on, start each member with its new command.
   - `too-long`: the consensus module appended an entry longer than its own bound.
     That is a fault of Cavalry: report it, with the message.
 
@@ -681,7 +695,8 @@ directories](#after-a-quorum-has-lost-its-log-directories) first.
   it, and the cluster elects.
 
   If not, start the cluster again as a new cluster: stop every member, give every member
-  a new log directory, and start them together. That gives up the entries the cluster
+  a new log directory, stop the old cluster's clients as "Prerequisites" says, and start
+  the members together. That gives up the entries the cluster
   held from those first moments, and some or all of them can be committed and answered
   to a client. Keep the old log directories: one of them can hold the only copy. This
   page has no step yet that takes it back into a cluster. Never start a member of the
@@ -1015,12 +1030,13 @@ directories](#after-a-quorum-has-lost-its-log-directories) first.
     was lost, no voter that runs holds an entry: whatever the cluster committed is on
     the lost leader alone. If you still have that leader's log directory, and it was not
     started on another one since, start it again on the directory it had. If it was
-    started on another one, and the cluster is not a new one, do what [After a quorum has
-    lost its log directories](#after-a-quorum-has-lost-its-log-directories) says. If the
-    directory stays lost, start the cluster again as a new cluster, every member on a
-    new log directory, which gives up what that leader held: everything the cluster
-    committed. Keep the old log directories, and never start a member of the new
-    cluster on one of them.
+    started on another one, do what [After a quorum has lost its log
+    directories](#after-a-quorum-has-lost-its-log-directories) says, and in a new cluster
+    the step of "A new cluster can elect no leader", above. If the directory stays lost,
+    start the cluster again as a new cluster, every member on a new log directory, which
+    gives up what that leader held: everything the cluster committed. Stop the old
+    cluster's clients first, as "Prerequisites" says. Keep the old log directories, and
+    never start a member of the new cluster on one of them.
   - When you have only now started a new cluster, every voter runs, none leads, and the
     first leader lost its log directory, or the recordings in it were deleted: do the
     step of "A new cluster can elect no leader", above.
@@ -1060,7 +1076,7 @@ directories](#after-a-quorum-has-lost-its-log-directories) first.
        up all. When a voter without this line has such a log, stop nothing, and keep
        every log directory: this version has no step for it. What is left is a new
        cluster, every member on a new log directory, which gives up everything that this
-       one committed.
+       one committed. Stop the old cluster's clients first, as "Prerequisites" says.
 
     Do not choose between the two steps by the positions. Two logs are compared by their
     last term first, and `cavalry doctor` cannot show that term for a member that has no
@@ -1078,7 +1094,8 @@ directories](#after-a-quorum-has-lost-its-log-directories) first.
     or of every voter's that is left when the log directories of the others are gone for
     good: every voter that runs prints this line, and nobody leads. Nothing ends that by
     itself. Start the cluster again as a new cluster, every member on a new log
-    directory, which gives up everything the cluster committed.
+    directory, which gives up everything the cluster committed. Stop the old cluster's
+    clients first, as "Prerequisites" says.
   - The only voter of a cluster leads with the log it has left, and prints this line from
     then on. A cluster of one member commits nothing, with this line or without it.
 
@@ -1122,7 +1139,8 @@ directories](#after-a-quorum-has-lost-its-log-directories) first.
     begins, take this choice and leave this member running: it gives up nothing that the
     cluster has committed.
   - Start the cluster again as a new cluster, to have three members: stop every member,
-    give every member a new log directory, and start them together. That gives up
+    give every member a new log directory, stop the old cluster's clients as
+    "Prerequisites" says, and start the members together. That gives up
     everything the cluster has committed: the new cluster holds none of it. Keep the
     old log directories, which hold the only copies, and never start a member of the
     new cluster on one of them.
@@ -1270,10 +1288,13 @@ directories](#after-a-quorum-has-lost-its-log-directories) first.
   it for a moment. If it stays, look for `WARN recording-write-failed` and check the disk of
   the log directory. Then read [Before you stop a member](#before-you-stop-a-member), and
   start this member again on its log directory.
-- `member stopped (earlier-publications)`: this member leads, and its process was killed 16
-  times or more in the last 10 s while it led. Its driver still holds the log publications
-  of those runs, and the member waits until the driver has removed them. Call `do_work`
-  again. If it repeats, find what kills the process. Only a program that embeds a member as a
+- `WARN cluster-earlier-publications`, and the error `member stopped (earlier-publications)`
+  that `do_work` returns to the member's program: this member was elected to lead, and its
+  process was killed 16 times or more in the last 10 s while it led or began to lead. That
+  time can be up to 30 s where a client was killed inside a command to the driver. Its
+  driver still holds the log publications of those runs, and the member appends nothing
+  until the driver has removed them. Call `do_work` again. Both end once the member leads. If they come back, find
+  what kills the process. Only a program that embeds a member as a
   client of a driver in another process can meet this, and not `cavalry run`, which holds both
   in one process ([ADR
   0231](../decisions/0231-have-a-leader-record-its-own-publication-alone.md)).
@@ -1312,9 +1333,12 @@ parts, for the member that you move and for every other one:
 target/release/cavalry doctor --dir <driver directory> --log-dir <the member's log directory>
 ```
 
-Without `--log-dir` it reads the default directory. When the member does not run on that one
-and is stopped, nothing there tells `doctor` that a member is concerned. It can then say to
-use another log directory, or to purge a recording. Do neither for a member.
+Without `--log-dir` it reads the directory that the driver in `--dir` records into, or did
+last. It reads the default directory when that driver's counters file is gone or names no
+log directory, when the path is over 110 bytes, and when the path does not lead to the
+driver's log from where you run `doctor`. When the member does not run on the default one,
+nothing there tells `doctor` that a member is concerned. It can then say to use another log
+directory, or to purge a recording. Do neither for a member.
 
 ### Delete a member's older snapshots
 
@@ -1417,8 +1441,8 @@ again when no answer comes.
    leave the other members running, and read the entry above on what `doctor` prints.
 9. Keep the old directory until then, and until the copy is known to be on the disk: the
    copy's last step says when that is. Then remove it, so that nobody starts a member on it
-   and no command reads it. It is often the default one, which `cavalry record` and `cavalry
-   doctor` read without `--log-dir`.
+   and no command reads it. It is often the default one, on which a member starts again that
+   is started without `--log-dir` and `CAVALRY_LOG_DIR`.
 10. **Move the next member only once this one's copy is known to be on its disk.** When two
     members run on copies that are not, one loss of power on both hosts can leave too few
     members that may start again.
@@ -1503,10 +1527,10 @@ recording is a member's. What it refuses, it does not send, and it says why:
 - All four are refused for the newest snapshot of the member and of its service. An older
   one can go while the member runs, its service has started from a snapshot, and no start
   passed one over.
-- When the driver hosts a member, the command has to know the member's log directory.
-  Name it with `--log-dir` when it is not the default one.
+- The command reads the log directory that the driver says it records into, and needs no
+  `--log-dir`. When you name another one, it refuses.
 - While the member records no live log, every cut on that driver is refused, a recording of
-  another program included, since nothing shows then which directory is the member's. That
+  another program included, since nothing shows then which recordings are the member's. That
   is so in an election, while the member catches up, and once its recording stopped on a
   full disk. Wait until `cavalry doctor` says `election closed`. When that does not come
   within five minutes, read the entry above on what `doctor` prints for the member. When
@@ -1514,7 +1538,7 @@ recording is a member's. What it refuses, it does not send, and it says why:
   program, read [Before you stop a member](#before-you-stop-a-member), and start `cavalry
   run` again. When the disk is full, move the member as above.
 
-**Four ways stay open, and nothing refuses them:**
+**Two ways stay open, and nothing refuses them:**
 
 - **A program that calls the client's functions itself,** such as
   `Cavalry::purge_recording`, cuts whatever it names. A job that removes old recordings by
@@ -1522,17 +1546,6 @@ recording is a member's. What it refuses, it does not send, and it says why:
   rule for such a program, in the step that cuts a recording.
 - **Files removed by hand, or an older copy of the log directory put back.** The command
   has no part in it, and a start does not see every case of it.
-- **A driver that records into a member's log directory and does not run as that
-  member:** it was started without the cluster's settings, or its member is still
-  starting. The command then reads the directory that you name with `--log-dir`, or the
-  default one. When that is another directory than the driver's, the cut goes through.
-  Always name the driver's. Work item 860 is to have the driver say it.
-- **An older log directory of the same member,** left behind when the member was started
-  on a copy or on a new directory. It is often the default one, which the command reads
-  without `--log-dir`. The command nearly always sees that the member does not run on it.
-  It can take it for the right one when the member was killed on it, and the recording of
-  the live log has the same id and comes from the same leader's session in both. Always
-  name the directory that the member runs on.
 
 A member that has lost its newest snapshot starts from an older one, or reads its log
 from position 0. Where its log no longer reaches back that far, it cannot run. After whole
@@ -1654,13 +1667,15 @@ says, no seed lost an entry that was committed since or that a kept log held, an
 differed at the end. Where no voter had been started on an empty directory, the found one
 brought back what it held, each time. In the one state of step 2 it did so too, and no
 member led before it was back. Where the last leader had run on an empty directory
-meanwhile, another leader was elected in up to 285 of 300. Three things lost committed
-entries in such runs: to stop a voter that kept its log while voters ran that were
-started on empty directories, to promote a standby on its old log, and to start a member
-on a found directory after a leader was elected without it. The other rules are
-precautions, and no run here shows a loss from one of them alone. Work item 909 is to
-bring steps that use a found directory in more cases. None of this was made on running
-drivers.
+meanwhile, another leader was elected in up to 285 of 300. The runs of that one state,
+and runs in which a found directory costs committed entries, are in the test
+`crates/cavalry-raft/tests/found_log_directory.rs`. Its first lines say how to run all
+300 seeds. Three things lost committed entries in such runs: to stop a voter that kept
+its log while voters ran that were started on empty directories, to promote a standby on
+its old log, and to start a member on a found directory after a leader was elected
+without it. The other rules are precautions, and no run here shows a loss from one of
+them alone. Work item 909 is to bring steps that use a found directory in more cases.
+None of this was made on running drivers.
 
 ## When a recording of a member's log was deleted
 
@@ -1864,7 +1879,8 @@ that no other voter prints `WARN cluster.vote_floor`, as below.
   on an empty directory takes no leader before it has heard every other voter. Two ways
   are left. The cluster runs on as it is, and then no member may fail. Or you start a
   new cluster, every member on a new log directory, which gives up everything that this
-  one committed. Keep the old directories in both.
+  one committed. Stop the old cluster's clients first, as "Prerequisites" says. Keep the
+  old directories in both.
 - **It was done on more than one member.** First take each of them by itself through the
   case "The member was started again on the old directory", above, and count only those
   that it does not clear. When one is left, its case is yours. When more are left, stop

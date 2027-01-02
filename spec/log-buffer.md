@@ -91,7 +91,7 @@ The rest of the page. A field written after creation has a 128-byte slot of its 
 | 256 | 8 | tail counter 1 | i64 | as tail counter 0 | as tail counter 0 | as tail counter 0 |
 | 384 | 8 | tail counter 2 | i64 | as tail counter 0 | as tail counter 0 | as tail counter 0 |
 | 512 | 4 | active term count | i32 | a publisher or the driver, at rotation, with a compare-and-swap | publishers, the driver, with acquire loads | 0 to 2^31 − 1; the tail counter of partition (count modulo 3) holds term id initial term id + count |
-| 640 | 8 | end of stream position | i64 | the driver, with a release store | subscribers, with acquire loads | 2^63 − 1 while the publication is open; its final position once it is closed |
+| 640 | 8 | end of stream position | i64 | the driver, with a release store | subscribers, with acquire loads | 2^63 − 1 while the publication is open; its final position once it is closed, or 2^63 − 1 still where its tail is damaged, or a frame's length is impossible, and nobody knows it ("The driver", "Checks") |
 | 704 | 4 | is connected | i32 | the driver, with a release store | publishers | 0 or 1: whether at least one subscriber has a position on this log |
 | 708 | 3388 | reserved | bytes | the creator | nobody | written as 0, never read |
 
@@ -224,10 +224,10 @@ stream position, when it knows one, before it sends `unavailable image`.
    more. A frame that arrived behind a gap is not delivered, and is not looked for.
 5. Otherwise the image went `unread`.
 
-It looks at the frame before it compares the positions, because the driver closes a
-publication whose tail is outside its bound at the consumer position ("The driver",
-"Checks"), which is below what the publisher wrote. What the subscriber reports is in
-`spec/client-protocol.md`, "An image that goes" (ADR 0220).
+It looks at the frame before it compares the positions, so that a message that was there
+and not read is told as `unread` also where the driver stored no end of stream position, as
+for a publication whose tail is outside its bound ("The driver", "Checks"; ADR 0235). What
+the subscriber reports is in `spec/client-protocol.md`, "An image that goes" (ADR 0220).
 
 A read may be bounded by a limit position: it stops, as at a length of 0, before the
 first frame that begins at or past the limit, whether that frame is committed or not. A
@@ -368,6 +368,22 @@ limit and the cleaning in the same way (`spec/udp.md`, "The sender"; ADR 0041, A
   other bytes with plain stores, and then stores 0 in the first eight bytes again with a
   release store, so a reader that loads a frame length of 0 never sees a half-cleaned
   frame. The clean position becomes the end of the range.
+
+  It cleans no claim that is open. The consumer position can pass one: a subscriber joins
+  at the producer position, as a recording does that is the publication's first reader,
+  and is then the slowest, or the only one. The claim's publisher can write into its place
+  until it commits. So before it cleans, the driver goes from frame to frame, from the end
+  of the last frame it found committed. It loads each frame length with an acquire load,
+  and cleans nothing from the first place on that is below the consumer position and whose
+  length is negative or 0. A length of 0 there is a claim whose header is not written yet,
+  and not a place that nobody claimed: the consumer position is at or below a tail that the
+  driver or a reader has loaded, and every place below a tail has been claimed. For the
+  limit the claim then counts as one more reader that stands at it: the other publishers
+  can go on for a window past it, and are then told `back pressured`, as if the earlier
+  subscriber still stood there. A claim at which the cleaning has stood for one second
+  adds one to `publication.cleaning_held`, once. A length that no frame can have at its
+  place adds one to `log_buffer.rejected_frame`, and the driver closes the publication as
+  for a tail outside its bound, with the same end ("Checks"; ADR 0237).
 - **Unblocking.** A publisher that claimed and died, or never committed, leaves a frame
   length that is negative or 0 at the consumer position while the producer position is
   beyond it or the active term count is beyond the consumer position's term count. When
@@ -380,6 +396,12 @@ limit and the cleaning in the same way (`spec/udp.md`, "The sender"; ADR 0041, A
   frame covers the rest of the term and the driver rotates. If the consumer position is
   the first byte of the term after the active one, the driver only rotates. Each unblock
   adds one to `publication.unblocked`.
+
+  An open claim that the cleaning stands at is unblocked by the same rule, at its own
+  offset, when the cleaning has stood there for the unblock timeout. It comes before the
+  consumer position, which is past it. The publishers can be two terms further on, and the
+  tail of the claim's partition then names a later term. The claim's own term is full, so a
+  length of 0 is scanned to the end of the term (ADR 0237).
 - **Closing.** When the publication is closed it loads the producer position afresh
   and stores it in the end of stream position with a release store, and removes the
   file once every subscriber has reached that position or the publication's linger has
@@ -402,12 +424,24 @@ limit and the cleaning in the same way (`spec/udp.md`, "The sender"; ADR 0041, A
   it: it removes the client's publications, subscriptions and counters as `client
   close` would, and sends `client timeout` with the client's id, the one event that
   tells a client its registrations are gone (`spec/client-protocol.md`, "Events";
-  ADR 0190). A tail outside it adds one to `log_buffer.rejected_tail`, and the driver
-  closes the publication at its consumer position, as at the end of a stream
-  ("Closing"), and evicts no client. A frame that the driver's own readers reject, the
-  sender, a recording and a replay, adds one to `log_buffer.rejected_frame`. A read that
-  a subscriber's client ends with a failure is counted by that client, in a counter of
-  its own, `client.rejected_frames` ("Counters").
+  ADR 0190). A tail is outside it also when it gives a position below one that the driver
+  has loaded before, or that the publication's sender has reached, and at a close when a
+  committed frame stands at it and a second load is not past that frame: a sound tail never
+  goes back. A tail outside it adds one to `log_buffer.rejected_tail`, once for the
+  publication however often the driver meets it, and the driver closes the publication
+  and evicts no client. It no longer knows where the stream ends, so it stores no end of
+  stream position and gives a sender none (`spec/udp.md`, "The sender"), and no reader is
+  told that it read the stream to its end ("Reading"). So a subscriber on this host that
+  has read every message is told `end-not-seen` as well, once the linger has passed. That
+  is meant: nobody knows whether there was more. In the linger the log stays, and a
+  subscriber reads on what was committed. A recording of the publication takes what was
+  committed, and the driver stops it once it has stood still for the linger with no
+  committed frame at its position. A close that
+  finds such a tail does the same. A tail found damaged once stays so for the driver,
+  whatever is stored over it after (ADR 0235). A frame that the driver's own readers
+  reject, the sender, a recording and a replay, adds one to `log_buffer.rejected_frame`. A
+  read that a subscriber's client ends with a failure is counted by that client, in a
+  counter of its own, `client.rejected_frames` ("Counters").
 
 The unblock timeout and the linger are the driver's to specify: 15 s and 5 s
 (`spec/client-protocol.md`, "Liveness and timeouts").
@@ -425,7 +459,8 @@ subscriber's position and the publisher on its limit, the one exception to the c
 file's relaxed rule (ADR 0013). A recording's `recording.position` and
 `recording.synced_position` are the client protocol page's, keyed by the recording id;
 the driver loads `recording.position` with an acquire load before it cleans, as it loads a
-subscriber's position. `publication.unblocked` and the three `log_buffer.rejected_*`
+subscriber's position. `publication.unblocked`, `publication.cleaning_held` and the three
+`log_buffer.rejected_*`
 counters are static.
 
 `client.rejected_frames` counts the reads of one client's subscriptions that failed, for

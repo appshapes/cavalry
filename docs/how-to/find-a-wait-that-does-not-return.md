@@ -130,3 +130,8 @@ lost. It was not seen on Linux, or on macOS 26.3 in a virtual machine, in more t
   On another system a client has no watch: a conductor that is held sends no
   keepalive, and its driver times the client out after 10 s and counts it in
   `client.timed_out`.
+- **A call of a client waits up to 10 s, and the program and its driver are well.**
+  Another client of the same driver was killed or stopped inside a command, and the
+  driver reads nobody's command until it has waited that one out. `cavalry doctor` prints
+  `command_ring.unblocked`. The call ends with a timeout at the longest, and can be made
+  again ([ADR 0240](../decisions/0240-give-up-no-client-that-was-not-heard.md)).

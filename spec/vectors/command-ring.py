@@ -169,15 +169,22 @@ def claim(name, capacity, tail, head, head_cache, message_length):
 
 # ---- unblock ----------------------------------------------------------------------
 
-def unblock(name, capacity, head, tail, lengths):
+def unblock(name, capacity, head, tail, lengths, mark=None):
     """One unblock as spec/command-ring.md, "Unblocking", computes it. `lengths` are the
-    length words at 8-byte steps from the consumer index; words not listed are 0."""
-    inputs = {"capacity": capacity, "head": head, "tail": tail, "lengths": lengths}
+    length words at 8-byte steps from the consumer index; words not listed are 0. `mark`
+    is the tail below which every claim is older than the unblock timeout, and the tail
+    itself where a vector does not say."""
+    mark = tail if mark is None else mark
+    inputs = {"capacity": capacity, "head": head, "tail": tail, "mark": mark, "lengths": lengths}
     vector = {"name": name, "region": "unblock", "inputs": inputs}
     if tail_error(tail, head) or tail - head > capacity:
         vector["error"] = "tail"
         return vector
     if head == tail:
+        vector["fields"] = {"unblocked": False, "record": None}
+        return vector
+    if mark <= head:
+        # Nothing at the head is known to be older than the unblock timeout.
         vector["fields"] = {"unblocked": False, "record": None}
         return vector
     mask = capacity - 1
@@ -208,7 +215,9 @@ def unblock(name, capacity, head, tail, lengths):
         vector["fields"] = {"unblocked": False, "record": None}
         return vector
     # A nonzero word at `index`, or the end of the ring reached with only zeros: the gap
-    # from the consumer index to `index` was claimed and never written.
+    # from the consumer index to `index` was claimed and never written. The padding ends
+    # at the mark when that comes first: a claim past it may be a moment old.
+    index = min(index, consumer_index + mark - head)
     vector["fields"] = {"unblocked": True,
                         "record": {"index": consumer_index, "length": index - consumer_index, "type": PADDING}}
     return vector
@@ -346,6 +355,9 @@ VECTORS = [
     unblock("unblock-gap-before-the-next-record", C, 0, 48, [0, 0, 0, -24]),
     unblock("unblock-gap-to-the-producer-waits", C, 0, 24, [0, 0, 0]),
     unblock("unblock-gap-to-the-end", C, C - 16, C + 24, [0, 0]),
+    unblock("unblock-nothing-past-the-mark", C, 24, 48, [-24], mark=24),
+    unblock("unblock-gap-past-the-mark", C, 0, 72, [0, 0, 0, 0, 0, 0, -24], mark=24),
+    unblock("unblock-gap-to-the-end-past-the-mark", C, C - 48, C + 24, [0, 0, 0, 0, 0, 0], mark=C - 24),
     unblock("unblock-claimed-record-past-the-end", C, C - 16, C + 24, [-32]),
     unblock("unblock-tail-behind-head", C, 24, 0, []),
     unblock("unblock-tail-too-far-ahead", C, 0, 2 * C, []),

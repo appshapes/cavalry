@@ -531,6 +531,7 @@
         "capacity": 4096,
         "head": 0,
         "tail": 0,
+        "mark": 0,
         "lengths": []
       },
       "fields": {
@@ -545,6 +546,7 @@
         "capacity": 4096,
         "head": 0,
         "tail": 24,
+        "mark": 24,
         "lengths": [
           24
         ]
@@ -561,6 +563,7 @@
         "capacity": 4096,
         "head": 0,
         "tail": 24,
+        "mark": 24,
         "lengths": [
           -24
         ]
@@ -581,6 +584,7 @@
         "capacity": 4096,
         "head": 0,
         "tail": 48,
+        "mark": 48,
         "lengths": [
           0,
           0,
@@ -604,6 +608,7 @@
         "capacity": 4096,
         "head": 0,
         "tail": 24,
+        "mark": 24,
         "lengths": [
           0,
           0,
@@ -622,6 +627,7 @@
         "capacity": 4096,
         "head": 4080,
         "tail": 4120,
+        "mark": 4120,
         "lengths": [
           0,
           0
@@ -637,12 +643,83 @@
       }
     },
     {
+      "name": "unblock-nothing-past-the-mark",
+      "region": "unblock",
+      "inputs": {
+        "capacity": 4096,
+        "head": 24,
+        "tail": 48,
+        "mark": 24,
+        "lengths": [
+          -24
+        ]
+      },
+      "fields": {
+        "unblocked": false,
+        "record": null
+      }
+    },
+    {
+      "name": "unblock-gap-past-the-mark",
+      "region": "unblock",
+      "inputs": {
+        "capacity": 4096,
+        "head": 0,
+        "tail": 72,
+        "mark": 24,
+        "lengths": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          -24
+        ]
+      },
+      "fields": {
+        "unblocked": true,
+        "record": {
+          "index": 0,
+          "length": 24,
+          "type": -1
+        }
+      }
+    },
+    {
+      "name": "unblock-gap-to-the-end-past-the-mark",
+      "region": "unblock",
+      "inputs": {
+        "capacity": 4096,
+        "head": 4048,
+        "tail": 4120,
+        "mark": 4072,
+        "lengths": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "fields": {
+        "unblocked": true,
+        "record": {
+          "index": 4048,
+          "length": 24,
+          "type": -1
+        }
+      }
+    },
+    {
       "name": "unblock-claimed-record-past-the-end",
       "region": "unblock",
       "inputs": {
         "capacity": 4096,
         "head": 4080,
         "tail": 4120,
+        "mark": 4120,
         "lengths": [
           -32
         ]
@@ -656,6 +733,7 @@
         "capacity": 4096,
         "head": 24,
         "tail": 0,
+        "mark": 0,
         "lengths": []
       },
       "error": "tail"
@@ -667,6 +745,7 @@
         "capacity": 4096,
         "head": 0,
         "tail": 8192,
+        "mark": 8192,
         "lengths": []
       },
       "error": "tail"

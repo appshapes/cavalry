@@ -489,7 +489,19 @@ until the sender position reaches it. So no image is left waiting for frames tha
 not come, nothing is counted as sent that no receiver took, and what a receiver's image
 begins after is in the recording, for a replay (`spec/client-protocol.md`, "Commands",
 start replay; ADR 0098).
-After the publication is closed
+
+A publication whose tail the driver found damaged, or in which its cleaning met a frame of
+an impossible length (ADR 0237), is closed with an end that nobody knows
+(`spec/log-buffer.md`, "The driver", "Checks"). Its sender goes on for the linger as it did
+before the close: it sends what was committed as far as its limit lets it, answers NAKs,
+and sends heartbeats at the interval, none of them with EOS. At the end of the linger it
+sends no more. So a receiver is never told that such a stream ended whole: its image times
+out at the liveness timeout, counted in `image.timed_out` and not in `image.ended`, and a
+subscriber with no message left at its position is told `end-not-seen`, also one that read
+every message that was committed (`spec/client-protocol.md`, "An image that goes";
+ADR 0235).
+
+After a publication is closed
 it lingers for the linger timeout, sending heartbeats with EOS and answering NAKs; then
 its log is removed. On a channel with an endpoint a status message with the
 end-of-stream flag ends the linger when it arrives, since the one receiver it comes
@@ -516,6 +528,13 @@ send-setup flag is ignored and counted in `sender.status_messages_rejected`: a s
 then would create an image that ends at once, and the heartbeats with EOS already tell
 a receiver with no image that the stream is over. Before the sender position reaches
 it, a closed publication answers one as step 1 says, since frames are still to be sent.
+
+A datagram that arrives at a send endpoint and is no status message, NAK or RTT
+measurement that passes the checks of "What a reader rejects" is dropped and counted in
+`sender.dropped_frames`: a setup frame, a heartbeat and data are a receiver's. One of the
+three for a session and stream that no publication on the endpoint has is dropped and
+counted in `sender.dropped_unknown`. A few of those follow every close, since the receiver
+answers for a moment longer than the sender holds the publication (ADR 0235).
 
 ## The receiver
 
@@ -687,6 +706,51 @@ hands back for a session whose last subscription on the endpoint and stream was 
 while the image was being created is retired at once, as step 5 says, and its record
 freed.
 
+**What tells two senders apart.** The session id does, and nothing else. The receiver finds
+the image of a frame by the endpoint the datagram arrived on, the stream id and the session
+id. It does not compare the source address: it keeps the one of the setup frame, to answer
+to and as the image's source identity. One driver gives no session id to two live
+publications of one stream id (`spec/client-protocol.md`, "Commands"). Two drivers each
+begin at a random i32 and count up from it, so between them nothing but those two numbers
+keeps the ids apart. Two publications of two drivers on one endpoint and stream id that did
+hold one session id at one time would be one session to the receiver. While the image of
+the first lives, the second's setup frames are ignored as the first's are, and it gets no
+status message, so it is never connected. When the receiving driver starts again, the
+second's setup frame can be the one that makes the new image. The first is connected still
+and goes on sending, until it has had no status message for the connection timeout. Its
+data datagrams whose position lies in the image's window are then written into the image
+of the second. Its heartbeats are taken for that image too, for as long as its publication
+lives: one can name a position that the second has not reached, and the one after its
+close can end the image. No counter tells this state. The sender has the same rule: a status
+message, a NAK or an RTT measurement finds its publication by the send endpoint, the
+session id and the stream id. On a channel with an endpoint its socket is connected and
+takes datagrams from that endpoint's address alone. One that is late, and was meant for a
+publication that has gone, finds none unless the session id is in use again there, and is
+then held by the bounds of "The sender" alone (ADR 0230).
+
+**What a late setup frame does where the session has no record.** What keeps a late one out
+is the session's record: a session with an image ignores it, and one on cool-down drops it.
+A driver that has just started has no record. Nor has a session whose endpoint was closed
+and bound again, or whose cool-down has ended. There a setup frame that waited in the
+network makes an image like any other, at the position it names, which can be far behind the
+sender's present one. Where the sender still runs and is at most half a term ahead, a NAK
+brings all of it again from there. Where it is further ahead, what it sends is an over-run
+and nothing is read, until the image has timed out and its cool-down has ended, about 20 s.
+Where the sender has gone, the late messages that follow the setup frame are read up to the
+first that is missing. A late data datagram alone does none of this: it asks for a setup, or
+lies below the image and is an under-run. No counter tells a late setup frame from a present
+one.
+
+Each message of such an image is the sender's own, in order and at its own position, but the
+program can have read it before its driver or its subscription began again. A program that
+must not act twice keeps the position it has read to, for each session, and passes over what
+lies below it. One that reads a replay takes the image with the session id that `replay
+ready` names, and not the first that comes, which can be an earlier replay's.
+
+A run on drivers on macOS showed two of these cases on 2027-01-02, in ten rounds of ten
+each: a new driver with the sender less than half a term ahead, and a new driver with the
+sender gone (work item 908). The other cases are by the code.
+
 An endpoint has a life of its own, so the two registries of "Values" have a release. A
 receive endpoint is bound by the first `add subscription` on its resolved channel and
 closes when its last subscription is removed and its last image retired; a send
@@ -775,6 +839,8 @@ lands: the sender's and the endpoint's rows, the publication's connection and
 | `sender.naks_received`, `sender.naks_ignored` | a NAK arrives; one lies outside the resend window, or its term offset is not below the publication's term length or its range runs past it (ADR 0043) |
 | `sender.status_messages_received`, `sender.status_messages_rejected` | a status message arrives; one without the send-setup flag lies outside the window or its consumption term offset is not below the publication's term length (ADR 0043), or one with the flag asks a publication at its end of stream for a setup; an elicit the sender answers with a setup frame is not rejected |
 | `sender.rtt_replies_sent` | an RTT measurement is answered |
+| `sender.dropped_frames` | a send endpoint drops a datagram that fails a check of "What a reader rejects", or a frame that is a receiver's: a setup frame, a heartbeat or data (ADR 0235) |
+| `sender.dropped_unknown` | a send endpoint drops a status message, NAK or RTT measurement for a session and stream no publication on it has (ADR 0235) |
 | `sender.flow_control_receivers_timed_out` | a receiver is dropped from a `min` publication's table for no status message within the flow control receiver timeout; one dropped because its last status message carried end of stream is not counted (ADR 0054) |
 | `sender.flow_control_receivers_full` | a status message from a receiver a `min` publication's full table does not hold: accepted, not tracked |
 | `sender.position`, `sender.limit`, `sender.flow_control_receivers` | keyed as `publication.position` is: the sender position and the sender limit of one publication, and the receivers in its `min` table now, a closed publication's ended receivers among them until the linger ends (ADR 0056), 0 under `max` |
@@ -800,8 +866,8 @@ lands: the sender's and the endpoint's rows, the publication's connection and
 The publication's connection (`publication.connected`, `publication.disconnected`),
 the image's life (`image.created`, `image.ended`, `image.timed_out`,
 `image.unsubscribed`, `image.removed`) and the endpoint's (`channel.opened`,
-`channel.closed`) are state machines in `counters.toml`: 46 static counters in all on
-this page, the 17 under `sender`, the 20 under `receiver` and these nine.
+`channel.closed`) are state machines in `counters.toml`: 48 static counters in all on
+this page, the 19 under `sender`, the 20 under `receiver` and these nine.
 
 ## Values
 
@@ -843,8 +909,8 @@ timeouts"; ADR 0109).
 
 A reader is given a datagram and reads one control frame, or the data frames, from its
 start. It runs these checks in this order and reports the first that fails, by name;
-every rejection counts in `receiver.dropped_frames` or `receiver.rejected_datagrams`,
-and nothing from a rejected datagram is delivered.
+every rejection counts, at a receive endpoint in `receiver.dropped_frames` or
+`receiver.rejected_datagrams` and at a send endpoint in `sender.dropped_frames`, and nothing from a rejected datagram is delivered.
 
 | Reason | Check |
 | --- | --- |

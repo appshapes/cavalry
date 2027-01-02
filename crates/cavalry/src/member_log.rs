@@ -18,13 +18,14 @@
 //!
 //! What it reads: the member's counters, where the driver hosts one, and, in the log
 //! directory, the member's lists of its log's recordings and of its snapshots, and the
-//! catalog. No client is told where its driver records, so a log directory that is not
-//! the one the member runs on has to be found out. Where the driver hosts a member, the
-//! directory's list has to be that member's and to name the recording the member records
-//! its log into, and the directory's catalog has to hold that one live, of the session the
-//! driver records. An older directory of the same member, left by a start on another one,
-//! has its list too. So every other answer refuses every cut, whatever the recording is,
-//! and so does a member that records no live log, since nothing proves a directory then.
+//! catalog. The directory is the one the driver says it records into (ADR 0234), so it is
+//! the right one before anything here reads it. What is read there is held against the
+//! member all the same, for the moments in which its files are behind its counters: where
+//! the driver hosts a member, the directory's list has to be that member's and to name the
+//! recording the member records its log into, and the directory's catalog has to hold that
+//! one live, of the session the driver records. Every other answer refuses every cut,
+//! whatever the recording is, and so does a member that records no live log, since nothing
+//! shows then that the list has every recording of the member's.
 
 use std::path::Path;
 
@@ -113,10 +114,11 @@ impl Hosted {
 
 /// Whether `cut` may be sent for `recording_id`: never for a recording of a member's log,
 /// nor for a snapshot of a member's that a start can need. The error is the message to
-/// print; nothing was sent.
+/// print; nothing was sent. `log_dir` is the driver's own
+/// (`cavalry_control::driver_log::log_dir_of_driver`).
 pub(crate) fn may_cut(
     counters: &CountersReader,
-    log_dir: Option<&Path>,
+    log_dir: &Path,
     cut: Cut,
     recording_id: i64,
 ) -> Result<(), String> {
@@ -125,13 +127,13 @@ pub(crate) fn may_cut(
 
 fn judge(
     hosted: Option<Hosted>,
-    log_dir: Option<&Path>,
+    log_dir: &Path,
     cut: Cut,
     recording_id: i64,
 ) -> Result<(), String> {
     let flag = cut.flag();
-    let listing = match log_dir.map(Listing::read).transpose() {
-        Ok(listing) => listing.flatten(),
+    let listing = match Listing::read(log_dir) {
+        Ok(listing) => listing,
         Err(error) => {
             return Err(format!(
                 "{flag} {recording_id} was not sent: whether recording {recording_id} is part \
@@ -150,38 +152,29 @@ fn judge(
             return Err(format!(
                 "{flag} {recording_id} was not sent: the driver hosts cluster member {}, which \
                  records no live log now: it is in an election, it catches up, or its recording \
-                 stopped, as on a full disk. So nothing shows that the log directory read is the \
-                 one it runs on, and no recording on this driver is cut meanwhile, another \
-                 program's included. Wait until `cavalry doctor` says `election closed` for the \
-                 member, and give the command again. When the disk is full, do not wait: free room \
-                 in another way; see {DOC}",
+                 stopped, as on a full disk. So nothing shows which recordings are the member's, \
+                 and no recording on this driver is cut meanwhile, another program's included. Wait \
+                 until `cavalry doctor` says `election closed` for the member, and give the \
+                 command again. When the disk is full, do not wait: free room in another way; see {DOC}",
                 hosted.member_id
             ));
         }
-        let own = of_the_member.is_some_and(|listing| {
-            names(listing, hosted.live) && log_dir.is_some_and(|dir| records_into(hosted, dir))
-        });
+        let own = of_the_member
+            .is_some_and(|listing| names(listing, hosted.live) && records_into(hosted, log_dir));
         if !own {
-            let directory = match log_dir {
-                Some(log_dir) => {
-                    format!("{} is not that member's log directory", log_dir.display())
-                }
-                None => "no log directory is known".to_string(),
-            };
             return Err(format!(
-                "{flag} {recording_id} was not sent: the driver hosts cluster member {}, and \
-                 {directory}, so whether recording {recording_id} is part of the member's log \
-                 cannot be told. Name the log directory that `cavalry run` records into on \
-                 this host with --log-dir; see {DOC}",
-                hosted.member_id
+                "{flag} {recording_id} was not sent: the driver hosts cluster member {}, and the \
+                 files in the driver's log directory, {}, do not show the recording of that \
+                 member's live log yet, so whether recording {recording_id} is part of it \
+                 cannot be told. Wait until `cavalry doctor` says `election closed` for the \
+                 member, and give the command again; see {DOC}",
+                hosted.member_id,
+                log_dir.display()
             ));
         }
     }
     let Some(listing) = listing.filter(|listing| names(listing, recording_id)) else {
-        return match log_dir {
-            Some(log_dir) => may_cut_a_snapshot(hosted, log_dir, flag, recording_id),
-            None => Ok(()),
-        };
+        return may_cut_a_snapshot(hosted, log_dir, flag, recording_id);
     };
     Err(format!(
         "{flag} {recording_id} was not sent: recording {recording_id} is part of cluster \
@@ -247,20 +240,20 @@ fn may_cut_a_snapshot(
         "{flag} {recording_id} was not sent: recording {recording_id} holds a snapshot of \
          cluster member {}, and {why}{}; see {DOC}",
         listing.member_id,
-        unhosted(hosted, Some(log_dir))
+        unhosted(hosted, log_dir)
     ))
 }
 
-/// What a refusal adds where the driver hosts no member: nothing says then that the
-/// directory whose files were read is the driver's own, so it is named, with the flag.
-fn unhosted(hosted: Option<Hosted>, log_dir: Option<&Path>) -> String {
-    match (hosted, log_dir) {
-        (None, Some(log_dir)) => format!(
-            ". That is read in {}, and this driver hosts no member now: when it records into \
-             another directory, name that one with --log-dir",
+/// What a refusal adds where the driver hosts no member now: where the member is known
+/// from, the driver's own log directory.
+fn unhosted(hosted: Option<Hosted>, log_dir: &Path) -> String {
+    match hosted {
+        None => format!(
+            ". That is read in {}, the driver's log directory, and this driver hosts no \
+             member now",
             log_dir.display()
         ),
-        _ => String::new(),
+        Some(_) => String::new(),
     }
 }
 
@@ -338,7 +331,7 @@ mod tests {
         }
 
         fn judge(&self, hosted: Option<Hosted>, cut: Cut, recording_id: i64) -> Result<(), String> {
-            judge(hosted, Some(&self.0), cut, recording_id)
+            judge(hosted, &self.0, cut, recording_id)
         }
     }
 
@@ -537,7 +530,6 @@ mod tests {
         let beside = Dir::new("beside");
         for cut in CUTS {
             assert_eq!(alone.judge(None, cut, 0), Ok(()));
-            assert_eq!(judge(None, None, cut, 0), Ok(()));
             assert_eq!(beside.judge(member(), cut, 2), Ok(()));
         }
     }
@@ -589,14 +581,19 @@ mod tests {
             ..hosted
         });
         for cut in CUTS {
-            refused(listless.judge(member(), cut, 2), "with --log-dir");
-            refused(other.judge(another, cut, 2), "with --log-dir");
-            refused(other.judge(stale, cut, 2), "with --log-dir");
-            refused(other.judge(met, cut, 2), "with --log-dir");
-            refused(other.judge(met_stopped, cut, 2), "with --log-dir");
+            refused(
+                listless.judge(member(), cut, 2),
+                "do not show the recording",
+            );
+            refused(other.judge(another, cut, 2), "do not show the recording");
+            refused(other.judge(stale, cut, 2), "do not show the recording");
+            refused(other.judge(met, cut, 2), "do not show the recording");
+            refused(
+                other.judge(met_stopped, cut, 2),
+                "do not show the recording",
+            );
             refused(other.judge(electing, cut, 2), "records no live log now");
             refused(other.judge(stopped, cut, 2), "records no live log now");
-            refused(judge(member(), None, cut, 2), "no log directory is known");
         }
     }
 

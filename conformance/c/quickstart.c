@@ -2,21 +2,26 @@
  * crates/cavalry-ffi/include/cavalry.h that runs the ten-minute path's shape against a
  * driver, publish and subscribe over cavalry:ipc and cavalry:udp, record and replay,
  * every message once and in order, and checks what spec/c-abi.md says a reader
- * rejects. conformance/c/run.sh builds, links and runs it; just conformance runs that.
+ * rejects, and what a subscriber is told when its stream goes without an end.
+ * conformance/c/run.sh builds, links and runs it; just conformance runs that.
  * A failed check prints the function and the code, with cavalry_errmsg when the call
- * set the thread's error, and exits 1; every wait is bounded at WAIT_SECONDS. */
+ * set the thread's error, and exits 1; every wait is bounded, at WAIT_SECONDS but for an
+ * image's going, GOING_SECONDS. */
 /* clock_gettime and CLOCK_MONOTONIC are POSIX, not C11: glibc declares them under
  * -std=c11 only with this defined before the first include; macOS does as well. The
  * loopback address is parsed with inet_pton, which POSIX declares, because macOS hides
  * INADDR_LOOPBACK, a BSD name, when _POSIX_C_SOURCE is defined. */
 #define _POSIX_C_SOURCE 200809L
 #include <arpa/inet.h>
+#include <dirent.h>
+#include <fcntl.h>
 #include <inttypes.h>
 #include <netinet/in.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -27,6 +32,8 @@
 #define STREAM 1001
 #define REPLAY_STREAM 2001
 #define WAIT_SECONDS 10
+/* An image goes a linger of 5 s after its stream ended (spec/client-protocol.md). */
+#define GOING_SECONDS 30
 
 /* A wall-clock bound on each wait, in seconds from now. */
 static struct timespec deadline(void) {
@@ -349,6 +356,227 @@ static int pick_ports(long draws) {
     return 0;
 }
 
+/* The logs in a driver's publications/ directory, at most LOGS of them. */
+#define LOGS 64
+typedef struct {
+    char names[LOGS][64];
+    int count;
+} logs_t;
+
+static void list_logs(const char *directory, logs_t *logs) {
+    DIR *listing = opendir(directory);
+    if (listing == NULL) { perror(directory); exit(1); }
+    logs->count = 0;
+    for (struct dirent *entry; (entry = readdir(listing)) != NULL;) {
+        if (entry->d_name[0] == '.') continue;
+        if (logs->count == LOGS || strlen(entry->d_name) >= sizeof logs->names[0]) {
+            fprintf(stderr, "conformance/c: images that go: %s holds over %d logs, or one of a longer name\n",
+                    directory, LOGS);
+            exit(1);
+        }
+        strcpy(logs->names[logs->count++], entry->d_name);
+    }
+    closedir(listing);
+}
+
+static int holds_log(const logs_t *logs, const char *name) {
+    for (int i = 0; i < logs->count; i++) {
+        if (strcmp(logs->names[i], name) == 0) return 1;
+    }
+    return 0;
+}
+
+/* Writes an impossible tail into the log of a publication that is open and still: a term
+ * id that fits no term (spec/log-buffer.md, "Tail counters"). The metadata page is the
+ * file's last 4,096 bytes; tail counter 0 is the active one while the first term is. The
+ * integers are little-endian, as every host Cavalry runs on is. */
+static void damage_the_tail(const char *path) {
+    int log = open(path, O_RDWR);
+    struct stat file;
+    if (log < 0 || fstat(log, &file) != 0) { perror(path); exit(1); }
+    off_t page = file.st_size - 4096;
+    char magic[8];
+    int32_t term_count;
+    uint64_t tail;
+    if (pread(log, magic, 8, page) != 8 || memcmp(magic, "CVLYLOGB", 8) != 0 ||
+        pread(log, &term_count, 4, page + 512) != 4 || term_count != 0 ||
+        pread(log, &tail, 8, page + 128) != 8) {
+        fprintf(stderr, "conformance/c: images that go: %s is not a log in its first term\n", path);
+        exit(1);
+    }
+    tail += UINT64_C(7) << 32;
+    if (pwrite(log, &tail, 8, page + 128) != 8) { perror(path); exit(1); }
+    close(log);
+}
+
+/* What a subscriber of the round has read: each message's first byte, in order. */
+typedef struct {
+    uint8_t read[4];
+    int count;
+    int32_t session_id;
+} few_t;
+
+static void on_few(void *clientd, const uint8_t *buffer, size_t length, const cavalry_header_t *header) {
+    few_t *few = clientd;
+    cavalry_header_values_t values;
+    CHECK(cavalry_header_values(header, &values));
+    if (few->count == 4 || length != BODY) {
+        fprintf(stderr, "conformance/c: images that go: message %d, of %zu bytes, was not expected\n",
+                few->count, length);
+        exit(1);
+    }
+    few->read[few->count++] = buffer[0];
+    few->session_id = values.frame.session_id;
+}
+
+/* Offers a message whose every byte is `byte`, retrying a refusal that passes; the
+ * position after it. */
+static int64_t offer_one(cavalry_publication_t *publication, uint8_t byte) {
+    uint8_t body[BODY];
+    memset(body, byte, sizeof body);
+    struct timespec until = deadline();
+    for (;;) {
+        int64_t position = cavalry_publication_offer(publication, body, sizeof body);
+        if (position >= 0) return position;
+        if (position == CAVALRY_PUBLICATION_ERROR) fail("cavalry_publication_offer");
+        if (position == CAVALRY_PUBLICATION_CLOSED || passed(&until)) {
+            fprintf(stderr, "conformance/c: images that go: cavalry_publication_offer returned %s\n",
+                    result_name(position));
+            exit(1);
+        }
+    }
+}
+
+/* Polls until `few` holds `count` messages, and no more: the bytes 0, 1 and so on, or
+ * `first` alone. */
+static void read_few(const char *who, cavalry_subscription_t *subscription, few_t *few, int count,
+                     uint8_t first) {
+    struct timespec until = deadline();
+    while (few->count < count) {
+        if (cavalry_subscription_poll(subscription, on_few, few, (size_t)(count - few->count)) < 0)
+            fail("cavalry_subscription_poll");
+        if (passed(&until)) {
+            fprintf(stderr, "conformance/c: images that go: %s read %d of %d in %d s\n", who,
+                    few->count, count, WAIT_SECONDS);
+            exit(1);
+        }
+    }
+    for (int i = 0; i < count; i++) {
+        if (few->read[i] != first + i) {
+            fprintf(stderr, "conformance/c: images that go: %s read message %d as number %d\n", who,
+                    few->read[i], i);
+            exit(1);
+        }
+    }
+}
+
+/* Polls with `limit` until a poll stops on a fault, and holds that it says what the
+ * program is to do next: whether everything was read and no end was seen, or messages
+ * were left, of which session, and from where. An image that is gone after a poll with no
+ * fault was read to its end (spec/client-protocol.md, "An image that goes"): here it was
+ * not. */
+static void expect_told(const char *who, cavalry_subscription_t *subscription, few_t *few, size_t limit,
+                        const char *reason, int32_t session_id, int64_t position) {
+    int had = few->count;
+    struct timespec until = deadline();
+    until.tv_sec += GOING_SECONDS - WAIT_SECONDS;
+    while (cavalry_subscription_poll(subscription, on_few, few, limit) >= 0) {
+        if (cavalry_subscription_image_count(subscription) == 0) {
+            fprintf(stderr, "conformance/c: images that go: %s was told nothing when its image went, as "
+                    "of a stream that was read to its end\n", who);
+            exit(1);
+        }
+        if (passed(&until)) {
+            fprintf(stderr, "conformance/c: images that go: %s's image did not go in %d s\n", who,
+                    GOING_SECONDS);
+            exit(1);
+        }
+        struct timespec idle = {0, 1000000};
+        nanosleep(&idle, NULL);
+    }
+    cavalry_fault_t fault, after;
+    CHECK(cavalry_subscription_fault(subscription, &fault));
+    const char *was = fault.code == CAVALRY_ERR_FAULT_IMAGE_END_NOT_SEEN ? "all read, no end seen"
+                      : fault.code == CAVALRY_ERR_FAULT_IMAGE_UNREAD     ? "messages left unread"
+                                                                         : "another fault";
+    if (strcmp(was, reason) != 0 || fault.session_id != session_id || fault.position != position) {
+        fprintf(stderr, "conformance/c: images that go: %s was told: %s (%d), session %" PRId32
+                ", position %" PRId64 "; expected: %s, session %" PRId32 ", position %" PRId64 "\n",
+                who, was, fault.code, fault.session_id, fault.position, reason, session_id, position);
+        exit(1);
+    }
+    /* Once: the next poll stops on nothing, and the image is out of the subscription. */
+    int again = cavalry_subscription_poll(subscription, on_few, few, limit);
+    CHECK(cavalry_subscription_fault(subscription, &after));
+    int images = cavalry_subscription_image_count(subscription);
+    if (again != 0 || after.code != 0 || images != 0 || few->count != had) {
+        fprintf(stderr, "conformance/c: images that go: %s's poll after the fault returned %d with "
+                "fault %d, %d image(s) and %d message(s) more; expected none of them\n", who, again,
+                after.code, images, few->count - had);
+        exit(1);
+    }
+}
+
+/* What a subscriber is told when its image goes and its stream did not end whole
+ * (spec/client-protocol.md, "An image that goes"; work item 929): 125 when it had read
+ * every message and no end was seen, 124 when messages were left unread. The round makes
+ * both with one damaged tail, since the driver tells no end of such a stream: one
+ * subscriber has read all three messages and the other the first alone. */
+static void images_that_go(cavalry_t *client) {
+    const int32_t stream = STREAM + 9, other_stream = STREAM + 10;
+    cavalry_subscription_t *reader = NULL, *behind = NULL, *other_sub = NULL;
+    cavalry_publication_t *publication = NULL, *other_pub = NULL;
+    char directory[512], path[640];
+    static logs_t before, now;
+    int length = snprintf(directory, sizeof directory, "%s/publications", cavalry_dir(client));
+    if (length < 0 || (size_t)length >= sizeof directory) {
+        fprintf(stderr, "conformance/c: images that go: the driver directory's name is too long\n");
+        exit(1);
+    }
+    CHECK(cavalry_add_subscription(&reader, client, "cavalry:ipc", stream));
+    CHECK(cavalry_add_subscription(&behind, client, "cavalry:ipc", stream));
+    CHECK(cavalry_add_subscription(&other_sub, client, "cavalry:ipc", other_stream));
+    CHECK(cavalry_add_publication(&other_pub, client, "cavalry:ipc", other_stream));
+    list_logs(directory, &before);
+    CHECK(cavalry_add_publication(&publication, client, "cavalry:ipc", stream));
+    list_logs(directory, &now);
+    int added = 0;
+    for (int i = 0; i < now.count; i++) {
+        if (holds_log(&before, now.names[i])) continue;
+        added++;
+        snprintf(path, sizeof path, "%s/%s", directory, now.names[i]);
+    }
+    if (added != 1) {
+        fprintf(stderr, "conformance/c: images that go: adding a publication made %d logs; expected one\n",
+                added);
+        exit(1);
+    }
+    int64_t ends[3];
+    for (int i = 0; i < 3; i++) ends[i] = offer_one(publication, (uint8_t)i);
+    few_t all = {0}, one = {0}, other = {0};
+    read_few("the reader", reader, &all, 3, 0);
+    read_few("the one behind", behind, &one, 1, 0);
+
+    damage_the_tail(path);
+    /* The one behind is asked second and with a limit of 0, which applies what the driver
+     * said and reads nothing: a poll that read on would read the two messages it has left. */
+    expect_told("the reader", reader, &all, 16, "all read, no end seen", all.session_id, ends[2]);
+    expect_told("the one behind", behind, &one, 0, "messages left unread", all.session_id, ends[0]);
+
+    /* The client and its other streams go on. */
+    offer_one(other_pub, 9);
+    read_few("another stream's subscriber", other_sub, &other, 1, 9);
+    CHECK(cavalry_publication_close(publication));
+    CHECK(cavalry_subscription_close(reader));
+    CHECK(cavalry_subscription_close(behind));
+    CHECK(cavalry_publication_close(other_pub));
+    CHECK(cavalry_subscription_close(other_sub));
+    printf("conformance/c: images that go: after a damaged tail the subscriber that had read all three "
+           "messages was told CAVALRY_ERR_FAULT_IMAGE_END_NOT_SEEN at position %" PRId64 ", and the one "
+           "that had read one of them CAVALRY_ERR_FAULT_IMAGE_UNREAD at position %" PRId64 ", each once; "
+           "another stream of the client went on\n", ends[2], ends[0]);
+}
+
 int main(int argc, char **argv) {
     /* A line at a time, so that a failure on stderr follows the lines before it in a
      * CI log, where stdout is a pipe. */
@@ -543,6 +771,9 @@ int main(int argc, char **argv) {
     }
     printf("conformance/c: no committed log on a driver that hosts no cluster member, and no "
            "entry position in a subscription's header\n");
+
+    /* 6. What a subscriber is told when its image goes and its stream did not end whole. */
+    images_that_go(client);
     CHECK(cavalry_close(client));
     CHECK(cavalry_context_close(context));
     printf("conformance/c: ok\n");

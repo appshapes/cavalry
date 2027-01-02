@@ -136,9 +136,10 @@ A producer writes a record in place:
    record the consumer skips. A failed swap is `unblocked`, as in step 8: nothing more is
    stored, and the caller's command was not delivered. A stall between the load of step
    8 and the message's stores that outlasts the unblock timeout can still put bytes into
-   a record another producer has claimed at that index since; the unblock timeout is the
-   bound, since a producer stalled that long has been timed out as a client, and the
-   driver validates every command it decodes (ADR 0018).
+   the ring. They stay there, or land in a record that another producer has claimed since,
+   and a lap later they can make the ring corrupt for every client: the second known fault
+   under "Unblocking", "What the producer finds". The driver validates every command it
+   decodes (ADR 0018), and that does not end this.
 
 A producer that copies a message in (write) runs the same steps, with the message
 written in step 8. A message longer than capacity ÷ 8 is `message`, and a type below 1
@@ -168,10 +169,33 @@ may next claim. The read stops at the end of the ring; the next read begins at i
 
 ## Unblocking
 
-A producer that claimed and died, or claimed and never committed, leaves a length that
-is negative or 0 at the head's index while the tail is beyond the head, and the consumer
-reads nothing more. When the head position has not moved for the unblock timeout while
-the tail is beyond it, the driver unblocks:
+A producer can die between the swap of the tail and its commit. Its claim then stands at
+the head's index with a length that is negative or 0, and the consumer reads nothing
+more. The driver unblocks a claim that is older than the unblock timeout. It calls the
+unblock on every duty cycle, after its read.
+
+### When the driver acts
+
+A record holds no time, so the driver keeps a **mark** (ADR 0240): the tail it found when
+the tail was first beyond the head, and its nano clock then. Every record below the mark
+was claimed before that moment.
+
+- While the head is below the mark, the mark stands. Once it is as old as the unblock
+  timeout, the driver unblocks at the head, one record on each duty cycle.
+- Once the head has reached the mark, the driver makes a new one if the tail is beyond the
+  head, and has none if the ring is empty.
+
+The unblock timeout is the driver's to specify. It is the client liveness timeout, 10 s.
+Two bounds follow:
+
+- **No claim is padded before it is as old as the unblock timeout,** in a gap or at the
+  head: no padding reaches past the mark.
+- **Whatever is in the ring at any moment is read or padded within two unblock timeouts:**
+  the rest of the mark that stands then, and one more. What several producers left at one
+  moment, as when a host's processes are killed together, costs one timeout and not one for
+  each claim.
+
+### What it does
 
 1. It loads the head and the tail with acquire loads. A tail that is not a multiple of 8,
    is below the head or is more than capacity above it is `tail`: one is added to
@@ -187,35 +211,68 @@ the tail is beyond it, the driver unblocks:
    −1 as the type, a padding record the next read skips. A failed swap means the
    producer committed or aborted meanwhile, and the driver writes nothing: the next read
    takes or skips the record.
-3. A length of 0 means the claimant died before its first store. The driver scans forward
-   in 8-byte steps from the consumer index to a limit: the tail's index when it is above
-   the consumer index, else the end of the ring. It stops at the first index whose length
-   word is not 0; then it scans back to the consumer index to confirm every word between
-   is still 0, since a claim may have landed meanwhile, and if so compare-and-swaps the
-   word at the consumer index from 0 to the gap's length, that index − consumer index,
-   and type −1; a failed swap means a claim landed there after the scan, and the driver
-   writes nothing. If it reaches the limit with every word 0, what it does depends on
-   the limit:
-   at the tail's index it writes nothing, since the next claim will bound the gap; at the
-   end of the ring it scans back the same way and covers the gap to the end, because no
-   later claim can bound it and the ring would otherwise stay blocked for good (ADR 0014).
-   A claim in the gap that landed just before the driver loaded the tail belongs to a
-   live client, and its command is lost under the padding; only the record at the
-   consumer index is known to be older than the unblock timeout, and the client's own
-   response timeout reports the loss.
+3. A length of 0 means that the claimant has not stored its claim word. The driver scans
+   forward in 8-byte steps from the consumer index to a limit: the tail's index when it is
+   above the consumer index, else the end of the ring. It stops at the first index whose
+   length word is not 0. What it does depends on where it stopped:
+   - **Before the limit, or at the end of the ring,** it scans back to the consumer index
+     to confirm that every word between is still 0, since a claim may have landed
+     meanwhile. If so it compare-and-swaps the word at the consumer index from 0 to the
+     gap's length, that index − consumer index, and type −1. A failed swap means that a
+     claim landed there after the scan, and the driver writes nothing. The gap is covered
+     at the end of the ring as well, because no later claim can bound it there and the ring
+     would otherwise stay blocked for good (ADR 0014). **Where the gap goes on past the
+     mark, the padding ends at the mark.** A claim past it can be a moment old, of a client
+     that lives and is about to store its claim word. What is left of the gap waits for a
+     mark of its own. A mark is a tail, so a record begins there.
+   - **At the tail's index** it writes nothing, since the next claim will bound the gap.
+     Where the words from the head to the tail are all 0, the outcome is that **nothing was
+     sent**: no command that was committed before the scan is unread. The driver judges its
+     clients by that (`spec/client-protocol.md`, "Liveness and timeouts"). It says nothing
+     of a producer that has moved the tail and goes on after the scan: nothing was written
+     over its place, and its command is read as any other.
 
-A producer whose claim was padded finds the word is not its claim word before it writes
-its message, or its claim's, commit's or abort's compare-and-swap fails, and reports
-`unblocked` (steps 7 to 9 of "Claim, commit and abort"); it stores nothing more, so a
-late commit never puts a positive header behind the head, which in version 0 delivered
-a command nobody sent on the next lap and left the head past the tail, and a padding
-written by the driver never covers a record a producer committed in the same instant,
-which in version 0 lost that command while its producer was told it was delivered
-(ADR 0018).
+Each record an unblock writes adds one to `command_ring.unblocked`.
 
-Each record an unblock writes adds one to `command_ring.unblocked`. The unblock timeout
-is the driver's to specify; it is the client liveness timeout, 10 s, so that a
-producer slower than it has already been timed out as a client.
+### What the producer finds
+
+A producer whose claim was padded finds another word than its claim word before it writes
+its message, or its claim's, commit's or abort's compare-and-swap fails. It reports
+`unblocked` (steps 7 to 9 of "Claim, commit and abort") and stores nothing more. A padding
+never covers a record that a producer committed in the same instant (ADR 0018).
+
+The driver unblocks first and judges its clients after that, by what it then reads
+(ADR 0240). So a producer whose claim is padded need not have been timed out yet, and
+nothing that the driver does stops the next store of a process that lives. **A process can
+be stopped inside a claim for longer than the unblock timeout and be continued.** What it
+finds depends on where it stood:
+
+| It stood | What the ring holds when it goes on | What it does, and what the driver reads |
+| --- | --- | --- |
+| before the swap of the tail (step 5) | nothing of it | the swap fails where the tail has moved, and it begins again |
+| between that swap and its claim word (step 7), and nobody claimed behind it | 0 at its index: the driver wrote nothing | the swap succeeds ahead of the head, and its command is read once |
+| the same, and another producer claimed behind it | the driver's padding at its index | the swap fails: `unblocked` |
+| the same, and another one had stood still before it in the same gap | 0 at its index, under a padding that begins at the other one's | **the swap succeeds**: the first known fault below |
+| the same, and the driver has read and cleared the padding | 0 at its index, which is behind the head | **the swap succeeds**: the same fault |
+| between its claim word and the load of step 8 | the padding, 0 or another record's word | `unblocked`, and it writes nothing |
+| between that load and its last store of the message | the same | its bytes are written, and its commit fails, `unblocked`: the second known fault below |
+| between its message and its commit (step 9) | the same | the commit fails: `unblocked` |
+
+Two faults of this version are known (work item 957). Each takes a process that was stopped
+within a few instructions, for longer than the unblock timeout, and goes on. A process that
+was killed does neither.
+
+- **The late claim.** The producer commits under a padding or behind the head. It is told
+  that its command was delivered, and the driver does not read it.
+- **The late bytes.** The producer stores message bytes behind the head. Its command is
+  refused, and it is told so.
+
+In both, bytes behind the head stay, since the consumer clears only what it reads. One lap
+later they stand where other producers claim. Then the driver can read the late command as
+a new one, the command of another client can be refused as `unblocked`, and the driver can
+find a word that is no record. That is `record`: the ring is corrupt, and the driver reads
+no client's command until it is restarted. Where the producer stood still for a whole lap,
+its bytes can also land in another producer's message.
 
 ## Heartbeat and correlation ids
 
@@ -297,7 +354,7 @@ reference encoder. Each vector has a `region`:
   and head cache a producer loads, and the message length, and the `fields` the claim
   produces: the result, the record and aligned lengths, the tail after, the head cache
   after, the padding record written if any, and the index of the claim; or the `error`.
-- `unblock`: an arithmetic vector: the capacity, head and tail the driver loads and the
+- `unblock`: an arithmetic vector: the capacity, the head, tail and mark and the
   length words at 8-byte steps from the consumer index, with words not listed 0, and the
   `fields`: whether it unblocked and the padding record it wrote; or the `error`.
 - `read`: an arithmetic vector: the capacity, the head, the message limit and the ring's

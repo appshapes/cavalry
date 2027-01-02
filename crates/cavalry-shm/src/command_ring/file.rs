@@ -125,21 +125,25 @@ impl Mapped {
         let start = index as usize + RECORD_HEADER_LENGTH as usize;
         let length = (record_length - RECORD_HEADER_LENGTH) as usize;
         debug_assert!(index as usize + record_length as usize <= self.fields.capacity() as usize);
-        // SAFETY: the producer reserved the aligned record length at `index` with the
-        // tail's compare-and-swap, so no other producer writes these bytes; the consumer
-        // reads a message only after acquiring a positive length, which commit releases
-        // after the writes through this slice; the slice lives as long as the `Claim`,
-        // which commits or aborts when it ends. The one thing that lets a consumer read
-        // and clear these bytes without a commit is an unblock, and `Consumer::unblock`
-        // runs one only after the head has stood still at one position for the unblock
-        // timeout with the tail beyond it, a clock the consumer keeps itself (its
-        // `stalled` field). What remains is the spec's assumption ("Unblocking", last
-        // paragraph): a producer that holds a claim, or sits between its compare-and-swap
-        // and its claim's store, for longer than the unblock timeout is a dead client,
-        // already timed out as a client, since the unblock timeout is the client liveness
-        // timeout. A live producer stalled that long while this slice lives breaks
-        // that assumption.
-        // The mapping is writable (asserted above).
+        // SAFETY: the mapping is writable and holds the record whole (asserted above), and
+        // the slice lives no longer than the `Claim`, which commits or aborts when it
+        // ends. Who else touches these bytes meanwhile:
+        // - Another producer writes here only once the head has passed the record, since
+        //   the tail's compare-and-swap reserved it for this one.
+        // - The consumer reads the message only after it has acquired a positive length
+        //   here, which the commit releases after the writes through this slice, and it
+        //   clears the bytes only when it reads past the record.
+        // - So both wait for the commit or for an unblock. `Consumer::unblock` pads a
+        //   record only when its own clock says that the record was claimed before a mark
+        //   as old as the unblock timeout (its `mark` field), and no padding reaches past
+        //   that mark. It asks nothing about the client: a client is timed out after that,
+        //   or not at all (ADR 0240).
+        // What no check here excludes is a process that lives, was stopped for longer than
+        // the unblock timeout between the load of its claim word and its last store
+        // through this slice, and goes on. Its stores are then a race with the consumer's
+        // clearing or with another producer's message, in another process's mapping. They
+        // stay inside the ring, and the commit after them fails. `spec/command-ring.md`,
+        // "What the producer finds", says what is read there.
         unsafe { core::slice::from_raw_parts_mut(self.base.cast_mut().add(start), length) }
     }
 
@@ -322,7 +326,7 @@ impl CommandRing {
             mapped: Arc::clone(&self.mapped),
             rejected: None,
             unblock_timeout: i64::try_from(unblock_timeout.as_nanos()).unwrap_or(i64::MAX),
-            stalled: None,
+            mark: None,
         })
     }
 
@@ -542,8 +546,14 @@ pub struct Read {
 /// What the driver's unblock did (`spec/command-ring.md`, "Unblocking").
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UnblockOutcome {
-    /// Nothing was blocked: the ring is empty, or a committed record waits.
+    /// Nothing was unblocked: the ring is empty, a committed record waits, or no claim at
+    /// the head is known to be older than the unblock timeout.
     NoAction,
+    /// The tail is beyond the head, by a claim older than the unblock timeout, and every
+    /// record word between them is 0: a client moved the tail and has not stored its claim.
+    /// Nothing is written, since the next claim bounds the gap. Nothing that was committed
+    /// before this call is unread (`spec/command-ring.md`, "Unblocking", step 3).
+    NothingSent,
     /// A padding record now covers the stale claim or the gap.
     Unblocked {
         /// The padding record's index.
@@ -597,9 +607,17 @@ pub struct Consumer {
     rejected: Option<Rejection>,
     /// The unblock timeout, in nanoseconds.
     unblock_timeout: i64,
-    /// The head an unblock found with the tail beyond it, and the clock when it first
-    /// found the head there: the head has stood still since.
-    stalled: Option<(i64, i64)>,
+    /// What tells a claim's age, while the tail is beyond the head.
+    mark: Option<Mark>,
+}
+
+/// What an unblock found when it made the mark (`spec/command-ring.md`, "Unblocking"):
+/// every record below `tail` was claimed before `since`.
+#[derive(Clone, Copy, Debug)]
+struct Mark {
+    head: i64,
+    tail: i64,
+    since: i64,
 }
 
 impl Consumer {
@@ -640,11 +658,12 @@ impl Consumer {
     }
 
     /// The driver's unblock, called on its duty cycle with its nano clock `now_nanos`. It acts
-    /// only once the head has not moved for the unblock timeout while the tail is beyond
-    /// it (`spec/command-ring.md`, "Unblocking"): the consumer keeps that clock itself,
-    /// from the first call that finds the head where it is with the tail elsewhere, and
-    /// until it runs out the outcome is [`UnblockOutcome::NoAction`] and nothing in the
-    /// ring is read. Then a stale claim or a gap of zeros becomes a padding record. A
+    /// only on a claim that is older than the unblock timeout (`spec/command-ring.md`,
+    /// "Unblocking"): the consumer keeps a mark, the tail and the clock of the first call
+    /// that found the tail beyond the head, and makes a new one once the head has reached
+    /// it. Until the mark is as old as the timeout the outcome is
+    /// [`UnblockOutcome::NoAction`] and nothing in the ring is read. Then a stale claim or
+    /// a gap of zeros at the head becomes a padding record, one for each call. A
     /// tail outside its bound is [`CommandRingError::Tail`] and a stale claim outside the
     /// record bounds is [`CommandRingError::Record`]; both leave the ring corrupt, and
     /// every later read and unblock returns the same error without reading the ring.
@@ -653,30 +672,36 @@ impl Consumer {
         let mapped = &*self.mapped;
         let trailer = mapped.trailer();
         let head = trailer.head.load_own();
-        if trailer.tail.load_acquire() == head {
-            self.stalled = None;
+        let tail = trailer.tail.load_acquire();
+        if tail == head {
+            self.mark = None;
             return Ok(UnblockOutcome::NoAction);
         }
-        match self.stalled {
-            Some((stalled_head, since)) if stalled_head == head => {
-                if now_nanos.saturating_sub(since) < self.unblock_timeout {
+        let old_to = match self.mark {
+            // What is at the head was below the tail then. Or the tail is below the head, as
+            // it was then: once that has lasted, step 1 reports it.
+            Some(mark) if head < mark.tail || (mark.head == head && tail < head) => {
+                if now_nanos.saturating_sub(mark.since) < self.unblock_timeout {
                     return Ok(UnblockOutcome::NoAction);
                 }
+                mark.tail
             }
             _ => {
-                self.stalled = Some((head, now_nanos));
+                self.mark = Some(Mark {
+                    head,
+                    tail,
+                    since: now_nanos,
+                });
                 return Ok(UnblockOutcome::NoAction);
             }
-        }
-        match cells::unblock(mapped, trailer) {
-            Ok(Some(padding)) => {
-                // The padding is now the head's record; the next stall starts its own clock.
-                self.stalled = None;
-                Ok(UnblockOutcome::Unblocked {
-                    index: padding.index,
-                    length: padding.length,
-                })
-            }
+        };
+        match cells::unblock(mapped, trailer, old_to) {
+            // The mark stays: what else lies below it is as old.
+            Ok(Some(padding)) => Ok(UnblockOutcome::Unblocked {
+                index: padding.index,
+                length: padding.length,
+            }),
+            Ok(None) if cells::nothing_sent(mapped, trailer) => Ok(UnblockOutcome::NothingSent),
             Ok(None) => Ok(UnblockOutcome::NoAction),
             Err(CommandRingError::Record {
                 index,
