@@ -131,7 +131,24 @@ enum Why {
     Unknown,
 }
 
+/// What a voter knew as it cast a vote.
+struct Cast {
+    voter: i32,
+    candidate: i32,
+    term: i64,
+    empty: bool,
+    /// The log that each other member had last reported to it.
+    reports: Vec<(i32, Option<(i64, i64)>)>,
+}
+
+/// The most votes of which it keeps what the voter knew: the last ones.
+const MAX_CAST: usize = 400;
+
 struct Hunt {
+    cast: std::collections::VecDeque<Cast>,
+    votes_read: usize,
+    /// Each run that began to lead: when, who, its term and where its log ended.
+    led: Vec<String>,
     c: Cluster,
     p: Promises,
     draw: Draw,
@@ -172,6 +189,9 @@ impl Hunt {
         let p = Promises::new(&c, &ids);
         let offers = draw.pick(&[300, 1_000, 3_000]);
         Self {
+            cast: std::collections::VecDeque::new(),
+            votes_read: 0,
+            led: Vec::new(),
             c,
             p,
             draw,
@@ -195,8 +215,40 @@ impl Hunt {
         if self.draw.one_in(self.offers) {
             self.offer();
         }
+        let before = self.leading();
         self.p.step(&mut self.c);
+        for (id, closed, term) in self.leading() {
+            if !before.iter().any(|it| (it.0, it.2) == (id, term)) {
+                let at = self.c.time_ms();
+                let end = self.c.append_position(id);
+                self.led.push(format!(
+                    "{at} {id} leads term {term} from {end:?}, {closed}"
+                ));
+            }
+        }
+        self.note_votes();
         self.p.broken().is_none()
+    }
+
+    fn note_votes(&mut self) {
+        let all = self.c.votes_cast();
+        for vote in all.get(self.votes_read..).unwrap_or(&[]) {
+            let Some(member) = self.c.member(vote.voter) else {
+                continue;
+            };
+            if self.cast.len() == MAX_CAST {
+                self.cast.pop_front();
+            }
+            let others = self.ids.iter().filter(|&&id| id != vote.voter);
+            self.cast.push_back(Cast {
+                voter: vote.voter,
+                candidate: vote.candidate,
+                term: vote.term,
+                empty: self.c.append_position(vote.voter) == Some(0),
+                reports: others.map(|&id| (id, member.report_of(id))).collect(),
+            });
+        }
+        self.votes_read = all.len();
     }
 
     fn offer(&mut self) {
@@ -599,22 +651,19 @@ impl Hunt {
             return Some((Why::Unknown, broken.text.clone()));
         };
         let mut votes: Vec<i32> = Vec::new();
-        for vote in self.c.votes_cast().iter().rev().take(200) {
-            if (i64::from(vote.candidate), vote.term) == (leader, term)
-                && !votes.contains(&vote.voter)
-            {
-                votes.push(vote.voter);
-            }
-        }
         let mut aged = false;
         let mut all = Vec::new();
-        for &voter in &votes {
-            let empty = self.c.append_position(voter) == Some(0);
-            for &by in broken.kept_by.iter().filter(|&&by| by != voter) {
-                let member = self.c.member(voter).expect("a member");
-                let report = member.report_of(by);
-                aged |= empty && report.is_some_and(|(_, position)| position <= at);
-                all.push(format!("{voter} (empty {empty}) has {report:?} of {by}"));
+        for cast in &self.cast {
+            if (i64::from(cast.candidate), cast.term) != (leader, term) {
+                continue;
+            }
+            votes.push(cast.voter);
+            for &(by, report) in &cast.reports {
+                if broken.kept_by.contains(&by) {
+                    aged |= cast.empty && report.is_some_and(|(_, position)| position <= at);
+                    let (voter, empty) = (cast.voter, cast.empty);
+                    all.push(format!("{voter} (empty {empty}) had {report:?} of {by}"));
+                }
             }
         }
         let why = match (aged, self.late) {
@@ -923,4 +972,42 @@ fn search(late: bool) {
     assert!(kinds.is_empty(), "a promise is broken: {kinds:?}");
     still.retain(|why, _| !why.explained());
     assert!(still.is_empty(), "a cluster stands still: {still:?}");
+}
+
+/// Diagnosis, not for the tree.
+#[test]
+#[ignore = "a diagnosis"]
+fn zz_read_the_unknown() {
+    for (seed, late) in [
+        (10741, false),
+        (11589, false),
+        (22920, false),
+        (7309, true),
+        (15558, true),
+        (16533, true),
+        (12226, true),
+    ] {
+        let mut hunt = Hunt::new(seed, late);
+        let still = hunt.hunt();
+        println!("#### seed {seed} late {late}: {still:?}; {:?}", hunt.why());
+        for finding in hunt.p.findings().iter().take(4) {
+            println!("  finding {finding:?}");
+        }
+        let long = matches!(seed, 22920 | 7309 | 12226);
+        if long || hunt.why().is_some_and(|it| it.0 == Why::Unknown) {
+            for what in &hunt.moves {
+                println!("    {what}");
+            }
+            for what in hunt.led.iter().rev().take(40).rev() {
+                println!("    led: {what}");
+            }
+            for &id in &hunt.ids {
+                println!("    {id}: {:?}", hunt.c.record_of_terms(id));
+            }
+            println!("    {:#?}", hunt.members());
+            for &id in &hunt.ids {
+                println!("    {id}: {:?}", hunt.c.counts(id));
+            }
+        }
+    }
 }
