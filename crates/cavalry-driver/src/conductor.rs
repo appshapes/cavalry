@@ -880,6 +880,7 @@ struct Registration {
 
 /// The driver's looks at one open claim, in a row (`spec/log-buffer.md`, "The driver",
 /// "Unblocking"; ADR 0233).
+#[derive(Clone, Copy)]
 struct ClaimLooks {
     /// How many looks found the place open.
     count: u32,
@@ -887,12 +888,6 @@ struct ClaimLooks {
     /// claim's own publisher is among them while it lives: its word moves only once it
     /// has finished.
     holders: u32,
-    /// The clients that had a publisher without a slot in every one of them. One that is
-    /// only joining, between its registration and its slot, is not among them.
-    unslotted: Vec<i64>,
-    /// Whether in every one of them a publisher without a slot was there, or had been, of
-    /// which the driver cannot learn whether it is gone.
-    unslotted_for_good: bool,
     /// Whether the claim is counted in `publication.claims_held`.
     counted: bool,
 }
@@ -902,20 +897,106 @@ impl ClaimLooks {
         Self {
             count: 0,
             holders: u32::MAX,
-            unslotted: Vec::new(),
-            unslotted_for_good: true,
             counted: false,
         }
     }
 }
 
-/// A client that has gone while a publisher of it had no slot yet, and may take one still.
-struct UnslottedGone {
+/// A registration whose publisher the driver has seen in no slot of its log yet. It does
+/// not say where it may write, so it may write anywhere (ADR 0233).
+struct Unslotted {
+    /// The publication's own id, its first registration's.
+    publication_id: i64,
+    /// Whose lock says that the publisher is gone, or [`NO_CLIENT`] where the driver
+    /// cannot ask.
     client_id: i64,
-    /// How many publishers it had here.
-    publishers: u32,
-    /// The slots that were seen to be its own, one bit each.
-    slots: u32,
+    registration_id: i64,
+    /// Whether it was without a slot in every look at the claim that its publication's
+    /// driver looks at now. One that is only joining, between its registration and its
+    /// slot, was not.
+    stood: bool,
+}
+
+/// Every publisher that the driver has seen in no slot, of all publications. An entry goes
+/// once the slot is seen, which speaks for its publisher from then on; or with its
+/// registration, when a living client removes it; or when its client is dead. It stays
+/// when the client goes and its process may live.
+struct WithoutSlot {
+    entries: Vec<Unslotted>,
+}
+
+impl WithoutSlot {
+    fn new() -> Self {
+        Self {
+            entries: Vec::with_capacity(spec::MAX_WITHOUT_SLOT),
+        }
+    }
+
+    /// Room for `more` was seen by [`Conductor::publications_full`] before.
+    fn add(&mut self, publication_id: i64, registration: Registration) {
+        self.entries.push(Unslotted {
+            publication_id,
+            client_id: registration.client_id,
+            registration_id: registration.correlation_id,
+            stood: false,
+        });
+    }
+
+    /// Lets go of each publisher of `publication` whose slot is there now.
+    fn see_slots(&mut self, publication: i64, log: &LogBuffers) {
+        self.entries.retain(|entry| {
+            entry.publication_id != publication || !has_slot(log, entry.registration_id)
+        });
+    }
+
+    fn of(&self, publication: i64) -> impl Iterator<Item = &Unslotted> {
+        self.entries
+            .iter()
+            .filter(move |entry| entry.publication_id == publication)
+    }
+
+    /// Those that were there in every look at the publication's open claim.
+    fn standing(&self, publication: i64) -> impl Iterator<Item = &Unslotted> {
+        self.of(publication).filter(|entry| entry.stood)
+    }
+
+    /// The first look at a claim: whoever is there now has been there in all of them.
+    fn first_look(&mut self, publication: i64) {
+        for entry in &mut self.entries {
+            entry.stood |= entry.publication_id == publication;
+        }
+    }
+
+    fn removed(&mut self, registration_id: i64) {
+        self.entries
+            .retain(|entry| entry.registration_id != registration_id);
+    }
+}
+
+/// Whether the publisher of registration `registration_id` has a slot in `log`.
+fn has_slot(log: &LogBuffers, registration_id: i64) -> bool {
+    log.publishers()
+        .any(|slot| slot.registration_id == Some(registration_id))
+}
+
+/// Nothing, but in this crate's own tests: there a publisher takes its steps between two
+/// loads of [`Conductor::close_publication`].
+#[cfg(not(test))]
+#[inline(always)]
+const fn between_two_loads() {}
+
+#[cfg(test)]
+fn between_two_loads() {
+    if let Some(step) = BETWEEN_TWO_LOADS.take() {
+        step();
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What a test does between two loads of a close, once.
+    static BETWEEN_TWO_LOADS: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::Cell::new(None) };
 }
 
 /// What becomes of a publisher that joins a stream ([`Conductor::end_held`]).
@@ -1002,12 +1083,6 @@ struct Publication {
     stalled: Option<(i64, i64)>,
     /// The looks at the place that `stalled` names, since it has stood.
     claim_looks: ClaimLooks,
-    /// The clients that have gone with a registration that had no slot in the log, and
-    /// that may still write: the driver tries their lock. Each is in
-    /// [`Conductor::gone`], so at most [`spec::MAX_CLIENTS`].
-    unslotted_gone: Vec<UnslottedGone>,
-    /// Whether such a client has gone that the driver cannot ask about: for good.
-    unslotted_for_good: bool,
     /// What the end waits for, when the publication closed while a publisher may still
     /// write: its last store, or the linger's end, after which there is no end.
     end_waits: Option<EndWaits>,
@@ -1060,26 +1135,10 @@ impl Publication {
         self.sound_producer_position().filter(|&again| again > end)
     }
 
-    /// Whether client `client_id` has more registrations here than slots in the log: one
-    /// of its publishers then does not say where it may write.
-    fn lacks_slot(&self, client_id: i64) -> bool {
-        let registrations = self
-            .registrations
-            .iter()
-            .filter(|registration| registration.client_id == client_id)
-            .count();
-        let slots = self
-            .log
-            .publishers()
-            .filter(|slot| slot.client_id == client_id)
-            .count();
-        registrations > slots
-    }
-
     /// One look at `place`, where a reader, the sender or the cleaning stands with the
     /// producer beyond it (ADR 0233). The order of the loads is the rule: the tail, the
     /// publishers' words, the place.
-    fn look_at_claim(&mut self, place: i64) -> Verdict {
+    fn look_at_claim(&mut self, place: i64, without: &mut WithoutSlot) -> Verdict {
         // A closed publication's tail says nothing; its end does.
         let claimed_to = match self.closing {
             Some((end, _)) => Some(end),
@@ -1097,20 +1156,13 @@ impl Publication {
         }
         self.claim_looks.count = self.claim_looks.count.saturating_add(1);
         self.claim_looks.holders &= look.holders;
-        let clients = if self.exclusive {
-            Vec::new()
-        } else {
-            self.without_a_slot()
-        };
-        let for_good = !self.exclusive && self.unslotted_for_good;
-        let unslotted = for_good || !clients.is_empty();
+        without.see_slots(self.registration_id, &self.log);
         if self.claim_looks.count == 1 {
-            self.claim_looks.unslotted = clients;
-        } else {
-            let there = |client_id: &i64| clients.contains(client_id);
-            self.claim_looks.unslotted.retain(there);
+            without.first_look(self.registration_id);
         }
-        self.claim_looks.unslotted_for_good &= for_good;
+        // An exclusive log's one publisher proves by what it writes that it has gone on.
+        let unslotted = !self.exclusive && without.of(self.registration_id).next().is_some();
+        let stood = !self.exclusive && without.standing(self.registration_id).next().is_some();
         // A publication that closed with its end has nobody left that could write.
         let nobody = self.closing.is_some();
         if self.claim_looks.count < spec::CLAIM_LOOKS && !nobody {
@@ -1123,14 +1175,11 @@ impl Publication {
             look.left
         } else if look.holders == 0 && !unslotted {
             Some(look.lowest.min(claimed_to))
-        } else if self.claim_looks.holders == 0
-            && self.claim_looks.unslotted.is_empty()
-            && !self.claim_looks.unslotted_for_good
-        {
+        } else if self.claim_looks.holders == 0 && !stood {
             // Somebody may stand at or below the place now and did not before: a
             // publisher that is moving, or one that is joining. Look again.
             return Verdict::Wait;
-        } else if self.is_shared_with_a_holder() {
+        } else if self.is_shared_with_a_holder(without) {
             return Verdict::End;
         } else {
             None
@@ -1153,15 +1202,15 @@ impl Publication {
     }
 
     /// Whether a publisher is registered beside the one that holds the claim.
-    fn is_shared_with_a_holder(&self) -> bool {
+    fn is_shared_with_a_holder(&self, without: &WithoutSlot) -> bool {
         match self.registrations.as_slice() {
             [] => false,
             [only] => {
-                let another = |&client_id: &i64| client_id != only.client_id;
-                self.claim_looks.unslotted_for_good
-                    || self.claim_looks.unslotted.iter().any(another)
+                without
+                    .standing(self.registration_id)
+                    .any(|entry| entry.registration_id != only.correlation_id)
                     || self.log.publishers().any(|slot| {
-                        slot.client_id != only.client_id
+                        slot.registration_id != Some(only.correlation_id)
                             && self.claim_looks.holders & (1 << slot.index) != 0
                     })
             }
@@ -1169,75 +1218,39 @@ impl Publication {
         }
     }
 
-    /// The clients that may hold the claim the driver waits for: each whose slot said so
-    /// in every look, and each that had no slot to say it in every one.
-    fn may_hold_the_claim(&self) -> Vec<i64> {
-        let mut clients: Vec<i64> = self
-            .log
-            .publishers()
-            .filter(|slot| self.claim_looks.holders & (1 << slot.index) != 0)
-            .map(|slot| slot.client_id)
-            .chain(self.claim_looks.unslotted.iter().copied())
-            .collect();
-        clients.sort_unstable();
-        clients.dedup();
-        clients
+    /// Whether client `client_id` may hold the claim the driver waits for: by a slot that
+    /// said so in every look, or by a publisher that had none to say it in every one.
+    fn may_be_held_by(&self, client_id: i64, without: &WithoutSlot) -> bool {
+        without
+            .standing(self.registration_id)
+            .any(|entry| entry.client_id == client_id)
+            || self.log.publishers().any(|slot| {
+                slot.client_id == client_id && self.claim_looks.holders & (1 << slot.index) != 0
+            })
     }
 
     /// Whether the claim at `place`, which the driver waits for, is still held by one that
     /// held it in every look. Who did may have moved on since the last, and what is open
     /// there is then another's that is dead.
-    fn is_held_still(&mut self, place: i64) -> bool {
+    fn is_held_still(&self, place: i64, without: &mut WithoutSlot) -> bool {
         let Some(claimed_to) = self.sound_producer_position() else {
             return false;
         };
         let Ok(look) = self.log.look(place, claimed_to) else {
             return false;
         };
-        let clients = self.without_a_slot();
-        let there = |client_id: &i64| clients.contains(client_id);
+        without.see_slots(self.registration_id, &self.log);
         look.open
             && (look.holders & self.claim_looks.holders != 0
-                || self.claim_looks.unslotted.iter().any(there)
-                || self.claim_looks.unslotted_for_good)
-    }
-
-    /// The slots of client `client_id`, one bit each.
-    fn slots_of(&self, client_id: i64) -> u32 {
-        self.log
-            .publishers()
-            .filter(|slot| slot.client_id == client_id)
-            .fold(0, |slots, slot| slots | 1 << slot.index)
-    }
-
-    /// The clients that have a publisher here, or had one, that has no slot and may still
-    /// write. A client that has gone is none of them once the slots of all its publishers
-    /// were seen: from then on they say where it writes.
-    fn without_a_slot(&mut self) -> Vec<i64> {
-        let mut gone = std::mem::take(&mut self.unslotted_gone);
-        gone.retain_mut(|gone| {
-            gone.slots |= self.slots_of(gone.client_id);
-            gone.slots.count_ones() < gone.publishers
-        });
-        self.unslotted_gone = gone;
-        let mut clients: Vec<i64> = self
-            .registrations
-            .iter()
-            .map(|registration| registration.client_id)
-            .filter(|&client_id| self.lacks_slot(client_id))
-            .chain(self.unslotted_gone.iter().map(|gone| gone.client_id))
-            .collect();
-        clients.sort_unstable();
-        clients.dedup();
-        clients
+                || without.standing(self.registration_id).next().is_some())
     }
 
     /// Whether a publisher of a closed publication may still write: into a claim that it
     /// has, in a shared log, whose tail the driver has closed; and anywhere in an
-    /// exclusive one.
-    fn may_be_written(&mut self) -> bool {
-        self.unslotted_for_good
-            || !self.without_a_slot().is_empty()
+    /// exclusive one. Who is seen in a slot first is asked for its word after that.
+    fn may_be_written(&self, without: &mut WithoutSlot) -> bool {
+        without.see_slots(self.registration_id, &self.log);
+        without.of(self.registration_id).next().is_some()
             || self
                 .log
                 .publishers()
@@ -1878,6 +1891,8 @@ pub(crate) struct Conductor {
     /// lock and nothing of the client's is still to be freed: at most
     /// [`spec::MAX_CLIENTS`].
     gone: Vec<Gone>,
+    /// The publishers that have been seen in no slot of their log (ADR 0233).
+    without_slot: WithoutSlot,
     /// When the driver last tried the locks of the clients that have gone.
     locks_tried: i64,
     /// The counters clients added, in the order they were added (ADR 0062).
@@ -2058,6 +2073,7 @@ impl Conductor {
             held: Vec::with_capacity(records),
             held_next: 0,
             gone: Vec::with_capacity(spec::MAX_CLIENTS),
+            without_slot: WithoutSlot::new(),
             locks_tried: 0,
             client_counters: Vec::with_capacity(spec::MAX_CLIENT_COUNTERS),
             // A replay's publication has no registration, so the publications sit
@@ -3141,20 +3157,18 @@ impl Conductor {
     fn forget_publishers_of(&mut self, client_id: i64) {
         for publication in &mut self.publications {
             let _ = publication.log.empty_slots_of(client_id);
-            publication
-                .unslotted_gone
-                .retain(|gone| gone.client_id != client_id);
         }
+        self.without_slot
+            .entries
+            .retain(|entry| entry.client_id != client_id);
     }
 
     /// The driver cannot learn any more when client `client_id` is gone.
     fn cannot_ask_about(&mut self, client_id: i64) {
-        for publication in &mut self.publications {
-            let listed = publication.unslotted_gone.len();
-            publication
-                .unslotted_gone
-                .retain(|gone| gone.client_id != client_id);
-            publication.unslotted_for_good |= publication.unslotted_gone.len() < listed;
+        for entry in &mut self.without_slot.entries {
+            if entry.client_id == client_id {
+                entry.client_id = NO_CLIENT;
+            }
         }
     }
 
@@ -3205,7 +3219,7 @@ impl Conductor {
             return;
         }
         if self.publications_full() {
-            self.registry_full(correlation_id, "publications", spec::MAX_PUBLICATIONS);
+            self.publications_refused(correlation_id);
             return;
         }
         let registration = Registration {
@@ -3230,6 +3244,8 @@ impl Conductor {
         if let Some(index) = shared {
             let publication = &mut self.publications[index];
             publication.registrations.push(registration);
+            self.without_slot
+                .add(publication.registration_id, registration);
             self.registration_count += 1;
             let (registration_id, session_id, limit_id) = (
                 publication.registration_id,
@@ -3343,8 +3359,6 @@ impl Conductor {
             producer_loaded_at: now,
             stalled: None,
             claim_looks: ClaimLooks::none(),
-            unslotted_gone: Vec::new(),
-            unslotted_for_good: false,
             end_waits: None,
             held_at: None,
             closing: None,
@@ -3373,6 +3387,8 @@ impl Conductor {
             log_file_name: publication.log_file_name.as_bytes(),
         };
         self.send(if exclusive { &exclusive_ready } else { &ready });
+        self.without_slot
+            .add(publication.registration_id, registration);
         self.publications.push(publication);
         let publication_index = self.publications.len() - 1;
         let matching: Vec<i64> = self
@@ -3413,7 +3429,7 @@ impl Conductor {
         now: i64,
     ) {
         if self.publications_full() {
-            self.registry_full(correlation_id, "publications", spec::MAX_PUBLICATIONS);
+            self.publications_refused(correlation_id);
             return;
         }
         let Some(target) = self.resolve_target(correlation_id, &channel) else {
@@ -3606,6 +3622,8 @@ impl Conductor {
                 }
                 let publication = &mut self.publications[index];
                 publication.registrations.push(registration);
+                self.without_slot
+                    .add(publication.registration_id, registration);
                 self.registration_count += 1;
                 let (registration_id, session_id, limit_id) = (
                     publication.registration_id,
@@ -3811,8 +3829,6 @@ impl Conductor {
             producer_loaded_at: now,
             stalled: None,
             claim_looks: ClaimLooks::none(),
-            unslotted_gone: Vec::new(),
-            unslotted_for_good: false,
             end_waits: None,
             held_at: None,
             closing: None,
@@ -3876,6 +3892,8 @@ impl Conductor {
             log_file_name: publication.log_file_name.as_bytes(),
         };
         self.send(if exclusive { &exclusive_ready } else { &ready });
+        self.without_slot
+            .add(publication.registration_id, registration);
         self.publications.push(publication);
         // An open publication on an endpoint whose socket held adds were waiting for
         // keeps the socket: those adds are answered now (ADR 0153).
@@ -4464,35 +4482,16 @@ impl Conductor {
         departure: Departure,
         now: i64,
     ) {
-        let gone = &self.gone;
         let publication = &mut self.publications[index];
-        let client = publication
-            .registrations
-            .iter()
-            .find(|registration| registration.correlation_id == registration_id)
-            .map(|registration| registration.client_id);
-        if let Some(client_id) = client
-            && departure == Departure::ClientGone
-            && publication.lacks_slot(client_id)
-            && !publication
-                .unslotted_gone
-                .iter()
-                .any(|gone| gone.client_id == client_id)
-        {
-            // The list holds only clients whose lock is tried, and is bounded as theirs.
-            if gone.iter().any(|gone| gone.client_id == client_id) {
-                let publishers = publication
-                    .registrations
-                    .iter()
-                    .filter(|registration| registration.client_id == client_id)
-                    .count();
-                publication.unslotted_gone.push(UnslottedGone {
-                    client_id,
-                    publishers: u32::try_from(publishers).unwrap_or(u32::MAX),
-                    slots: publication.slots_of(client_id),
-                });
-            } else {
-                publication.unslotted_for_good = true;
+        if departure == Departure::Removed || has_slot(&publication.log, registration_id) {
+            // Its handle is gone, or its slot says where it writes.
+            self.without_slot.removed(registration_id);
+        } else {
+            let asked = |client_id: i64| self.gone.iter().any(|gone| gone.client_id == client_id);
+            for entry in &mut self.without_slot.entries {
+                if entry.registration_id == registration_id && !asked(entry.client_id) {
+                    entry.client_id = NO_CLIENT;
+                }
             }
         }
         let before = publication.registrations.len();
@@ -4525,6 +4524,12 @@ impl Conductor {
         }
         // First of all: no claim begins after this.
         let _ = publication.log.set_ended();
+        // An exclusive publisher is asked for before the tail is loaded, and is its own
+        // tail's only writer: one that is gone has made its last store, and the load
+        // finds it. The other way round its last message would lie past the end.
+        let exclusive_writes =
+            publication.exclusive && publication.may_be_written(&mut self.without_slot);
+        between_two_loads();
         let mut end = publication.sound_end();
         if !publication.exclusive {
             end = end.and_then(|least| {
@@ -4541,7 +4546,11 @@ impl Conductor {
             return;
         };
         publication.producer = end;
-        if publication.may_be_written() {
+        // In a shared one nobody gets a place once the tail is closed, and who has one is
+        // asked for after that.
+        if exclusive_writes
+            || !publication.exclusive && publication.may_be_written(&mut self.without_slot)
+        {
             publication.end_waits = Some(if publication.exclusive {
                 EndWaits::Tail
             } else {
@@ -4563,7 +4572,7 @@ impl Conductor {
         let (Some(waits), Some((_, since))) = (publication.end_waits, publication.closing) else {
             return false;
         };
-        let end = if !publication.may_be_written() {
+        let end = if !publication.may_be_written(&mut self.without_slot) {
             match waits {
                 EndWaits::At(end) => Some(end),
                 EndWaits::Tail => publication.sound_end(),
@@ -4820,7 +4829,29 @@ impl Conductor {
     /// waiting for a receive endpoint that holds their control address, which hold a
     /// slot each (`spec/client-protocol.md`, "Sizes"; ADR 0154).
     fn publications_full(&self) -> bool {
-        self.registration_count + self.pending_publications.len() >= spec::MAX_PUBLICATIONS
+        let pending = self.pending_publications.len();
+        self.registration_count + pending >= spec::MAX_PUBLICATIONS
+            || self.without_slot.entries.len() + pending >= spec::MAX_WITHOUT_SLOT
+    }
+
+    /// Answers an `add publication` past a bound of [`Conductor::publications_full`] with
+    /// code 10.
+    fn publications_refused(&mut self, correlation_id: i64) {
+        if self.without_slot.entries.len() < spec::MAX_WITHOUT_SLOT {
+            self.registry_full(correlation_id, "publications", spec::MAX_PUBLICATIONS);
+            return;
+        }
+        self.statics.registry_full.increment();
+        self.send_error(
+            correlation_id,
+            ErrorCode::ResourceTemporarilyUnavailable,
+            &format!(
+                "{} publishers of this driver have no slot in their log, most of clients that \
+                 were given up and whose processes still run; end those processes, or start \
+                 the driver again; see {ERRORS_DOC}",
+                spec::MAX_WITHOUT_SLOT
+            ),
+        );
     }
 
     /// Answers every `add publication` that has waited [`spec::CLOSING_ENDPOINT_WAIT`] for
@@ -6426,7 +6457,7 @@ impl Conductor {
             publication.held_at = open_claim;
             self.statics.publication_cleaning_held.increment();
         }
-        match publication.look_at_claim(waiting) {
+        match publication.look_at_claim(waiting, &mut self.without_slot) {
             Verdict::Wait => return moved,
             Verdict::Held => self.statics.publication_claims_held.increment(),
             Verdict::Padded(padded) => {
@@ -6458,12 +6489,12 @@ impl Conductor {
         let held = publication.claim_looks.counted
             && publication
                 .stalled
-                .is_some_and(|(place, _)| publication.is_held_still(place));
+                .is_some_and(|(place, _)| publication.is_held_still(place, &mut self.without_slot));
         if !held {
             return Join::Shares;
         }
         let dead = self.give_up_dead_holders(index, now);
-        if dead.contains(&joins) {
+        if dead.iter().any(|&(client_id, _)| client_id == joins) {
             self.statics.dropped_command.increment();
             return Join::Dead;
         }
@@ -6484,19 +6515,27 @@ impl Conductor {
     /// any handle of it exists, a publication's after the client's close too, so a lock
     /// that the driver takes is a client of which nothing can store. Such a client is
     /// given up as if its time had run out, and one that had gone already leaves its
-    /// slots. Returns those that are dead. At most one try for each client, and only
+    /// slots. Returns those that are dead, and whether each had gone before. At most one try for each client, and only
     /// here, so never for a message.
-    fn give_up_dead_holders(&mut self, index: usize, now: i64) -> Vec<i64> {
-        let mut holders = self.publications[index].may_hold_the_claim();
-        holders.retain(|&client_id| {
-            let gone = self.gone.iter().any(|gone| gone.client_id == client_id);
-            let locks = |client: &Client| client.id == client_id && client.locks;
+    fn give_up_dead_holders(&mut self, index: usize, now: i64) -> Vec<(i64, bool)> {
+        // At most the clients that the driver knows, those that have gone among them.
+        let mut holders = Vec::with_capacity(self.gone.len() + self.clients.len());
+        let publication = &self.publications[index];
+        let known = self.clients.iter().filter(|client| client.locks);
+        holders.extend(
+            self.gone
+                .iter()
+                .map(|gone| (gone.client_id, true))
+                .chain(known.map(|client| (client.id, false)))
+                .filter(|&(client_id, _)| {
+                    publication.may_be_held_by(client_id, &self.without_slot)
+                }),
+        );
+        holders.retain(|&(client_id, gone)| {
             let path = if gone {
                 self.client_gone_path(client_id)
-            } else if self.clients.iter().any(locks) {
-                self.client_lock_path(client_id)
             } else {
-                return false;
+                self.client_lock_path(client_id)
             };
             if !matches!(self.try_client_lock(&path), LockTry::Taken) {
                 return false;
@@ -6595,6 +6634,9 @@ impl Conductor {
             return false;
         }
         let publication = self.publications.swap_remove(index);
+        self.without_slot
+            .entries
+            .retain(|entry| entry.publication_id != publication.registration_id);
         let reuse = now.saturating_add(spec::nanos(spec::COUNTER_REUSE_TIMEOUT));
         let images = std::mem::take(&mut self.images);
         let mut kept = Vec::with_capacity(spec::MAX_IMAGES);
@@ -8537,8 +8579,6 @@ impl Conductor {
             producer_loaded_at: now,
             stalled: None,
             claim_looks: ClaimLooks::none(),
-            unslotted_gone: Vec::new(),
-            unslotted_for_good: false,
             end_waits: None,
             held_at: None,
             closing: None,
@@ -10609,6 +10649,7 @@ mod recording {
         /// Closes the first publication, as the removal of each registration does.
         pub(super) fn close(&mut self, now: i64) {
             self.conductor.publications[0].registrations.clear();
+            self.conductor.without_slot.entries.clear();
             self.conductor.close_publication(0, now);
         }
 
@@ -15611,8 +15652,12 @@ mod replay {
         h.conductor.keep_publications(now);
         let publication = &h.conductor.publications[0];
         let limit = publication.limit.get();
-        let appender = |client| publication.log.appender_of(client).expect("an appender");
-        let (mut held, mut other) = (appender(HELD), appender(CLIENT));
+        let appender = |client, registration| {
+            let appender = publication.log.appender_of(client, registration);
+            appender.expect("an appender")
+        };
+        // The one that stands in the claim was removed, and its handle lives.
+        let (mut held, mut other) = (appender(HELD, 90), appender(CLIENT, 2));
         other.offer(&[1; 32], limit, 0).expect("the first message");
         std::mem::forget(held.try_claim(64, limit).expect("the claim"));
         other.offer(&[1; 32], limit, 0).expect("one behind it");
@@ -15763,8 +15808,9 @@ mod replay {
             .add_subscription(CLIENT, 3, STREAM, IPC_CHANNEL, now);
         h.conductor.keep_publications(now);
         let log = &h.conductor.publications[0].log;
-        let appender = |client| log.appender_of(client).expect("an appender");
-        let (mut dead, mut other) = (appender(HELD), appender(CLIENT));
+        let appender =
+            |client, registration| log.appender_of(client, registration).expect("an appender");
+        let (mut dead, mut other) = (appender(HELD, 90), appender(CLIENT, 2));
         let window = h.conductor.publications[0].limit.get();
         other.offer(&[1; 32], window, 0).expect("the first message");
         std::mem::forget(dead.try_claim(64, window).expect("the claim"));
@@ -15842,7 +15888,7 @@ mod replay {
             .add_subscription(CLIENT, 3, STREAM, IPC_CHANNEL, now);
         h.conductor.keep_publications(now);
         let publication = &h.conductor.publications[0];
-        let mut held = publication.log.appender_of(HELD).expect("an appender");
+        let mut held = publication.log.appender_of(HELD, 2).expect("an appender");
         let claim = held
             .try_claim(64, publication.limit.get())
             .expect("the claim");
@@ -15889,7 +15935,7 @@ mod replay {
             h.conductor.keep_publications(now);
             let publication = &h.conductor.publications[0];
             let limit = publication.limit.get();
-            let mut held = publication.log.appender_of(HELD).expect("an appender");
+            let mut held = publication.log.appender_of(HELD, 2).expect("an appender");
             held.offer(&[7; 32], limit, 0).expect("a message");
             if in_a_claim {
                 std::mem::forget(held.try_claim(32, limit).expect("the claim"));
@@ -15924,7 +15970,7 @@ mod replay {
             .add_subscription(CLIENT, 3, STREAM, IPC_CHANNEL, now);
         h.conductor.keep_publications(now);
         let log = LogBuffers::open(h.dir.path(), 2, true).expect("the log");
-        let held = log.appender_of(HELD).expect("an appender");
+        let held = log.appender_of(HELD, 2).expect("an appender");
         h.conductor.remove_client(HELD, now);
         let linger = spec::nanos(spec::PUBLICATION_LINGER);
         h.conductor.keep_publications(now + linger - 1);
@@ -15952,7 +15998,7 @@ mod replay {
         let limit = h.conductor.publications[0].limit.get();
         let mut held = h.conductor.publications[0]
             .log
-            .appender_of(HELD)
+            .appender_of(HELD, 2)
             .expect("an appender");
         let claim = held.try_claim(64, limit).expect("the claim");
         let stood = now + spec::nanos(spec::PRODUCER_POSITION_INTERVAL);
@@ -15990,7 +16036,7 @@ mod replay {
         assert_eq!(statics.publication_unblocked.get(), 0);
         assert_eq!(statics.publication_closed_over_claim.get(), 0);
         let log = LogBuffers::open(h.dir.path(), 2, true).expect("the log");
-        let _joined = log.appender_of(CLIENT).expect("an appender");
+        let _joined = log.appender_of(CLIENT, 6).expect("an appender");
         h.conductor.keep_publications(after(spec::CLAIM_LOOKS + 1));
         let statics = &h.conductor.statics;
         assert_eq!(statics.publication_unblocked.get(), 1);
@@ -16044,6 +16090,38 @@ mod replay {
         }
     }
 
+    /// The holder is dead, and its client's time runs out around the fifteenth look, from a
+    /// second before it to a second after, in steps of a tenth, by whole cycles of the
+    /// driver. Whichever comes first, the place is padded and the stream goes on.
+    #[test]
+    fn a_dead_holder_whose_time_runs_out_around_the_last_look_ends_no_stream() {
+        let tenth = 100_000_000;
+        let timeout = spec::nanos(spec::CLIENT_LIVENESS_TIMEOUT);
+        let fifteenth = spec::nanos(spec::CLAIM_LOOK_INTERVAL * spec::CLAIM_LOOKS);
+        for step in -10..=10i64 {
+            let (mut h, _held, _other) =
+                joined_past_an_open_claim(&format!("open-claim-around-{step}"));
+            let begin = h.now;
+            let held = living(&mut h, HELD);
+            let _other_lock = living(&mut h, CLIENT);
+            let seen = begin + fifteenth + step * tenth - timeout;
+            drop(held);
+            for tick in 1..=180 {
+                let now = begin + tick * tenth;
+                if now <= seen {
+                    let _ = h.conductor.touch_client(HELD, now);
+                }
+                let _ = h.conductor.touch_client(CLIENT, now);
+                h.conductor.duty_cycle(now);
+            }
+            let statics = &h.conductor.statics;
+            assert_eq!(statics.publication_closed_over_claim.get(), 0, "{step}");
+            assert_eq!(statics.publication_unblocked.get(), 1, "{step}");
+            assert_eq!(statics.client_timed_out.get(), 1, "{step}");
+            assert!(h.conductor.publications[0].closing.is_none(), "{step}");
+        }
+    }
+
     /// A lone publisher of client `HELD` whose claim the driver has looked at for its
     /// fifteen looks: the client's lock and the log beside the harness.
     fn held_alone(name: &str) -> (Harness, std::fs::File, LogBuffers) {
@@ -16057,7 +16135,7 @@ mod replay {
         h.conductor.keep_publications(now);
         let limit = h.conductor.publications[0].limit.get();
         let log = LogBuffers::open(h.dir.path(), 2, true).expect("the log");
-        let mut held = log.appender_of(HELD).expect("an appender");
+        let mut held = log.appender_of(HELD, 2).expect("an appender");
         std::mem::forget(held.try_claim(64, limit).expect("the claim"));
         h.now += spec::nanos(spec::PRODUCER_POSITION_INTERVAL);
         let stood = h.now;
@@ -16134,7 +16212,7 @@ mod replay {
             let late = living(&mut h, LATE);
             h.conductor.remove_client(LATE, now);
             let log = LogBuffers::open(h.dir.path(), 2, true).expect("the log");
-            let slot = comes.then(|| log.appender_of(LATE).expect("an appender"));
+            let slot = comes.then(|| log.appender_of(LATE, 7).expect("an appender"));
             drop(lock);
             looks(&mut h, now, 0);
             looks(
@@ -16178,7 +16256,150 @@ mod replay {
         let statics = &h.conductor.statics;
         assert_eq!(statics.publication_closed_over_claim.get(), 0);
         let log = LogBuffers::open(h.dir.path(), 2, true).expect("the log");
-        let _slot = log.appender_of(LATER).expect("an appender");
+        let _slot = log.appender_of(LATER, 8).expect("an appender");
+        looks(&mut h, now + 17 * second, 13);
+        assert_eq!(h.conductor.statics.publication_unblocked.get(), 1);
+        assert!(h.conductor.publications[0].closing.is_none());
+    }
+
+    /// An exclusive publisher whose client was given up had looked at "is connected"
+    /// before the end, and writes its last message between two loads of the close. It is
+    /// told a position, and the end is not below it (work item 918, the steps inside the
+    /// driver's close in its search).
+    #[test]
+    fn an_exclusive_message_inside_the_close_is_before_the_end() {
+        use std::os::unix::fs::FileExt;
+        let mut h = Harness::new("close-beside-a-message");
+        let now = h.now;
+        h.conductor
+            .add_publication(HELD, 2, STREAM, IPC_CHANNEL, true, now);
+        h.conductor
+            .add_subscription(CLIENT, 3, STREAM, IPC_CHANNEL, now);
+        h.conductor.keep_publications(now);
+        let limit = h.conductor.publications[0].limit.get();
+        let log = LogBuffers::open(h.dir.path(), 2, true).expect("the log");
+        let mut held = log.appender_of(HELD, 2).expect("an appender");
+        held.offer(&[7; 32], limit, 0).expect("a message");
+        let file = std::fs::File::options()
+            .write(true)
+            .open(log_file(&h))
+            .expect("the log's file");
+        let page = file.metadata().expect("its length").len() - log_layout::META_DATA_LENGTH as u64;
+        let told = std::rc::Rc::new(std::cell::Cell::new(0));
+        let tells = std::rc::Rc::clone(&told);
+        BETWEEN_TWO_LOADS.set(Some(Box::new(move || {
+            // What it loaded before the driver stored the end.
+            let connected = |state: i32| {
+                let at = page + log_layout::IS_CONNECTED_OFFSET as u64;
+                file.write_all_at(&state.to_le_bytes(), at)
+                    .expect("the flag");
+            };
+            connected(1);
+            tells.set(held.offer(&[8; 32], limit, 0).expect("a message"));
+            connected(log_layout::ENDED);
+            drop(held);
+        })));
+        h.conductor.remove_client(HELD, now);
+        assert_eq!(told.get(), 128, "the publisher is told a position");
+        h.conductor.keep_publications(now + 1);
+        assert_eq!(log.end_of_stream_position(), 128);
+    }
+
+    /// A client goes that had two publishers on the stream, the second without a slot. The
+    /// first one's handle goes, and the second takes the slot that it left. From there on
+    /// the slot speaks for the second (work item 918, its search).
+    #[test]
+    fn a_slot_that_is_taken_twice_speaks_for_both_publishers() {
+        let (mut h, _held, _other) = joined_past_an_open_claim("open-claim-slot-twice");
+        let now = h.now;
+        let held = living(&mut h, HELD);
+        let late = living(&mut h, LATE);
+        for registration in [7, 8] {
+            h.conductor
+                .add_publication(LATE, registration, STREAM, IPC_CHANNEL, false, now);
+        }
+        let log = LogBuffers::open(h.dir.path(), 2, true).expect("the log");
+        let first = log.appender_of(LATE, 7).expect("an appender");
+        h.conductor.remove_client(LATE, now);
+        drop(first);
+        let _second = log.appender_of(LATE, 8).expect("an appender");
+        drop(held);
+        looks(&mut h, now, 0);
+        looks(
+            &mut h,
+            now + spec::nanos(spec::CLAIM_LOOK_INTERVAL * 15),
+            13,
+        );
+        let statics = &h.conductor.statics;
+        assert_eq!(statics.publication_closed_over_claim.get(), 0);
+        assert_eq!(statics.publication_unblocked.get(), 1);
+        drop(late);
+    }
+
+    /// The list of publishers without a slot at its bound: the next `add publication` is
+    /// refused with code 10 and changes nothing, no list grows, and there is room again
+    /// once the client that went is dead.
+    #[test]
+    fn publishers_without_a_slot_are_bounded() {
+        let mut h = Harness::new("without-slot-full");
+        h.conductor.term_length = cavalry_shm::log::layout::MIN_TERM_LENGTH;
+        let now = h.now;
+        let late = living(&mut h, LATE);
+        h.conductor
+            .add_publication(LATE, 1, STREAM, IPC_CHANNEL, false, now);
+        let capacity = h.conductor.without_slot.entries.capacity();
+        assert!(capacity >= spec::MAX_WITHOUT_SLOT);
+        for number in 1..spec::MAX_WITHOUT_SLOT as i64 {
+            let registration = Registration {
+                client_id: LATE,
+                correlation_id: 10_000 + number,
+            };
+            h.conductor.without_slot.add(1, registration);
+        }
+        h.conductor.remove_client(LATE, now);
+        assert_eq!(
+            h.conductor.without_slot.entries.len(),
+            spec::MAX_WITHOUT_SLOT
+        );
+        let refused = h.conductor.statics.registry_full.get();
+        h.conductor
+            .add_publication(CLIENT, 2, STREAM, IPC_CHANNEL, false, now);
+        assert_eq!(h.conductor.statics.registry_full.get(), refused + 1);
+        assert_eq!(h.conductor.publications.len(), 1, "the one that closes");
+        assert_eq!(h.conductor.without_slot.entries.capacity(), capacity);
+
+        drop(late);
+        h.conductor.forget_publishers_of(LATE);
+        assert!(h.conductor.without_slot.entries.is_empty());
+        h.conductor
+            .add_publication(CLIENT, 4, STREAM, IPC_CHANNEL, false, now);
+        assert_eq!(h.conductor.publications.len(), 2);
+        assert_eq!(h.conductor.without_slot.entries.len(), 1);
+    }
+
+    /// Two publishers of one client, one after the other without a slot, and neither for
+    /// fifteen looks: they do not add up to one that stood still (work item 918, seed 6551
+    /// of its search).
+    #[test]
+    fn two_publishers_of_one_client_without_a_slot_are_not_taken_for_one() {
+        let (mut h, _held, _other) = joined_past_an_open_claim("open-claim-two-of-one");
+        let now = h.now;
+        let second = spec::nanos(spec::CLAIM_LOOK_INTERVAL);
+        let held = living(&mut h, HELD);
+        let _late = living(&mut h, LATE);
+        h.conductor
+            .add_publication(LATE, 7, STREAM, IPC_CHANNEL, false, now);
+        drop(held);
+        looks(&mut h, now, 5);
+        let log = LogBuffers::open(h.dir.path(), 2, true).expect("the log");
+        let _first = log.appender_of(LATE, 7).expect("an appender");
+        h.conductor
+            .add_publication(LATE, 8, STREAM, IPC_CHANNEL, false, now);
+        // At the fifteenth look the later one has been without a slot for five.
+        looks(&mut h, now + 10 * second, 8);
+        let statics = &h.conductor.statics;
+        assert_eq!(statics.publication_closed_over_claim.get(), 0);
+        let _later = log.appender_of(LATE, 8).expect("an appender");
         looks(&mut h, now + 17 * second, 13);
         assert_eq!(h.conductor.statics.publication_unblocked.get(), 1);
         assert!(h.conductor.publications[0].closing.is_none());
@@ -16196,14 +16417,14 @@ mod replay {
             if moves_on {
                 // As its publisher's `leave` has it, with the dead one's frame still open.
                 log.empty_slots_of(HELD).expect("it stands nowhere");
-                let _again = std::mem::ManuallyDrop::new(log.appender_of(HELD).expect("a slot"));
+                let _again = std::mem::ManuallyDrop::new(log.appender_of(HELD, 2).expect("a slot"));
             }
             h.conductor
                 .add_publication(CLIENT, 6, STREAM, IPC_CHANNEL, false, waited);
             let ended = h.conductor.statics.publication_closed_over_claim.get();
             assert_eq!(ended, i64::from(!moves_on));
             assert_eq!(h.conductor.publications[0].closing.is_some(), !moves_on);
-            let _slot = log.appender_of(CLIENT).expect("an appender");
+            let _slot = log.appender_of(CLIENT, 6).expect("an appender");
             looks(&mut h, waited, 14);
             let padded = h.conductor.statics.publication_unblocked.get();
             assert_eq!(padded, i64::from(moves_on));
@@ -16239,7 +16460,7 @@ mod replay {
                 .add_subscription(CLIENT, 3, STREAM, IPC_CHANNEL, now);
             h.conductor.keep_publications(now);
             let log = LogBuffers::open(h.dir.path(), 2, true).expect("the log");
-            let mut appender = log.appender_of(CLIENT).expect("an appender");
+            let mut appender = log.appender_of(CLIENT, 2).expect("an appender");
             let place = term - before_the_end - 64;
             while appender.position().expect("a position") < place {
                 let _ = appender.offer(&[7; 32], i64::MAX, 0).expect("a message");

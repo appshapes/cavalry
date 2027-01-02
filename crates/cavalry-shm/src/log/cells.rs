@@ -211,10 +211,12 @@ pub(crate) struct PublisherCells {
     /// The client's id plus 1, or 0 for an empty slot.
     client: AtomicI64,
     word: AtomicI64,
-    reserved: UnsafeCell<[u8; SLOT_LENGTH - 16]>,
+    /// The registration's id plus 1, or 0 until its publisher has the slot.
+    registration: AtomicI64,
+    reserved: UnsafeCell<[u8; SLOT_LENGTH - 24]>,
 }
 
-// SAFETY: two atomics and reserved bytes written once by the creator and read by nobody.
+// SAFETY: three atomics and reserved bytes written once by the creator and read by nobody.
 unsafe impl Sync for PublisherCells {}
 
 impl PublisherCells {
@@ -223,13 +225,16 @@ impl PublisherCells {
         Self {
             client: AtomicI64::new(0),
             word: AtomicI64::new(NO_CLAIM),
-            reserved: UnsafeCell::new([0; SLOT_LENGTH - 16]),
+            registration: AtomicI64::new(0),
+            reserved: UnsafeCell::new([0; SLOT_LENGTH - 24]),
         }
     }
 
-    /// Takes the slot for `client_id` if it is empty. The word is stored again, since an
-    /// earlier driver created it as 0.
-    pub(crate) fn take(&self, client_id: i64) -> bool {
+    /// Takes the slot for the publisher that `registration_id` names, client `client_id`'s,
+    /// if it is empty. The word is stored again, since an earlier driver created it as 0.
+    /// The registration comes last: whoever finds it finds a slot that says where its
+    /// publisher may write, from its first claim on.
+    pub(crate) fn take(&self, client_id: i64, registration_id: i64) -> bool {
         let taken = self
             .client
             .compare_exchange(
@@ -241,13 +246,17 @@ impl PublisherCells {
             .is_ok();
         if taken {
             self.leave();
+            self.registration
+                .store(registration_id.wrapping_add(1), Ordering::Release);
         }
         taken
     }
 
-    /// Empties the slot, the word first: whoever takes it next finds no claim in it.
+    /// Empties the slot, the client last: whoever takes it next finds no claim in it, and
+    /// nobody finds it under the one before.
     pub(crate) fn empty_it(&self) {
         self.leave();
+        self.registration.store(0, Ordering::Release);
         self.client.store(0, Ordering::Release);
     }
 
@@ -256,6 +265,14 @@ impl PublisherCells {
         match self.client.load(Ordering::Acquire) {
             0 => None,
             client => Some(client.wrapping_sub(1)),
+        }
+    }
+
+    /// The registration whose publisher has this slot, once it has said so.
+    pub(crate) fn registration_id(&self) -> Option<i64> {
+        match self.registration.load(Ordering::Acquire) {
+            0 => None,
+            registration => Some(registration.wrapping_sub(1)),
         }
     }
 
@@ -803,7 +820,7 @@ mod loom_tests {
             let tail = Arc::new(TailCells::zeroed());
             tail.store(Tail::pack(-5, 0));
             let slot = Arc::new(PublisherCells::empty());
-            assert!(slot.take(7));
+            assert!(slot.take(7, 7));
             let places = Arc::new([FrameCells::zeroed(), FrameCells::zeroed()]);
             let publisher = {
                 let (tail, slot, places) =
@@ -876,6 +893,63 @@ mod loom_tests {
         });
     }
 
+    /// A publisher takes its slot and claims, beside one look of the driver, which holds it
+    /// for one that may write anywhere until it has found its registration in a slot. It
+    /// looks for that last, after the words, so it can find a slot that held no word when
+    /// it read them. The tail came before both: a claim that lies below it was made from a
+    /// slot whose word the driver finds (ADR 0233).
+    fn a_slot_taken_beside_a_look(tail_first: bool) {
+        loom::model(move || {
+            let tail = Arc::new(TailCells::zeroed());
+            tail.store(Tail::pack(-5, 0));
+            let slot = Arc::new(PublisherCells::empty());
+            let place = Arc::new(FrameCells::zeroed());
+            let publisher = {
+                let (tail, slot, place) =
+                    (Arc::clone(&tail), Arc::clone(&slot), Arc::clone(&place));
+                thread::spawn(move || {
+                    assert!(slot.take(7, 9));
+                    slot.enter(0);
+                    let before = tail.fetch_add(64);
+                    let claimed = layout::claim_header(
+                        &fields().default_frame_header(),
+                        before.raw_term_offset(),
+                        40,
+                        -5,
+                        0,
+                    );
+                    place.claim(&claimed);
+                    place.publish(layout::frame_word(&layout::committed_header(&claimed)));
+                    slot.leave();
+                })
+            };
+            let early = tail_first.then(|| tail.load().raw_term_offset());
+            let word = match slot.client_id() {
+                Some(_) => slot.word(),
+                None => NO_CLAIM,
+            };
+            let claimed_to = early.unwrap_or_else(|| tail.load().raw_term_offset());
+            let length = layout::frame_word_length(place.word());
+            let seen = slot.registration_id() == Some(9);
+            assert!(
+                claimed_to == 0 || length > 0 || word <= 0 || !seen,
+                "the driver would pad a living publisher's place"
+            );
+            publisher.join().unwrap();
+        });
+    }
+
+    #[test]
+    fn a_slot_taken_beside_a_look_with_the_tail_first() {
+        a_slot_taken_beside_a_look(true);
+    }
+
+    #[test]
+    #[should_panic(expected = "the driver would pad a living publisher's place")]
+    fn a_slot_taken_beside_a_look_with_the_tail_after_the_words() {
+        a_slot_taken_beside_a_look(false);
+    }
+
     /// A slot that one publisher gives back and another takes, beside a driver that looks
     /// at the first one's place: the first has committed there, so the driver finds the
     /// place committed whenever it finds the word gone or the second one's. The second's
@@ -888,7 +962,7 @@ mod loom_tests {
             tail.store(Tail::pack(-5, 0));
             let slot = Arc::new(PublisherCells::empty());
             let place = Arc::new(FrameCells::zeroed());
-            assert!(slot.take(7));
+            assert!(slot.take(7, 7));
             let first = {
                 let (tail, slot, place) =
                     (Arc::clone(&tail), Arc::clone(&slot), Arc::clone(&place));
@@ -910,7 +984,7 @@ mod loom_tests {
             let second = {
                 let (tail, slot) = (Arc::clone(&tail), Arc::clone(&slot));
                 thread::spawn(move || {
-                    if slot.take(8) {
+                    if slot.take(8, 8) {
                         slot.enter(64);
                         tail.fetch_add(64);
                         // In its claim until the end: the word is there.
@@ -1091,7 +1165,7 @@ mod loom_tests {
             tail.store(Tail::pack(-5, 0));
             let slot = Arc::new(PublisherCells::empty());
             let places = Arc::new([FrameCells::zeroed(), FrameCells::zeroed()]);
-            assert!(slot.take(7));
+            assert!(slot.take(7, 7));
             let publisher = {
                 let (tail, slot, places) =
                     (Arc::clone(&tail), Arc::clone(&slot), Arc::clone(&places));
