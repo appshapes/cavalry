@@ -107,7 +107,7 @@ The server imports `Cavalry`, `Driver`, `Flags`, `Image`, `NULL_LENGTH`, `Offer`
 | The server | Calls | Relies on |
 | --- | --- | --- |
 | Starts and stops its driver | `Driver::start`, `Driver::dir`, `Driver::close` | A driver starts again on the directories that its last run left, stopped or killed, with no step by an operator. |
-| Connects its client | `Cavalry::connect_to`, `Cavalry::is_closed`, `Cavalry::close` | `is_closed` is true once the driver or the client's own conductor closed the client, as after a stall of 12 s. A second client connects to the same driver in the same process, after the first has gone or beside it. |
+| Connects its client | `Cavalry::connect_to`, `Cavalry::is_closed`, `Cavalry::close` | `is_closed` is true once the driver or the client's own conductor closed the client, as the driver can after a stall of 12 s (the end of "A start beside an earlier client that the driver still has" says when it does). A second client connects to the same driver in the same process, after the first has gone or beside it. |
 | Adds the feed at a position | `Cavalry::add_exclusive_publication` on `cavalry:udp?control=<address>\|control-mode=manual\|init-term-id=0\|term-id=<n>\|term-offset=<n>`, stream 10 | The publication's first frame is at position `term-id` × the term length + `term-offset`. The position may be in any term, and need not be where a term begins. |
 | Connects the feed, pinned shape | `Cavalry::add_subscription` on `cavalry:udp?endpoint=<address>`, `Cavalry::add_destination`, `Cavalry::remove_destination`, `Subscription::poll`, `Subscription::close` | A destination that is a subscription of the same driver connects the publication. A destination added again after the publication was closed and added again is accepted. |
 | Connects the feed, other shape | the channel keys `ssc=true` and `term-length=1m` | A live recording connects the publication, with no subscriber at all. |
@@ -209,14 +209,17 @@ recorder that never reaches its records, and fails. In the other shape the feed 
 connects. Nothing the server answered is lost, because the append never returns: the
 server ends, and its next start is correct.
 
-After a stall of the whole process the driver times the client out as the process
-comes back, in all but a window of microseconds, and the server's reconnect meets a
+After a stall of the whole process its driver and its client wake together, and it is a
+race which comes first. When the driver looks for clients it has not heard from before
+the client's keepalive reaches it, it drops the client, and the server's reconnect meets a
 driver that has dropped the client. The records the server's first append offers as
 the process comes back can reach the recording first. Its recording then stops past
 them, and the stop has synced them, so the reconnect finds them in the feed and the
 server answers them at their positions: the feed goes on past the last record answered
-before the stall, not at it. In the window, the client's keepalive reaches the driver
-before the driver's first check, and the client is never dropped.
+before the stall, not at it. When the client's keepalive comes first, the client is never
+dropped, and the server has nothing to do. The client does not close itself: it was held
+together with its driver, and it judges the driver by a heartbeat that stopped changing
+while the client itself ran ([ADR 0226](../decisions/0226-judge-an-open-clients-driver-by-a-heartbeat-that-stopped-changing.md)).
 `feed_held_still.rs` holds each of the three orders (work item 413). The test
 `a_start_beside_an_earlier_client_the_driver_still_holds_records_that_clients_publication`
 holds the rule as it stands, so that a change to it is seen. Work item 372 on the
@@ -269,8 +272,8 @@ holds both ends since its commit 9c9ac593 (Brigade's work item 387), and
 Both exist, and they answer different questions.
 
 - The copy runs in every pull request, in about 6 s for `feed_shape.rs` and 21 s for
-  `feed_held_still.rs`, which holds its processes still for 12 s. It fails at the call
-  that broke. It needs nothing but this repository. It can go stale: it is the server's
+  `feed_held_still.rs`, which holds its processes still for 12 s, and again when that
+  closed neither client, six times at most. It fails at the call that broke. It needs nothing but this repository. It can go stale: it is the server's
   file as Brigade released it in server 0.10.0, the tag `server-v0.10.0`, commit
   020dc2fd. `git log 020dc2fd.. -- server/crates/brigade-log/src/feed.rs` in Brigade's
   repository lists what changed since.
