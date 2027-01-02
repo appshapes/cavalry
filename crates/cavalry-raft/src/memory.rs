@@ -223,6 +223,11 @@ struct Cut {
     one_way: bool,
 }
 
+/// A member's log directory at one moment, which [`Cluster::log_directory`] copies and
+/// [`Cluster::start_on`] gives back.
+#[derive(Clone)]
+pub struct LogDirectory(Disk);
+
 /// What the world holds for one member: what its `terms` file and its recording would.
 #[derive(Clone)]
 struct Disk {
@@ -1881,6 +1886,32 @@ impl Cluster {
         let standbys = self.standbys.get(index).cloned().unwrap_or_default();
         // The marks the member ran with made a core before, so they make one now.
         let _ = self.restart_with(member, &standbys);
+    }
+
+    /// A copy of the member's log directory as it is now, for a test that loses it with
+    /// [`Cluster::wipe`] and finds it again. `None` for an id no member has.
+    pub fn log_directory(&self, member: i32) -> Option<LogDirectory> {
+        let index = self.index(member)?;
+        self.world.disks.get(index).cloned().map(LogDirectory)
+    }
+
+    /// Starts the member on `found`, a log directory it had before, as an operator does
+    /// who finds a lost one again: its log up to the position that was synced, its record
+    /// of terms, its candidate term and its vote floor are the ones in `found`, and what
+    /// its present directory held is gone. Everything else is as at [`Cluster::restart`].
+    pub fn start_on(&mut self, member: i32, found: &LogDirectory) {
+        self.wipe(member);
+        if let Some(disk) = self.disk_mut(member) {
+            disk.candidate_term = found.0.candidate_term;
+            disk.vote_floor = found.0.vote_floor;
+            disk.terms.clone_from(&found.0.terms);
+            disk.log.clone_from(&found.0.log);
+            disk.received = found.0.received;
+            disk.synced = found.0.synced;
+            disk.recording_ends.clone_from(&found.0.recording_ends);
+            disk.recordings_missing = found.0.recordings_missing;
+        }
+        self.restart(member);
     }
 
     /// Starts the member again on the log directory it kept, as [`Cluster::restart`]
