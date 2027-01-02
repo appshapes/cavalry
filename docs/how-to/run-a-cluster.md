@@ -526,9 +526,8 @@ directories](#after-a-quorum-has-lost-its-log-directories) first.
   says. Wait until `doctor` on another member says `the leader` and `election
   closed`, before you start the member again. When `doctor` prints `WARN
   cluster.vote_floor` for another member, do not wait for a leader, since none comes
-  while this one is stopped. The reason to wait: a leader that is back as the others
-  begin to vote can leave the cluster without one ("A cluster can go without a leader
-  after its leader restarts", below).
+  while this one is stopped. You then know that the cluster commits without this
+  member, should its disk fill again.
 - No client is answered for about 10 s after every member was killed and started again
   at once. Run `cavalry doctor` on each member: it is this when every member that runs
   says `election closed`.
@@ -720,35 +719,32 @@ directories](#after-a-quorum-has-lost-its-log-directories) first.
   only this member still holds. Do not start a new cluster, though the text of that
   `WARN` line names one, and keep every log directory. This was shown in memory, and has
   not been made on running drivers.
-- **A cluster can go without a leader after its leader restarts.** It needs a leader
-  that stops while it holds an entry no other member has, and that is back about 10 s
-  later: within about a tenth of a second of the others' first vote, or up to about a
-  second after it where messages take up to 200 ms. With three voters the cluster can
-  then be without a leader for about a minute, and for longer where messages take up
-  to 200 ms. With five voters it can stay without one: in some cases none came in the
-  300 s tried.
+- **A leader that comes back while another voter is stopped can be waited for, a minute or
+  longer.** It needs a leader that stops while it holds an entry no other member has, and
+  that is back about 10 s later, as the others begin to vote. Its log is the longest, so
+  it votes against the others. And a member that has just started stands for leader at
+  once only when it has heard every voter. While one is stopped it waits 60 s, the startup
+  canvass timeout, and 60 s more for each ballot that it loses to another candidate. In 139 of 140 cases in memory, with
+  messages of up to 20 ms, a leader came within 60.5 s, and in one after 120.6 s.
 
-  To avoid it, start a stopped leader again at once, so that it runs again within
-  about 5 s. If that is not possible, and the others are a quorum without it, wait
-  until `cavalry doctor` on another member says `the leader` and `election closed`,
-  and then start it. Do not count toward that quorum a member for which `cavalry
-  doctor` prints `WARN cluster.vote_floor`. Where the others are no quorum, none of
-  them can lead without the stopped member: do not wait, and start it.
+  Start the stopped voter again on the log directory it kept, unless its log was cut at
+  its end, or may have been: see [When a recording of a member's log was
+  deleted](#when-a-recording-of-a-members-log-was-deleted) first. The member with the
+  longest log then hears every voter and stands. In 140 cases in memory the cluster had no
+  leader after 20 s, and had one within 0.7 s of this step in each. If you cannot start the
+  stopped voter, wait, and do not start the member that came back again: that begins its
+  60 s anew. No committed entry is lost.
 
-  If the cluster has no leader because of this, every voter runs. Read [Before you stop
-  a member](#before-you-stop-a-member): its second question has its answer here, since
-  no election is closed. Then stop the member that had stopped, wait until `cavalry
-  doctor` on another member says `the leader` and
-  `election closed`, and start it again on its log directory. When `cavalry doctor`
-  prints `WARN cluster.vote_floor` for another member, do not take this step: no
-  leader comes while the member you stopped is down. If you have stopped it already,
-  start it again on its log directory. No run has tried that case, and 0.1.0 has no
-  step for it.
-
-  In every case tried, the cluster then elected and no committed entry was lost; the
-  entry that only that member held, which was never committed, is dropped. This was
-  found by a seeded search and shown by tests of 0.1.0's own consensus code, both in
-  memory. It has not been made on running drivers.
+  With every voter running there is no such wait
+  ([ADR 0238](../decisions/0238-have-a-candidate-that-a-longer-log-voted-against-wait.md)).
+  In every case tried a leader came within 3.3 s in memory, with messages of up to 200 ms,
+  and within 4 s on running drivers on one host.
+- **Where messages between the members take about a second, a cluster can elect no
+  leader.** A vote then misses its ballot, which lasts 1 s, the election timeout. In memory
+  every cluster tried elected within 30 s while messages took at most 500 ms. With messages
+  of up to 1 s, 4 of 300 had no leader after a minute, and with up to 2 s, 259 of 300. No
+  committed entry is lost. Put the voters where messages between them take less. `cavalry
+  doctor` prints `WARN cluster-no-leader` and does not name this cause.
 - **A cluster of five can elect no leader, or commit nothing, while two members are
   stopped and a third has an empty log directory.** When the two were stopped before
   the third started on it, the network does not matter: a member with an empty log

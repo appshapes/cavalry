@@ -22,7 +22,9 @@ commit path runs per message.
   for it, canvasses again on its next cycle and does not wait out the election
   timeout, so a split vote costs a second delay of at most 500 ms and not a second.
   It reads its ballot before it sends, so on that cycle it asks no member for a vote
-  (ADR 0105). A member that replicated a term it lacked canvasses again with no
+  (ADR 0105). One that a voter with a longer log voted against stands again only after
+  the election timeout, so that the voters that wait for it canvass and the longer log
+  hears them (ADR 0238). A member that replicated a term it lacked canvasses again with no
   member's report, so that it waits for its leader's answer and does not nominate
   itself against a leader it has caught up with (ADR 0106). A leader tells a member whose
   log is of an older term which term its own record of terms holds next, with that
