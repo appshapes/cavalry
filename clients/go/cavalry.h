@@ -2092,7 +2092,10 @@ int cavalry_replay_constants(const cavalry_replay_t *replay,
                              cavalry_replay_constants_t *constants);
 
 /*
- How far the replayer has written the replay.
+ How far the replayer has written the replay: its end position once
+ `cavalry_replay_ended` says it ended. Between the end and the client's reading of it, the
+ highest position this handle has returned, or the replay's start position when it has
+ read none.
 
  # Safety
 
