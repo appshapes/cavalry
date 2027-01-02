@@ -522,6 +522,17 @@ were zero; then the retained position; then the retained checksum. A crash betwe
 new checksum and the group leaves a slot in version 1's form whose retained checksum
 fails, which recovery rebuilds from the files as below.
 
+The driver says which directory it records into (ADR 0234). When it has opened the
+directory it allocates one `log.directory` counter in its counters file. The counter's key
+is the device number and the inode number of the catalog file it holds the lock on, and
+its label's text is the directory's absolute path, or nothing where the label has no room
+for the whole path or the path is not UTF-8. A process that turns an instant, or the
+recording's start, into a position for a command to that driver reads the catalog and the
+time index of that directory and of no other: recording ids count from 0 in every
+directory, so another one can hold a recording of the same id. It takes a path, the
+label's or one it was given, only when the catalog there has the key's two numbers. Where
+it has no such path it sends nothing. It assumes no default.
+
 The retention commands (`spec/client-protocol.md`, "Commands"; ADR 0031) write the
 catalog before they touch the files, so that the rules below accept a crash at any
 point. A truncate to a position writes the stop fields as −1 and −1 under the stop

@@ -28,7 +28,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use cavalry_log::dir::Recovery;
+use cavalry_log::dir::{CatalogIdentity, Recovery};
 
 use cavalry_proto::channel::{Channel, ChannelError, FlowControl, PublicationPosition, UdpChannel};
 use cavalry_proto::client_protocol::{
@@ -70,7 +70,9 @@ use cavalry_shm::counters::generated::{
 };
 use cavalry_shm::counters::generated::{
     CLIENT_PROTOCOL_DROPPED_COMMAND, CLIENT_WITHOUT_LOCK, COUNTERS_HELD, COUNTERS_RETIRED,
+    LOG_DIRECTORY,
 };
+use cavalry_shm::counters::layout::MAX_LABEL_LENGTH;
 use cavalry_shm::counters::{Counter, CounterId, CountersError, CountersFile, Scope};
 use cavalry_shm::log::layout as log_layout;
 use cavalry_shm::log::{HeaderFields, LogBuffers, LogType, UnblockOutcome as LogUnblock};
@@ -1810,6 +1812,27 @@ impl Conductor {
         )?;
         set(RECORDING_FILES_REMOVED, recovery.files_removed)?;
         set(RECORDING_CUT_TO_SYNCED, recovery.cut_to_synced)
+    }
+
+    /// Publishes which log directory this driver records into, in the `log.directory`
+    /// counter: the catalog's identity as the key and the path as the label's text, which
+    /// a path over the label's room, or one that is not UTF-8, is left out of whole, since
+    /// a part of a path names another directory (ADR 0234).
+    pub(crate) fn publish_log_dir(
+        &mut self,
+        log_dir: &Path,
+        catalog: CatalogIdentity,
+    ) -> Result<(), CountersError> {
+        const NAME: &str = "log.directory";
+        let label = std::path::absolute(log_dir)
+            .ok()
+            .and_then(|path| path.to_str().map(|path| format!("{NAME} {path}")))
+            .filter(|label| label.len() <= MAX_LABEL_LENGTH)
+            .unwrap_or_else(|| NAME.to_string());
+        self.counters
+            .allocate(LOG_DIRECTORY, &catalog.to_key(), &label)?
+            .set(1);
+        Ok(())
     }
 
     /// The conductor's loop: duty cycles until `stop`, then −1 in the heartbeat.
