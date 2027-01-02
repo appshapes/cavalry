@@ -1898,9 +1898,9 @@ that no other voter prints `WARN cluster.vote_floor`, as below.
     **Committed entries can be gone then, and nothing shows it reliably:** the members are
     level, and the cluster goes on. A `cluster.committed_bytes_given_up` above 0 says that
     entries are gone, and 0 does not say that none are. In memory the last committed entry
-    was on none of the three in every case where the whole one had been behind, and no
-    counter of theirs said so. Then the case for that leader is yours. A member whose log was cut, or
-    may have been, is not started again on that log once it is stopped. When no leader
+    was on none of the three in every case where the whole one had been behind. Then the
+    case for that leader is yours. A member whose log was cut, or may have been, is not
+    started again on that log once it is stopped. When no leader
     is elected within those five minutes, keep every log directory. **First check that
     each member's host reaches the `consensus` endpoint of both others,** as `WARN
     cluster-no-leader`, above, says. Where one does not, mend that, take none of the
