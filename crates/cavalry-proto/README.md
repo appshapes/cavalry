@@ -38,6 +38,8 @@ Data plane.
 - Is the one place bytes are shuffled by hand. Every other crate uses its types. A
   reader that holds only a frame's header, as the log buffer's does, passes the bytes
   left in its term to `parse_within`, and the same four checks run against them.
+  `check_position` is the last check of the page, for a reader that knows the position it
+  reads at.
 - Encodes and decodes the client protocol, `spec/client-protocol.md`: the commands a
   client sends the driver through the command ring and the events the driver answers
   with through the broadcast buffer, in `client_protocol`, with the spec's decoding

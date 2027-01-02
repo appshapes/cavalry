@@ -41,7 +41,7 @@ use cavalry_proto::udp::{LINGER, MTU_LENGTH_DEFAULT, SOCKET_RCVBUF_LENGTH, UDP_T
 use cavalry_shm::command_ring::{CommandRing, CommandRingError, layout::DRIVER_CLOSED};
 use cavalry_shm::counters::generated::{
     CHANNEL_DESTINATIONS, CHANNEL_IMAGES, CHANNEL_PUBLICATIONS, CHANNEL_SOCKET_RCVBUF,
-    CHANNEL_SOCKET_SNDBUF, CHANNEL_STATUS, CLIENT_CONDUCTOR_PARKS_OVERDUE,
+    CHANNEL_SOCKET_SNDBUF, CHANNEL_STATUS, CLIENT_CONDUCTOR_PARKS_OVERDUE, CLIENT_REJECTED_FRAMES,
     CONDUCTOR_IDLE_STRATEGY as IDLE_STRATEGY_COUNTER, COUNTERS, COUNTERS_ALLOCATED,
     COUNTERS_ALLOCATION_FAILED, COUNTERS_HELD, IMAGE_CREATED, IMAGE_ENDED, IMAGE_HWM_POSITION,
     IMAGE_REBUILD_POSITION, PUBLICATION_LIMIT, PUBLICATION_POSITION, RECORDING_ARMED,
@@ -116,6 +116,9 @@ const DOC_HELD_ADDS: &str =
 const DOC_COUNTERS: &str = cavalry_proto::doc_url!("reference/counters");
 const DOC_RECORDS: &str =
     cavalry_proto::doc_url!("reference/client-protocol", "the-records-a-client-writes");
+/// Why a subscriber's read ends an image (ADR 0232).
+const DOC_LOG_REJECTS: &str =
+    cavalry_proto::doc_url!("reference/log-buffer", "what-a-reader-rejects");
 /// How long a client that has gone may hold its lock before doctor names it: every
 /// client that closes holds it for a moment, until its objects are dropped.
 const GONE_CLIENT_SECONDS: i64 = 2;
@@ -1423,14 +1426,18 @@ fn counters_checks(
             }
         }
     }
-    // A client's conductor that its watch woke (ADR 0177): a counter each such client
-    // adds for itself, at its first overdue park, so most clients have none. One
-    // finding for each client that has one above 0, named by the client id in its key.
-    checks += 1;
-    if let Some(def) = COUNTERS
-        .iter()
-        .find(|def| def.id == CLIENT_CONDUCTOR_PARKS_OVERDUE)
-    {
+    // What a client counts of itself: the parks of its conductor that its watch ended
+    // (ADR 0177) and the reads that failed (ADR 0232). Each such client adds the counter
+    // at its first, so most clients have none. One finding for each client that has one
+    // above 0, named by the client id in its key.
+    for (counter, doc) in [
+        (CLIENT_CONDUCTOR_PARKS_OVERDUE, DOC_COUNTERS),
+        (CLIENT_REJECTED_FRAMES, DOC_LOG_REJECTS),
+    ] {
+        checks += 1;
+        let Some(def) = COUNTERS.iter().find(|def| def.id == counter) else {
+            continue;
+        };
         for id in 0..reader.capacity() {
             let Some(fields) = reader.record(id).ok().flatten() else {
                 continue;
@@ -1452,7 +1459,7 @@ fn counters_checks(
                     check: def.name,
                     level: Level::Warn,
                     message: format!("client {client}'s {} is {value}: {}", def.name, def.doctor),
-                    doc: DOC_COUNTERS,
+                    doc,
                 });
             }
         }
@@ -6747,6 +6754,51 @@ mod tests {
         let report = examine(&dir.0);
         assert_eq!(finding(&report, "driver-heartbeat").level, Level::Fail);
         assert_eq!(held(&report), 0, "a driver that closed: {report}");
+    }
+
+    /// A subscriber that met a frame it must not deliver (ADR 0232): doctor names the
+    /// client from the counter the client added, says where the fault is to be found and
+    /// what each reason means, and a client whose counter reads 0 is not named.
+    #[test]
+    fn a_frame_that_a_subscriber_rejected_is_explained_from_its_clients_counter() {
+        let dir = TestDir::new("client-rejected-frames");
+        let mut counters = CountersFile::create(&dir.0, 256).expect("counters");
+        let ring = CommandRing::create(&dir.0, 4096).expect("ring");
+        let _consumer = ring.consumer(Duration::from_secs(10)).expect("consumer");
+        for (client, value) in [(41i64, 2), (42i64, 0)] {
+            counters
+                .allocate(
+                    CLIENT_REJECTED_FRAMES,
+                    &client.to_le_bytes(),
+                    &format!("client.rejected_frames {client}"),
+                )
+                .expect("room")
+                .store_release(value);
+        }
+        let report = examine(&dir.0);
+        let found: Vec<&Finding> = report
+            .findings
+            .iter()
+            .filter(|finding| finding.check == "client.rejected_frames")
+            .collect();
+        assert_eq!(found.len(), 1, "one client above 0: {report}");
+        assert_eq!(
+            (found[0].level, found[0].doc),
+            (Level::Warn, DOC_LOG_REJECTS)
+        );
+        for words in [
+            "client 41's client.rejected_frames is 2: A subscriber of this client met a frame",
+            "look for it in that client's program",
+            "the reason overwritten, where what the same poll had delivered is in doubt",
+            "With term or overwritten from a client that was stopped for a while",
+            DOC_LOG_REJECTS,
+        ] {
+            assert!(
+                found[0].message.contains(words),
+                "{words}: {}",
+                found[0].message
+            );
+        }
     }
 
     /// A client's conductor that did not come back from a timed wait, and that the

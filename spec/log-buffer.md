@@ -197,14 +197,16 @@ A subscriber reads from its position: the partition and term offset as "Position
 says. At the offset it loads the frame length with an acquire load. A length of 0 or
 less means nothing more is committed, and the read stops. Otherwise the frame is checked
 as `spec/frame.md` says, with the bytes from the offset to the end of the term as the
-bytes given; a frame that fails is reported to the subscriber's conductor with the
-reason, and nothing from it on is delivered. A data frame is delivered as its body, the
-bytes after the 32-byte header, with its header; a padding frame delivers nothing. The
-read advances by the aligned length and stops at the end of the term. After a batch
-the subscriber stores its new position in its position counter (`subscription.position`
-in `counters.toml`) with a release store, so that the driver's acquire load of that
-position orders the subscriber's reads before any cleaning. A subscriber whose position
-is at or past the end of stream position has seen everything the publication wrote.
+bytes given and with the position, so that a frame of another term than the position's
+fails as well ("A reader the driver no longer counts", below); a frame that fails is
+reported to the program with the reason, and nothing from it on is delivered. A data
+frame is delivered as its body, the bytes after the 32-byte header, with its header; a
+padding frame delivers nothing. The read advances by the aligned length and stops at the
+end of the term. After a batch the subscriber stores its new position in its position
+counter (`subscription.position` in `counters.toml`) with a release store, so that the
+driver's acquire load of that position orders the subscriber's reads before any
+cleaning. A subscriber whose position is at or past the end of stream position has seen
+everything the publication wrote.
 
 The driver may withdraw a log that a subscriber has not read to its end
 ("Closing"; `spec/udp.md`, "The receiver"). The subscriber then decides, before it lets
@@ -248,6 +250,45 @@ abort and goes on to the next. No action stores the position before the read
 ends. The leader of a cluster reads its ingress stream so, and leaves a session message it
 cannot append yet unread, so that the log's back pressure reaches the client
 (`spec/cluster.md`, "Sessions"; ADR 0114).
+
+### A reader the driver no longer counts
+
+The driver cleans a term below every reader's position. It stops counting a reader whose
+client it timed out, because the client sent nothing for the client liveness timeout
+(`spec/client-protocol.md`, "Liveness and timeouts"), or whose position it rejected. The
+process may only have been stopped: a paused container, a suspended laptop, a debugger.
+When it is continued, its conductor reads `client timeout` and closes the client. Until
+then it can poll, and the partition at its position may have been cleaned, and written
+again with a later term. So a reader looks twice (ADR 0232).
+
+**Before the handler.** The reader compares the frame's term id with the term id of its
+position, the initial term id + the position's term count, and the frame's term offset
+with the offset it read at. This is the `term` check of `spec/frame.md`, and it comes
+after that page's other checks. Every frame it passes has it, a padding frame too, and a
+frame that fails it is rejected with `term`. All reads have this check: a batch, a read
+with a limit, a controlled read and a block.
+
+**After the handlers.** When a read has given its handler at least one frame, and however
+the read ended, the reader looks once more at the frame its read began at, before it
+stores its position. It issues an acquire fence, loads that frame's length, and then the
+frame's term id. When the length is 0 or less, or the term id is not the position's, the
+term was cleaned or written again while the handlers ran. The read fails with
+`overwritten`, in place of any other failure, and the reader's position is where the read
+began.
+
+Either failure ends the image, as any frame that fails does. With `term` nothing of a
+later term was delivered. With `overwritten` the messages from the position on were
+already given to the handler, may not be what was published, and cannot be taken back: a
+program that acted on them has to check what it did from that position. Messages from the
+position on that this reader did not get are lost to it, and a recording of the stream,
+if there is one, has them.
+
+Two things stay open. A reader whose position falls where the later term has no frame, or
+inside a message's body that is zero there, reads that nothing more is committed, and
+waits until its client closes: nothing wrong is delivered, and the close is the report.
+And when the read began at a frame that is not the first of the range the driver is
+cleaning at that moment, a look that falls inside that one cleaning can pass, though a
+later message of the read had lost bytes already.
 
 ## The receiver
 
@@ -318,10 +359,13 @@ limit and the cleaning in the same way (`spec/udp.md`, "The sender"; ADR 0041, A
   raise, a cycle or two (ADR 0048).
 - **Cleaning.** Before it raises the limit to L, it zeroes every byte from the clean
   position, the end of the last cleaning, up to L − window, the consumer position, one
-  term at a time, so that no recorded byte is cleaned before the recorder has written it: the bytes after the first eight of the range with plain
-  stores, then the first eight bytes with a release store, so a reader that loads a
-  frame length of 0 never sees a half-cleaned frame. The clean position becomes the end
-  of the range.
+  term at a time, so that no recorded byte is cleaned before the recorder has written
+  it. It stores 0 in the first eight bytes of the range and issues a release fence, so
+  that a reader it no longer counts finds the range's first frame gone once any other
+  byte of the range has changed ("A reader the driver no longer counts"). It zeroes the
+  other bytes with plain stores, and then stores 0 in the first eight bytes again with a
+  release store, so a reader that loads a frame length of 0 never sees a half-cleaned
+  frame. The clean position becomes the end of the range.
 - **Unblocking.** A publisher that claimed and died, or never committed, leaves a frame
   length that is negative or 0 at the consumer position while the producer position is
   beyond it or the active term count is beyond the consumer position's term count. When
@@ -358,8 +402,10 @@ limit and the cleaning in the same way (`spec/udp.md`, "The sender"; ADR 0041, A
   tells a client its registrations are gone (`spec/client-protocol.md`, "Events";
   ADR 0190). A tail outside it adds one to `log_buffer.rejected_tail`, and the driver
   closes the publication at its consumer position, as at the end of a stream
-  ("Closing"), and evicts no client. A frame a subscriber reported adds one to
-  `log_buffer.rejected_frame`.
+  ("Closing"), and evicts no client. A frame that the driver's own readers reject, the
+  sender, a recording and a replay, adds one to `log_buffer.rejected_frame`. A read that
+  a subscriber's client ends with a failure is counted by that client, in a counter of
+  its own, `client.rejected_frames` ("Counters").
 
 The unblock timeout and the linger are the driver's to specify: 15 s and 5 s
 (`spec/client-protocol.md`, "Liveness and timeouts").
@@ -379,6 +425,13 @@ file's relaxed rule (ADR 0013). A recording's `recording.position` and
 the driver loads `recording.position` with an acquire load before it cleans, as it loads a
 subscriber's position. `publication.unblocked` and the three `log_buffer.rejected_*`
 counters are static.
+
+`client.rejected_frames` counts the reads of one client's subscriptions that failed, for
+any reason of `spec/frame.md` or `overwritten`. The client adds it with `add counter` at
+the first such read and not before (`spec/client-protocol.md`, "Commands"; ADR 0232), so
+most clients have none. A client that the driver timed out has no counters and can add
+none, so what its reads reject is counted nowhere: the fault its program gets is the one
+report, and `client.timed_out` counts the client.
 
 ## What a reader rejects
 
@@ -404,7 +457,9 @@ In use: `position` when a position given to a reader is not a multiple of 32, is
 the reader's position or is beyond the end of its term, or a position a log is created
 at is not a multiple of 32 from 0 to below the largest position; `tail` when the active
 tail's term id is not initial term id + active term count, which a publisher retries and
-the driver reports; and a frame's reasons are `spec/frame.md`'s, with `frame` as well for
+the driver reports; `overwritten` when the term at which a read began was cleaned or
+written again while its handlers ran ("A reader the driver no longer counts"); and a
+frame's reasons are `spec/frame.md`'s, `term` among them, with `frame` as well for
 a recorded frame a replay writes whose header does not carry its position's term id and
 term offset or its recording's session id and stream id (`spec/durable-log.md`, "Segment
 files").
@@ -430,6 +485,9 @@ encoder. Each vector has a `region`:
 - `claim-header`: the 32 `bytes` a publisher writes at step 4 of the claim for the
   given `inputs`, and the `fields` `committed` and `aborted`, the same 32 bytes after
   step 5 either way.
+- `read`: a frame's 32 header `bytes` and the `inputs` of the reader that finds them: the
+  initial term id, the term length and the reader's position. Either the `fields`, the
+  position after the frame, or the `error` the reader reports.
 
 A conforming implementation decodes every valid vector to its fields, encodes those
 fields to the same bytes, computes every arithmetic vector's fields from its inputs, and

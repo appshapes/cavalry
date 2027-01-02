@@ -115,17 +115,30 @@ pub enum FrameError {
         /// The largest frame length the bytes given, or the field, allow.
         limit: usize,
     },
+    /// The term id or the term offset is not that of the position the frame was read
+    /// at ([`DataFrameHeader::check_position`]; ADR 0232).
+    Term {
+        /// The term id found.
+        term_id: i32,
+        /// The term offset found.
+        term_offset: i32,
+        /// The position's term id.
+        expected_term_id: i32,
+        /// The position's term offset.
+        expected_term_offset: u32,
+    },
 }
 
 impl FrameError {
     /// The reason's name in `spec/frame.md`, "What a reader rejects": `too-short`,
-    /// `version`, `type` or `length`.
+    /// `version`, `type`, `length` or `term`.
     pub const fn reason(self) -> &'static str {
         match self {
             FrameError::TooShort { .. } => "too-short",
             FrameError::Version { .. } => "version",
             FrameError::Type { .. } => "type",
             FrameError::Length { .. } => "length",
+            FrameError::Term { .. } => "term",
         }
     }
 }
@@ -153,6 +166,18 @@ impl fmt::Display for FrameError {
                 "frame rejected (length): frame length {found} is not between \
                  {HEADER_LENGTH} and {limit}; the frame is truncated or its length is \
                  corrupt; see {DOC}"
+            ),
+            FrameError::Term {
+                term_id,
+                term_offset,
+                expected_term_id,
+                expected_term_offset,
+            } => write!(
+                f,
+                "frame rejected (term): term id {term_id} and term offset {term_offset}, where \
+                 the position says {expected_term_id} and {expected_term_offset}; the log went \
+                 on without this reader, whose process was most likely stopped for longer than \
+                 the client liveness timeout; see {DOC}"
             ),
         }
     }
@@ -302,6 +327,25 @@ impl DataFrameHeader {
             stream_id: raw.stream_id.get(),
             term_id: raw.term_id.get(),
             reserved_value: raw.reserved_value.get(),
+        })
+    }
+
+    /// The last check of `spec/frame.md`, "What a reader rejects", for a reader that
+    /// knows the position it reads at: the frame's term id and term offset are that
+    /// position's, or it is [`FrameError::Term`]. A log buffer's reader runs it on every
+    /// frame after [`DataFrameHeader::parse_within`]: a term that was cleaned and written
+    /// again holds valid frames of a later term (`spec/log-buffer.md`, "A reader the
+    /// driver no longer counts"; ADR 0232). Two compares on fields already read.
+    #[inline(always)]
+    pub const fn check_position(&self, term_id: i32, term_offset: u32) -> Result<(), FrameError> {
+        if self.term_id == term_id && self.term_offset == term_offset as i32 {
+            return Ok(());
+        }
+        Err(FrameError::Term {
+            term_id: self.term_id,
+            term_offset: self.term_offset,
+            expected_term_id: term_id,
+            expected_term_offset: term_offset,
         })
     }
 
@@ -533,6 +577,12 @@ mod tests {
             FrameError::Version { found: 2 },
             FrameError::Type { found: 3 },
             FrameError::Length { found: 4, limit: 5 },
+            FrameError::Term {
+                term_id: 6,
+                term_offset: 7,
+                expected_term_id: 8,
+                expected_term_offset: 9,
+            },
         ] {
             let text = error.to_string();
             assert!(

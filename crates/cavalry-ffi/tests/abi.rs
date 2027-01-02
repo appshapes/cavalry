@@ -876,6 +876,56 @@ fn an_image_that_goes_unread_has_its_code_its_position_and_its_message() {
     assert_eq!(setup.poll(10), 0, "{}", errmsg());
 }
 
+/// The frame at the subscriber's position names the term three on, which is what a
+/// partition holds when the log went on without its reader: the poll delivers nothing and
+/// returns the code of a check that failed, with the position and a message that names
+/// the check, the cause and what to do (`spec/log-buffer.md`, "A reader the driver no
+/// longer counts"; ADR 0232). The page of the C ABI stays at its version: the code and
+/// the struct are as they were.
+#[test]
+fn a_frame_of_a_later_term_has_its_code_its_position_and_its_message() {
+    use std::os::unix::fs::FileExt;
+
+    let mut setup = Setup::new("later-term");
+    setup.publish(b"one");
+    setup.receive(1);
+    let position = setup.publish(b"two") - 64;
+    let session_id = setup.received[0].session_id;
+    let logs: Vec<_> = std::fs::read_dir(setup._dir.path().join("publications"))
+        .expect("the directory of the logs")
+        .map(|entry| entry.expect("an entry").path())
+        .collect();
+    assert_eq!(logs.len(), 1, "one publication: {logs:?}");
+    let log = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&logs[0])
+        .expect("the log opens");
+    let at = u64::try_from(position).expect("a position in the first term") + 20;
+    let mut term_id = [0u8; 4];
+    log.read_exact_at(&mut term_id, at).expect("the term id");
+    let later = i32::from_le_bytes(term_id).wrapping_add(3);
+    log.write_all_at(&later.to_le_bytes(), at).expect("written");
+
+    assert_eq!(setup.poll(10), -1);
+    assert_eq!(cavalry_errcode(), CAVALRY_ERR_FAULT_IMAGE);
+    let message = errmsg();
+    for part in [
+        format!("session {session_id}"),
+        format!("failed the `term` check at position {position}"),
+        "stopped for longer than the client liveness timeout".to_string(),
+        "a-reader-the-driver-no-longer-counts".to_string(),
+    ] {
+        assert!(message.contains(&part), "{part:?} in {message:?}");
+    }
+    assert_eq!(
+        setup.received.len(),
+        1,
+        "nothing of the later term was handed over"
+    );
+    assert_eq!(setup.poll(10), 0, "{}", errmsg());
+}
+
 #[test]
 fn a_recording_and_a_replay_cross_the_abi() {
     let mut setup = Setup::new("replay");

@@ -287,3 +287,4 @@ page, before the four, is the book's root, `index.html`, which says what each ki
 - [0226. Judge an open client's driver by a heartbeat that stopped changing](decisions/0226-judge-an-open-clients-driver-by-a-heartbeat-that-stopped-changing.md)
 - [0227. Count a member's report, and not its log, toward a commit](decisions/0227-count-a-members-report-and-not-its-log-toward-a-commit.md)
 - [0229. Have a voter with an empty log wait for every other voter, whatever term it stores](decisions/0229-have-a-voter-with-an-empty-log-wait-for-every-other-voter.md)
+- [0232. Hand a reader no message of a term that is not its position's](decisions/0232-hand-a-reader-no-message-of-a-term-that-is-not-its-positions.md)

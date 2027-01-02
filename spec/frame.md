@@ -74,8 +74,10 @@ would be for a data frame at that place; the reserved value is 0.
 
 A reader is given a byte range and reads one frame from its start. It runs these
 checks in this order and reports the first that fails, by the name in the first
-column. A rejected frame is never delivered, and each rejection increments a counter
-once the counters file exists (ADR 0007).
+column. Only a reader that knows the position it reads at runs the last one, as a log
+buffer's reader does (`spec/log-buffer.md`, "Reading"; ADR 0232). A rejected frame is
+never delivered, and each rejection increments a counter once the counters file exists
+(ADR 0007).
 
 | Reason | Check |
 | --- | --- |
@@ -83,6 +85,7 @@ once the counters file exists (ADR 0007).
 | `version` | The version byte is not 0. |
 | `type` | The type is one this reader does not handle. This page specifies 0 and 1. |
 | `length` | The frame length is below 32, or greater than the number of bytes given. A negative value is below 32. |
+| `term` | The term offset or the term id is not that of the position the frame is read at. |
 
 ## Vectors
 
