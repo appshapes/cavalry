@@ -1001,12 +1001,12 @@ directories](#after-a-quorum-has-lost-its-log-directories) first.
     was lost, no voter that runs holds an entry: whatever the cluster committed is on
     the lost leader alone. If you still have that leader's log directory, and it was not
     started on another one since, start it again on the directory it had. If it was
-    started on another one, and the cluster is not a new one, do what [After a quorum has
-    lost its log directories](#after-a-quorum-has-lost-its-log-directories) says. If the
-    directory stays lost, start the cluster again as a new cluster, every member on a
-    new log directory, which gives up what that leader held: everything the cluster
-    committed. Keep the old log directories, and never start a member of the new
-    cluster on one of them.
+    started on another one, do what [After a quorum has lost its log
+    directories](#after-a-quorum-has-lost-its-log-directories) says, and in a new cluster
+    the step of "A new cluster can elect no leader", above. If the directory stays lost,
+    start the cluster again as a new cluster, every member on a new log directory, which
+    gives up what that leader held: everything the cluster committed. Keep the old log
+    directories, and never start a member of the new cluster on one of them.
   - When you have only now started a new cluster, every voter runs, none leads, and the
     first leader lost its log directory, or the recordings in it were deleted: do the
     step of "A new cluster can elect no leader", above.
@@ -1627,13 +1627,15 @@ says, no seed lost an entry that was committed since or that a kept log held, an
 differed at the end. Where no voter had been started on an empty directory, the found one
 brought back what it held, each time. In the one state of step 2 it did so too, and no
 member led before it was back. Where the last leader had run on an empty directory
-meanwhile, another leader was elected in up to 285 of 300. Three things lost committed
-entries in such runs: to stop a voter that kept its log while voters ran that were
-started on empty directories, to promote a standby on its old log, and to start a member
-on a found directory after a leader was elected without it. The other rules are
-precautions, and no run here shows a loss from one of them alone. Work item 909 is to
-bring steps that use a found directory in more cases. None of this was made on running
-drivers.
+meanwhile, another leader was elected in up to 285 of 300. The runs of that one state,
+and runs in which a found directory costs committed entries, are in the test
+`crates/cavalry-raft/tests/found_log_directory.rs`. Its first lines say how to run all
+300 seeds. Three things lost committed entries in such runs: to stop a voter that kept
+its log while voters ran that were started on empty directories, to promote a standby on
+its old log, and to start a member on a found directory after a leader was elected
+without it. The other rules are precautions, and no run here shows a loss from one of
+them alone. Work item 909 is to bring steps that use a found directory in more cases.
+None of this was made on running drivers.
 
 ## When a recording of a member's log was deleted
 
