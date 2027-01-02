@@ -11,9 +11,9 @@
 ## Context
 
 **A cluster of five could elect no leader for good, with every member running and no log
-lost.** A leader is cut off while it holds entries that no other voter holds. About 10 s
-later, as the others begin to elect, it is heard again. Call it L, and the first of the
-others that stands A.
+lost.** A leader holds entries that no other voter holds, and the others stop hearing it.
+As they begin to elect, about 10 s later, it is heard again. Call it L, and the first of
+the others that stands A.
 
 1. L's log is ahead of A's, so L votes against A. A vote against ends the ballot at once
    (ADR 0105). A canvasses, and stands again within half the election timeout, 500 ms, on
@@ -99,8 +99,12 @@ with the same counts on both; the runs over drivers are on one Mac.
   messages, 57 were broken only without this rule and 65 only with it; with late messages,
   64 and 67. The same kinds were broken in both. A seed's run differs from the first ballot
   that the rule changes, so some seeds move in each direction.
-- **Not shown:** how often a real network makes the case. It needs the leader to be heard
-  again within the fraction of a second in which the others elect.
+- **Not shown:** how often a cluster over drivers meets the case. L has to come back
+  within the fraction of a second in which the others elect, and has to miss what they
+  canvassed before. In memory a cut of 10 s loses those messages. By reading, a driver
+  brings them after a shorter cut, and after a longer one holds the images back for 10 s
+  more, so a plain cut should hardly make it. The scene over drivers makes it with a start
+  of L.
 
 ## Consequences
 
