@@ -360,7 +360,7 @@ pub struct ClusterSession {
     session_id: i64,
     leadership_term_id: i64,
     /// The session's nano clock when it last sent anything, as the poll that came
-    /// next read it, or 0 to send a keepalive at the next poll.
+    /// next read it, or [`KEEPALIVE_AT_ONCE`] to send a keepalive at the next poll.
     last_sent_ns: i64,
     /// Whether [`offer`](Self::offer) has sent a message since the last poll. `offer`
     /// reads no clock: the next poll counts the message as sent at its own time.
@@ -393,6 +393,18 @@ fn host_port(endpoint: &Endpoint<'_>) -> String {
     } else {
         format!("{host}:{}", endpoint.port)
     }
+}
+
+/// A time of the last send that makes a keepalive due at any reading of the nano clock.
+/// The clock counts from the process's first reading, so in a process younger than the
+/// keepalive interval 0 is not long enough ago.
+const KEEPALIVE_AT_ONCE: i64 = i64::MIN;
+
+/// Whether a session that last sent at `last_sent_ns` owes its leader a keepalive at
+/// `now`. The age saturates, so [`KEEPALIVE_AT_ONCE`] gives the greatest one.
+#[inline]
+fn keepalive_due(now: i64, last_sent_ns: i64) -> bool {
+    now.saturating_sub(last_sent_ns) >= KEEPALIVE_INTERVAL_NS as i64
 }
 
 /// Writes `message` into a claim of `publication` and commits it. Nothing is
@@ -812,7 +824,7 @@ impl ClusterSession {
                         // The next thing sent is a keepalive, with the new term. A
                         // message offered before this event went with the old term,
                         // so it does not put the keepalive off.
-                        *last_sent_ns = 0;
+                        *last_sent_ns = KEEPALIVE_AT_ONCE;
                         *sent = false;
                     }
                     Ok(Message::SessionEvent {
@@ -876,7 +888,7 @@ impl ClusterSession {
             }
             return Ok(delivered);
         }
-        if now.saturating_sub(*last_sent_ns) >= KEEPALIVE_INTERVAL_NS as i64
+        if keepalive_due(now, *last_sent_ns)
             && let Some(publication) = ingress.get_mut(*leader)
             && send(
                 publication,
@@ -984,6 +996,20 @@ impl fmt::Debug for ClusterSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The keepalive that a new leader event asks for is due at every reading of the
+    /// clock, the first of a process among them, and a session that sent a moment ago
+    /// owes none.
+    #[test]
+    fn a_keepalive_asked_for_at_once_is_due_in_a_process_of_any_age() {
+        let interval = KEEPALIVE_INTERVAL_NS as i64;
+        for now in [0, 1, interval - 1, interval, i64::MAX] {
+            assert!(keepalive_due(now, KEEPALIVE_AT_ONCE), "at {now}");
+            assert!(!keepalive_due(now, now), "at {now}");
+        }
+        assert!(!keepalive_due(interval - 1, 0));
+        assert!(keepalive_due(interval, 0));
+    }
 
     /// A snapshot's three errors each say what happened, what to do, and where it
     /// is explained; a snapshot that failed names its step and says that nothing is
