@@ -23021,3 +23021,7 @@ mod held {
         assert_eq!(h.counter(COUNTERS_RETIRED), 0);
     }
 }
+
+#[cfg(all(test, cavalry_steps))]
+#[path = "search.rs"]
+mod search;
