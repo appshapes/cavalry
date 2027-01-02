@@ -75,8 +75,8 @@ commit path runs per message.
   canvasses with the log it holds. The term it followed, its leader and the commit
   position it knew are not kept: a leader tells it. Its canvass waits the startup
   canvass timeout, 60 s, for a member it has not heard, as at any start, unless it holds
-  nothing, its log empty and no candidate term stored: then it stands and votes only once
-  it has heard every voter, with no bound (ADR 0174). A new
+  no log: then it stands and votes only once it has heard every voter, whatever candidate
+  term it stores, with no bound (ADR 0174, ADR 0229). A new
   leadership term says in `is startup` whether its leader leads it from its first
   election since it started (ADR 0089). The consensus module builds its core so, with a
   seed from the operating system mixed with the member id (ADR 0104).
@@ -373,7 +373,7 @@ commit path runs per message.
   purge counts as no truncation in `cluster.truncations_finished`, which counts
   the list's last recordings gone. Those end the log where the ones left end only
   while that is at or above the snapshot's position: a truncation never cuts below
-  a commit position, so a log they leave ending below it is refused,
+  a commit position, but where a message is late ("What a late message can do"), so a log they leave ending below it is refused,
   `ListedFound::EndsBelowSnapshot`, and not taken as shorter than the member
   reported. A log that the catalog holds whole and that ends below the snapshot's
   position is refused as well, `RaftError::LogShort`: its end was cut, or the
@@ -467,8 +467,8 @@ commit path runs per message.
   committed entry (ADR 0134).
 - Brings back a member that lost its log directory with no vote on what it forgot
   (`spec/cluster.md`, "A member that lost its log"; ADR 0145, ADR 0161). A member whose
-  log is empty while another member's report holds a log, or that holds a vote floor,
-  withholds: it never nominates itself, and it answers a request
+  log is empty while another member's report holds a log or a voter has not reported in
+  its election (ADR 0229), or that holds a vote floor, withholds: it never nominates itself, and it answers a request
   vote with nothing, counted in `cluster.votes_withheld`, unless every voter has
   reported a log the candidate's is at least and no voter but the candidate has named
   the request's term or a later one. Taking a leader with its log empty,
@@ -506,14 +506,15 @@ commit path runs per message.
   `tests/canvass_answer.rs` pins that answer, one core at a time: who sends it, what
   it holds and to whom, and when nothing is sent. The rule rests on what a member
   started again reads: nothing that a peer sent before its start, as on the new
-  driver it starts on ("Taking a leader", "What the second case rests on"). So
-  `memory::Cluster::wipe` and `memory::Cluster::restart` lose every consensus message
-  in flight to the member. With the review's schedule and the canvass positions of
-  the new leader's canvass held late past the wipe, `tests/lost_log_directory.rs`
-  fails without that loss. A member that withholds and votes all the same, every
-  voter heard, votes in no term that a voter other than the candidate has named, so
-  that it votes no second time in a term it voted in before it lost its log:
-  `tests/vote_in_one_term.rs` pins it, one core by hand.
+  driver it starts on ("Taking a leader", "What the second case rests on"), which a
+  setup frame that comes late breaks ("What a late message can do"). So
+  `memory::Cluster::wipe` and `memory::Cluster::restart` lose every consensus
+  message in flight to the member. With the review's schedule and the canvass
+  positions of the new leader's canvass held late past the wipe,
+  `tests/lost_log_directory.rs` fails without that loss. A member that withholds and
+  votes all the same, every voter heard, votes in no term that a voter other than
+  the candidate has named, so that it votes no second time in a term it voted in
+  before it lost its log: `tests/vote_in_one_term.rs` pins it, one core by hand.
 - Runs beside members of another version of its major, as the members of a cluster
   do while it is upgraded one member at a time (`spec/cluster.md`, "Versions and
   the upgrade"; ADR 0136; work item 231). A member writes its own version, 256 for
