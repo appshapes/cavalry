@@ -73,6 +73,9 @@ enum Event {
     Gone,
 }
 
+/// A slot whose publisher stands nowhere.
+const NO_WORD: i64 = i64::MAX;
+
 struct Actor {
     client: i64,
     registration: i64,
@@ -91,6 +94,9 @@ struct Actor {
     removed_at: Option<i64>,
     /// Since when it has stood at one step.
     since: i64,
+    /// The word in its slot, and since when it is that one.
+    word: i64,
+    word_since: i64,
     /// It takes no slot.
     slotless: bool,
     /// How often it has asked again since its client went.
@@ -250,7 +256,11 @@ struct World {
     ended: bool,
     next_id: i64,
     unblocked: i64,
+    over_claim: i64,
+    exclusive: bool,
     bad: BTreeSet<String>,
+    /// Who stood where when a place was padded or an end stored that should not be.
+    causes: BTreeSet<String>,
     broken: &'static str,
     other: Option<TermAppender>,
     other_says: u8,
@@ -305,7 +315,10 @@ impl World {
             ended: false,
             next_id: 1_000,
             unblocked: 0,
+            over_claim: 0,
+            exclusive,
             bad: BTreeSet::new(),
+            causes: BTreeSet::new(),
             broken,
             other: None,
             other_says: 200,
@@ -336,6 +349,16 @@ impl World {
     fn open(&self) -> bool {
         self.index()
             .is_some_and(|index| self.h.conductor.publications[index].closing.is_none())
+    }
+
+    /// What was wrong, and with it who stood where.
+    fn findings(&mut self) -> BTreeSet<String> {
+        let mut bad = std::mem::take(&mut self.bad);
+        if !bad.is_empty() {
+            let causes: Vec<String> = std::mem::take(&mut self.causes).into_iter().collect();
+            bad.insert(format!("[{}]", causes.join("; ")));
+        }
+        bad
     }
 
     /// A subscriber joins.
@@ -421,6 +444,8 @@ impl World {
             client_removed: false,
             removed_at: None,
             since: self.now,
+            word: NO_WORD,
+            word_since: self.now,
             slotless,
             asked: 0,
         });
@@ -532,19 +557,40 @@ impl World {
     fn pass(&mut self, time: i64) {
         self.now += time;
         self.h.now = self.now;
+        let words: Vec<(i64, i64)> = self
+            .log
+            .publishers()
+            .map(|slot| (slot.client_id, slot.word))
+            .collect();
+        let had_end = self.log.end_of_stream_position() != NOT_ENDED;
         for who in 0..self.actors.len() {
             let actor = &self.actors[who];
             if !actor.gone {
-                // One that stood and then died stands until the driver learns of it, when
-                // its client has said nothing for ten seconds.
-                if actor.at != Some("rests") && (actor.died.is_none() || !actor.client_removed) {
-                    self.stood = self.stood.max(self.now - actor.since);
+                let word = words
+                    .iter()
+                    .find(|(client, _)| *client == actor.client)
+                    .map_or(NO_WORD, |&(_, word)| word);
+                if word != self.actors[who].word {
+                    self.actors[who].word = word;
+                    self.actors[who].word_since = self.now;
+                }
+                let actor = &self.actors[who];
+                let stands = if self.exclusive {
+                    (actor.at != Some("rests")).then_some(actor.since)
+                } else {
+                    (word != NO_WORD).then_some(actor.word_since)
+                };
+                if let Some(since) = stands
+                    && actor.died.is_none()
+                {
+                    self.stood = self.stood.max(self.now - since);
                 }
                 if let Some(at) = actor.removed_at {
                     self.waited = self.waited.max(self.now - at);
                 }
             }
             // The driver gives a client up that has said nothing for ten seconds.
+            let actor = &self.actors[who];
             if actor.died.is_some_and(|at| self.now - at >= 10 * SECOND) && !actor.client_removed {
                 self.close_client(who);
             }
@@ -584,10 +630,50 @@ impl World {
             say!(self, "THE STREAM ENDED");
         }
         self.ended |= !self.open();
+        // By the letter: one that lives at this look, as its lock says, and that has stood
+        // at one and the same place in all fifteen.
+        let over_claim = self.h.conductor.statics.publication_closed_over_claim.get();
+        if over_claim > self.over_claim
+            && !self.slotless
+            && !self.actors.iter().any(|actor| {
+                !actor.gone
+                    && actor.died.is_none()
+                    && actor.word != NO_WORD
+                    && self.now - actor.word_since >= 13 * SECOND
+            })
+        {
+            self.bad.insert(
+                "a stream was ended over a claim, and nobody that lives stood there in all \
+                 fifteen looks"
+                    .into(),
+            );
+        }
+        self.over_claim = over_claim;
         let unblocked = self.h.conductor.statics.publication_unblocked.get();
         if unblocked > self.unblocked && !self.died && unblocked > self.forgot {
             self.bad
                 .insert("a claim was padded and nobody is dead or has forgotten one".into());
+        }
+        let ends = !had_end && self.log.end_of_stream_position() != NOT_ENDED;
+        for what in [
+            (unblocked > self.unblocked).then_some("padded"),
+            ends.then_some("end stored"),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            for actor in &self.actors {
+                if !actor.gone && actor.died.is_none() && !matches!(actor.at, None | Some("rests")) {
+                    self.causes.insert(format!(
+                        "{what}, {}{}, its client {}, before its \"{}\"{}",
+                        if self.exclusive { "exclusive" } else { "shared" },
+                        if actor.slotless { " without a slot" } else { "" },
+                        if actor.client_removed { "gone" } else { "there" },
+                        actor.at.unwrap_or_default(),
+                        if self.now - actor.since > 13 * SECOND { ", stood 15 looks" } else { "" }
+                    ));
+                }
+            }
         }
         self.unblocked = unblocked;
         for reader in &mut self.readers {
@@ -687,7 +773,7 @@ impl World {
             self.step(busy[turn % busy.len()]);
             self.pass(SECOND / 500);
         }
-        for _ in 0..30 {
+        for _ in 0..50 {
             self.pass(SECOND);
             self.talk();
         }
@@ -725,11 +811,6 @@ impl World {
             && self.stood < 13 * SECOND
         {
             self.bad.insert("no end, and no publisher outlived its client or died".into());
-        }
-        let over_claim = self.h.conductor.statics.publication_closed_over_claim.get();
-        if over_claim > 0 && self.stood < 13 * SECOND && !self.slotless && self.forgot == 0 {
-            self.bad
-                .insert("a stream was ended over a claim, and nobody that lives stood still".into());
         }
         for reader in &self.readers {
             if known && reader.reader.position() != end {
@@ -941,7 +1022,7 @@ fn scene(
     }
     world.readers[0].until = i64::MAX;
     let known = world.judge();
-    (stopped, known, std::mem::take(&mut world.bad))
+    (stopped, known, world.findings())
 }
 
 /// Every case, every step and everything that happens there. Prints what was found, and
@@ -1093,7 +1174,7 @@ fn by_chance(seed: u64, broken: &'static str) -> (bool, BTreeSet<String>) {
         }
     }
     let known = world.judge();
-    (known, std::mem::take(&mut world.bad))
+    (known, world.findings())
 }
 
 /// Seeds from `SEARCH_SEED` on, `SEARCH_RUNS` of them.
