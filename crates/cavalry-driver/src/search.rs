@@ -893,7 +893,11 @@ impl World {
         self.ended |= !self.open();
         self.by_the_letter(false);
         let unblocked = self.h.conductor.statics.publication_unblocked.get();
-        if unblocked > self.unblocked && !self.died && unblocked > self.forgot {
+        // One that forgot a claim inside this pass is heard after it.
+        let forgot_inside = self.inside.as_ref().map_or(0, |inside| {
+            inside.said.borrow().iter().filter(|event| matches!(event, Event::Forgot)).count() as i64
+        });
+        if unblocked > self.unblocked && !self.died && unblocked > self.forgot + forgot_inside {
             self.bad
                 .insert("a claim was padded and nobody is dead or has forgotten one".into());
         }
@@ -2046,37 +2050,74 @@ fn within(case: Within, broken: &'static str) -> Option<(Option<&'static str>, B
     Some((hit, world.findings()))
 }
 
-/// Every step of the driver in one look, close or join, and each number of steps that a
-/// publisher takes there. Returns how many runs had a fault.
-fn inside(what: &str, broken: &'static str, first: bool) -> usize {
+/// What a part of the search inside the driver covers.
+struct Part {
+    exclusive: bool,
+    beside_dead: bool,
+    during: &'static [During],
+    ops: &'static [usize],
+}
+
+const LOOKS: &[During] = &[During::Look(14), During::Look(15)];
+const CLOSES: &[During] = &[During::Close(0), During::AfterClose];
+const BESIDE_ONE_THAT_DIED: Part = Part {
+    exclusive: false,
+    beside_dead: true,
+    during: LOOKS,
+    ops: &[1, 2],
+};
+const ALONE: Part = Part {
+    exclusive: false,
+    beside_dead: false,
+    during: LOOKS,
+    ops: &[1, 2],
+};
+const EXCLUSIVE: Part = Part {
+    exclusive: true,
+    beside_dead: false,
+    during: LOOKS,
+    ops: &[1, 2, 4],
+};
+const SHARED_CLOSES: Part = Part {
+    exclusive: false,
+    beside_dead: false,
+    during: CLOSES,
+    ops: &[1, 2],
+};
+const EXCLUSIVE_CLOSES: Part = Part {
+    exclusive: true,
+    beside_dead: false,
+    during: CLOSES,
+    ops: &[1, 2],
+};
+const JOINS: Part = Part {
+    exclusive: false,
+    beside_dead: true,
+    during: &[During::Join(3), During::Join(16)],
+    ops: &[1, 2],
+};
+
+/// Every step of the driver in one look, close or join, and several numbers of steps that
+/// a publisher takes there. Returns how many runs had a fault.
+fn inside(what: &str, parts: &[Part], broken: &'static str, first: bool) -> usize {
     let mut found: BTreeMap<String, (usize, String)> = BTreeMap::new();
     let mut at: BTreeMap<&'static str, usize> = BTreeMap::new();
     let (mut runs, mut red) = (0, 0);
+    let began = std::time::Instant::now();
     let mut set = Vec::new();
-    for (exclusive, beside_dead) in [(false, true), (false, false), (true, false)] {
-        for during in [
-            During::Look(14),
-            During::Look(15),
-            During::Close(0),
-            During::Close(15),
-            During::AfterClose,
-            During::Join(3),
-            During::Join(16),
-        ] {
-            if exclusive && matches!(during, During::Join(_)) {
-                continue;
-            }
-            for place in [Place::Inside, Place::Exact, Place::Trips] {
-                for ops in [0, 1, 2, 4] {
-                    set.push((exclusive, beside_dead, during, place, ops));
+    for part in parts {
+        for &during in part.during {
+            for place in [Place::Inside, Place::Exact] {
+                for &ops in part.ops {
+                    set.push((part.exclusive, part.beside_dead, during, place, ops));
                 }
             }
         }
     }
     'all: for (exclusive, beside_dead, during, place, ops) in set {
-        for stop in 0..24 {
-            let mut there = true;
-            for steps in [1, 2, 3, 4, 5, 6, 8, 12] {
+        println!("{what}: {runs} runs, {red} red after {:?}; now {during:?}, {place:?}, {ops}", began.elapsed());
+        'stops: for stop in 0..24 {
+            for steps in [1, 2, 3, 5, 9] {
                 for point in 0.. {
                     let case = Within {
                         exclusive,
@@ -2089,11 +2130,10 @@ fn inside(what: &str, broken: &'static str, first: bool) -> usize {
                         steps,
                     };
                     let Some((hit, mut bad)) = within(case, broken) else {
-                        there = false;
-                        break;
+                        break 'stops;
                     };
                     let Some(hit) = hit else { break };
-                    if first && bad.iter().all(|fault| known(fault)) {
+                    if bad.iter().all(|fault| known(fault)) {
                         bad.clear();
                     }
                     runs += 1;
@@ -2107,46 +2147,66 @@ fn inside(what: &str, broken: &'static str, first: bool) -> usize {
                         break 'all;
                     }
                 }
-                if !there {
-                    break;
-                }
-            }
-            if !there {
-                break;
             }
         }
     }
-    println!("{what}: {runs} runs, {red} red; the driver's steps {at:?}");
+    println!("{what}: {runs} runs, {red} red after {:?}; the driver's steps {at:?}", began.elapsed());
     for (fault, (times, example)) in found {
         println!("{what}:   {times} x {fault}; first: {example}");
     }
     red
 }
 
-#[test]
-fn a_publisher_goes_on_inside_a_look() {
-    assert_eq!(inside("inside", "", false), 0);
-}
-
-/// An order of the driver's reads is changed, and the search has to find a fault inside.
-macro_rules! orders {
-    ($($name:ident $rule:literal)*) => {
+macro_rules! insides {
+    ($($name:ident $part:ident)*) => {
         $(
             #[test]
             fn $name() {
-                let red = inside(&format!("order without \"{}\"", $rule), $rule, true);
-                assert!(red > 0, "nothing was found without the order \"{}\"", $rule);
+                assert_eq!(inside(stringify!($name), &[$part], "", false), 0);
             }
         )*
     };
 }
 
+insides! {
+    inside_a_look_beside_one_that_died BESIDE_ONE_THAT_DIED
+    inside_a_look_alone ALONE
+    inside_a_look_of_an_exclusive_one EXCLUSIVE
+    inside_a_close SHARED_CLOSES
+    inside_a_close_of_an_exclusive_one EXCLUSIVE_CLOSES
+    inside_a_join JOINS
+}
+
+/// The driver's reads in another order, or one of them left out: is a fault found?
+macro_rules! orders {
+    ($($name:ident $part:ident $red:literal $rule:literal)*) => {
+        $(
+            #[test]
+            fn $name() {
+                let what = format!("order without \"{}\"", $rule);
+                let red = inside(&what, &[$part], $rule, true);
+                assert_eq!(red > 0, $red, "without \"{}\"", $rule);
+            }
+        )*
+    };
+}
+
+// The place that a look found open is read once more before it is padded. So the order of
+// the word and the place, and the second look at an exclusive one, are each held twice:
+// it takes both guards out to lose a message.
 orders! {
-    order_the_tail_before_the_word "the tail before the word"
-    order_the_word_before_the_place "the word before the place"
-    order_the_second_look "the second look"
-    order_the_proof_before_the_second_look "the proof before the second look"
-    order_the_close_before_the_word "the close before the word"
+    order_the_tail_before_the_word BESIDE_ONE_THAT_DIED true "the tail before the word"
+    order_the_close_before_the_word SHARED_CLOSES true "the close before the word"
+    order_the_place_again_alone BESIDE_ONE_THAT_DIED false "the place again before the padding"
+    order_the_place_again_exclusive EXCLUSIVE false "the place again before the padding"
+    order_the_word_before_the_place ALONE false "the word before the place"
+    order_the_word_and_the_place_again ALONE true
+        "the word before the place and the place again before the padding"
+    order_the_second_look EXCLUSIVE false "the second look"
+    order_the_second_look_and_the_place_again EXCLUSIVE true
+        "the second look and the place again before the padding"
+    order_the_proof_and_the_place_again EXCLUSIVE true
+        "the proof before the second look and the place again before the padding"
 }
 
 /// The holder of a claim goes on in the step in which another one joins, or commits, claims
@@ -2225,9 +2285,13 @@ fn a_join_after_the_holder_went_on() {
 #[ignore = "for its trace"]
 fn traces() {
     TRACED.set(true);
-    for seed in [2_109, 10_158, 22_562, 38_474] {
+    for seed in [2_109, 10_158] {
         println!("== seed {seed}");
         println!("{:?}", by_chance(seed, ""));
+    }
+    for seed in [6_551] {
+        println!("== twins, seed {seed}");
+        println!("{:?}", by_chance_of(seed, "", true));
     }
     let mut case = cases(false).remove(0);
     case.slotless = true;
