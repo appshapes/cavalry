@@ -384,6 +384,9 @@ struct World {
     /// The replays started and not yet asked about after they stopped: one at most
     /// from one member to another.
     replays: Vec<Replay>,
+    /// Whether a replay that has not reached its member stays on offer over that
+    /// member's start ([`Cluster::keep_replays_on_offer`]).
+    replays_stay: bool,
     back_pressured: bool,
     loss_one_in: u64,
     max_delay_ms: u64,
@@ -1177,6 +1180,7 @@ impl Cluster {
                 publications: Vec::new(),
                 cuts: Vec::new(),
                 replays: Vec::new(),
+                replays_stay: false,
                 back_pressured: false,
                 loss_one_in: 0,
                 max_delay_ms: 0,
@@ -2328,15 +2332,31 @@ impl Cluster {
     /// not wait for a stop that would never come. This is a model's shortcut: a driver
     /// ends such a replay at its member's stop, or once the replay connect timeout has
     /// passed with no subscriber, and until then its image can reach the new run's
-    /// catch-up subscription, which costs time and no entry. The model leaves that out
-    /// (ADR 0163).
+    /// catch-up subscription. The model leaves that out (ADR 0163), unless a test asks
+    /// for it with [`Cluster::keep_replays_on_offer`].
     fn end_replays_of(&mut self, index: usize) {
+        let stay = self.world.replays_stay;
         self.world.replays.retain(|replay| replay.from != index);
         for replay in &mut self.world.replays {
-            if replay.to == index {
+            // One whose image the member had ends here in either case: over a driver
+            // the next run's image of it joins where the replay's sender stands by
+            // then, which this model does not play.
+            if replay.to == index && (!stay || replay.joined) {
                 replay.stopping = true;
             }
         }
+    }
+
+    /// Whether a replay that has not reached its member yet stays on offer when that
+    /// member starts again, as it does over a driver: until the member that runs it
+    /// stops it, or the replay connect timeout has passed with no subscriber
+    /// (`spec/client-protocol.md`, "Values"). Off at the start, where such a replay ends
+    /// at the member's start. A leader whose module stands still, or that hears nothing
+    /// of the member's new run, stops none, so its replay can be the first to reach the
+    /// catch-up subscription of that run, whichever leader the run asked (work item
+    /// 912).
+    pub fn keep_replays_on_offer(&mut self, on: bool) {
+        self.world.replays_stay = on;
     }
 
     /// Holds the live sender of `leader`'s open log publication at `at`, or lets it send
