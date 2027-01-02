@@ -955,9 +955,23 @@ directories](#after-a-quorum-has-lost-its-log-directories) first.
   can have to run with it until it has caught up. Do not leave it: two members whose strings differ by more than one
   member's `standby` mark can elect a leader that lacks an entry the cluster
   committed.
+- `WARN cluster-leader-standby`: this member lost its log directory while a standby's mark
+  was changed, and it follows a leader that its own members string marks a standby. With
+  that string it can help to elect a leader that lacks an entry the cluster committed, and
+  the leader it follows can be the only member that still holds the entry. Do not stop that
+  leader. Start this member again with the members string that gives that leader a vote, on
+  the log directory it has now. The line says whether `CAVALRY_CLUSTER_MEMBERS` on this host
+  is that string. Then go on with [If a voter loses its log directory during the
+  change](promote-a-standby.md#if-a-voter-loses-its-log-directory-during-the-change).
 - `WARN cluster.standby_vote_requests`: this member is a standby, and a member
   whose string gives it a vote asked it for one. It gave none. The two ran with
-  strings that differ. Read the voters in every member's `note
+  strings that differ. That is so while a voter that runs is made a standby: go on with
+  the steps of that change. When a voter has lost its log directory during the change, do
+  first what [If a voter loses its log directory during the
+  change](promote-a-standby.md#if-a-voter-loses-its-log-directory-during-the-change) says:
+  that voter can have to run with the older string until it has caught up, and with the
+  cluster's string too early it can cost a committed entry. If no such change was made since
+  this member started, read the voters in every member's `note
   cluster-member` line, which are one set where the strings agree. Read [Before you stop
   a member](#before-you-stop-a-member), and start the member whose line differs with the
   cluster's string. A member whose host holds
