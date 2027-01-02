@@ -27,6 +27,8 @@ use cavalry::{
     Cavalry, ClientError, Driver, FOLLOW_LENGTH, IdleStrategy, Idler, Image, NULL_LENGTH,
     NULL_POSITION, Positions, Replay, Subscription, doctor, index,
 };
+use cavalry_control::driver_log::{DriverLog, log_dir_of_driver};
+use cavalry_shm::counters::CountersReader;
 use member_log::Cut;
 
 mod member_log;
@@ -94,9 +96,11 @@ const USAGE: &str = concat!(
                     (",
     cavalry_proto::doc_url!("reference/client-protocol", "the-driver-directory"),
     ")
-  --log-dir <path>  the log directory, for run, doctor and replay; the default is
+  --log-dir <path>  the log directory, for run; the default is
                     $XDG_DATA_HOME/cavalry/log, else ~/.local/share/cavalry/log, and
-                    /var/lib/cavalry/log as root (",
+                    /var/lib/cavalry/log as root. doctor, record and replay read the
+                    running driver's own without it, and record and replay refuse
+                    another (",
     cavalry_proto::doc_url!("reference/config", "logdir"),
     ")
 
@@ -458,12 +462,11 @@ fn parse(args: impl Iterator<Item = String>) -> Invocation {
 }
 
 /// A point of a recording as a position: an instant is resolved through the time index
-/// in the log directory, to the first entry's position after it (`after`, where a
+/// in the driver's log directory, to the first entry's position after it (`after`, where a
 /// `--to` keeps every byte written at the instant) or to the entry's at or before it
-/// (where a `--before` purges no byte recorded after the instant), which needs
-/// `--log-dir` on a host with no default.
+/// (where a `--before` purges no byte recorded after the instant).
 fn resolve_point(
-    config: &Config,
+    log_dir: &Path,
     recording_id: i64,
     point: Point,
     what: &str,
@@ -472,7 +475,6 @@ fn resolve_point(
     match point {
         Point::Position(position) => Ok(position),
         Point::Instant(instant) => {
-            let log_dir = log_dir_for(config, "an instant")?;
             let resolved = if after {
                 index::position_after(log_dir, recording_id, instant)
             } else {
@@ -482,30 +484,18 @@ fn resolve_point(
         }
         // `start` is the retained position, read from the descriptor: a truncate to it
         // leaves the recording empty, and a purge before it has nothing to remove.
-        Point::Start => descriptor_of(config, recording_id, what, "`start`")
+        Point::Start => descriptor_of(log_dir, recording_id, what)
             .map(|descriptor| descriptor.retained_position()),
     }
-}
-
-/// The log directory a point needs, or why there is none to read.
-fn log_dir_for<'a>(config: &'a Config, point: &str) -> Result<&'a Path, String> {
-    config.log_dir.as_deref().ok_or_else(|| {
-        format!(
-            "{point} needs the log directory, which this host has no default for: pass \
-             --log-dir, or a position"
-        )
-    })
 }
 
 /// A recording's descriptor from the catalog in the log directory, for a point the
 /// command line resolves itself.
 fn descriptor_of(
-    config: &Config,
+    log_dir: &Path,
     recording_id: i64,
     what: &str,
-    point: &str,
 ) -> Result<cavalry_log::layout::Descriptor, String> {
-    let log_dir = log_dir_for(config, point)?;
     let catalog = cavalry_log::catalog::CatalogReader::open(log_dir)
         .map_err(|error| format!("{what}: {error}"))?;
     catalog
@@ -518,11 +508,11 @@ fn descriptor_of(
 /// the catalog: what a purge sends for an instant, so that no byte recorded after the
 /// instant is removed (ADR 0031).
 fn segment_base_at_or_before(
-    config: &Config,
+    log_dir: &Path,
     recording_id: i64,
     position: i64,
 ) -> Result<i64, String> {
-    let descriptor = descriptor_of(config, recording_id, "--before", "an instant")?;
+    let descriptor = descriptor_of(log_dir, recording_id, "--before")?;
     cavalry_log::layout::locate(&descriptor, position)
         .map(|located| located.segment_base_position)
         .map_err(|error| format!("--before: {error}"))
@@ -649,16 +639,16 @@ fn main() -> ExitCode {
             Ok(config) => run(&config),
             Err(code) => code,
         },
-        Invocation::Doctor(flags) => match configure(flags) {
-            Ok(config) => doctor(&config),
+        Invocation::Doctor(flags) => match configure_naming(flags) {
+            Ok((config, named)) => doctor(config, named.is_some()),
             Err(code) => code,
         },
-        Invocation::Record(flags, action) => match configure(flags) {
-            Ok(config) => record(&config, action),
+        Invocation::Record(flags, action) => match configure_naming(flags) {
+            Ok((config, named)) => record(&config, named.as_deref(), action),
             Err(code) => code,
         },
-        Invocation::Replay(flags, request) => match configure(flags) {
-            Ok(config) => replay(&config, request),
+        Invocation::Replay(flags, request) => match configure_naming(flags) {
+            Ok((config, named)) => replay(&config, named.as_deref(), request),
             Err(code) => code,
         },
         Invocation::Snapshot(flags) => match configure(flags) {
@@ -698,6 +688,18 @@ fn configure(flags: Flags) -> Result<Config, ExitCode> {
         config.log_dir = Some(log_dir);
     }
     Ok(config)
+}
+
+/// [`configure`], and the log directory the operator named, by the flag or its variable:
+/// `None` leaves the driver's own word for it, never the default, which is where a driver
+/// with no flag would record and says nothing of this one (ADR 0234).
+fn configure_naming(flags: Flags) -> Result<(Config, Option<PathBuf>), ExitCode> {
+    let named = flags.log_dir.is_some()
+        || std::env::var_os(cavalry::config::generated::LOG_DIR.env)
+            .is_some_and(|dir| !dir.is_empty());
+    let config = configure(flags)?;
+    let named = config.log_dir.clone().filter(|_| named);
+    Ok((config, named))
 }
 
 /// Why `cavalry run` stops: a signal, or the cluster member it runs that cannot go on.
@@ -1054,8 +1056,17 @@ fn spawn_member<M: Member>(
 }
 
 /// Prints the report and exits with its verdict: 0 when no check failed, 1 otherwise.
-fn doctor(config: &Config) -> ExitCode {
-    let report = doctor::examine_config(config);
+/// With no log directory named, the one read is the driver's own where its path leads
+/// there, and the default where no driver has said one.
+fn doctor(mut config: Config, named: bool) -> ExitCode {
+    if !named
+        && let Ok(counters) = CountersReader::open_to_read(&config.dir)
+        && let Some(driver) = DriverLog::read(&counters)
+        && let Some(path) = driver.found()
+    {
+        config.log_dir = Some(path.to_path_buf());
+    }
+    let report = doctor::examine_config(&config);
     println!("{report}");
     ExitCode::from(report.exit_code())
 }
@@ -1064,7 +1075,11 @@ fn doctor(config: &Config) -> ExitCode {
 /// recording id, the session recorded and the two positions and exits; the recording
 /// is the driver's and goes on. A stop prints that it stopped. Exit 1 with the driver's
 /// message when the command is refused (`spec/client-protocol.md`, "Error codes").
-fn record(config: &Config, action: RecordAction) -> ExitCode {
+///
+/// Every action on a recording that exists reads the log directory, for the member's log
+/// it may be part of and for a point that is no position, and reads the driver's own
+/// (`log_dir_of_driver`).
+fn record(config: &Config, named: Option<&Path>, action: RecordAction) -> ExitCode {
     let mut client = match Cavalry::connect_to(&config.dir) {
         Ok(client) => client,
         Err(error) => {
@@ -1081,18 +1096,23 @@ fn record(config: &Config, action: RecordAction) -> ExitCode {
         RecordAction::Purge { recording_id, .. } => Some((Cut::Purge, recording_id)),
         RecordAction::Delete { recording_id } => Some((Cut::Delete, recording_id)),
     };
-    if let Some((cut, recording_id)) = cut
-        && let Err(refusal) = member_log::may_cut(
-            client.counters(),
-            config.log_dir.as_deref(),
-            cut,
-            recording_id,
-        )
-    {
-        eprintln!("cavalry record: {refusal}");
-        let _ = client.close();
-        return ExitCode::FAILURE;
-    }
+    let log_dir = match cut {
+        None => Ok(PathBuf::new()),
+        Some((cut, recording_id)) => {
+            log_dir_of_driver(client.counters(), named).and_then(|log_dir| {
+                member_log::may_cut(client.counters(), &log_dir, cut, recording_id)
+                    .map(|()| log_dir)
+            })
+        }
+    };
+    let log_dir = match log_dir {
+        Ok(log_dir) => log_dir,
+        Err(refusal) => {
+            eprintln!("cavalry record: {refusal}");
+            let _ = client.close();
+            return ExitCode::FAILURE;
+        }
+    };
     let outcome = match action {
         RecordAction::Start { stream_id, channel } => client
             .start_recording(&channel, stream_id)
@@ -1113,7 +1133,7 @@ fn record(config: &Config, action: RecordAction) -> ExitCode {
             .stop_recording(recording_id)
             .map(|()| println!("recording {recording_id} stopped")),
         RecordAction::Truncate { recording_id, to } => {
-            match resolve_point(config, recording_id, to, "--to", true) {
+            match resolve_point(&log_dir, recording_id, to, "--to", true) {
                 Ok(position) => client
                     .truncate_recording(recording_id, position)
                     .map(|()| println!("recording {recording_id} truncated to {position}")),
@@ -1132,19 +1152,21 @@ fn record(config: &Config, action: RecordAction) -> ExitCode {
             // base: the base at or before it is what goes, and both are printed.
             let base = match before {
                 Point::Position(position) => Ok(position),
-                Point::Start => resolve_point(config, recording_id, before, "--before", false),
-                Point::Instant(_) => resolve_point(config, recording_id, before, "--before", false)
-                    .and_then(|position| {
-                        segment_base_at_or_before(config, recording_id, position)
-                            .map(|base| (position, base))
-                    })
-                    .map(|(position, base)| {
-                        println!(
-                            "--before resolved to position {position}; purging before the \
+                Point::Start => resolve_point(&log_dir, recording_id, before, "--before", false),
+                Point::Instant(_) => {
+                    resolve_point(&log_dir, recording_id, before, "--before", false)
+                        .and_then(|position| {
+                            segment_base_at_or_before(&log_dir, recording_id, position)
+                                .map(|base| (position, base))
+                        })
+                        .map(|(position, base)| {
+                            println!(
+                                "--before resolved to position {position}; purging before the \
                              segment base {base}"
-                        );
-                        base
-                    }),
+                            );
+                            base
+                        })
+                }
             };
             match base {
                 Ok(base) => client
@@ -1223,18 +1245,38 @@ fn snapshot(config: &Config) -> ExitCode {
 /// channel, when no subscriber
 /// on the endpoint answered the replay or the client closed before its end
 /// (invariant 1).
-fn replay(config: &Config, request: ReplayRequest) -> ExitCode {
+fn replay(config: &Config, named: Option<&Path>, request: ReplayRequest) -> ExitCode {
     let fail = |error: &dyn std::fmt::Display| {
         eprintln!("cavalry replay: {error}");
         ExitCode::FAILURE
     };
-    let (from, length) = match replay_range(&request, config.log_dir.as_deref()) {
-        Ok(range) => range,
-        Err(error) => return fail(&error),
+    // Only an instant reads the log directory, the driver's own, which needs the driver.
+    let by_instant = [Some(request.from), request.to]
+        .iter()
+        .flatten()
+        .any(|point| matches!(point, Point::Instant(_)));
+    let settled = match by_instant {
+        true => None,
+        false => match replay_range(&request, None) {
+            Ok(range) => Some(range),
+            Err(error) => return fail(&error),
+        },
     };
     let mut client = match Cavalry::connect_to(&config.dir) {
         Ok(client) => client,
         Err(error) => return fail(&error),
+    };
+    let range = match settled {
+        Some(range) => Ok(range),
+        None => log_dir_of_driver(client.counters(), named)
+            .and_then(|log_dir| replay_range(&request, Some(&log_dir))),
+    };
+    let (from, length) = match range {
+        Ok(range) => range,
+        Err(error) => {
+            let _ = client.close();
+            return fail(&error);
+        }
     };
     // A stream of the command's own, from the client id, which no two clients of one
     // driver share, so that two replays printed at once never mix.
@@ -1253,8 +1295,8 @@ fn replay(config: &Config, request: ReplayRequest) -> ExitCode {
 }
 
 /// The position and the length `cavalry replay` sends, from the request and the log
-/// directory, settled before the command goes so that a refusal costs no connection: a
-/// position as it is; `--from start` as the null position, which the driver resolves to
+/// directory, settled before the command goes, and before the client connects where no
+/// point is an instant: a position as it is; `--from start` as the null position, which the driver resolves to
 /// the recording's start (`spec/client-protocol.md`, "start replay"); an instant through
 /// the recording's time index. The length is `--to` less `--from`, `NULL_LENGTH` for
 /// the extent, `FOLLOW_LENGTH` with `--follow`. Refused, each saying what to pass
@@ -1286,8 +1328,8 @@ fn replay_range(request: &ReplayRequest, log_dir: Option<&Path>) -> Result<(i64,
             Point::Start => Ok(NULL_POSITION),
             Point::Instant(instant) => {
                 let log_dir = log_dir.ok_or_else(|| {
-                    "an instant needs the log directory, which this host has no default for: \
-                     pass --log-dir, or a position"
+                    "an instant needs the driver's log directory: pass --log-dir, or a \
+                     position"
                         .to_string()
                 })?;
                 let resolved = if what == "--from" {
