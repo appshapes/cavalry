@@ -1079,7 +1079,9 @@ class Clients(unittest.TestCase):
 
     def test_a_go_close_that_locks_after_its_abi_call_fails(self):
         self.edit_go("\truntime.LockOSThread()\n\tdefer runtime.UnlockOSThread()\n"
+                     "\ts.listing++\n"
                      "\tif result := C.cavalry_subscription_close(s.handle); result != 0 {\n",
+                     "\ts.listing++\n"
                      "\tresult := C.cavalry_subscription_close(s.handle)\n"
                      "\truntime.LockOSThread()\n\tdefer runtime.UnlockOSThread()\n\tif result != 0 {\n")
         [finding] = lint.findings(self.tmp)
