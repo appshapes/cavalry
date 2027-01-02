@@ -224,14 +224,14 @@ soak.
 ### Known limits of a cluster
 
 The table above has what the cluster does at each fault. These limits are beside it. They
-are the main ones found by 2027-01-01, and the list is not complete. Most of them say one
+are the main ones found by 2027-01-02, and the list is not complete. Most of them say one
 thing: the elections of 0.1.0 are not yet robust under faults. After some losses, restarts
 and cuts, a cluster can stay without a leader for a minute or longer, or until an operator
-acts, and in some cases no step is known. None of them delivers a message wrongly, and in no
-case tried of these limits did the cluster itself lose a committed entry. One of them names
-the cuts of a member's log, made by hand, after which it can. They were found in the code of
-0.1.0 before its release, and work items 807, 808, 824, 847, 850, 851 and 862 have the
-evidence. The first two were known on 2026-12-31, and the others were found on 2027-01-01.
+acts, and in some cases no step is known. Some of them can lose a committed entry, or leave
+a member with entries that the cluster does not have, and each of those says so. They were
+found in the code of 0.1.0 before its release, and work items 807, 808, 824, 847, 850, 851,
+862 and 899 have the evidence. The first two were known on 2026-12-31, and the others were
+found on 2027-01-01 and 2027-01-02.
 
 - **A leader whose log directory has no room stays leader, and the cluster commits
   nothing until you stop that member.**
@@ -341,6 +341,22 @@ evidence. The first two were known on 2026-12-31, and the others were found on 2
   answered. A service started after its member avoids the wait. It does not come after a
   stop with `SIGTERM`, nor when the leader alone is back at once: the others then elect
   another member, in about 11 s.
+- **After a quorum has lost its logs, a member that kept its own can differ for good.** The
+  committed entries that only the lost logs held are gone from the cluster. Once
+  every voter that knew a term has lost its log directory, the term can be led a second time,
+  and its positions are written again. A standby that kept its log follows the new leader and
+  keeps the old entries, and no counter says so once the leader's log is the longer one. Ten
+  runs in memory show it. By reading, a lost log directory that is found again does the same,
+  and a client cannot tell a late reply of the first leader from one of the second. Once a
+  leader has been elected without those logs, start such a standby on an empty log directory,
+  and do not start a member on a lost directory that is found again. Before that, a
+  directory that is found again is what the cluster needs: start its member on it. When the
+  member was started on another directory meanwhile, do so only when every member can run and
+  none is elected. [When it does not work](../how-to/run-a-cluster.md#when-it-does-not-work)
+  is about these states, under "A new cluster can elect no leader when its first leader loses
+  its log" and under `WARN cluster.vote_floor`, and [ADR
+  0227](../decisions/0227-count-a-members-report-and-not-its-log-toward-a-commit.md) has the
+  reason. Work item 909 is to mend it.
 - **A cluster does not pass over a message that a client sent twice.** A missing
   answer does not say that the message is not in the log: in the run above, 1,534
   messages were in it and had no answer. A program that sends a message again sends it
