@@ -16,7 +16,9 @@
 // exactly on stream 1005 (ReservedValues); adds publications from four threads through one
 // Client at once (SharedClient); does the same 1,000 over cavalry:udp on the loopback; and
 // replays the recording onto stream 2001, each frame at the position the recording holds it
-// at, with the end reported. Every wait is bounded at 10 s, and a wait that runs out says
+// at, with the end reported; and checks what a subscriber is told when its stream goes
+// without an end, on stream 1010 (ImagesThatGo). Every wait is bounded, at 10 s but for an
+// image's going, and a wait that runs out says
 // how far it got. It exits 1 with the function, the code and cavalry_errmsg when a call
 // failed, or with the code's name when a result code did.
 //
@@ -36,6 +38,8 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
@@ -52,6 +56,9 @@ public static class Quickstart
     const int BODY = 64;
     const int STREAM = 1001;
     const int REPLAY_STREAM = 2001;
+    /// <summary>An image goes a linger of 5 s after its stream ended
+    /// (spec/client-protocol.md).</summary>
+    const int GOING_SECONDS = 30;
     const long WAIT_TICKS_PER_SECOND_FACTOR = 10;
 
     /// <summary>The faults a poll stops on, as spec/vectors/c-abi.json gives their codes:
@@ -957,6 +964,134 @@ public static class Quickstart
         return ((IPEndPoint) socket.LocalEndPoint!).Port;
     }
 
+    /// <summary>Writes an impossible tail into the log of a publication that is open and still:
+    /// a term id that fits no term (spec/log-buffer.md, "Tail counters"). The metadata page is
+    /// the file's last 4,096 bytes; tail counter 0 is the active one while the first term
+    /// is.</summary>
+    static void DamageTheTail(string path)
+    {
+        using var log = File.OpenHandle(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
+        long page = RandomAccess.GetLength(log) - 4096;
+        byte[] magic = new byte[8], termCount = new byte[4], tail = new byte[8];
+        if (RandomAccess.Read(log, magic, page) != 8 || !magic.AsSpan().SequenceEqual("CVLYLOGB"u8)
+            || RandomAccess.Read(log, termCount, page + 512) != 4 || BinaryPrimitives.ReadInt32LittleEndian(termCount) != 0
+            || RandomAccess.Read(log, tail, page + 128) != 8)
+        {
+            Fail("images that go: " + path + " is not a log in its first term");
+        }
+        BinaryPrimitives.WriteInt64LittleEndian(tail, unchecked(BinaryPrimitives.ReadInt64LittleEndian(tail) + (7L << 32)));
+        RandomAccess.Write(log, tail, page + 128);
+    }
+
+    /// <summary>Polls with <paramref name="limit"/> until a poll stops on a fault, and returns
+    /// what the subscriber was told, in the words a program acts on. An image that is gone
+    /// after a poll with no fault was read to its end (spec/client-protocol.md, "An image that
+    /// goes"): here it was not.</summary>
+    static string Told(string who, Subscription subscription, int limit)
+    {
+        FragmentHandler unexpected = (body, header) =>
+            Fail("images that go: " + who + " was handed a message of " + body.Length + " bytes; expected none");
+        var since = Stopwatch.StartNew();
+        while (subscription.Poll(unexpected, limit) >= 0)
+        {
+            if (subscription.ImageCount() == 0)
+            {
+                Fail("images that go: " + who + " was told nothing when its image went, as of a stream that was read to its end");
+            }
+            if (since.Elapsed.TotalSeconds > GOING_SECONDS)
+            {
+                Fail("images that go: " + who + "'s image did not go in " + GOING_SECONDS + " s");
+            }
+            Thread.Sleep(1);
+        }
+        Subscription.Fault fault = subscription.GetFault();
+        string reason = fault.Code switch
+        {
+            Abi.ERR_FAULT_IMAGE_END_NOT_SEEN => "all read, no end seen",
+            Abi.ERR_FAULT_IMAGE_UNREAD => "messages left unread",
+            _ => "fault " + fault.Code,
+        };
+        // Once: the next poll stops on nothing, and the image is out of the subscription.
+        int again = subscription.Poll(unexpected, limit);
+        int after = subscription.GetFault().Code;
+        if (again != 0 || after != 0 || subscription.ImageCount() != 0)
+        {
+            Fail("images that go: " + who + "'s poll after the fault returned " + again + " with fault " + after + " and "
+                + subscription.ImageCount() + " image(s); expected 0, no fault and no image");
+        }
+        return reason + ", session " + fault.SessionId + ", position " + fault.Position;
+    }
+
+    /// <summary>Polls until the subscriber has read as many messages as
+    /// <paramref name="expected"/>, which they must be, and no more; the session they came
+    /// from.</summary>
+    static int ReadFew(string who, Subscription subscription, List<int> expected)
+    {
+        List<int> got = new();
+        int session = 0;
+        long until = Deadline();
+        while (got.Count < expected.Count)
+        {
+            int count = subscription.Poll((body, header) =>
+            {
+                got.Add(IndexOf(body));
+                session = header.SessionId;
+            }, expected.Count - got.Count);
+            if (count < 0)
+            {
+                Fail("images that go: " + who + "'s poll stopped on fault " + subscription.GetFault().Code + ": " + Abi.Errmsg());
+            }
+            if (Passed(until)) Fail("images that go: " + who + " read " + got.Count + " of " + expected.Count + " in 10 s");
+        }
+        if (!SameList(got, expected)) Fail("images that go: " + who + " read " + Show(got) + "; expected " + Show(expected));
+        return session;
+    }
+
+    /// <summary>What a subscriber is told when its image goes and its stream did not end whole
+    /// (spec/client-protocol.md, "An image that goes"; work item 929): 125 when it had read
+    /// every message and no end was seen, 124 when messages were left unread. The round makes
+    /// both with one damaged tail, since the driver tells no end of such a stream: one
+    /// subscriber has read all three messages and the other the first alone.</summary>
+    static void ImagesThatGo(Client client)
+    {
+        string name = "images that go";
+        string publications = Path.Combine(client.Dir, "publications");
+        Subscription reader = client.AddSubscription("cavalry:ipc", STREAM + 9);
+        Subscription behind = client.AddSubscription("cavalry:ipc", STREAM + 9);
+        Subscription otherSub = client.AddSubscription("cavalry:ipc", STREAM + 10);
+        Publication otherPub = client.AddPublication("cavalry:ipc", STREAM + 10);
+        var before = new HashSet<string>(Directory.GetFiles(publications));
+        Publication publication = client.AddPublication("cavalry:ipc", STREAM + 9);
+        string[] logs = Directory.GetFiles(publications).Where(file => !before.Contains(file)).ToArray();
+        if (logs.Length != 1) Fail(name + ": adding a publication made " + logs.Length + " logs; expected one");
+        long[] ends = new long[3];
+        for (int i = 0; i < ends.Length; i++) ends[i] = OfferOrFail(name, publication, Message(i), i);
+        ReadFew("the one behind", behind, Range(0, 1));
+        int session = ReadFew("the reader", reader, Range(0, 3));
+
+        DamageTheTail(logs[0]);
+        // The one behind is asked second and with a limit of 0, which applies what the driver
+        // said and reads nothing: a poll that read on would read the two messages it has left.
+        string was = Told("the reader", reader, 16);
+        string expected = "all read, no end seen, session " + session + ", position " + ends[2];
+        if (was != expected) Fail(name + ": the reader was told: " + was + "; expected: " + expected);
+        was = Told("the one behind", behind, 0);
+        expected = "messages left unread, session " + session + ", position " + ends[0];
+        if (was != expected) Fail(name + ": the one behind was told: " + was + "; expected: " + expected);
+
+        // The client and its other streams go on.
+        OfferOrFail(name, otherPub, Message(9), 0);
+        ReadFew("another stream's subscriber", otherSub, Range(9, 10));
+        publication.Close();
+        reader.Close();
+        behind.Close();
+        otherPub.Close();
+        otherSub.Close();
+        Say(name + ": after a damaged tail the subscriber that had read all three messages was told "
+            + "ERR_FAULT_IMAGE_END_NOT_SEEN at position " + ends[2] + ", and the one that had read one of them "
+            + "ERR_FAULT_IMAGE_UNREAD at position " + ends[0] + ", each once; another stream of the client went on");
+    }
+
     public static void Main()
     {
         // The load-time check (spec/c-abi.md, "Versions and what a reader rejects"): the check
@@ -1078,6 +1213,8 @@ public static class Quickstart
             // conformance/dotnet/CommittedLog's round.
             if (client.CommittedLog(0) != null) Fail("a driver that hosts no cluster member gave a committed log");
             Say("no committed log on a driver that hosts no cluster member");
+
+            ImagesThatGo(client);
         }
 
         // The report, never gated: the laptop's or the runner's cost of this side of the

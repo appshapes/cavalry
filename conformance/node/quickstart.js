@@ -15,7 +15,9 @@
  * exactly, as a BigInt, on stream 1005 (`reservedValues`); does the same 1,000 over
  * `cavalry:udp` on the loopback; and
  * replays the recording onto stream 2001, each frame at the position the recording holds it
- * at, with the end reported. Every wait is bounded at 10 s, and a wait that runs out says
+ * at, with the end reported; and checks what a subscriber is told when its stream goes
+ * without an end, on stream 1010 (`imagesThatGo`). Every wait is bounded, at 10 s but for an
+ * image's going, and a wait that runs out says
  * how far it got. It exits 1 with the function, the code and `cavalry_errmsg` when a call
  * failed, or with the code's name when a result code did.
  *
@@ -59,6 +61,8 @@ const BODY = 64;
 const STREAM = 1001;
 const REPLAY_STREAM = 2001;
 const WAIT_MS = 10000;
+// An image goes a linger of 5 s after its stream ended (spec/client-protocol.md).
+const GOING_MS = 30000;
 const CODE_NAMES = new Map([
   [cavalry.NOT_CONNECTED, "NOT_CONNECTED"], [cavalry.BACK_PRESSURED, "BACK_PRESSURED"],
   [cavalry.ADMIN_ACTION, "ADMIN_ACTION"], [cavalry.CLOSED, "CLOSED"],
@@ -972,6 +976,103 @@ function faultCodes() {
   say(`fault codes: ${names.map((name) => defines[name]).join(", ")}, as spec/vectors/c-abi.json gives them`);
 }
 
+/** Writes an impossible tail into the log of a publication that is open and still: a term id
+ * that fits no term (spec/log-buffer.md, "Tail counters"). The metadata page is the file's
+ * last 4,096 bytes; tail counter 0 is the active one while the first term is. */
+function damageTheTail(file) {
+  const log = fs.openSync(file, "r+");
+  const page = fs.fstatSync(log).size - 4096;
+  const [magic, termCount, tail] = [Buffer.alloc(8), Buffer.alloc(4), Buffer.alloc(8)];
+  fs.readSync(log, magic, 0, 8, page);
+  fs.readSync(log, termCount, 0, 4, page + 512);
+  if (magic.toString("latin1") !== "CVLYLOGB" || termCount.readInt32LE(0) !== 0) {
+    fail(`images that go: ${file} has the magic ${magic.toString("hex")} and the active term count ` +
+         `${termCount.readInt32LE(0)}; expected a log in its first term`);
+  }
+  fs.readSync(log, tail, 0, 8, page + 128);
+  tail.writeBigUInt64LE(BigInt.asUintN(64, tail.readBigUInt64LE(0) + (7n << 32n)), 0);
+  fs.writeSync(log, tail, 0, 8, page + 128);
+  fs.closeSync(log);
+}
+
+/** Polls with `limit` until a poll stops on a fault, and returns what the subscriber was
+ * told, in the words a program acts on. An image that is gone after a poll with no fault was
+ * read to its end (spec/client-protocol.md, "An image that goes"): here it was not. */
+function told(who, subscription, limit) {
+  const unexpected = (body) => fail(`images that go: ${who} was handed a message of ${body.length} bytes; expected none`);
+  const until = Date.now() + GOING_MS;
+  while (subscription.poll(unexpected, limit) >= 0) {
+    if (subscription.imageCount() === 0) {
+      fail(`images that go: ${who} was told nothing when its image went, as of a stream that was read to its end`);
+    }
+    if (Date.now() > until) fail(`images that go: ${who}'s image did not go in ${GOING_MS / 1000} s`);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);
+  }
+  const fault = subscription.fault();
+  const reason = fault.code === constants.CAVALRY_ERR_FAULT_IMAGE_END_NOT_SEEN ? "all read, no end seen" :
+    fault.code === constants.CAVALRY_ERR_FAULT_IMAGE_UNREAD ? "messages left unread" : `fault ${fault.code}`;
+  // Once: the next poll stops on nothing, and the image is out of the subscription.
+  const [again, after, images] = [subscription.poll(unexpected, limit), subscription.fault(), subscription.imageCount()];
+  if (again !== 0 || after.code !== 0 || images !== 0) {
+    fail(`images that go: ${who}'s poll after the fault returned ${again} with fault ${after.code} and ${images} ` +
+         `image(s); expected 0, no fault and no image`);
+  }
+  return `${reason}, session ${fault.sessionId}, position ${fault.position}`;
+}
+
+/** What a subscriber is told when its image goes and its stream did not end whole
+ * (spec/client-protocol.md, "An image that goes"; work item 929): 125 when it had read every
+ * message and no end was seen, 124 when messages were left unread. The round makes both with
+ * one damaged tail, since the driver tells no end of such a stream: one subscriber has read
+ * all three messages and the other the first alone. */
+function imagesThatGo(client) {
+  const name = "images that go";
+  const publications = path.join(client.dir, "publications");
+  const reader = client.addSubscription("cavalry:ipc", STREAM + 9);
+  const behind = client.addSubscription("cavalry:ipc", STREAM + 9);
+  const otherSub = client.addSubscription("cavalry:ipc", STREAM + 10);
+  const otherPub = client.addPublication("cavalry:ipc", STREAM + 10);
+  const before = new Set(fs.readdirSync(publications));
+  const publication = client.addPublication("cavalry:ipc", STREAM + 9);
+  const logs = fs.readdirSync(publications).filter((file) => !before.has(file));
+  if (logs.length !== 1) fail(`${name}: adding a publication made ${JSON.stringify(logs)}; expected one log`);
+  const ends = range(3).map((i) => offerOrFail(name, publication, message(i), i));
+  let sessionId;
+  const read = (who, subscription, expected) => {
+    const got = [];
+    const until = deadline();
+    while (got.length < expected.length) {
+      const count = subscription.poll((body, header) => {
+        got.push(indexOf(body));
+        sessionId = header.sessionId;
+      }, expected.length - got.length);
+      if (count < 0) fail(`${name}: ${who}'s poll stopped on fault ${subscription.fault().code}: ${errmsg()}`);
+      if (Date.now() > until) fail(`${name}: ${who} read ${got.length} of ${expected.length} in ${WAIT_MS / 1000} s`);
+    }
+    if (!same(got, expected)) fail(`${name}: ${who} read ${JSON.stringify(got)}; expected ${JSON.stringify(expected)}`);
+  };
+  read("the one behind", behind, [0]);
+  read("the reader", reader, [0, 1, 2]);
+
+  damageTheTail(path.join(publications, logs[0]));
+  // The one behind is asked second and with a limit of 0, which applies what the driver said
+  // and reads nothing: a poll that read on would read the two messages it has left.
+  for (const [who, subscription, limit, expected] of [
+    ["the reader", reader, 16, `all read, no end seen, session ${sessionId}, position ${ends[2]}`],
+    ["the one behind", behind, 0, `messages left unread, session ${sessionId}, position ${ends[0]}`]]) {
+    const was = told(who, subscription, limit);
+    if (was !== expected) fail(`${name}: ${who} was told: ${was}; expected: ${expected}`);
+  }
+
+  // The client and its other streams go on.
+  offerOrFail(name, otherPub, message(9), 0);
+  read("another stream's subscriber", otherSub, [9]);
+  for (const handle of [publication, reader, behind, otherPub, otherSub]) handle.close();
+  say(`${name}: after a damaged tail the subscriber that had read all three messages was told ` +
+      `CAVALRY_ERR_FAULT_IMAGE_END_NOT_SEEN at position ${ends[2]}, and the one that had read one of them ` +
+      `CAVALRY_ERR_FAULT_IMAGE_UNREAD at position ${ends[0]}, each once; another stream of the client went on`);
+}
+
 function main(udpPort) {
   refusedAtLoad();
   faultCodes();
@@ -1131,6 +1232,8 @@ function main(udpPort) {
     // conformance/node/committed_log.js's round.
     if (client.committedLog(0) !== null) fail("a driver that hosts no cluster member gave a committed log");
     say("no committed log on a driver that hosts no cluster member");
+
+    imagesThatGo(client);
   } catch (thrown) {
     client.close();
     throw thrown;
