@@ -14,7 +14,8 @@ use cavalry_proto::frame::HEADER_LENGTH as FRAME_HEADER_LENGTH;
 
 use super::LogError;
 use super::layout::{
-    self, HEADER_LENGTH, HeaderFields, MAGIC, META_DATA_LENGTH, PARTITION_COUNT, SLOT_LENGTH, Tail,
+    self, ENDED, HEADER_LENGTH, HeaderFields, MAGIC, META_DATA_LENGTH, NO_CLAIM, PARTITION_COUNT,
+    PUBLISHER_SLOTS, SLOT_LENGTH, Tail,
 };
 use crate::sync::{AtomicI32, AtomicI64, AtomicU64, Ordering, UnsafeCell, fence};
 
@@ -126,6 +127,14 @@ pub(crate) struct ActiveTermCountCells {
 unsafe impl Sync for ActiveTermCountCells {}
 
 impl ActiveTermCountCells {
+    #[cfg(all(test, loom))]
+    fn zeroed() -> Self {
+        Self {
+            count: AtomicI32::new(0),
+            reserved: UnsafeCell::new([0; SLOT_LENGTH - 4]),
+        }
+    }
+
     /// The active term count, with an acquire load.
     pub(crate) fn load(&self) -> i32 {
         self.count.load(Ordering::Acquire)
@@ -169,13 +178,104 @@ impl StreamCells {
             .store(position, Ordering::Release);
     }
 
+    #[cfg(not(loom))]
     pub(crate) fn is_connected(&self) -> bool {
         self.is_connected.load(Ordering::Acquire) == 1
     }
 
+    /// The driver's yes or no. One thread makes every store of this field, the
+    /// conductor, so a stream that has ended stays so.
     pub(crate) fn set_connected(&self, connected: bool) {
-        self.is_connected
-            .store(i32::from(connected), Ordering::Release);
+        if self.is_connected.load(Ordering::Relaxed) != ENDED {
+            self.is_connected
+                .store(i32::from(connected), Ordering::Release);
+        }
+    }
+
+    /// "Is connected" as it stands, for a claim: 0, 1 or [`ENDED`].
+    pub(crate) fn state(&self) -> i32 {
+        self.is_connected.load(Ordering::Acquire)
+    }
+
+    /// The driver ends the stream, once and for good.
+    pub(crate) fn set_ended(&self) {
+        self.is_connected.store(ENDED, Ordering::Release);
+    }
+}
+
+/// One publisher's slot: whose it is, and its word, the lowest position at which it may
+/// have an open claim. One publisher writes the word for each message and the driver
+/// loads it once a second at the most, so the two share a slot of their own (ADR 0011).
+#[repr(C, align(128))]
+pub(crate) struct PublisherCells {
+    /// The client's id plus 1, or 0 for an empty slot.
+    client: AtomicI64,
+    word: AtomicI64,
+    reserved: UnsafeCell<[u8; SLOT_LENGTH - 16]>,
+}
+
+// SAFETY: two atomics and reserved bytes written once by the creator and read by nobody.
+unsafe impl Sync for PublisherCells {}
+
+impl PublisherCells {
+    #[cfg(loom)]
+    pub(crate) fn empty() -> Self {
+        Self {
+            client: AtomicI64::new(0),
+            word: AtomicI64::new(NO_CLAIM),
+            reserved: UnsafeCell::new([0; SLOT_LENGTH - 16]),
+        }
+    }
+
+    /// Takes the slot for `client_id` if it is empty. The word is stored again, since an
+    /// earlier driver created it as 0.
+    pub(crate) fn take(&self, client_id: i64) -> bool {
+        let taken = self
+            .client
+            .compare_exchange(
+                0,
+                client_id.wrapping_add(1),
+                Ordering::AcqRel,
+                Ordering::Relaxed,
+            )
+            .is_ok();
+        if taken {
+            self.leave();
+        }
+        taken
+    }
+
+    /// Empties the slot, the word first: whoever takes it next finds no claim in it.
+    pub(crate) fn empty_it(&self) {
+        self.leave();
+        self.client.store(0, Ordering::Release);
+    }
+
+    /// The client whose slot this is.
+    pub(crate) fn client_id(&self) -> Option<i64> {
+        match self.client.load(Ordering::Acquire) {
+            0 => None,
+            client => Some(client.wrapping_sub(1)),
+        }
+    }
+
+    /// The publisher is about to claim at `position` or past it. Before its add to the
+    /// tail, which has release order: whoever loads a tail past the claim finds this
+    /// word, or a later one of this publisher's. A release store itself: whoever finds
+    /// it finds the commit of the claim before it too.
+    #[inline(always)]
+    pub(crate) fn enter(&self, position: i64) {
+        self.word.store(position, Ordering::Release);
+    }
+
+    /// The publisher has made the last store of its claim.
+    #[inline(always)]
+    pub(crate) fn leave(&self) {
+        self.word.store(NO_CLAIM, Ordering::Release);
+    }
+
+    pub(crate) fn word(&self) -> i64 {
+        self.word.load(Ordering::Acquire)
     }
 }
 
@@ -186,11 +286,10 @@ pub(crate) struct MetaDataCells {
     pub(crate) tails: [TailCells; PARTITION_COUNT],
     pub(crate) active_term_count: ActiveTermCountCells,
     pub(crate) stream: StreamCells,
-    reserved: UnsafeCell<[u8; META_DATA_LENGTH - layout::IS_CONNECTED_OFFSET - 64]>,
+    pub(crate) publishers: [PublisherCells; PUBLISHER_SLOTS],
 }
 
-// SAFETY: every field is `Sync` by the arguments above, and `reserved` is written once
-// by the creator and read by nobody.
+// SAFETY: every field is `Sync` by the arguments above.
 unsafe impl Sync for MetaDataCells {}
 
 /// The first 32 bytes of a frame: the word the claim protocol stores (frame length,
@@ -692,6 +791,143 @@ mod loom_tests {
         });
     }
 
+    /// Two claims of one publisher with a slot, and the driver's one look at the second
+    /// place (`spec/log-buffer.md`, "The driver", "Unblocking"; ADR 0233): the tail, the
+    /// word, the place. When the driver finds the place open and no word at or below it,
+    /// it pads, and no publisher that lives may be there. **Each rule is red without it:**
+    /// the word's release store in `enter`, the word before the add, and the place loaded
+    /// last. The place written here is what the driver pads, so a publisher in it races.
+    #[test]
+    fn a_place_is_padded_only_where_no_publisher_that_lives_stands() {
+        loom::model(|| {
+            let tail = Arc::new(TailCells::zeroed());
+            tail.store(Tail::pack(-5, 0));
+            let slot = Arc::new(PublisherCells::empty());
+            assert!(slot.take(7));
+            let places = Arc::new([FrameCells::zeroed(), FrameCells::zeroed()]);
+            let publisher = {
+                let (tail, slot, places) =
+                    (Arc::clone(&tail), Arc::clone(&slot), Arc::clone(&places));
+                thread::spawn(move || {
+                    // The only publisher knows its tail. It does not load it here: loom
+                    // keeps one last load for each atomic, and this one would hide the
+                    // driver's, so that no other order is explored.
+                    for (index, place) in places.iter().enumerate() {
+                        slot.enter(index as i64 * 64);
+                        let before = tail.fetch_add(64);
+                        let claimed = layout::claim_header(
+                            &fields().default_frame_header(),
+                            before.raw_term_offset(),
+                            40,
+                            -5,
+                            0,
+                        );
+                        place.claim(&claimed);
+                        place.publish(layout::frame_word(&layout::committed_header(&claimed)));
+                        slot.leave();
+                    }
+                })
+            };
+            let claimed_to = i64::from(tail.load().raw_term_offset());
+            for (index, place) in places.iter().enumerate() {
+                let at = index as i64 * 64;
+                if claimed_to <= at {
+                    break;
+                }
+                let word = slot.word();
+                let length = layout::frame_word_length(place.word());
+                assert!(
+                    length > 0 || word <= at,
+                    "the driver would pad a living publisher's place {at}: word {word}"
+                );
+            }
+            publisher.join().unwrap();
+        });
+    }
+
+    /// An exclusive publisher in a message of two fragments, and a driver that pads the
+    /// first when it finds it open, the second's header behind it, and the first still
+    /// open after that (`spec/log-buffer.md`, "The driver", "Unblocking"; ADR 0233). Red
+    /// when the place is not loaded again after what stands behind it, and when the
+    /// header behind it is there before the first is committed.
+    #[test]
+    fn an_exclusive_fragment_is_left_once_the_next_one_is_there() {
+        loom::model(|| {
+            let places = Arc::new([FrameCells::zeroed(), FrameCells::zeroed()]);
+            let publisher = {
+                let places = Arc::clone(&places);
+                thread::spawn(move || {
+                    let default = fields().default_frame_header();
+                    for (index, place) in places.iter().enumerate() {
+                        let claimed = layout::claim_header(&default, index as u32 * 64, 40, -5, 0);
+                        place.claim(&claimed);
+                        place.publish(layout::frame_word(&layout::committed_header(&claimed)));
+                    }
+                })
+            };
+            let word = places[0].word();
+            let behind = places[1].word();
+            let again = places[0].word();
+            assert!(
+                layout::frame_word_length(word) >= 0 || behind == 0 || again != word,
+                "the driver would pad a fragment that is in use"
+            );
+            publisher.join().unwrap();
+        });
+    }
+
+    /// A slot that one publisher gives back and another takes, beside a driver that looks
+    /// at the first one's place: the first has committed there, so the driver finds the
+    /// place committed whenever it finds the word gone or the second one's. The second's
+    /// word is its own when the driver finds its id: red when `empty_it` gives the id back
+    /// before the word, since the first one's `leave` then falls on the second's claim.
+    #[test]
+    fn a_slot_that_is_taken_again_hides_no_claim() {
+        loom::model(|| {
+            let tail = Arc::new(TailCells::zeroed());
+            tail.store(Tail::pack(-5, 0));
+            let slot = Arc::new(PublisherCells::empty());
+            let place = Arc::new(FrameCells::zeroed());
+            assert!(slot.take(7));
+            let first = {
+                let (tail, slot, place) =
+                    (Arc::clone(&tail), Arc::clone(&slot), Arc::clone(&place));
+                thread::spawn(move || {
+                    slot.enter(0);
+                    let before = tail.fetch_add(64);
+                    let claimed = layout::claim_header(
+                        &fields().default_frame_header(),
+                        before.raw_term_offset(),
+                        40,
+                        -5,
+                        0,
+                    );
+                    place.claim(&claimed);
+                    place.publish(layout::frame_word(&layout::committed_header(&claimed)));
+                    slot.empty_it();
+                })
+            };
+            let second = {
+                let (tail, slot) = (Arc::clone(&tail), Arc::clone(&slot));
+                thread::spawn(move || {
+                    if slot.take(8) {
+                        slot.enter(64);
+                        tail.fetch_add(64);
+                        // In its claim until the end: the word is there.
+                        assert_eq!(slot.word(), 64, "its word was wiped out");
+                    }
+                })
+            };
+            if tail.load().raw_term_offset() >= 64 {
+                let word = slot.word();
+                let length = layout::frame_word_length(place.word());
+                assert!(length > 0 || word <= 0, "word {word}");
+            }
+            first.join().unwrap();
+            second.join().unwrap();
+        });
+    }
+
     /// The receiver, which cleans an image's term and later inserts in it on the one
     /// thread, beside a reader that looks at the range's first frame all the while
     /// (`spec/udp.md`, "The receiver"; ADR 0232). The insert takes a word of 0 for "not
@@ -747,5 +983,174 @@ mod loom_tests {
             );
             assert_eq!(cells.load(), Tail::pack(-5, 96));
         });
+    }
+
+    // A publisher's store between two loads of one look of the driver (ADR 0233). Each model
+    // is given the rule that it goes without: it holds with every rule, and fails without
+    // any one of them.
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Without {
+        Nothing,
+        /// The publisher adds and then stores its word.
+        WordBeforeAdd,
+        /// The driver does not load the place again after the proof.
+        SecondLook,
+        /// It loads it again, and then asks for the proof.
+        ProofFirst,
+        /// The driver loads the word and then closes the tail.
+        CloseBeforeWord,
+    }
+
+    /// The length of an exclusive frame, and what stands behind it: the next frame's word,
+    /// or at the term's end the active term count.
+    fn exclusive_look(at_the_end: bool, without: Without) {
+        loom::model(move || {
+            let places = Arc::new([FrameCells::zeroed(), FrameCells::zeroed()]);
+            let count = Arc::new(ActiveTermCountCells::zeroed());
+            count.store(0);
+            let publisher = {
+                let (places, count) = (Arc::clone(&places), Arc::clone(&count));
+                thread::spawn(move || {
+                    let default = fields().default_frame_header();
+                    for (index, place) in places.iter().enumerate() {
+                        if index == 1 && at_the_end {
+                            assert!(count.compare_exchange(0, 1));
+                        }
+                        let claimed = layout::claim_header(&default, index as u32 * 64, 40, -5, 0);
+                        place.claim(&claimed);
+                        place.publish(layout::frame_word(&layout::committed_header(&claimed)));
+                    }
+                })
+            };
+            let proof = || {
+                if at_the_end {
+                    count.load() > 0
+                } else {
+                    places[1].word() != 0
+                }
+            };
+            let word = places[0].word();
+            let (left, again);
+            match without {
+                Without::SecondLook => {
+                    left = proof();
+                    again = word;
+                }
+                Without::ProofFirst => {
+                    again = places[0].word();
+                    left = proof();
+                }
+                _ => {
+                    left = proof();
+                    again = places[0].word();
+                }
+            }
+            assert!(
+                layout::frame_word_length(word) >= 0 || !left || again != word,
+                "a frame in use would be padded"
+            );
+            publisher.join().unwrap();
+        });
+    }
+
+    #[test]
+    fn an_exclusive_look_inside_a_term_with_every_rule() {
+        exclusive_look(false, Without::Nothing);
+    }
+    #[test]
+    fn an_exclusive_look_at_a_terms_end_with_every_rule() {
+        exclusive_look(true, Without::Nothing);
+    }
+    #[test]
+    #[should_panic(expected = "a frame in use would be padded")]
+    fn an_exclusive_look_inside_a_term_without_the_second_look() {
+        exclusive_look(false, Without::SecondLook);
+    }
+    #[test]
+    #[should_panic(expected = "a frame in use would be padded")]
+    fn an_exclusive_look_inside_a_term_with_the_second_look_before_the_proof() {
+        exclusive_look(false, Without::ProofFirst);
+    }
+    #[test]
+    #[should_panic(expected = "a frame in use would be padded")]
+    fn an_exclusive_look_at_a_terms_end_without_the_second_look() {
+        exclusive_look(true, Without::SecondLook);
+    }
+    #[test]
+    #[should_panic(expected = "a frame in use would be padded")]
+    fn an_exclusive_look_at_a_terms_end_with_the_second_look_before_the_proof() {
+        exclusive_look(true, Without::ProofFirst);
+    }
+
+    /// The end of a shared log: the driver closes the tail and then loads the word.
+    fn closed_end(without: Without) {
+        const TERM: u32 = 128;
+        loom::model(move || {
+            let tail = Arc::new(TailCells::zeroed());
+            tail.store(Tail::pack(-5, 0));
+            let slot = Arc::new(PublisherCells::empty());
+            let places = Arc::new([FrameCells::zeroed(), FrameCells::zeroed()]);
+            assert!(slot.take(7));
+            let publisher = {
+                let (tail, slot, places) =
+                    (Arc::clone(&tail), Arc::clone(&slot), Arc::clone(&places));
+                thread::spawn(move || {
+                    for index in 0..2i64 {
+                        let at = if without == Without::WordBeforeAdd {
+                            let at = tail.fetch_add(64).raw_term_offset();
+                            slot.enter(index * 64);
+                            at
+                        } else {
+                            slot.enter(index * 64);
+                            tail.fetch_add(64).raw_term_offset()
+                        };
+                        if at < TERM {
+                            let claimed = layout::claim_header(
+                                &fields().default_frame_header(),
+                                at,
+                                40,
+                                -5,
+                                0,
+                            );
+                            let place = &places[at as usize / 64];
+                            place.claim(&claimed);
+                            place.publish(layout::frame_word(&layout::committed_header(&claimed)));
+                        }
+                        slot.leave();
+                    }
+                })
+            };
+            let (end, word);
+            if without == Without::CloseBeforeWord {
+                word = slot.word();
+                end = tail.fetch_add(TERM).raw_term_offset().min(TERM);
+            } else {
+                end = tail.fetch_add(TERM).raw_term_offset().min(TERM);
+                word = slot.word();
+            }
+            if word == NO_CLAIM {
+                for at in (0..end).step_by(64) {
+                    let length = layout::frame_word_length(places[at as usize / 64].word());
+                    assert!(length > 0, "the end is past an open place");
+                }
+            }
+            publisher.join().unwrap();
+        });
+    }
+
+    #[test]
+    fn an_end_with_every_rule() {
+        closed_end(Without::Nothing);
+    }
+    #[test]
+    #[should_panic(expected = "the end is past an open place")]
+    fn an_end_without_the_close_before_the_word() {
+        closed_end(Without::CloseBeforeWord);
+    }
+    #[test]
+    #[should_panic(expected = "the end is past an open place")]
+    fn an_end_without_the_word_before_the_add() {
+        closed_end(Without::WordBeforeAdd);
     }
 }

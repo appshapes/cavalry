@@ -36,6 +36,16 @@ pub const COMMAND_RING_UNBLOCK_TIMEOUT: Duration = CLIENT_LIVENESS_TIMEOUT;
 /// it before the claim there is treated as a dead publisher's.
 pub const PUBLICATION_UNBLOCK_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// How often the driver looks at an open claim that a reader, the sender or the cleaning
+/// waits for, and who may still write there. The unblock timeout is as many looks as it
+/// has seconds: a driver that stood still together with its clients takes one look when
+/// it wakes, and not the whole timeout for passed (ADR 0233).
+pub const CLAIM_LOOK_INTERVAL: Duration = Duration::from_secs(1);
+
+/// How many looks make the unblock timeout.
+pub const CLAIM_LOOKS: u32 =
+    (PUBLICATION_UNBLOCK_TIMEOUT.as_secs() / CLAIM_LOOK_INTERVAL.as_secs()) as u32;
+
 /// How long the cleaning of a publication's log stands at an open claim before the claim
 /// is counted in `publication.cleaning_held` (ADR 0237). A publisher that runs commits
 /// within microseconds, and a subscriber that joins meanwhile is no news.

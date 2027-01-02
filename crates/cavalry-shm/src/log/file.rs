@@ -22,10 +22,11 @@ use crate::allocate;
 use crate::pretouch;
 
 use super::LogError;
-use super::cells::{FrameCells, MetaDataCells};
+use super::cells::{FrameCells, MetaDataCells, PublisherCells};
 use super::layout::{
-    self, ClaimRefused, HEADER_LENGTH, HeaderFields, LogDirectory, LogType, META_DATA_LENGTH,
-    NOT_ENDED, PARTITION_COUNT, Padding, Positions, Reserved, Rotation, Tail, aligned_length,
+    self, ClaimRefused, ENDED, HEADER_LENGTH, HeaderFields, LogDirectory, LogType,
+    META_DATA_LENGTH, NO_CLAIM, NOT_ENDED, PARTITION_COUNT, Padding, Positions, Reserved, Rotation,
+    Tail, aligned_length,
 };
 
 const FRAME_ALIGNMENT: u32 = cavalry_proto::frame::FRAME_ALIGNMENT as u32;
@@ -280,6 +281,8 @@ pub enum ClaimError {
     /// The stream reached the largest position its term length allows: close the
     /// publication and create a new one.
     MaxPositionExceeded,
+    /// The driver has ended the stream: add the publication again, for a new one.
+    Closed,
     /// A message longer than the log allows: MTU length − 32 for a claim, the smaller of
     /// term length ÷ 8 and 16 MiB for an offer.
     TooLong {
@@ -299,6 +302,7 @@ impl ClaimError {
             ClaimError::BackPressured => "back-pressured",
             ClaimError::AdminAction => "admin-action",
             ClaimError::MaxPositionExceeded => "max-position-exceeded",
+            ClaimError::Closed => "closed",
             ClaimError::TooLong { .. } => "too-long",
         }
     }
@@ -339,6 +343,11 @@ impl fmt::Display for ClaimError {
                 "claim refused ({reason}): the stream reached the largest position its term length \
                  allows; close the publication and create a new one, with a longer term to make this \
                  rarer; see {DOC}"
+            ),
+            ClaimError::Closed => write!(
+                f,
+                "claim refused ({reason}): the driver has ended this stream; add the \
+                 publication again; see {DOC}"
             ),
             ClaimError::TooLong { found, limit } => write!(
                 f,
@@ -472,6 +481,9 @@ impl LogBuffers {
         meta.active_term_count.store(term_count);
         meta.stream.set_end_of_stream_position(NOT_ENDED);
         meta.stream.set_connected(false);
+        for publisher in &meta.publishers {
+            publisher.empty_it();
+        }
         meta.header.publish(fields);
         Ok(mapped)
     }
@@ -763,6 +775,225 @@ impl LogBuffers {
         Ok(UnblockOutcome::NoAction)
     }
 
+    /// The driver ends the stream: every claim and offer that begins after this is
+    /// [`ClaimError::Closed`], whatever the limit says. It is never taken back.
+    pub fn set_ended(&self) -> Result<(), LogError> {
+        self.mapped.require_writable()?;
+        self.mapped.meta().stream.set_ended();
+        Ok(())
+    }
+
+    /// Whether the driver has ended the stream.
+    pub fn has_ended(&self) -> bool {
+        self.mapped.meta().stream.state() == ENDED
+    }
+
+    /// The publishers that have a slot in this log, in the order of the slots.
+    pub fn publishers(&self) -> impl Iterator<Item = PublisherSlot> + '_ {
+        self.mapped
+            .meta()
+            .publishers
+            .iter()
+            .enumerate()
+            .filter_map(|(index, cells)| {
+                cells.client_id().map(|client_id| PublisherSlot {
+                    index,
+                    client_id,
+                    word: cells.word(),
+                })
+            })
+    }
+
+    /// Empties every slot of client `client_id`, of which nothing is left that could
+    /// store: the driver holds its lock (ADR 0179).
+    pub fn empty_slots_of(&self, client_id: i64) -> Result<(), LogError> {
+        self.mapped.require_writable()?;
+        for cells in &self.mapped.meta().publishers {
+            if cells.client_id() == Some(client_id) {
+                cells.empty_it();
+            }
+        }
+        Ok(())
+    }
+
+    /// One look at `place`, a frame's beginning, for the driver: whether it is open, and
+    /// which publishers may still write there. `claimed_to` is the producer position,
+    /// **which the caller loaded before this call**: the words come after it and the
+    /// place last. In this order a publisher that claimed the place is seen by its word,
+    /// and one that has committed it is seen by the place.
+    pub fn look(&self, place: i64, claimed_to: i64) -> Result<Look, LogError> {
+        let positions = self.mapped.positions;
+        if place < 0 || place % i64::from(FRAME_ALIGNMENT) != 0 {
+            return Err(LogError::Position {
+                found: place,
+                current: 0,
+                limit: positions.max_position(),
+            });
+        }
+        let mut holders = 0u32;
+        let mut lowest = NO_CLAIM;
+        for publisher in self.publishers() {
+            lowest = lowest.min(publisher.word);
+            if publisher.word <= place {
+                holders |= 1 << publisher.index;
+            }
+        }
+        between_two_reads();
+        let frame = self.mapped.frame(
+            positions.partition_of(place),
+            positions.term_offset_of(place),
+        );
+        let word = frame.word();
+        between_two_reads();
+        let length = layout::frame_word_length(word);
+        // The place is loaded once more after the proof: its publisher may have committed
+        // and gone on between the two.
+        let left = (length < 0 && self.mapped.fields.log_type() == LogType::Exclusive)
+            .then(|| self.end_with_a_store_behind(place, length.unsigned_abs()))
+            .flatten()
+            .filter(|_| {
+                between_two_reads();
+                frame.word() == word
+            });
+        Ok(Look {
+            open: claimed_to > place && length <= 0,
+            left,
+            holders,
+            lowest,
+        })
+    }
+
+    /// The end of the frame of `length` bytes at `place`, when its publisher has written
+    /// behind it: the word at exactly its end is not 0, which it is until then, as each
+    /// reader that comes there relies on. Or the log has turned to a later term, when the
+    /// frame ends with its own.
+    fn end_with_a_store_behind(&self, place: i64, length: u32) -> Option<i64> {
+        let positions = self.mapped.positions;
+        let left = positions.term_length() - positions.term_offset_of(place);
+        if !(FRAME_HEADER..=left).contains(&length) {
+            return None;
+        }
+        let end = place + i64::from(aligned_length(length));
+        let written = if aligned_length(length) < left {
+            self.mapped
+                .frame(positions.partition_of(end), positions.term_offset_of(end))
+                .word()
+                != 0
+        } else {
+            let count = positions.term_count_of(place) as i32;
+            self.active_term_count().wrapping_sub(count) > 0
+        };
+        written.then_some(end)
+    }
+
+    /// The offset in `place`'s term at which `to` stands, or the term's end.
+    fn end_within_term(&self, place: i64, to: i64) -> u32 {
+        let positions = self.mapped.positions;
+        let begin = positions.term_offset_of(place);
+        let left = positions.term_length() - begin;
+        begin + (to - place).clamp(0, i64::from(left)) as u32
+    }
+
+    /// Writes a padding frame over each open place from `from`, a frame's beginning, up
+    /// to `to`, within `from`'s term, and returns how many it wrote. The caller has
+    /// looked ([`look`](Self::look)): nobody who could still write stands below `to`,
+    /// and `to` is at most the producer position that the look was given. A concurrent
+    /// log whose term is full with this rotates, as the publisher would have.
+    pub fn pad_open_places(&self, from: i64, to: i64) -> Result<u32, LogError> {
+        self.mapped.require_writable()?;
+        let positions = self.mapped.positions;
+        let term_length = positions.term_length();
+        let partition = positions.partition_of(from);
+        let term_id = positions.term_id_of(from);
+        let until = self.end_within_term(from, to);
+        let default_header = self.mapped.fields.default_frame_header();
+        let word = |offset| layout::frame_word_length(self.mapped.frame(partition, offset).word());
+        let mut offset = positions.term_offset_of(from);
+        let mut padded = 0;
+        while offset < until {
+            let length = word(offset);
+            let magnitude = length.unsigned_abs();
+            let left = term_length - offset;
+            if length != 0 && (magnitude < FRAME_HEADER || magnitude > left) {
+                return Err(LogError::Frame(cavalry_proto::frame::FrameError::Length {
+                    found: i64::from(length),
+                    limit: left as usize,
+                }));
+            }
+            let frame_length = if length == 0 {
+                let mut next = offset + FRAME_ALIGNMENT;
+                while next < until && word(next) == 0 {
+                    next += FRAME_ALIGNMENT;
+                }
+                next - offset
+            } else {
+                magnitude
+            };
+            if length <= 0 {
+                let padding = Padding {
+                    term_offset: offset,
+                    frame_length,
+                };
+                self.mapped
+                    .pad(partition, term_id, padding, &default_header);
+                padded += 1;
+            }
+            offset += aligned_length(frame_length);
+        }
+        if padded > 0
+            && offset == term_length
+            && self.mapped.fields.log_type() == LogType::Concurrent
+        {
+            let count = positions.term_count_of(from) as i32;
+            self.mapped.rotate(&rotation_after(count, term_id), count);
+        }
+        Ok(padded)
+    }
+
+    /// The driver closes a concurrent log's tail for good and returns where the stream
+    /// ends: no claim gets a place from here on, also one whose publisher had looked at
+    /// "is connected" and at the limit before [`set_ended`](Self::set_ended) and adds
+    /// only now. The next partition is given to no term, with an offset of a whole term,
+    /// so nobody rotates into it, and the active tail is filled; what the last add
+    /// returns is the end. **The tail says nothing afterwards**: the caller keeps the end
+    /// and loads the producer position no more.
+    pub fn close_tail(&self) -> Result<i64, LogError> {
+        self.mapped.require_writable()?;
+        if self.mapped.fields.log_type() != LogType::Concurrent {
+            return Err(LogError::Type {
+                found: self.mapped.fields.log_type() as i32,
+            });
+        }
+        let positions = self.mapped.positions;
+        let term_length = positions.term_length();
+        let meta = self.mapped.meta();
+        loop {
+            let (count, tail) = self.mapped.active()?;
+            let rotation = rotation_after(count, tail.term_id());
+            let next = &meta.tails[rotation.next_partition];
+            let found = next.load();
+            if found.term_id() == rotation.next_tail.term_id() {
+                // Somebody is rotating: the count is raised for them, and the next term
+                // is the one to close.
+                meta.active_term_count
+                    .compare_exchange(count, rotation.next_term_count);
+                continue;
+            }
+            if found.term_id() != rotation.expected_term_id {
+                return Err(LogError::Tail {
+                    found: found.term_id(),
+                    expected: rotation.expected_term_id,
+                });
+            }
+            let nobodys = Tail::pack(rotation.next_tail.term_id().wrapping_add(1), term_length);
+            if next.compare_exchange(found, nobodys).is_ok() {
+                let partition = Positions::partition_of_count(count);
+                let last = meta.tails[partition].fetch_add(term_length);
+                return Ok(positions.position(last.term_id(), last.term_offset(term_length)));
+            }
+        }
+    }
+
     /// Whether every frame word from `from` up to `until` in `partition` is 0.
     fn zeroed_between(&self, partition: usize, from: u32, until: u32) -> bool {
         (from..until)
@@ -776,6 +1007,25 @@ impl LogBuffers {
     /// [`LogError::Type`] on type 2, whose terms the receiver writes.
     pub fn appender(&self) -> Result<TermAppender, LogError> {
         TermAppender::new(Arc::clone(&self.mapped))
+    }
+
+    /// The appender of a publisher of client `client_id`, which takes a slot in a
+    /// the log: there it says where it may still write, so that the driver pads no place
+    /// of a publisher that lives. In an exclusive log it says so once, for as long as it
+    /// has the slot. With every slot taken it has none, and the driver takes it for one
+    /// that may write anywhere.
+    pub fn appender_of(&self, client_id: i64) -> Result<TermAppender, LogError> {
+        let mut appender = TermAppender::new(Arc::clone(&self.mapped))?;
+        let publishers = &self.mapped.meta().publishers;
+        appender.own = publishers.iter().position(|cells| cells.take(client_id));
+        if appender.exclusive.is_none() {
+            appender.slot = appender.own;
+        } else if let Some(cells) = publisher(&self.mapped, appender.own) {
+            // No store for each message in the log that people choose for its speed: the
+            // word says for as long as the handle lives that its publisher may write.
+            cells.enter(0);
+        }
+        Ok(appender)
     }
 
     /// The driver's receiver's writer on this log, which must be writable and of type
@@ -837,6 +1087,36 @@ struct ExclusiveTail {
     term_offset: u32,
 }
 
+/// A publisher's slot in a concurrent log, as the driver finds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PublisherSlot {
+    /// Which slot it is, from 0.
+    pub index: usize,
+    /// The client whose publisher it is.
+    pub client_id: i64,
+    /// The lowest position at which the publisher may have an open claim, or
+    /// [`layout::NO_CLAIM`].
+    pub word: i64,
+}
+
+/// What [`LogBuffers::look`] found at a place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Look {
+    /// The place is claimed and not committed.
+    pub open: bool,
+    /// In an exclusive log, where the open frame at the place ends, when its publisher has
+    /// left it for good, as a program does that forgets a claim. **Only what stands behind
+    /// the frame proves that:** the publisher writes strictly in order, so its first store
+    /// there comes after its last one in the frame. Its tail proves nothing, since a
+    /// message in fragments moves it once, before the first of them is written.
+    pub left: Option<i64>,
+    /// The slots, a bit for each by its index, whose publishers may still write at the
+    /// place: their word is at or below it.
+    pub holders: u32,
+    /// The lowest word of all publishers.
+    pub lowest: i64,
+}
+
 /// A publisher's handle on a log: claims frames in place and offers messages by copy
 /// (`spec/log-buffer.md`, "Claim, commit and abort"). One per publishing thread; several
 /// appenders on one concurrent log coordinate through the tail's fetch-and-add. The
@@ -845,6 +1125,17 @@ pub struct TermAppender {
     mapped: Arc<Mapped>,
     default_header: [u8; FRAME_HEADER_LENGTH],
     exclusive: Option<ExclusiveTail>,
+    /// This publisher's slot.
+    own: Option<usize>,
+    /// The same slot in a concurrent log, where each claim stores its word; none in an
+    /// exclusive one.
+    slot: Option<usize>,
+}
+
+/// The cells of slot `slot`.
+#[inline(always)]
+fn publisher(mapped: &Mapped, slot: Option<usize>) -> Option<&PublisherCells> {
+    slot.and_then(|index| mapped.meta().publishers.get(index))
 }
 
 impl TermAppender {
@@ -873,7 +1164,23 @@ impl TermAppender {
             mapped,
             default_header,
             exclusive,
+            own: None,
+            slot: None,
         })
+    }
+
+    /// Whether this publisher has a slot.
+    pub fn has_slot(&self) -> bool {
+        self.own.is_some()
+    }
+
+    /// Gives the slot back: this appender claims no more.
+    pub fn give_slot_back(&mut self) {
+        if let Some(cells) = publisher(&self.mapped, self.own) {
+            cells.empty_it();
+        }
+        self.own = None;
+        self.slot = None;
     }
 
     /// The longest body one claim carries: MTU length − 32.
@@ -887,8 +1194,16 @@ impl TermAppender {
     }
 
     /// The producer position as this appender sees it.
+    ///
+    /// [`LogError::Ended`] on a concurrent log that the driver has ended, whose tail it
+    /// closes.
     pub fn position(&self) -> Result<i64, LogError> {
-        let (_, tail) = self.active()?;
+        let active = self.active();
+        // After the tail: one that the driver closed is never taken for a position.
+        if self.exclusive.is_none() && self.mapped.meta().stream.state() == ENDED {
+            return Err(LogError::Ended);
+        }
+        let (_, tail) = active?;
         let positions = self.mapped.positions;
         Ok(positions.position(tail.term_id(), tail.term_offset(positions.term_length())))
     }
@@ -916,15 +1231,27 @@ impl TermAppender {
     }
 
     /// Steps 1 to 3 for a reservation of `aligned` bytes: the term and offset the frame
-    /// goes to, or the refusal.
+    /// goes to, or the refusal. A publisher with a slot has its word there when this
+    /// returns a place, and none when it returns a refusal.
     fn place(&mut self, aligned: u32, limit: i64) -> Result<(usize, i32, u32, i64), ClaimError> {
         let positions = self.mapped.positions;
+        // Before the limit, whose counter the driver gives to another publication once
+        // this stream is gone, and before the tail, which the driver closes.
+        let state = self.mapped.meta().stream.state();
+        if state == ENDED {
+            return Err(ClaimError::Closed);
+        }
         let (term_count, tail) = match self.active() {
             Ok(active) => active,
             Err(_) => return Err(ClaimError::AdminAction),
         };
-        let is_connected = self.mapped.meta().stream.is_connected();
-        layout::before_reserve(&positions, term_count, tail, aligned, limit, is_connected)?;
+        let position =
+            layout::before_reserve(&positions, term_count, tail, aligned, limit, state == 1)?;
+        // Before the add, and only for a claim that is allowed: a publisher that waits at
+        // the limit stands in nobody's way.
+        if let Some(cells) = publisher(&self.mapped, self.slot) {
+            cells.enter(position);
+        }
         let before = self.reserve(term_count, aligned);
         let partition = Positions::partition_of_count(term_count);
         match layout::after_reserve(&positions, term_count, before, aligned) {
@@ -948,6 +1275,7 @@ impl TermAppender {
                     ex.term_id = rotation.next_tail.term_id();
                     ex.term_offset = 0;
                 }
+                self.leave();
                 Err(ClaimError::AdminAction)
             }
             Reserved::MaxPositionExceeded { term_id, padding } => {
@@ -955,8 +1283,17 @@ impl TermAppender {
                     self.mapped
                         .pad(partition, term_id, padding, &self.default_header);
                 }
+                self.leave();
                 Err(ClaimError::MaxPositionExceeded)
             }
+        }
+    }
+
+    /// The last store of a claim is made.
+    #[inline(always)]
+    fn leave(&self) {
+        if let Some(cells) = publisher(&self.mapped, self.slot) {
+            cells.leave();
         }
     }
 
@@ -986,6 +1323,7 @@ impl TermAppender {
             body,
             header,
             position_after,
+            slot: publisher(&self.mapped, self.slot),
             done: false,
         })
     }
@@ -1051,7 +1389,14 @@ impl TermAppender {
             term_offset += aligned_length(frame_length);
             flags = Flags::NONE;
         }
+        self.leave();
         Ok(position_after)
+    }
+}
+
+impl Drop for TermAppender {
+    fn drop(&mut self) {
+        self.give_slot_back();
     }
 }
 
@@ -1073,10 +1418,22 @@ pub struct BufferClaim<'a> {
     body: &'a mut [u8],
     header: [u8; FRAME_HEADER_LENGTH],
     position_after: i64,
+    /// The publisher's slot, whose word goes when the frame is written.
+    slot: Option<&'a PublisherCells>,
     done: bool,
 }
 
 impl BufferClaim<'_> {
+    /// The claim's last store, and after it the publisher's word.
+    #[inline(always)]
+    fn publish(&mut self, header: &[u8; FRAME_HEADER_LENGTH]) {
+        self.frame.publish(layout::frame_word(header));
+        if let Some(cells) = self.slot {
+            cells.leave();
+        }
+        self.done = true;
+    }
+
     /// The body, in place in the term: write the message here.
     pub fn body(&mut self) -> &mut [u8] {
         self.body
@@ -1097,17 +1454,13 @@ impl BufferClaim<'_> {
     /// Publishes the frame with a release store of its positive length, and returns the
     /// position after it.
     pub fn commit(mut self) -> i64 {
-        self.frame
-            .publish(layout::frame_word(&layout::committed_header(&self.header)));
-        self.done = true;
+        self.publish(&layout::committed_header(&self.header));
         self.position_after
     }
 
     /// Turns the frame into padding a reader skips, and returns the position after it.
     pub fn abort(mut self) -> i64 {
-        self.frame
-            .publish(layout::frame_word(&layout::aborted_header(&self.header)));
-        self.done = true;
+        self.publish(&layout::aborted_header(&self.header));
         self.position_after
     }
 }
@@ -1115,8 +1468,7 @@ impl BufferClaim<'_> {
 impl Drop for BufferClaim<'_> {
     fn drop(&mut self) {
         if !self.done {
-            self.frame
-                .publish(layout::frame_word(&layout::aborted_header(&self.header)));
+            self.publish(&layout::aborted_header(&self.header));
         }
     }
 }
@@ -2039,5 +2391,432 @@ impl fmt::Debug for ImageWriter {
         f.debug_struct("ImageWriter")
             .field("correlation_id", &self.mapped.fields.correlation_id())
             .finish()
+    }
+}
+
+/// Nothing, but in this crate's own tests: there a publisher takes its steps between two
+/// reads of one [`LogBuffers::look`].
+#[cfg(not(test))]
+#[inline(always)]
+const fn between_two_reads() {}
+
+#[cfg(test)]
+fn between_two_reads() {
+    let step = BETWEEN_TWO_READS.take();
+    if let Some(mut step) = step {
+        step();
+        BETWEEN_TWO_READS.set(Some(step));
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What a test does between two reads of a look.
+    static BETWEEN_TWO_READS: std::cell::Cell<Option<Box<dyn FnMut()>>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+mod a_live_claim_behind_a_dead_one {
+    //! Work item 924. A publisher reserves its place with an add to the tail and writes
+    //! its claim's header after that. One that dies between the two leaves zeros, and the
+    //! driver pads them up to the next frame that has a length. The place of a publisher
+    //! that is not late can lie in that range. The steps of a claim are called apart here,
+    //! which only a test in this crate can, so nothing rests on a clock or on chance.
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use super::*;
+    use crate::log::LogType;
+
+    const T: u32 = layout::MIN_TERM_LENGTH;
+    /// A body of 8 bytes behind a header of 32, aligned to 32.
+    const FRAME: u32 = 64;
+    const DEAD: i64 = 1;
+    const LIVE: i64 = 2;
+
+    /// The driver at an open place, once it holds the dead publisher's lock: one look, and
+    /// the padding as far as nobody that lives may write (ADR 0233).
+    fn pads(log: &LogBuffers, place: i64) -> u32 {
+        log.empty_slots_of(DEAD).unwrap();
+        let claimed_to = log.producer_position().unwrap();
+        let look = log.look(place, claimed_to).unwrap();
+        assert!(look.open && look.holders == 0);
+        log.pad_open_places(place, look.lowest.min(claimed_to))
+            .unwrap()
+    }
+
+    struct Dir(std::path::PathBuf);
+
+    impl Dir {
+        fn new(test: &str) -> Self {
+            let name = format!("cavalry-shm-live-claim-{}-{test}", std::process::id());
+            let path = std::env::temp_dir().join(name);
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn log(dir: &Dir) -> LogBuffers {
+        let fields =
+            HeaderFields::new(LogType::Concurrent, 42, -5, T, 1408, T / 2, 1, 1001).unwrap();
+        let log = LogBuffers::create(&dir.0, &fields).unwrap();
+        log.set_connected(true).unwrap();
+        log
+    }
+
+    /// A place that was reserved and whose claim's header is not written yet.
+    struct Reserved {
+        partition: usize,
+        term_id: i32,
+        term_offset: u32,
+        position_after: i64,
+    }
+
+    /// The first half of `try_claim` for a body of 8 bytes: the add to the tail.
+    fn reserve(publisher: &mut TermAppender) -> Reserved {
+        let (partition, term_id, term_offset, position_after) =
+            publisher.place(FRAME, i64::MAX).unwrap();
+        Reserved {
+            partition,
+            term_id,
+            term_offset,
+            position_after,
+        }
+    }
+
+    /// The second half of `try_claim`: the claim's header.
+    fn write_header(publisher: &TermAppender, place: &Reserved) -> [u8; FRAME_HEADER as usize] {
+        let header = layout::claim_header(
+            &publisher.default_header,
+            place.term_offset,
+            FRAME_HEADER + 8,
+            place.term_id,
+            0,
+        );
+        publisher
+            .mapped
+            .frame(place.partition, place.term_offset)
+            .claim(&header);
+        header
+    }
+
+    /// The body and the commit, and the position that the publisher is told.
+    fn commit(
+        publisher: &TermAppender,
+        place: &Reserved,
+        header: &[u8; FRAME_HEADER as usize],
+        body: &[u8; 8],
+    ) -> i64 {
+        publisher
+            .mapped
+            .body_mut(place.partition, place.term_offset, FRAME_HEADER + 8)
+            .copy_from_slice(body);
+        publisher
+            .mapped
+            .frame(place.partition, place.term_offset)
+            .publish(layout::frame_word(&layout::committed_header(header)));
+        place.position_after
+    }
+
+    /// The length that stands at an offset: 0 for none, negative for a claim.
+    fn length_at(log: &LogBuffers, partition: usize, offset: u32) -> i32 {
+        layout::frame_word_length(log.mapped.frame(partition, offset).word())
+    }
+
+    /// Every body from the reader's position on, and where it stands then.
+    fn drained(reader: &mut TermReader) -> (Vec<String>, i64) {
+        let mut bodies = Vec::new();
+        loop {
+            let before = reader.position();
+            reader
+                .poll(64, |body, _| {
+                    bodies.push(String::from_utf8_lossy(body).into_owned());
+                })
+                .unwrap();
+            if reader.position() == before {
+                return (bodies, before);
+            }
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn a_fresh_claim_before_the_next_frame_is_read_or_refused() {
+        let dir = Dir::new("next-frame");
+        let log = log(&dir);
+        let mut dead = log.appender_of(DEAD).unwrap();
+        let mut live = log.appender_of(LIVE).unwrap();
+        let mut next = log.appender().unwrap();
+        let mut reader = log.reader(0).unwrap();
+
+        let d = reserve(&mut dead);
+        let x = reserve(&mut live);
+        assert_eq!((d.term_offset, x.term_offset), (0, FRAME));
+        assert_eq!(next.offer(b"the next", i64::MAX, 0).unwrap(), 192);
+        assert_eq!([0, 64, 128].map(|at| length_at(&log, 0, at)), [0, 0, 40]);
+
+        let outcome = pads(&log, 0);
+        let padding = length_at(&log, 0, 0);
+        let header = write_header(&live, &x);
+        let told = commit(&live, &x, &header, b"the live");
+        let (read, stands) = drained(&mut reader);
+        println!(
+            "next frame: {outcome} padded, a padding of {padding} bytes at 0; the live publisher \
+             was told {told}; the reader was given {read:?} and stands at {stands}"
+        );
+        assert_eq!((outcome, padding), (1, 64));
+        assert_eq!(
+            read,
+            ["the live", "the next"],
+            "a publisher was told position {told} and the reader at {stands} has passed it"
+        );
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn a_fresh_claim_at_the_end_of_the_term_is_read_or_refused() {
+        let dir = Dir::new("end-of-term");
+        let log = log(&dir);
+        let mut dead = log.appender_of(DEAD).unwrap();
+        let mut live = log.appender_of(LIVE).unwrap();
+        let mut reader = log.reader(0).unwrap();
+        for _ in 0..T / FRAME - 2 {
+            dead.offer(b"a filler", i64::MAX, 0).unwrap();
+        }
+        let blocked = i64::from(T - 2 * FRAME);
+        assert_eq!(drained(&mut reader).1, blocked);
+
+        let d = reserve(&mut dead);
+        let x = reserve(&mut live);
+        assert_eq!((d.term_offset, x.term_offset), (T - 2 * FRAME, T - FRAME));
+        assert_eq!(x.position_after, i64::from(T));
+
+        let outcome = pads(&log, blocked);
+        let padding = length_at(&log, 0, d.term_offset);
+        let header = write_header(&live, &x);
+        let told = commit(&live, &x, &header, b"the live");
+        // The padding stops before the live one's place, so the term is not turned for it:
+        // the next publisher does that, and is told to offer again.
+        let mut next = log.appender().unwrap();
+        assert_eq!(
+            next.offer(b"the next", i64::MAX, 0),
+            Err(ClaimError::AdminAction)
+        );
+        next.offer(b"the next", i64::MAX, 0).unwrap();
+        let (read, stands) = drained(&mut reader);
+        println!(
+            "end of the term: {outcome} padded, a padding of {padding} bytes at {blocked}; the \
+             live publisher was told {told}; the reader was given {read:?} and stands at \
+             {stands}"
+        );
+        assert_eq!((outcome, padding), (1, 64));
+        assert_eq!(
+            read,
+            ["the live", "the next"],
+            "a publisher was told position {told} and the reader at {stands} has passed it"
+        );
+    }
+
+    /// An exclusive publisher that stands between its tail's store and its header, with
+    /// bytes of a body behind the place that could be taken for a later frame: the look
+    /// says that the place is open and no claim's end, so the driver waits.
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn what_lies_behind_a_place_without_a_header_is_not_read() {
+        let dir = Dir::new("no-header");
+        let fields =
+            HeaderFields::new(LogType::Exclusive, 42, -5, T, 1408, T / 2, 1, 1001).unwrap();
+        let log = LogBuffers::create(&dir.0, &fields).unwrap();
+        log.set_connected(true).unwrap();
+        let mut held = log.appender_of(LIVE).unwrap();
+        let mut claim = held.try_claim(200, i64::MAX).unwrap();
+        claim.body().fill(0x28);
+        std::mem::forget(claim);
+        log.mapped.frame(0, 0).publish(0);
+        let look = log.look(0, log.producer_position().unwrap()).unwrap();
+        assert!(look.open);
+        assert_eq!(look.left, None);
+    }
+
+    /// A look in which `steps` happen between its reads number `at` and the next one, and
+    /// whether the look came that far.
+    fn look_beside(
+        log: &Arc<LogBuffers>,
+        place: i64,
+        at: usize,
+        steps: impl Fn(&LogBuffers) + 'static,
+    ) -> (Look, bool) {
+        let claimed_to = log.producer_position().unwrap();
+        let (beside, count) = (Arc::clone(log), Rc::new(Cell::new(0)));
+        let counted = Rc::clone(&count);
+        BETWEEN_TWO_READS.set(Some(Box::new(move || {
+            if counted.replace(counted.get() + 1) == at {
+                steps(&beside);
+            }
+        })));
+        let look = log.look(place, claimed_to).unwrap();
+        BETWEEN_TWO_READS.set(None);
+        (look, count.get() > at)
+    }
+
+    /// The publisher of a shared log commits and takes its word back between two reads of
+    /// one look, whichever they are. No look finds the place open and nobody there: the
+    /// words are read before the place.
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn a_commit_inside_a_look_leaves_no_open_place_without_its_holder() {
+        let mut came = 0;
+        for at in 0..3 {
+            let dir = Dir::new(&format!("inside-a-look-{at}"));
+            let log = Arc::new(log(&dir));
+            let mut held = log.appender_of(LIVE).unwrap();
+            std::mem::forget(held.try_claim(8, i64::MAX).unwrap());
+            let (look, beside) = look_beside(&log, 0, at, |log| {
+                let word = log.mapped.frame(0, 0).word();
+                let length = -layout::frame_word_length(word);
+                log.mapped
+                    .frame(0, 0)
+                    .publish(layout::frame_word_with_length(word, length));
+                for cells in &log.mapped.meta().publishers {
+                    if cells.client_id() == Some(LIVE) {
+                        cells.leave();
+                    }
+                }
+            });
+            came += usize::from(beside);
+            assert!(!look.open || look.holders != 0, "after read {at}: {look:?}");
+        }
+        assert!(came >= 2, "the look stops between its reads");
+    }
+
+    /// An exclusive publisher commits its frame and goes on between two reads of one look,
+    /// inside a term and where the frame ends with it. No look takes the frame for one that
+    /// was left open: the place is read again after the proof.
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn a_publisher_that_goes_on_inside_a_look_has_left_nothing() {
+        for with_its_term in [false, true] {
+            let mut came = 0;
+            for at in 0..3 {
+                let dir = Dir::new(&format!("goes-on-inside-{with_its_term}-{at}"));
+                let fields =
+                    HeaderFields::new(LogType::Exclusive, 42, -5, T, 1408, T / 2, 1, 1001).unwrap();
+                let log = Arc::new(LogBuffers::create(&dir.0, &fields).unwrap());
+                log.set_connected(true).unwrap();
+                let mut held = log.appender_of(LIVE).unwrap();
+                let place = if with_its_term { T - FRAME } else { 0 };
+                while held.position().unwrap() < i64::from(place) {
+                    held.offer(&[7; 8], i64::MAX, 0).unwrap();
+                }
+                std::mem::forget(held.try_claim(8, i64::MAX).unwrap());
+                let held = std::cell::RefCell::new(held);
+                let (look, beside) = look_beside(&log, i64::from(place), at, move |log| {
+                    let frame = log.mapped.frame(0, place);
+                    let word = frame.word();
+                    let length = -layout::frame_word_length(word);
+                    frame.publish(layout::frame_word_with_length(word, length));
+                    let mut held = held.borrow_mut();
+                    while held.offer(&[8; 8], i64::MAX, 0) == Err(ClaimError::AdminAction) {}
+                });
+                came += usize::from(beside);
+                assert_eq!(
+                    look.left, None,
+                    "{with_its_term}, after read {at}: {look:?}"
+                );
+            }
+            assert!(came >= 2, "the look stops between its reads");
+        }
+    }
+
+    /// An exclusive publisher in a message of two fragments, whose tail is past both. It
+    /// has left the first when the second's header is there, and not before: a first one
+    /// that is open then was forgotten.
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn an_exclusive_publisher_has_left_a_fragment_once_it_wrote_behind_it() {
+        let dir = Dir::new("fragments");
+        let fields =
+            HeaderFields::new(LogType::Exclusive, 42, -5, T, 1408, T / 2, 1, 1001).unwrap();
+        let log = LogBuffers::create(&dir.0, &fields).unwrap();
+        log.set_connected(true).unwrap();
+        let mut held = log.appender_of(LIVE).unwrap();
+        let (_, term_id, _, after) = held.place(2 * FRAME, i64::MAX).unwrap();
+        assert_eq!(log.producer_position().unwrap(), after);
+        let header = |at| layout::claim_header(&held.default_header, at, 40, term_id, 0);
+        let look = |place: u32| {
+            let look = log.look(i64::from(place), after).unwrap();
+            (look.open, look.left)
+        };
+        log.mapped.frame(0, 0).claim(&header(0));
+        assert_eq!(look(0), (true, None), "it writes the first");
+        let committed = layout::frame_word(&layout::committed_header(&header(0)));
+        log.mapped.frame(0, 0).publish(committed);
+        log.mapped.frame(0, FRAME).claim(&header(FRAME));
+        assert_eq!(look(0), (false, None));
+        assert_eq!(look(FRAME), (true, None), "it writes the second");
+        log.mapped
+            .frame(0, 0)
+            .publish(layout::frame_word(&header(0)));
+        assert_eq!(look(0), (true, Some(i64::from(FRAME))), "forgotten");
+    }
+
+    /// The control: the same three places with nobody dead.
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn three_claims_that_all_commit_are_all_read() {
+        let dir = Dir::new("nobody-dead");
+        let log = log(&dir);
+        let mut first = log.appender().unwrap();
+        let mut live = log.appender_of(LIVE).unwrap();
+        let mut next = log.appender().unwrap();
+        let mut reader = log.reader(0).unwrap();
+
+        let d = reserve(&mut first);
+        let x = reserve(&mut live);
+        next.offer(b"the next", i64::MAX, 0).unwrap();
+        let header = write_header(&live, &x);
+        commit(&live, &x, &header, b"the live");
+        let header = write_header(&first, &d);
+        commit(&first, &d, &header, b"the late");
+        assert_eq!(
+            drained(&mut reader),
+            (
+                vec!["the late".into(), "the live".into(), "the next".into()],
+                192
+            )
+        );
+    }
+
+    /// The second control: one is dead, and the live one's header is there when the
+    /// driver comes. The padding ends before it.
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn a_claim_whose_header_is_written_is_not_padded_over() {
+        let dir = Dir::new("header-there");
+        let log = log(&dir);
+        let mut dead = log.appender_of(DEAD).unwrap();
+        let mut live = log.appender_of(LIVE).unwrap();
+        let mut next = log.appender().unwrap();
+        let mut reader = log.reader(0).unwrap();
+
+        reserve(&mut dead);
+        let x = reserve(&mut live);
+        next.offer(b"the next", i64::MAX, 0).unwrap();
+        let header = write_header(&live, &x);
+        assert_eq!(pads(&log, 0), 1);
+        assert_eq!(length_at(&log, 0, 0), 64);
+        commit(&live, &x, &header, b"the live");
+        assert_eq!(
+            drained(&mut reader),
+            (vec!["the live".into(), "the next".into()], 192)
+        );
     }
 }
