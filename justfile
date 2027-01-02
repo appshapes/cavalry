@@ -131,6 +131,7 @@ test-scripts:
     python3 scripts/glibc-floor-test.py
     python3 scripts/test-light-test.py
     python3 scripts/heavy-workflow-test.py
+    python3 scripts/agent-work-test.py
     python3 clients/generate-test.py
     python3 clients/lint-test.py
     python3 clients/package-test.py

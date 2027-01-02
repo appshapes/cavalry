@@ -56,8 +56,13 @@
 # What is left is what write access means. A person who can push a branch here can run
 # that branch's tests on `kip`, and `arguments` are cargo's to read, a `--config` among
 # them. A test is code: what a run leaves in the runner's home is there for the next
-# run. So a branch that an agent wrote from an issue's text is run here after a person
-# has read its diff, not before.
+# run. A branch that a team member's session wrote may run here before a person has
+# read its diff, on the terms of ADR 0228: through this file's input alone, one run at
+# a time, none from 05:00 UTC until the night's run has ended, and none before that
+# which could still be going at 05:37. A branch whose tree holds lines that an app
+# wrote and `master` has not, the agent's on GitHub, which works from an issue's text,
+# or Dependabot's, is run here after a person has read those commits, not before,
+# under whatever name the lines came in: `scripts/agent-work.py` looks.
 #
 # `kip` also runs the soak (docs/how-to/set-up-a-soak-host.md), a driver and a program
 # that take about one of its twenty processors. The tests run at a lower priority than
