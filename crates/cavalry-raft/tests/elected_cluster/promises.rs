@@ -296,8 +296,9 @@ impl Promises {
         let log: Vec<Lent<'_>> = cluster.entries_held(candidate).collect();
         let from = shared(&log, &self.committed);
         let voters = self.voters(cluster);
-        let lacks = (from..self.committed.len())
-            .find(|&index| self.ever_had(place, index) && !self.protectors(&voters, index).is_empty());
+        let lacks = (from..self.committed.len()).find(|&index| {
+            self.ever_had(place, index) && !self.protectors(&voters, index).is_empty()
+        });
         if let Some(index) = lacks {
             let text = format!(
                 "member {voter} voted in term {term} for member {candidate}, whose log lacks the \
@@ -519,6 +520,29 @@ impl Promises {
             cluster,
             before,
             format!("member {member} its log from {position} at {at}"),
+        );
+    }
+
+    /// Cuts the end of `member`'s log at `position` while it is stopped, with nothing left
+    /// behind that says so, and starts it again (work item 856).
+    pub fn cut_unseen(&mut self, cluster: &mut Cluster, member: i32, position: i64) {
+        let Some(place) = self.place(member) else {
+            return;
+        };
+        let before = self.before_a_loss(cluster, place);
+        cluster.halt(member);
+        cluster.truncate_log_unseen(member, position);
+        cluster.restart(member);
+        let log = Self::reported(cluster, member);
+        let book = &mut self.books[place];
+        book.has = book.has.min(shared(&log, &self.committed));
+        let told = shared(&log, &book.told);
+        book.told.truncate(told);
+        let at = self.now(cluster);
+        self.after_a_loss(
+            cluster,
+            before,
+            format!("member {member} the end of its log from {position} at {at}, unseen"),
         );
     }
 

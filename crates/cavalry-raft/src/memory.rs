@@ -1461,8 +1461,8 @@ impl Cluster {
         // No member asks how a replay of a run that stopped ended.
         replays.retain(|replay| replay.outlives.is_none() || replay.stopped.is_none());
         for replay in replays.iter_mut() {
-            let stands =
-                replay.outlives.is_none() && disks.get(replay.from).is_none_or(|disk| disk.halted());
+            let stands = replay.outlives.is_none()
+                && disks.get(replay.from).is_none_or(|disk| disk.halted());
             if replay.stopped.is_some() || stands {
                 continue;
             }

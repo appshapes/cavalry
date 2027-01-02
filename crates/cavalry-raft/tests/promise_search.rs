@@ -31,7 +31,7 @@ use std::collections::BTreeMap;
 
 use cavalry_raft::memory::Cluster;
 use cavalry_raft::{ElectionState, Role};
-use elected_cluster::promises::{Kind, Promises};
+use elected_cluster::promises::{Kind, Promises, Word};
 use elected_cluster::settled;
 
 /// A xorshift generator: the search is the seed's alone.
@@ -103,7 +103,23 @@ impl Still {
     }
 }
 
+/// What a run may do beside cuts, stops and starts.
+#[derive(Clone, Copy, Debug)]
+struct Faults {
+    /// Log directories and recordings are lost.
+    losses: bool,
+    /// The end of a stopped member's log is cut, and nothing says so (work item 856).
+    cuts: bool,
+    /// Messages come late.
+    late: bool,
+    /// A replay outlives the run that asked for it (work item 912).
+    replays: bool,
+}
+
 struct Ran {
+    /// The untrue words that were acted on: which, and when.
+    untrue: Vec<(Word, i64, String)>,
+    broke_at: i64,
     moves: Vec<String>,
     broken: Option<(Kind, String)>,
     allowed: BTreeMap<Kind, u32>,
@@ -156,7 +172,7 @@ struct Hunt {
     voters: Vec<i32>,
     emptied: Vec<i32>,
     held: Option<(i32, i32)>,
-    late_moves: bool,
+    faults: Faults,
     entry: u32,
     ending: bool,
     moves: Vec<String>,
@@ -168,7 +184,7 @@ struct Hunt {
 }
 
 impl Hunt {
-    fn new(seed: u64, late_moves: bool) -> Self {
+    fn new(seed: u64, faults: Faults) -> Self {
         let mut draw = Draw(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
         draw.below(2);
         let count = if draw.below(5) < 2 { 5 } else { 3 };
@@ -184,8 +200,9 @@ impl Hunt {
         if draw.one_in(3) {
             c.set_delivery(20 + draw.below(200), 1 + draw.below(60));
         }
-        c.keep_replays_of_a_stopped_run(draw.one_in(2));
-        c.keep_replays_on_offer(draw.one_in(2));
+        let (stopped, on_offer) = (draw.one_in(2), draw.one_in(2));
+        c.keep_replays_of_a_stopped_run(stopped && faults.replays);
+        c.keep_replays_on_offer(on_offer && faults.replays);
         let p = Promises::new(&c, &ids);
         let offers = draw.pick(&[300, 1_000, 3_000]);
         Self {
@@ -199,7 +216,7 @@ impl Hunt {
             voters,
             emptied: Vec::new(),
             held: None,
-            late_moves,
+            faults,
             entry: 0,
             ending: false,
             moves: Vec::new(),
@@ -361,6 +378,12 @@ impl Hunt {
         if self.p.committed() == 0 || (!kept && !self.draw.one_in(8)) {
             return None;
         }
+        if self.faults.cuts && (!self.faults.losses || self.draw.one_in(3)) {
+            return Some(self.cut_unseen(id));
+        }
+        if !self.faults.losses {
+            return None;
+        }
         self.losses += 1;
         if self.draw.one_in(4) {
             let end = self.c.append_position(id).unwrap_or(0);
@@ -376,11 +399,30 @@ impl Hunt {
         Some(format!("{id} loses its directory"))
     }
 
+    /// Cuts the end of the log of `id` at a place of the seed's, in half the draws just
+    /// before its last entries, and starts it again.
+    fn cut_unseen(&mut self, id: i32) -> String {
+        let begins: Vec<i64> = self.c.entries_held(id).map(|it| it.0).collect();
+        let Some(&last) = begins.last() else {
+            return format!("{id} has nothing to cut");
+        };
+        let end = self.c.append_position(id).unwrap_or(0);
+        let near = begins.len().saturating_sub(8);
+        let from = if self.draw.one_in(2) {
+            self.draw.pick(&begins[near..])
+        } else {
+            self.draw.pick(&begins)
+        };
+        self.losses += 1;
+        self.p.cut_unseen(&mut self.c, id, from);
+        format!("the log of {id} is cut from {end} to {from}, unseen; its last entry was at {last}")
+    }
+
     /// Makes one move, and says which. `None` where the one drawn cannot be made now.
     fn make(&mut self) -> Option<String> {
         let id = self.member();
         let other = self.other(id);
-        match self.draw.below(if self.late_moves { 24 } else { 19 }) {
+        match self.draw.below(if self.faults.late { 24 } else { 19 }) {
             0 | 1 => {
                 self.c.cut(id);
                 Some(format!("{id} is cut off"))
@@ -551,6 +593,128 @@ impl Hunt {
             if self.does() {
                 self.c.heal(id);
             }
+        }
+        self.goes_on()
+    }
+
+    /// A follower's log is cut behind its back, and the leader that had committed with it
+    /// stops (work item 856).
+    fn a_cut_behind_its_back(&mut self) -> bool {
+        let Some((m, rest)) = self.cast() else {
+            return true;
+        };
+        self.planned += 1;
+        let quorum = self.voters.len() / 2;
+        let (had, behind) = (rest[..quorum].to_vec(), rest[quorum..].to_vec());
+        self.note(format!("a cut: leads {m}, had {had:?}, behind {behind:?}"));
+        for &id in &behind {
+            if self.does() {
+                self.c.cut(id);
+            }
+        }
+        self.burst();
+        if !self.wait(When::Committed, 2_000) {
+            return false;
+        }
+        let after = self.draw.pick(&[0, 1, 20, 500, 1_500]);
+        if !self.run(after) {
+            return false;
+        }
+        if self.does() {
+            self.c.cut(m);
+        }
+        for &id in &had {
+            if self.draw.one_in(had.len().try_into().expect("a few")) {
+                let what = self.cut_unseen(id);
+                self.note(what);
+            }
+        }
+        for &id in &behind {
+            self.c.heal(id);
+        }
+        if !self.goes_on() {
+            return false;
+        }
+        self.c.heal(m);
+        if self.draw.one_in(2) {
+            self.c.restart(m);
+        }
+        self.run(3_000)
+    }
+
+    /// A leader is deposed while its replay is on offer to a member that stopped, which
+    /// starts again and asks the new leader (work item 912).
+    fn a_deposed_leaders_replay(&mut self) -> bool {
+        let Some((old, rest)) = self.cast().filter(|it| it.1.len() == 4) else {
+            return true;
+        };
+        self.planned += 1;
+        self.c.keep_replays_on_offer(true);
+        let (late, others) = (rest[0], rest[1..].to_vec());
+        self.note(format!("a deposed leader's replay: {old} to {late}"));
+        self.c.halt(late);
+        for &id in &others {
+            self.c.cut_between(old, id);
+        }
+        self.burst();
+        let alone = 8_000 + self.draw.below(1_500);
+        if !self.run(alone) {
+            return false;
+        }
+        self.c.restart(late);
+        let asked = self.c.counts(old).map_or(0, |it| it.catchups);
+        for _ in 0..1_000 {
+            if self.c.counts(old).is_some_and(|it| it.catchups > asked) {
+                break;
+            }
+            if !self.step() {
+                return false;
+            }
+        }
+        if self.does() {
+            self.c.halt(late);
+        }
+        if self.does() {
+            self.c.stall(old);
+        }
+        for _ in 0..4_500 {
+            if self.c.leader().is_some_and(|id| others.contains(&id)) {
+                break;
+            }
+            if !self.step() {
+                return false;
+            }
+        }
+        self.burst();
+        let after = self.draw.pick(&[1, 20, 200]);
+        if !self.run(after) {
+            return false;
+        }
+        self.c.restart(late);
+        if !self.run(3_000) {
+            return false;
+        }
+        // The one that is behind, and a commit that the late member is counted for.
+        let Some(new) = self.c.leader() else {
+            return self.goes_on();
+        };
+        let mut followers = others.clone();
+        followers.retain(|&id| id != new);
+        let behind = self.draw.pick(&followers);
+        self.c.cut_between(new, behind);
+        self.c.halt(behind);
+        self.burst();
+        if !self.run(500) {
+            return false;
+        }
+        self.c.halt(new);
+        for &id in followers.iter().filter(|&&id| id != behind) {
+            self.c.halt(id);
+        }
+        self.c.resume(behind);
+        self.c.unstall(old);
+        for &id in &others {
+            self.c.heal_between(old, id);
         }
         self.goes_on()
     }
@@ -802,12 +966,20 @@ impl Hunt {
         let rounds = 1 + self.draw.below(3);
         for _ in 0..rounds {
             if self.draw.one_in(2) {
-                let late = self.late_moves && self.draw.one_in(2);
-                let went = if late {
-                    self.a_late_report()
-                } else {
-                    self.an_aged_report()
-                };
+                let mut episodes: Vec<fn(&mut Self) -> bool> = Vec::new();
+                if self.faults.losses {
+                    episodes.push(Self::an_aged_report);
+                }
+                if self.faults.late {
+                    episodes.push(Self::a_late_report);
+                }
+                if self.faults.cuts {
+                    episodes.push(Self::a_cut_behind_its_back);
+                }
+                if self.faults.replays {
+                    episodes.push(Self::a_deposed_leaders_replay);
+                }
+                let went = episodes.is_empty() || self.draw.pick(&episodes)(self);
                 if !went {
                     return None;
                 }
@@ -862,8 +1034,8 @@ impl Hunt {
     }
 }
 
-fn hunt(seed: u64, late: bool) -> Ran {
-    let mut hunt = Hunt::new(seed, late);
+fn hunt(seed: u64, faults: Faults) -> Ran {
+    let mut hunt = Hunt::new(seed, faults);
     let still = hunt.hunt();
     let why = hunt.why();
     let members = still.map_or_else(Vec::new, |_| hunt.members());
@@ -871,7 +1043,12 @@ fn hunt(seed: u64, late: bool) -> Ran {
     for finding in hunt.p.findings().iter().filter(|it| !it.broken()) {
         *allowed.entry(finding.kind).or_default() += 1;
     }
+    let untrue = hunt.p.untrue().iter();
     Ran {
+        untrue: untrue
+            .map(|it| (it.word, it.at_ms, it.text.clone()))
+            .collect(),
+        broke_at: hunt.p.broken().map_or(-1, |it| it.at_ms),
         broken: hunt
             .p
             .broken()
@@ -894,17 +1071,52 @@ fn setting(name: &str, default: u64) -> u64 {
         .map_or(default, |value| value.parse().expect("a whole number"))
 }
 
+const NONE: Faults = Faults {
+    losses: false,
+    cuts: false,
+    late: false,
+    replays: false,
+};
+
+/// The other way round: where no log is lost or cut and nothing comes late, every word is
+/// true.
+#[test]
+fn nothing_is_untrue_where_no_log_is_lost_and_nothing_comes_late() {
+    search("no fault", NONE);
+}
+
 #[test]
 fn no_promise_is_broken_where_logs_are_lost() {
-    search(false);
+    let losses = true;
+    search("lost logs", Faults { losses, ..NONE });
 }
 
 #[test]
 fn no_promise_is_broken_where_logs_are_lost_and_messages_come_late() {
-    search(true);
+    let (losses, late) = (true, true);
+    search(
+        "lost logs, late messages",
+        Faults {
+            losses,
+            late,
+            ..NONE
+        },
+    );
 }
 
-fn search(late: bool) {
+#[test]
+fn no_promise_is_broken_where_a_log_is_cut_behind_a_members_back() {
+    let cuts = true;
+    search("cut logs", Faults { cuts, ..NONE });
+}
+
+#[test]
+fn no_promise_is_broken_where_a_replay_outlives_the_run_that_asked() {
+    let replays = true;
+    search("replays", Faults { replays, ..NONE });
+}
+
+fn search(name: &str, faults: Faults) {
     let from = setting("PROMISE_SEARCH_FROM", 1);
     let count = setting("PROMISE_SEARCH_COUNT", 3_000);
     let show = setting("PROMISE_SEARCH_SHOW", 6);
@@ -916,7 +1128,7 @@ fn search(late: bool) {
                 scope.spawn(move || {
                     let seeds = (from..from + count).filter(|seed| seed % threads == thread);
                     seeds
-                        .map(|seed| (seed, hunt(seed, late)))
+                        .map(|seed| (seed, hunt(seed, faults)))
                         .collect::<Vec<_>>()
                 })
             })
@@ -932,10 +1144,23 @@ fn search(late: bool) {
     let mut still: BTreeMap<Still, Vec<u64>> = BTreeMap::new();
     let mut shown = 0;
     let mut whys: BTreeMap<Why, Vec<u64>> = BTreeMap::new();
+    let mut words: BTreeMap<Word, Vec<u64>> = BTreeMap::new();
+    let (mut no_word, mut word_alone, mut sooner) = (Vec::new(), 0, Vec::new());
     for (seed, it) in &ran {
         at_stake += u32::from(it.at_stake > 0);
         lates += it.late;
         losses += it.losses;
+        for word in [Word::Report, Word::Vote] {
+            if it.untrue.iter().any(|it| it.0 == word) {
+                words.entry(word).or_default().push(*seed);
+            }
+        }
+        match (it.broken.is_some(), it.untrue.first()) {
+            (true, None) => no_word.push(*seed),
+            (true, Some(first)) => sooner.push(it.broke_at - first.1),
+            (false, Some(_)) => word_alone += 1,
+            (false, None) => {}
+        }
         planned += it.planned;
         for (&kind, count) in &it.allowed {
             *allowed.entry(kind).or_default() += count;
@@ -961,15 +1186,55 @@ fn search(late: bool) {
         }
     }
     println!(
-        "{count} seeds from {from}, late messages {late}: {at_stake} had something to lose, \
+        "#### {name}: {count} seeds from {from}: {at_stake} had something to lose, \
          {losses} logs lost, {planned} planned episodes, {lates} late messages read, {:.1} s",
         started.elapsed().as_secs_f32()
     );
-    println!("  broken, by seed: {kinds:?}");
-    println!("  how it was elected, by seed: {whys:?}");
+    sooner.sort_unstable();
+    let counts = |all: &BTreeMap<Word, Vec<u64>>| -> Vec<String> {
+        all.iter()
+            .map(|(word, seeds)| {
+                format!(
+                    "{word:?} in {}: {:?}",
+                    seeds.len(),
+                    &seeds[..seeds.len().min(12)]
+                )
+            })
+            .collect()
+    };
+    println!("  untrue words: {:?}", counts(&words));
+    println!(
+        "  broken with an untrue word before it: {}, the word sooner by {:?} ms (least, middle, \
+         most); broken without one: {no_word:?}; an untrue word and nothing broken: {word_alone}",
+        sooner.len(),
+        [0, sooner.len() / 2, sooner.len().saturating_sub(1)].map(|at| sooner.get(at)),
+    );
+    let broken: Vec<String> = kinds
+        .iter()
+        .map(|(kind, seeds)| {
+            format!(
+                "{kind:?} in {}: {:?}",
+                seeds.len(),
+                &seeds[..seeds.len().min(12)]
+            )
+        })
+        .collect();
+    println!("  broken, by seed: {broken:?}");
+    for (why, seeds) in &whys {
+        println!(
+            "  elected by {why:?} in {}: {:?}",
+            seeds.len(),
+            &seeds[..seeds.len().min(12)]
+        );
+    }
     println!("  allowed: {allowed:?}");
     println!("  stood still at the end, by seed: {still:?}");
-    assert!(kinds.is_empty(), "a promise is broken: {kinds:?}");
+    assert!(kinds.is_empty(), "a promise is broken: {broken:?}");
+    assert!(
+        words.is_empty(),
+        "an untrue word was acted on: {:?}",
+        counts(&words)
+    );
     still.retain(|why, _| !why.explained());
     assert!(still.is_empty(), "a cluster stands still: {still:?}");
 }
@@ -987,7 +1252,12 @@ fn zz_read_the_unknown() {
         (16533, true),
         (12226, true),
     ] {
-        let mut hunt = Hunt::new(seed, late);
+        let faults = Faults {
+            losses: true,
+            late,
+            ..NONE
+        };
+        let mut hunt = Hunt::new(seed, faults);
         let still = hunt.hunt();
         println!("#### seed {seed} late {late}: {still:?}; {:?}", hunt.why());
         for finding in hunt.p.findings().iter().take(4) {
