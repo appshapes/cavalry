@@ -1150,7 +1150,7 @@ fn search(name: &str, faults: Faults) {
         at_stake += u32::from(it.at_stake > 0);
         lates += it.late;
         losses += it.losses;
-        for word in [Word::Report, Word::Vote] {
+        for word in [Word::Report, Word::Vote, Word::Taken] {
             if it.untrue.iter().any(|it| it.0 == word) {
                 words.entry(word).or_default().push(*seed);
             }
@@ -1243,15 +1243,7 @@ fn search(name: &str, faults: Faults) {
 #[test]
 #[ignore = "a diagnosis"]
 fn zz_read_the_unknown() {
-    for (seed, late) in [
-        (10741, false),
-        (11589, false),
-        (22920, false),
-        (7309, true),
-        (15558, true),
-        (16533, true),
-        (12226, true),
-    ] {
+    for (seed, late) in [(17, false)] {
         let faults = Faults {
             losses: true,
             late,
@@ -1263,7 +1255,7 @@ fn zz_read_the_unknown() {
         for finding in hunt.p.findings().iter().take(4) {
             println!("  finding {finding:?}");
         }
-        let long = matches!(seed, 22920 | 7309 | 12226);
+        let long = true;
         if long || hunt.why().is_some_and(|it| it.0 == Why::Unknown) {
             for what in &hunt.moves {
                 println!("    {what}");

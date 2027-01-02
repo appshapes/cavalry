@@ -47,8 +47,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use cavalry_proto::cluster::{Message, Stream, quorum};
-use cavalry_raft::Role;
 use cavalry_raft::memory::Cluster;
+use cavalry_raft::{ElectionState, Role};
 
 /// What a finding is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -189,6 +189,9 @@ pub enum Word {
     /// A voter voted for a log without a committed entry that the voter once had in its own
     /// log, while a voter still protects that entry.
     Vote,
+    /// A member that took its leader's log, live or replayed, holds bytes that are not the
+    /// leader's: what it reports is untrue, and what it gives its service is another's.
+    Taken,
 }
 
 /// An untrue word that was acted on.
@@ -206,8 +209,10 @@ struct Leadership {
     had: Vec<i64>,
     /// What it was last compared at: each log's run and end.
     compared: Vec<(i64, i64, i64)>,
-    /// The members whose untrue report is written down already.
+    /// The members whose untrue report is written down already, and those that hold
+    /// another's bytes.
     found: BTreeSet<usize>,
+    other_bytes: BTreeSet<usize>,
 }
 
 pub struct Promises {
@@ -330,12 +335,13 @@ impl Promises {
                     had: vec![0; self.ids.len()],
                     compared: vec![(-1, -1, -1); self.ids.len()],
                     found: BTreeSet::new(),
+                    other_bytes: BTreeSet::new(),
                 });
                 self.leaderships.len() - 1
             });
             let own_end = cluster.log_end(id);
             let mut of_leader: Option<Vec<Lent<'_>>> = None;
-            let mut untrue = Vec::new();
+            let (mut untrue, mut taken) = (Vec::new(), Vec::new());
             for (other, &by) in self.ids.iter().enumerate() {
                 if other == place {
                     continue;
@@ -350,6 +356,25 @@ impl Promises {
                     let both = own.iter().zip(&same).take_while(|(own, its)| own == its);
                     let had = both.last().map_or(0, |(own, _)| own.1);
                     leadership.had[other] = leadership.had[other].max(had);
+                    let of = cluster.member(by).expect("a member");
+                    let follows = of.role() == Role::Follower
+                        && of.leadership_term_id() == term
+                        && of.leader_member_id() == id
+                        && matches!(
+                            of.election_state(),
+                            ElectionState::FollowerCatchup
+                                | ElectionState::FollowerLogInit
+                                | ElectionState::FollowerLogAwait
+                                | ElectionState::FollowerReady
+                                | ElectionState::Closed
+                        );
+                    let end = same.last().map_or(0, |it| it.1);
+                    if follows && had < end && leadership.other_bytes.insert(other) {
+                        taken.push(format!(
+                            "member {by} follows member {id} in term {term} and holds another \
+                             log than its leader's from {had} to {end}"
+                        ));
+                    }
                 }
                 if let Some((of, position)) = member.report_of(by)
                     && of == term
@@ -362,6 +387,9 @@ impl Promises {
                         leadership.had[other]
                     ));
                 }
+            }
+            for text in taken {
+                self.say_untrue(cluster, Word::Taken, text);
             }
             for text in untrue {
                 self.say_untrue(cluster, Word::Report, text);
@@ -592,10 +620,10 @@ impl Promises {
             self.check_leader(cluster, &voters, place);
         }
         self.note_records(cluster);
+        self.check_words_of_reports(cluster);
         for place in 0..self.ids.len() {
             self.check_log(cluster, &voters, place);
         }
-        self.check_words_of_reports(cluster);
     }
 
     /// Reads every log once more, whether or not it changed.
