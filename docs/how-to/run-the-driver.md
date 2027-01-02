@@ -91,9 +91,58 @@ what it keeps in its directory is [`spec/client-protocol.md`](../reference/clien
 ## How to verify it worked
 
 `just doctor` after the stop exits 1 and its first line after the header is `FAIL
-driver-heartbeat`, saying the driver closed and what to do: start one with `cavalry
-run`. Starting one again removes the old directory and makes it anew; `doctor` then
-reports it running with a new pid.
+driver-heartbeat`, saying the driver closed and what to do: start it again, with the
+command that it prints. Starting one again removes the old directory and makes it anew;
+`doctor` then reports it running with a new pid.
+
+## Start a driver again
+
+Start it on the two directories that it had, and name both:
+
+```sh
+cargo run --release -p cavalry -- run --dir <driver directory> --log-dir <log directory>
+```
+
+`cavalry doctor --dir <driver directory>` prints this command with both directories filled
+in. Type it as it is printed. Without the two flags, `cavalry run` takes the directories of
+the shell that you type it in, and they can be others.
+
+**For a cluster member this matters most.** The command starts the member only in a shell
+that sets the member's `CAVALRY_CLUSTER_MEMBERS` and `CAVALRY_CLUSTER_MEMBER_ID`; without
+them it starts a driver with no member. In that shell a `cavalry run` with no directory
+starts the member on the shell's default log directory. That one is empty, or it is another
+driver's. Never start a member on another log directory than it had, but as
+[Run a cluster of three members](run-a-cluster.md#prerequisites) says.
+
+Where a message prints `<its log directory>`, it cannot print the path. Find it so:
+
+- **The driver directory is gone, as after each reboot of a Linux host.** Take the path
+  from the line that `cavalry run` printed when it started, after `recording into`, or from
+  the service or script that started it.
+- **The driver directory is still there.** Run `cavalry doctor --dir <driver directory>`.
+  Its `log-directory-of-driver` line names the path, or says that it is too long. Then find
+  it as in the first case. Put a path with a space or another character that your shell
+  reads as its own in single quotes.
+- **The log directory was moved.** Give the path where it is now.
+- **No driver ran there before.** Leave `--log-dir` out, and the driver takes the default.
+  Never do that for a cluster member that has run before.
+
+**If a cluster member has already run on a second log directory,** do not start it on the
+first one again. The first one can lack entries that the member acknowledged on the second.
+With it the cluster can elect a leader without a committed entry, and that entry is then
+lost. `cavalry doctor` cannot tell you that this happened: no counter shows it.
+
+1. Leave the member on the directory that it ran on last. Only when that directory is gone,
+   start it on a new, empty one, as the
+   [prerequisites of a cluster](run-a-cluster.md#prerequisites) say.
+2. Delete neither directory before every member of the cluster runs and has caught up.
+
+If the member has gone back to the first directory already, nothing on this page mends it.
+Delete no log directory of any member: the one that it left can hold the only copy of an
+entry. [Report the problem](report-a-problem.md).
+
+The rule is in [`spec/cluster.md`, "A member's
+start"](../reference/cluster.md#roles-and-the-election).
 
 ## When it does not work
 

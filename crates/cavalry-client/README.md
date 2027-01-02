@@ -505,7 +505,7 @@ Running it prints one line, such as `received "hello" from session -1716223105`.
 directory with no driver is refused with what to do:
 
 ```text
-client refused (not-found): no driver at /tmp/nowhere; start one with `cavalry run`, or set CAVALRY_DIR to the directory of the driver to use; see https://appshapes.github.io/cavalry/0.1.0/reference/client-protocol.html#the-driver-directory
+client refused (not-found): no driver at /tmp/nowhere; set CAVALRY_DIR to the directory of the driver to use, or start one with `cavalry run --dir /tmp/nowhere --log-dir <its log directory>`. A first driver needs no --log-dir; never start a cluster member on another log directory than it had; see https://appshapes.github.io/cavalry/0.1.0/how-to/run-the-driver.html#start-a-driver-again
 ```
 
 ## What to read next

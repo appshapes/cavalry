@@ -60,6 +60,21 @@ macro_rules! doc_url {
     };
 }
 
+/// Whether a shell reads `path` as it stands, so that a command in a message can print it and
+/// be typed as printed. At an `&` or a `;` a shell ends the command, and the rest of a path
+/// before it can be another directory. A space, a quote and a `$` change the path too. So
+/// every character is a letter, a digit or one of `/._-+,:@%`.
+///
+/// ```
+/// assert!(cavalry_proto::is_typed_as_printed("/srv/cavalry-1/log"));
+/// assert!(!cavalry_proto::is_typed_as_printed("/srv/a&b"));
+/// assert!(!cavalry_proto::is_typed_as_printed("/srv/my logs"));
+/// ```
+pub fn is_typed_as_printed(path: &str) -> bool {
+    path.chars()
+        .all(|c| c.is_alphanumeric() || "/._-+,:@%".contains(c))
+}
+
 #[cfg(test)]
 mod tests {
     use super::BOOK;
