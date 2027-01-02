@@ -63,7 +63,7 @@ use cavalry_proto::client_protocol::Command as ClientCommand;
 use cavalry_shm::clock::epoch_time;
 use cavalry_shm::command_ring::{CommandRing, Producer};
 use cavalry_shm::counters::generated::{
-    CLIENT_TIMED_OUT, LOG_BUFFER_REJECTED_FRAME, PUBLICATION_CLAIMS_HELD,
+    CLIENT_TIMED_OUT, LOG_BUFFER_REJECTED_FRAME, LOG_BUFFER_REJECTED_TAIL, PUBLICATION_CLAIMS_HELD,
     PUBLICATION_CLOSED_OVER_CLAIM, PUBLICATION_UNBLOCKED,
 };
 use cavalry_shm::counters::{CounterId, CountersReader};
@@ -735,6 +735,42 @@ impl Drop for TestDir {
 }
 
 /// The log as a stranger sees it: where the last claim begins, and its length word.
+/// Each file of `clients/` and who holds its lock, as the kernel lists them on Linux: a
+/// look that takes no lock, so that it gets into nobody's way. Empty elsewhere.
+fn held_locks(clients: &Path, held_still: u32) -> Vec<(String, String)> {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(listed) = std::fs::read_to_string("/proc/locks") else {
+        return Vec::new();
+    };
+    let Ok(files) = std::fs::read_dir(clients) else {
+        return Vec::new();
+    };
+    let mut held: Vec<(String, String)> = files
+        .filter_map(Result::ok)
+        .filter_map(|file| {
+            let inode = file.metadata().ok()?.ino().to_string();
+            let holders: Vec<String> = listed
+                .lines()
+                .filter_map(|line| {
+                    let words: Vec<&str> = line.split_whitespace().collect();
+                    let of = words.iter().position(|word| {
+                        word.matches(':').count() == 2 && word.rsplit(':').next() == Some(&inode)
+                    })?;
+                    Some(match words.get(of - 1)?.parse::<u32>() {
+                        Ok(process) if process == held_still => "P".to_string(),
+                        Ok(process) if process == std::process::id() => "this program".to_string(),
+                        _ => format!("another, {}", words[of - 1]),
+                    })
+                })
+                .collect();
+            let name = file.file_name().to_string_lossy().into_owned();
+            Some((name, holders.join(" and ")))
+        })
+        .collect();
+    held.sort();
+    held
+}
+
 /// What the driver's counters of this scene did, and when.
 struct Watched {
     end: Arc<AtomicBool>,
@@ -742,19 +778,22 @@ struct Watched {
 }
 
 impl Watched {
-    fn start(dir: &Path, since: Instant) -> Self {
-        const WATCHED: [(CounterId, &str); 5] = [
+    fn start(dir: &Path, since: Instant, held_still: u32) -> Self {
+        const WATCHED: [(CounterId, &str); 6] = [
             (PUBLICATION_CLAIMS_HELD, "claims_held"),
             (PUBLICATION_CLOSED_OVER_CLAIM, "closed_over_claim"),
             (PUBLICATION_UNBLOCKED, "unblocked"),
             (LOG_BUFFER_REJECTED_FRAME, "rejected_frame"),
+            (LOG_BUFFER_REJECTED_TAIL, "rejected_tail"),
             (CLIENT_TIMED_OUT, "client_timed_out"),
         ];
         let end = Arc::new(AtomicBool::new(false));
         let ended = Arc::clone(&end);
         let reader = CountersReader::open(dir).expect("the counters file opens");
+        let clients = dir.join("clients");
         let thread = std::thread::spawn(move || {
-            let mut last = [0_i64; 5];
+            let mut last = [0_i64; 6];
+            let mut locks: Vec<(String, String)> = Vec::new();
             let mut said = Vec::new();
             while !ended.load(Ordering::Acquire) {
                 for ((id, name), last) in WATCHED.iter().zip(&mut last) {
@@ -766,6 +805,14 @@ impl Watched {
                         ));
                         *last = now;
                     }
+                }
+                let now = held_locks(&clients, held_still);
+                if now != locks {
+                    said.push(format!(
+                        "locks {now:?} at {:.3} s",
+                        since.elapsed().as_secs_f64()
+                    ));
+                    locks = now;
                 }
                 std::thread::sleep(Duration::from_millis(2));
             }
@@ -1016,8 +1063,8 @@ fn play(scene: &Scene) -> Result<Outcome, String> {
         }
     };
     let stopped = Instant::now();
-    let watched =
-        matches!(scene.then, Then::HungThenKilled(_)).then(|| Watched::start(&near, stopped));
+    let watched = matches!(scene.then, Then::HungThenKilled(_))
+        .then(|| Watched::start(&near, stopped, p.child.id()));
     let from = at - 50 * FRAME;
     r1.from.store(from, Ordering::Release);
     r2.from.store(from, Ordering::Release);
