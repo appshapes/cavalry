@@ -75,7 +75,7 @@ use cavalry_shm::counters::generated::{
 };
 use cavalry_shm::counters::layout::MAX_LABEL_LENGTH;
 use cavalry_shm::counters::{Counter, CounterId, CountersError, CountersFile, Scope};
-use cavalry_shm::log::layout as log_layout;
+use cavalry_shm::log::layout::{self as log_layout, NOT_ENDED};
 use cavalry_shm::log::{HeaderFields, LogBuffers, LogType, UnblockOutcome as LogUnblock};
 use cavalry_shm::spsc;
 
@@ -911,12 +911,17 @@ struct Publication {
     producer: i64,
     producer_loaded_at: i64,
     /// The consumer position, or the open claim below it that the cleaning stands at,
-    /// that has not moved, and since when.
+    /// that has not moved, and since when. Once the publication ended with no end known,
+    /// its recording's position instead.
     stalled: Option<(i64, i64)>,
     /// The open claim last counted in `publication.cleaning_held`: each counts once.
     held_at: Option<i64>,
-    /// The end of stream position and when it was stored.
+    /// The end of stream position, `NOT_ENDED` where nobody knows it (ADR 0235), and when
+    /// the publication ended.
     closing: Option<(i64, i64)>,
+    /// Whether this publication's tail was found damaged, which is counted once for it
+    /// (`spec/log-buffer.md`, "The driver", "Checks"; ADR 0235).
+    tail_damaged: bool,
     /// Whether `unavailable image` has gone to its images: once, when every subscriber
     /// has reached the end of stream or the linger has passed, which may be before the
     /// log is removed (ADR 0078).
@@ -925,6 +930,47 @@ struct Publication {
     /// What a `cavalry:udp` publication carries beside: its endpoint and what the
     /// sender has told the conductor (ADR 0041); `None` for `cavalry:ipc`.
     udp: Option<UdpPublication>,
+}
+
+impl Publication {
+    /// The producer position, loaded now, or `None` where the tail is damaged
+    /// (`spec/log-buffer.md`, "The driver", "Checks"; ADR 0235): its term id is not the
+    /// active term's, or the position is below one that the driver has loaded before or
+    /// that its sender has reached. A sound tail never goes back. A tail found damaged
+    /// stays so, also when its publisher has stored a sound one over it since: what was
+    /// claimed in between is not known.
+    fn sound_producer_position(&self) -> Option<i64> {
+        // The sender's position first: it follows frames that were claimed, so a tail
+        // that is loaded after it is not below it.
+        let sent = self
+            .udp
+            .as_ref()
+            .map_or(0, |udp| udp.sender_position.load_acquire());
+        let position = self.log.producer_position().ok()?;
+        (!self.tail_damaged && position >= self.producer.max(sent)).then_some(position)
+    }
+
+    /// Where the stream ends, or `None` where the tail is damaged. A tail that was
+    /// lowered since the driver last looked can pass
+    /// [`Publication::sound_producer_position`]; a committed frame stands at it then. So
+    /// can one behind a publisher that is still at work, after the load. That tail has
+    /// gone past the frame, so it is loaded once more (ADR 0235).
+    fn sound_end(&self) -> Option<i64> {
+        let end = self.sound_producer_position()?;
+        if !self.holds_a_frame_at(end) {
+            return Some(end);
+        }
+        self.sound_producer_position().filter(|&again| again > end)
+    }
+
+    /// Whether a frame is committed at `position`. One that fails its check is none: a
+    /// reader stops there, and behind a term's last position it is a frame of an
+    /// earlier term that is not cleaned yet.
+    fn holds_a_frame_at(&self, position: i64) -> bool {
+        self.log
+            .reader(position)
+            .is_ok_and(|reader| reader.block(1).is_ok_and(|block| !block.is_empty()))
+    }
 }
 
 /// The recording whose position the sender follows for a publication on a channel that
@@ -2982,6 +3028,7 @@ impl Conductor {
             stalled: None,
             held_at: None,
             closing: None,
+            tail_damaged: false,
             withdrawn: false,
             log_file_name,
             udp: None,
@@ -3440,6 +3487,7 @@ impl Conductor {
             stalled: None,
             held_at: None,
             closing: None,
+            tail_damaged: false,
             withdrawn: false,
             log_file_name,
             udp: Some(UdpPublication {
@@ -4089,29 +4137,114 @@ impl Conductor {
         self.registration_count = self
             .registration_count
             .saturating_sub(before - publication.registrations.len());
-        let mut close = None;
-        if publication.registrations.is_empty() && publication.closing.is_none() {
-            let end = publication
-                .log
-                .producer_position()
-                .unwrap_or(publication.consumer_position);
-            let _ = publication.log.set_end_of_stream_position(end);
-            publication.closing = Some((end, now));
-            if let Some(udp) = &mut publication.udp
-                && !udp.close_sent
-            {
-                udp.close_sent = true;
-                close = Some((publication.registration_id, end));
-            }
+        if publication.registrations.is_empty() {
+            self.close_publication(index, now);
         }
+    }
+
+    /// Closes the publication at `index`, unless it is closed already: the end of stream
+    /// position is stored and the linger starts. The end is the producer position, loaded
+    /// afresh. With a damaged tail nobody knows it, and the publication is ended without
+    /// one (ADR 0235).
+    fn close_publication(&mut self, index: usize, now: i64) {
+        let publication = &mut self.publications[index];
+        if publication.closing.is_some() {
+            return;
+        }
+        let end = publication.sound_end();
+        if end.is_none() {
+            self.count_damaged_tail(index);
+        }
+        self.end_publication(index, now, end.unwrap_or(NOT_ENDED));
+    }
+
+    /// Ends the publication at `index` at `end`, and looks at no tail. With `NOT_ENDED`
+    /// nobody is told an end, on this host or another: what was committed can still be
+    /// read and is still sent for the linger, and a subscriber that loses the image is
+    /// told that it saw no end (ADR 0220, ADR 0235). The recordings of such a
+    /// publication are stopped by [`Conductor::stop_recording_without_end`].
+    fn end_publication(&mut self, index: usize, now: i64, end: i64) {
+        let publication = &mut self.publications[index];
+        if end == NOT_ENDED {
+            // From here on it is the recording's clock. An ordinary close leaves it: a
+            // claim whose publisher died is unblocked at its time in the linger too.
+            publication.stalled = None;
+        } else {
+            let _ = publication.log.set_end_of_stream_position(end);
+        }
+        publication.closing = Some((end, now));
+        let registration_id = publication.registration_id;
         // Over UDP the sender lingers the publication: what is left goes, heartbeats
         // carry EOS, NAKs are answered, and its reply ends the close (ADR 0041).
-        if let Some((registration_id, end_of_stream_position)) = close {
+        let close = match &mut publication.udp {
+            Some(udp) if !udp.close_sent => {
+                udp.close_sent = true;
+                true
+            }
+            _ => false,
+        };
+        if close {
             self.sender_request(sender::Request::Close {
                 registration_id,
-                end_of_stream_position,
+                end_of_stream_position: end,
             });
         }
+    }
+
+    /// Counts that the tail of the publication at `index` is damaged, once for the
+    /// publication however often it is found.
+    fn count_damaged_tail(&mut self, index: usize) {
+        if let Some(publication) = self.publications.get_mut(index)
+            && !publication.tail_damaged
+        {
+            publication.tail_damaged = true;
+            self.statics.log_buffer_rejected_tail.increment();
+        }
+    }
+
+    /// Stops the recording of the publication at `index`, which ended with no end known
+    /// (ADR 0235). The recorder stops by itself at an end of stream position, and there
+    /// is none. What was committed is to be in the recording, so it is stopped only once
+    /// it has stood still for the linger with no committed frame at its position. A
+    /// recorder that is slow is waited for, as at an ordinary close; one that fails
+    /// stops by itself. Returns whether the stop was asked for.
+    fn stop_recording_without_end(&mut self, index: usize, now: i64) -> bool {
+        let publication = &mut self.publications[index];
+        let Some(entry) = self
+            .recordings
+            .iter_mut()
+            .find(|entry| entry.publication_id == publication.registration_id)
+        else {
+            return false;
+        };
+        if entry.stop_requested || entry.state != RecordingState::Live {
+            return false;
+        }
+        let Some(recording_id) = entry.recording_id else {
+            return false;
+        };
+        let position = entry
+            .position
+            .as_ref()
+            .map_or(entry.start_position, Counter::load_acquire);
+        let waits = publication.holds_a_frame_at(position);
+        match publication.stalled {
+            Some((at, since)) if at == position && !waits => {
+                if now.saturating_sub(since) < spec::nanos(spec::PUBLICATION_LINGER) {
+                    return false;
+                }
+            }
+            _ => {
+                publication.stalled = Some((position, now));
+                return false;
+            }
+        }
+        entry.stop_requested = true;
+        self.request(Request::Stop {
+            recording_id,
+            correlation_id: None,
+        });
+        true
     }
 
     fn add_subscription(
@@ -5615,6 +5748,11 @@ impl Conductor {
                 self.send(&Event::ClientTimeout { client_id });
             }
         }
+        // A publication that ended with no end known is kept no further: its limit and its
+        // cleaning stand, and its recording's stop and its close are left.
+        if matches!(self.publications[index].closing, Some((NOT_ENDED, _))) {
+            return self.stop_recording_without_end(index, now);
+        }
         // The recorder's position, one more reader the limit and the cleaning respect:
         // its counter once attached, the start position until then (ADR 0025).
         let recording_floor = self
@@ -5637,18 +5775,24 @@ impl Conductor {
         let due = now.saturating_sub(publication.producer_loaded_at)
             >= spec::nanos(spec::PRODUCER_POSITION_INTERVAL);
         if due {
-            match publication.log.producer_position() {
-                Ok(position) => {
+            match publication.sound_producer_position() {
+                Some(position) => {
                     publication.producer = position;
                     publication.producer_loaded_at = now;
                 }
-                Err(_) => {
-                    self.statics.log_buffer_rejected_tail.increment();
+                // Damaged after an ordinary close: its end is stored already.
+                None if publication.closing.is_some() => {
+                    publication.producer_loaded_at = now;
+                    self.count_damaged_tail(index);
+                }
+                None => {
+                    self.count_damaged_tail(index);
                     self.close_damaged(index, now);
                     return true;
                 }
             }
         }
+        let publication = &mut self.publications[index];
         let producer = publication.producer;
         let mut moved = false;
         if publication.position.get() != producer {
@@ -5836,29 +5980,17 @@ impl Conductor {
     }
 
     /// Closes the publication at `index`, whose log holds a tail or a frame that no
-    /// publisher writes, at its consumer position, as at the end of a stream
-    /// (`spec/log-buffer.md`, "Checks"). Nothing on one that is closing already.
+    /// publisher writes (`spec/log-buffer.md`, "Checks"), with no end known, and lets its
+    /// publishers go (ADR 0235, ADR 0237). Nothing on one that is closing already.
     fn close_damaged(&mut self, index: usize, now: i64) {
         let publication = &mut self.publications[index];
         if publication.closing.is_some() {
             return;
         }
-        let end = publication.consumer_position;
-        let _ = publication.log.set_end_of_stream_position(end);
-        publication.closing = Some((end, now));
         let registrations = publication.registrations.len();
         publication.registrations.clear();
         self.registration_count = self.registration_count.saturating_sub(registrations);
-        let registration_id = publication.registration_id;
-        if let Some(udp) = &mut publication.udp
-            && !udp.close_sent
-        {
-            udp.close_sent = true;
-            self.sender_request(sender::Request::Close {
-                registration_id,
-                end_of_stream_position: end,
-            });
-        }
+        self.end_publication(index, now, NOT_ENDED);
     }
 
     /// Closes the publication at `index` once every subscriber has reached the end of
@@ -6273,7 +6405,7 @@ impl Conductor {
         let start_position = match publication.log.producer_position() {
             Ok(position) => position,
             Err(error) => {
-                self.statics.log_buffer_rejected_tail.increment();
+                self.count_damaged_tail(index);
                 self.send_error(correlation_id, ErrorCode::GenericError, &format!("{error}"));
                 return;
             }
@@ -6500,17 +6632,18 @@ impl Conductor {
             return;
         }
         let (start_position, reader, header, session_id, source_identity) = {
-            let Some(publication) = self
+            let Some(index) = self
                 .publications
                 .iter()
-                .find(|publication| publication.registration_id == registration_id)
+                .position(|publication| publication.registration_id == registration_id)
             else {
                 return;
             };
+            let publication = &self.publications[index];
             let start_position = match publication.log.producer_position() {
                 Ok(position) => position,
                 Err(error) => {
-                    self.statics.log_buffer_rejected_tail.increment();
+                    self.count_damaged_tail(index);
                     self.send_error(correlation_id, ErrorCode::GenericError, &format!("{error}"));
                     return;
                 }
@@ -7873,6 +8006,7 @@ impl Conductor {
             stalled: None,
             held_at: None,
             closing: None,
+            tail_damaged: false,
             withdrawn: false,
             log_file_name,
             udp,
@@ -13970,6 +14104,205 @@ mod recording {
         drop(appender);
     }
 
+    /// Writes `change` of the first term's tail into the log of publication 2, as a
+    /// client that breaks the rules can: the tail counters' page is the file's last.
+    fn write_the_tail(h: &Harness, change: impl Fn(i64) -> i64) {
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(h.dir.path().join("publications/2.logbuffer"))
+            .expect("the log opens");
+        let at = file.metadata().expect("the length").len() - 4096 + 128;
+        let mut tail = [0u8; 8];
+        file.read_exact_at(&mut tail, at).expect("the tail");
+        let tail = change(i64::from_le_bytes(tail));
+        file.write_all_at(&tail.to_le_bytes(), at)
+            .expect("the tail is written");
+    }
+
+    /// A recording whose publication ended with no end known has what was committed (ADR
+    /// 0235): however long the recorder is held up, it is not stopped while a committed
+    /// frame stands at its position. More waits here than the recorder writes before a
+    /// stop it is asked for, 1 MiB.
+    #[test]
+    fn a_recorder_held_up_over_a_damaged_tail_still_records_what_was_committed() {
+        let mut h = Harness::new("recorder-held-up");
+        let now = h.now;
+        h.conductor.add_publication(1, 2, 7, IPC_CHANNEL, true, now);
+        h.conductor.start_recording(3, 7, IPC_CHANNEL, now);
+        h.cycle();
+        h.cycle();
+        assert_eq!(h.conductor.recordings[0].state, RecordingState::Live);
+        let limit = h.conductor.publications[0].limit.get();
+        let mut appender = h.conductor.publications[0]
+            .log
+            .appender()
+            .expect("an appender");
+        while appender.offer(&[9; 1000], limit, 0).is_ok() {}
+        let committed = appender.position().expect("the position");
+        assert!(committed > 2 * spec::RECORDER_BLOCK_LIMIT as i64);
+
+        write_the_tail(&h, |tail| tail.wrapping_add(7 << 32));
+        for _ in 0..20 {
+            h.now += spec::nanos(spec::PUBLICATION_LINGER);
+            h.conductor.duty_cycle(h.now);
+        }
+        assert_eq!(h.counter(LOG_BUFFER_REJECTED_TAIL), 1);
+        assert!(
+            !h.conductor.recordings[0].stop_requested,
+            "committed frames wait for the recorder"
+        );
+
+        for _ in 0..1000 {
+            h.cycle();
+        }
+        h.now += spec::nanos(spec::PUBLICATION_LINGER);
+        h.cycle();
+        h.cycle();
+        assert!(h.conductor.recordings.is_empty(), "the recording stopped");
+        let (stop, _) = fold_recording(&h.log_dir, 0);
+        assert_eq!(stop, committed);
+    }
+
+    /// A tail whose term id is right and whose offset is below a position the driver has
+    /// loaded is damaged too, wherever the driver meets it: in its duty cycle, and at a
+    /// close that comes first (ADR 0235). No end is stored, and it is counted once.
+    #[test]
+    fn a_tail_that_went_back_is_damaged() {
+        for close_first in [false, true] {
+            let mut h = Harness::new(&format!("tail-went-back-{close_first}"));
+            let now = h.now;
+            h.conductor.add_publication(1, 2, 7, IPC_CHANNEL, true, now);
+            h.conductor.add_subscription(4, 5, 7, IPC_CHANNEL, now);
+            h.cycle();
+            let limit = h.conductor.publications[0].limit.get();
+            let mut appender = h.conductor.publications[0]
+                .log
+                .appender()
+                .expect("an appender");
+            for _ in 0..10 {
+                appender.offer(&[9; 32], limit, 0).expect("offered");
+            }
+            h.now += 10 * MS;
+            h.conductor.duty_cycle(h.now);
+            assert_eq!(h.conductor.publications[0].producer, 640);
+
+            write_the_tail(&h, |tail| tail - 64);
+            if close_first {
+                h.conductor.close_publication(0, h.now);
+            } else {
+                h.now += 10 * MS;
+                h.conductor.duty_cycle(h.now);
+            }
+            let publication = &h.conductor.publications[0];
+            assert!(matches!(publication.closing, Some((NOT_ENDED, _))));
+            assert_eq!(publication.log.end_of_stream_position(), NOT_ENDED);
+            for _ in 0..10 {
+                h.cycle();
+            }
+            assert_eq!(h.counter(LOG_BUFFER_REJECTED_TAIL), 1);
+        }
+    }
+
+    /// A tail that was lowered since the driver last looked, and that the publication is
+    /// closed with: a committed frame stands at it, so it is no end (ADR 0235). The sound
+    /// tail is the control.
+    #[test]
+    fn a_tail_that_went_back_unseen_is_found_at_the_close() {
+        for (lowered, end) in [(0, 640), (64, NOT_ENDED)] {
+            let mut h = Harness::new(&format!("tail-went-back-unseen-{lowered}"));
+            let now = h.now;
+            h.conductor.add_publication(1, 2, 7, IPC_CHANNEL, true, now);
+            h.conductor.add_subscription(4, 5, 7, IPC_CHANNEL, now);
+            h.cycle();
+            let limit = h.conductor.publications[0].limit.get();
+            let mut appender = h.conductor.publications[0]
+                .log
+                .appender()
+                .expect("an appender");
+            for _ in 0..10 {
+                appender.offer(&[9; 32], limit, 0).expect("offered");
+            }
+            assert_eq!(h.conductor.publications[0].producer, 0, "not looked yet");
+            write_the_tail(&h, |tail| tail - lowered);
+            h.conductor.close_publication(0, h.now);
+            assert_eq!(
+                h.conductor.publications[0].log.end_of_stream_position(),
+                end
+            );
+            assert_eq!(h.counter(LOG_BUFFER_REJECTED_TAIL), i64::from(lowered != 0));
+        }
+    }
+
+    /// A sound close exactly on a term's end, where the next term's place still holds the
+    /// frames of an earlier one: they are no frames of this position, and the stream keeps
+    /// its end (ADR 0232, ADR 0235). The publisher here passes the limit, which keeps a
+    /// real one to terms that were cleaned, so that the old frames are there at all.
+    #[test]
+    fn a_sound_close_on_a_terms_end_keeps_its_end_over_an_earlier_terms_frames() {
+        let term = i64::from(cavalry_shm::log::layout::MIN_TERM_LENGTH);
+        let mut h = Harness::new("close-on-a-terms-end");
+        h.conductor.term_length = cavalry_shm::log::layout::MIN_TERM_LENGTH;
+        let now = h.now;
+        h.conductor.add_publication(1, 2, 7, IPC_CHANNEL, true, now);
+        let mut appender = h.conductor.publications[0]
+            .log
+            .appender()
+            .expect("an appender");
+        while appender.position().expect("the position") < 3 * term {
+            match appender.offer(&[9; 32], i64::MAX, 0) {
+                Ok(_) | Err(ClaimError::AdminAction) => {}
+                Err(error) => panic!("{error}"),
+            }
+        }
+        // Position 3 terms is the place of position 0, whose frame is still there.
+        let log = &h.conductor.publications[0].log;
+        let first = log.reader(0).expect("a reader");
+        assert!(!first.block(1).expect("the first frame").is_empty());
+        assert!(log.reader(3 * term).expect("a reader").block(1).is_err());
+        h.conductor.close_publication(0, now);
+        let log = &h.conductor.publications[0].log;
+        assert_eq!(log.end_of_stream_position(), 3 * term);
+        assert_eq!(h.counter(LOG_BUFFER_REJECTED_TAIL), 0);
+    }
+
+    /// A publisher dies in a claim, another commits behind it and closes the publication
+    /// 12 s later. The claim is unblocked 15 s after the stream stood still, within the
+    /// linger, so that the readers get what is behind it: a close does not begin the time
+    /// again (`spec/log-buffer.md`, "The driver", "Unblocking").
+    #[test]
+    fn a_close_leaves_a_dead_publishers_claim_its_time() {
+        let mut h = Harness::new("close-over-a-claim");
+        let now = h.now;
+        h.conductor
+            .add_publication(1, 2, 7, IPC_CHANNEL, false, now);
+        h.conductor.add_subscription(4, 5, 7, IPC_CHANNEL, now);
+        h.conductor.keep_publications(now);
+        let limit = h.conductor.publications[0].limit.get();
+        let log = &h.conductor.publications[0].log;
+        let (mut dead, mut other) = (
+            log.appender().expect("an appender"),
+            log.appender().expect("an appender"),
+        );
+        std::mem::forget(dead.try_claim(64, limit).expect("the claim"));
+        other.offer(&[1; 32], limit, 0).expect("one behind it");
+
+        let stood = now + spec::nanos(spec::PRODUCER_POSITION_INTERVAL);
+        h.conductor.keep_publications(stood);
+        let after = |seconds| stood + spec::nanos(Duration::from_secs(seconds));
+        h.conductor.keep_publications(after(12));
+        h.conductor.close_publication(0, after(12));
+        h.conductor.keep_publications(after(14));
+        assert_eq!(h.counter(PUBLICATION_UNBLOCKED), 0);
+        h.conductor.keep_publications(after(15));
+        assert_eq!(h.counter(PUBLICATION_UNBLOCKED), 1);
+        let publication = &h.conductor.publications[0];
+        let reader = publication.log.reader(0).expect("a reader");
+        let claim = reader.block(1).expect("a frame").end();
+        assert!(publication.holds_a_frame_at(claim), "the message behind it");
+        assert_eq!(publication.closing.map(|(end, _)| end), Some(claim + 64));
+    }
+
     /// The recordings registry at capacity (invariant 3): live publications are at
     /// most 1024, so the registry fills only through recordings of closed publications
     /// still with the recorder; the 1025th start recording is code 10 and counted. The
@@ -14930,7 +15263,8 @@ mod replay {
 
     /// A frame whose length is impossible, below a joined subscriber's position, closes
     /// the publication, as an impossible tail does: nothing tells where the next frame
-    /// begins. It is counted once.
+    /// begins. It is counted once. No end is stored, since nothing tells it either (ADR
+    /// 0235).
     #[test]
     fn a_frame_with_an_impossible_length_met_by_the_cleaning_closes_the_publication() {
         for length in [31i32, -31, 65_536, i32::MIN] {
@@ -14948,7 +15282,11 @@ mod replay {
             }
             assert_eq!(h.conductor.statics.log_buffer_rejected_frame.get(), 1);
             let publication = &h.conductor.publications[0];
-            assert!(publication.closing.is_some(), "length {length}");
+            assert!(
+                matches!(publication.closing, Some((NOT_ENDED, _))),
+                "length {length}"
+            );
+            assert_eq!(publication.log.end_of_stream_position(), NOT_ENDED);
             assert_eq!(publication.clean_position, 64);
         }
     }
