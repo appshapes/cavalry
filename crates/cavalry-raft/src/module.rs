@@ -773,7 +773,7 @@ impl core::fmt::Display for RaftError {
                  was killed less than 10 s ago, so the member does not reach the recording of \
                  its own and appends nothing. Call do_work again, which tries it again: the \
                  driver removes each 10 s after its process ended. If this repeats, find what \
-                 kills the member's process again and again; see {DOC}"
+                 kills the member's process again and again; see {DOC_LOG}"
             ),
             RaftError::StopTimeout { recording_id } => write!(
                 f,
@@ -4444,5 +4444,32 @@ mod refusal_tests {
                 Err(fault)
             );
         }
+    }
+}
+
+/// The error of a leader that holds as many recordings of earlier runs as it may, apart
+/// from `tests`, whose tests start members and run only with the heavy tests
+/// (heavy-tests.txt): this one starts nothing (ADR 0231).
+#[cfg(test)]
+mod earlier_publications_tests {
+    use super::*;
+
+    /// The error names its reason, says that 16 or more earlier runs are there and what
+    /// to do, and ends with the section of the reference that explains it, "The log".
+    #[test]
+    fn the_error_of_a_leader_at_the_bound_says_what_to_do_and_where_to_read() {
+        let error = RaftError::EarlierPublications {
+            held: TURNED_AWAY_RECORDINGS,
+        };
+        let message = error.to_string();
+        assert_eq!(error.reason(), "earlier-publications");
+        assert!(
+            message.starts_with("member stopped (earlier-publications): this member leads"),
+            "{message}"
+        );
+        assert!(message.contains(" 16 or more earlier runs "), "{message}");
+        assert!(message.contains("Call do_work again"), "{message}");
+        assert!(message.ends_with(&format!("; see {DOC_LOG}")), "{message}");
+        assert!(DOC_LOG.ends_with("reference/cluster.html#the-log"));
     }
 }

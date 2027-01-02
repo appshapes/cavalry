@@ -536,7 +536,8 @@ fn a_leader_that_turned_sixteen_recordings_away_waits_for_the_client_liveness_ti
     }
     assert!(
         message.starts_with("member stopped (earlier-publications): this member leads")
-            && message.contains("Call do_work again"),
+            && message.contains("Call do_work again")
+            && message.ends_with("reference/cluster.html#the-log"),
         "{message}"
     );
     assert!(!leads(&voter));
