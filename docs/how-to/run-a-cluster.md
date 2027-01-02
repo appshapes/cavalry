@@ -1948,11 +1948,14 @@ that no other voter prints `WARN cluster.vote_floor`, as below.
     cluster as a way out: that gives up everything that this one committed.
 - **One member alone was cut, no member leads, and another voter is stopped.** Do not
   start that other voter yet: with the cut one running, the two can elect a leader that
-  lacks a committed entry. If the cut one runs, stop it, keep its directory, and take it
-  out of the hands of a service manager that starts it. Then start the other voter on the
-  log directory it has, and take the case before this one. That is by the rules of the
-  election, and no run has tried it. If that voter cannot be started again, the next case
-  is yours.
+  lacks a committed entry. First see that its host and its log directory are there. If
+  they are gone for good, the next case is yours, and stop nothing. If they are there,
+  copy that directory, since it can hold the only copy of a committed entry. If the cut
+  one runs, stop it, keep its directory, and take it out of the hands of a service
+  manager that starts it. Then start the other voter on the log directory it has, and
+  take the case before this one. If its start is refused, 0.1.0 has no step: leave the
+  cut one stopped, and keep every log directory. That is by the rules of the election,
+  and no run has tried it.
 - **Another voter is gone for good.** Stop nothing. 0.1.0 has no step for this: a member
   on an empty directory takes no leader before it has heard every other voter. Two ways
   are left. The cluster runs on as it is, and then no member may fail. Or you start a
