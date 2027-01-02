@@ -22215,4 +22215,70 @@ mod held {
         assert!(!held(&h, records[0]) && !held(&h, records[records.len() - 1]));
         assert_eq!(h.counter(COUNTERS_RETIRED), 0);
     }
+
+    /// What one cycle of the conductor takes when it cleans nothing (ADR 0237), by hand:
+    /// `cargo test --release -p cavalry-driver --lib cost_of_a_cycle -- --ignored --nocapture`.
+    /// A branch for measuring, never merged.
+    ///
+    /// Publications of their own streams, each with one reader that has read all there
+    /// is. No publisher writes, no command comes and no other thread runs, and cycle
+    /// follows cycle with no idling between: the cycle's own work on lines that are in
+    /// this processor's cache. Terms are of 64 KiB, which an idle cycle does not look at.
+    #[test]
+    #[ignore = "a measurement"]
+    fn the_cost_of_a_cycle_that_cleans_nothing() {
+        const CYCLES: usize = 200_000;
+        const ROUNDS: usize = 3;
+        println!("{} {}", std::env::consts::OS, std::env::consts::ARCH);
+        println!("ns for one cycle: p50 / p99 / p99.99 / max ({CYCLES} cycles)");
+        for publications in [1i32, 16, 128] {
+            let mut h = Harness::new(&format!("cost-of-a-cycle-{publications}"));
+            h.conductor.term_length = cavalry_shm::log::layout::MIN_TERM_LENGTH;
+            let now = h.now;
+            for number in 0..publications {
+                let id = i64::from(number) * 2 + 2;
+                h.conductor
+                    .add_publication(1, id, number + 1, IPC_CHANNEL, true, now);
+                h.conductor
+                    .add_subscription(1, id + 1, number + 1, IPC_CHANNEL, now);
+            }
+            for index in 0..h.conductor.publications.len() {
+                let mut appender = h.conductor.publications[index]
+                    .log
+                    .appender()
+                    .expect("an appender");
+                let end = appender.offer(&[7; 32], i64::MAX, 0).expect("an offer");
+                h.conductor.images[index].position.store_release(end);
+            }
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while h.conductor.publications.iter().any(|publication| {
+                publication.clean_position != 64 || !publication.log.is_connected()
+            }) {
+                assert!(std::time::Instant::now() < deadline, "all is clean");
+                h.conductor.duty_cycle(now_nanos());
+            }
+            assert_eq!(
+                h.conductor.publications.len(),
+                usize::try_from(publications).expect("small")
+            );
+            for _ in 0..ROUNDS {
+                let mut times = Vec::with_capacity(CYCLES);
+                let mut worked = 0;
+                for _ in 0..CYCLES {
+                    let now = now_nanos();
+                    let begin = std::time::Instant::now();
+                    worked += usize::from(h.conductor.duty_cycle(now) > 0);
+                    times.push(begin.elapsed().as_nanos());
+                }
+                times.sort_unstable();
+                println!(
+                    "{publications} publications: {} / {} / {} / {} ({worked} cycles had work)",
+                    times[CYCLES / 2],
+                    times[CYCLES * 99 / 100],
+                    times[CYCLES * 9_999 / 10_000],
+                    times[CYCLES - 1],
+                );
+            }
+        }
+    }
 }
