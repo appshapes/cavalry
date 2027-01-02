@@ -1227,4 +1227,185 @@ mod loom_tests {
     fn an_end_without_the_word_before_the_add() {
         closed_end(Without::WordBeforeAdd);
     }
+    // ---- QA, evidence only: a store and then a load of another place, and the other side
+    // the other way round (work item 918).
+
+    fn qa_stream() -> StreamCells {
+        StreamCells {
+            end_of_stream_position: AtomicI64::new(super::super::layout::NOT_ENDED),
+            reserved_a: UnsafeCell::new([0; 56]),
+            is_connected: AtomicI32::new(1),
+            reserved_b: UnsafeCell::new([0; 60]),
+        }
+    }
+
+    /// Claims 64 bytes at `at` and commits them.
+    fn qa_write(place: &FrameCells, at: u32) {
+        let claimed = layout::claim_header(&fields().default_frame_header(), at, 40, -5, 0);
+        place.claim(&claimed);
+        place.publish(layout::frame_word(&layout::committed_header(&claimed)));
+    }
+
+    /// An exclusive publisher's whole life beside the close of its stream: it takes its slot,
+    /// writes one message and gives the slot back. What it was told is not past the end.
+    fn qa_exclusive_life(word_first: bool, asked_first: bool) {
+        loom::model(move || {
+            let stream = Arc::new(qa_stream());
+            let tail = Arc::new(TailCells::zeroed());
+            tail.store(Tail::pack(-5, 0));
+            let slot = Arc::new(PublisherCells::empty());
+            let publisher = {
+                let (stream, tail, slot) =
+                    (Arc::clone(&stream), Arc::clone(&tail), Arc::clone(&slot));
+                thread::spawn(move || {
+                    if word_first {
+                        slot.client
+                            .compare_exchange(0, 8, Ordering::AcqRel, Ordering::Relaxed)
+                            .expect("the slot is empty");
+                        slot.enter(0);
+                        slot.registration.store(10, Ordering::Release);
+                    } else {
+                        assert!(slot.take(7, 9));
+                        slot.enter(0);
+                    }
+                    let mut told = 0;
+                    if stream.state() != ENDED {
+                        tail.store(Tail::pack(-5, 64));
+                        told = 64;
+                    }
+                    slot.empty_it();
+                    told
+                })
+            };
+            stream.set_ended();
+            let load = || tail.load().raw_term_offset();
+            let early = (!asked_first).then(load);
+            // The entry goes once the registration is seen, and the words come after it.
+            let seen = slot.registration_id() == Some(9);
+            let word = match slot.client_id() {
+                Some(_) => slot.word(),
+                None => NO_CLAIM,
+            };
+            let end = early.unwrap_or_else(load);
+            let told = publisher.join().unwrap();
+            if seen && word == NO_CLAIM {
+                assert!(told <= end, "a message past the end: told {told}, the end {end}");
+            }
+        });
+    }
+
+    #[test]
+    fn qa_an_exclusive_life_beside_a_close_with_the_word_first() {
+        qa_exclusive_life(true, true);
+    }
+
+    #[test]
+    #[should_panic(expected = "a message past the end")]
+    fn qa_an_exclusive_life_beside_a_close_as_at_48c9ce0d() {
+        qa_exclusive_life(false, true);
+    }
+
+    #[test]
+    #[should_panic(expected = "a message past the end")]
+    fn qa_an_exclusive_life_beside_a_close_with_the_tail_first() {
+        qa_exclusive_life(true, false);
+    }
+
+    /// The close of a shared log beside a publisher's first claim, which begins with its
+    /// slot. `again`: another publisher had the slot, claimed before it and gives it back.
+    fn qa_first_claim_beside_a_close(again: bool, closes_first: bool) {
+        const TERM: u32 = 128;
+        loom::model(move || {
+            let tail = Arc::new(TailCells::zeroed());
+            tail.store(Tail::pack(-5, 0));
+            let slot = Arc::new(PublisherCells::empty());
+            let places = Arc::new([FrameCells::zeroed(), FrameCells::zeroed()]);
+            if again {
+                assert!(slot.take(6, 6));
+            }
+            let claim = |tail: &TailCells, slot: &PublisherCells, places: &[FrameCells; 2]| {
+                slot.enter(tail.load().raw_term_offset().into());
+                let at = tail.fetch_add(64).raw_term_offset();
+                if at < TERM {
+                    qa_write(&places[at as usize / 64], at);
+                }
+            };
+            let publisher = {
+                let (tail, slot, places) =
+                    (Arc::clone(&tail), Arc::clone(&slot), Arc::clone(&places));
+                thread::spawn(move || {
+                    if again {
+                        claim(&tail, &slot, &places);
+                        slot.empty_it();
+                    }
+                    assert!(slot.take(7, 9));
+                    claim(&tail, &slot, &places);
+                    slot.leave();
+                })
+            };
+            let close = || tail.fetch_add(TERM).raw_term_offset().min(TERM);
+            let early = closes_first.then(close);
+            let seen = slot.registration_id() == Some(9);
+            let word = match slot.client_id() {
+                Some(_) => slot.word(),
+                None => NO_CLAIM,
+            };
+            let end = early.unwrap_or_else(close);
+            if seen && word == NO_CLAIM {
+                for at in (0..end).step_by(64) {
+                    let length = layout::frame_word_length(places[at as usize / 64].word());
+                    assert!(length > 0, "the end is past an open place");
+                }
+            }
+            publisher.join().unwrap();
+        });
+    }
+
+    #[test]
+    fn qa_a_first_claim_beside_a_close() {
+        qa_first_claim_beside_a_close(false, true);
+    }
+
+    #[test]
+    fn qa_a_first_claim_in_a_slot_used_before_beside_a_close() {
+        qa_first_claim_beside_a_close(true, true);
+    }
+
+    #[test]
+    #[should_panic(expected = "the end is past an open place")]
+    fn qa_a_first_claim_beside_a_close_that_comes_after_the_words() {
+        qa_first_claim_beside_a_close(false, false);
+    }
+
+    /// The close stores "ended" and gives the limit's counter to another stream after it. A
+    /// publisher loads the limit and then the state: with the other's limit it is refused.
+    fn qa_the_limit_of_another_stream(limit_first: bool) {
+        loom::model(move || {
+            let stream = Arc::new(qa_stream());
+            let limit = Arc::new(AtomicI64::new(64));
+            let driver = {
+                let (stream, limit) = (Arc::clone(&stream), Arc::clone(&limit));
+                thread::spawn(move || {
+                    stream.set_ended();
+                    limit.store(1_000, Ordering::Release);
+                })
+            };
+            let early = limit_first.then(|| limit.load(Ordering::Acquire));
+            let state = stream.state();
+            let limit = early.unwrap_or_else(|| limit.load(Ordering::Acquire));
+            assert!(limit == 64 || state == ENDED, "a claim under another stream's limit");
+            driver.join().unwrap();
+        });
+    }
+
+    #[test]
+    fn qa_the_limit_before_the_state() {
+        qa_the_limit_of_another_stream(true);
+    }
+
+    #[test]
+    #[should_panic(expected = "a claim under another stream's limit")]
+    fn qa_the_limit_after_the_state() {
+        qa_the_limit_of_another_stream(false);
+    }
 }
