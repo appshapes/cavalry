@@ -1393,7 +1393,7 @@ mod tests {
         };
         let replayed = |bound: &Bound| {
             bound
-                .recording_to_replay(&crate::conductor::Shared::new(0, None), &dir, 96)
+                .recording_to_replay(&crate::conductor::Shared::new(0, 0, 0, None), &dir, 96)
                 .expect("no file is no error")
         };
 
