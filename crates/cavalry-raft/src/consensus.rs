@@ -30,8 +30,8 @@ use cavalry_proto::cluster::{
 };
 use cavalry_shm::counters::CounterId;
 use cavalry_shm::counters::generated::{
-    CLUSTER_BALLOTS_LOST, CLUSTER_CANDIDACIES, CLUSTER_CATCHUPS, CLUSTER_ELECTION_STEPS,
-    CLUSTER_ELECTIONS, CLUSTER_ELECTIONS_CLOSED, CLUSTER_ELECTIONS_FAILED,
+    CLUSTER_BALLOTS_LOST, CLUSTER_CANDIDACIES, CLUSTER_CATCHUPS, CLUSTER_COMMITTED_BYTES_GIVEN_UP,
+    CLUSTER_ELECTION_STEPS, CLUSTER_ELECTIONS, CLUSTER_ELECTIONS_CLOSED, CLUSTER_ELECTIONS_FAILED,
     CLUSTER_FLOOR_ANSWERS_IGNORED, CLUSTER_FLOOR_ANSWERS_SENT, CLUSTER_HIGHER_TERMS_SEEN,
     CLUSTER_JOIN_POSITION_MISMATCHES, CLUSTER_LEADER_HEARTBEAT_TIMEOUTS,
     CLUSTER_LEADER_QUORUM_LOSSES, CLUSTER_LEADER_STEP_DOWNS, CLUSTER_LEADERS_WITHHELD,
@@ -693,11 +693,15 @@ pub struct Counts {
     /// `cluster.floor_answers_ignored`: a floor answer the member read and did not
     /// take, one that was not for its present run with its leader (ADR 0163).
     pub floor_answers_ignored: u64,
+    /// `cluster.committed_bytes_given_up`: the bytes between the end of this member's log
+    /// and the highest commit position a leader had told it, as it began to lead a term:
+    /// committed entries that the cluster goes on without (ADR 0225).
+    pub committed_bytes_given_up: u64,
 }
 
 impl Counts {
     /// How many counts a member keeps: one counter of `counters.toml` each.
-    pub const LEN: usize = 29;
+    pub const LEN: usize = 30;
 
     /// Each count with the id of its counter in `counters.toml`, the constant
     /// `cavalry-shm` generates from it: what the consensus module stores, each as a
@@ -758,6 +762,10 @@ impl Counts {
             (CLUSTER_VOTE_FLOORS_CLEARED, self.vote_floors_cleared),
             (CLUSTER_FLOOR_ANSWERS_SENT, self.floor_answers_sent),
             (CLUSTER_FLOOR_ANSWERS_IGNORED, self.floor_answers_ignored),
+            (
+                CLUSTER_COMMITTED_BYTES_GIVEN_UP,
+                self.committed_bytes_given_up,
+            ),
         ]
     }
 }
@@ -1383,7 +1391,9 @@ impl Consensus {
     }
 
     /// The commit position this member knows: on the leader the position a quorum has
-    /// appended, on a follower the one its leader told it. It never falls.
+    /// appended, on a follower the one its leader told it. It falls in one case alone: to
+    /// the member's append position, as it begins to lead a term or takes a leader (ADR
+    /// 0225).
     pub fn commit_position(&self) -> i64 {
         self.commit_position
     }
@@ -1809,6 +1819,7 @@ impl Consensus {
                         self.role = Role::Follower;
                         self.log_session_id = log_session_id;
                         self.leader_log_position = log_position;
+                        self.forget_commits_past_the_log();
                         self.leader_word(clock, log_position, commit_position);
                         self.step(ElectionState::FollowerReplay, clock);
                         Ok(())
@@ -1839,6 +1850,7 @@ impl Consensus {
                         self.role = Role::Follower;
                         self.log_session_id = log_session_id;
                         self.leader_log_position = log_position;
+                        self.forget_commits_past_the_log();
                         self.leader_word(clock, log_position, commit_position);
                         self.replication = Some(Replication {
                             stop: action.stop_position,
@@ -2128,6 +2140,28 @@ impl Consensus {
                 | ElectionState::FollowerReady
                 | ElectionState::Closed
         )
+    }
+
+    /// A commit position above the end of this member's log, which a leader told it while
+    /// it held less, goes as the member leads a term or takes a leader: the commit
+    /// position becomes the end of its log (`spec/cluster.md`, "The commit position";
+    /// ADR 0225). Where a quorum still holds the entries above its end, the leader it
+    /// takes has them and tells their position again. Where none does they are gone, and
+    /// the old number would call new entries committed that no quorum holds.
+    fn forget_commits_past_the_log(&mut self) {
+        self.commit_position = self.commit_position.min(self.append_position);
+    }
+
+    /// As [`Consensus::forget_commits_past_the_log`], for a member that leads from here:
+    /// its log is the cluster's, so the committed entries that it knows of and does not
+    /// hold are given up. Their bytes are counted.
+    fn give_up_commits_past_the_log(&mut self) {
+        let given_up = self.commit_position.saturating_sub(self.append_position);
+        self.counts.committed_bytes_given_up = self
+            .counts
+            .committed_bytes_given_up
+            .saturating_add(u64::try_from(given_up).unwrap_or(0));
+        self.forget_commits_past_the_log();
     }
 
     fn leader_word(&mut self, clock: Clock, log_position: i64, commit_position: i64) {
@@ -3134,6 +3168,7 @@ impl Consensus {
         self.log_term = self.candidate_term;
         self.term = self.candidate_term;
         self.term_base = self.append_position;
+        self.give_up_commits_past_the_log();
         self.leader_id = self.member_id();
         self.led_from_start = self.startup;
         // Init gave up the log of any term this member led before, so `log` is `None`
@@ -3167,6 +3202,7 @@ impl Consensus {
         self.log_term = term;
         self.term = term;
         self.term_base = self.append_position;
+        self.give_up_commits_past_the_log();
         self.leader_id = self.member_id();
         self.led_from_start = self.startup;
         // No log is held here, as in `lead_elected`: init gave up the log of any term
