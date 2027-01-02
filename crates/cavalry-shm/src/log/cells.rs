@@ -127,6 +127,14 @@ pub(crate) struct ActiveTermCountCells {
 unsafe impl Sync for ActiveTermCountCells {}
 
 impl ActiveTermCountCells {
+    #[cfg(all(test, loom))]
+    fn zeroed() -> Self {
+        Self {
+            count: AtomicI32::new(0),
+            reserved: UnsafeCell::new([0; SLOT_LENGTH - 4]),
+        }
+    }
+
     /// The active term count, with an acquire load.
     pub(crate) fn load(&self) -> i32 {
         self.count.load(Ordering::Acquire)
@@ -975,5 +983,255 @@ mod loom_tests {
             );
             assert_eq!(cells.load(), Tail::pack(-5, 96));
         });
+    }
+
+    // QA, work item 918: a publisher's store between two loads of one look of the driver.
+    // Each model takes the rule that it goes without; each is green with every rule and red
+    // without one. The places are given, since a load of the tail right before the add
+    // would hide the driver's from loom.
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Without {
+        Nothing,
+        /// The driver loads the word and then the tail.
+        TailBeforeWord,
+        /// The driver loads the place and then the word.
+        WordBeforePlace,
+        /// The publisher adds and then stores its word.
+        WordBeforeAdd,
+        /// The driver does not load the place again after the proof.
+        SecondLook,
+        /// It loads it again, and then asks for the proof.
+        ProofFirst,
+        /// The driver loads the word and then closes the tail.
+        CloseBeforeWord,
+    }
+
+    /// The tail, the word and the place of a shared log.
+    fn qa_shared_look(without: Without) {
+        loom::model(move || {
+            let tail = Arc::new(TailCells::zeroed());
+            tail.store(Tail::pack(-5, 0));
+            let slot = Arc::new(PublisherCells::empty());
+            assert!(slot.take(7));
+            let places = Arc::new([FrameCells::zeroed(), FrameCells::zeroed()]);
+            let publisher = {
+                let (tail, slot, places) =
+                    (Arc::clone(&tail), Arc::clone(&slot), Arc::clone(&places));
+                thread::spawn(move || {
+                    for (index, place) in places.iter().enumerate() {
+                        let at = index as u32 * 64;
+                        if without == Without::WordBeforeAdd {
+                            tail.fetch_add(64);
+                            slot.enter(i64::from(at));
+                        } else {
+                            slot.enter(i64::from(at));
+                            tail.fetch_add(64);
+                        }
+                        let claimed =
+                            layout::claim_header(&fields().default_frame_header(), at, 40, -5, 0);
+                        place.claim(&claimed);
+                        place.publish(layout::frame_word(&layout::committed_header(&claimed)));
+                        slot.leave();
+                    }
+                })
+            };
+            let at = 64;
+            let (claimed_to, word, length);
+            match without {
+                Without::TailBeforeWord => {
+                    word = slot.word();
+                    claimed_to = tail.load().raw_term_offset();
+                    length = layout::frame_word_length(places[1].word());
+                }
+                Without::WordBeforePlace => {
+                    claimed_to = tail.load().raw_term_offset();
+                    length = layout::frame_word_length(places[1].word());
+                    word = slot.word();
+                }
+                _ => {
+                    claimed_to = tail.load().raw_term_offset();
+                    word = slot.word();
+                    length = layout::frame_word_length(places[1].word());
+                }
+            }
+            assert!(
+                i64::from(claimed_to) <= at || length > 0 || word <= at,
+                "QA: a living publisher's place would be padded"
+            );
+            publisher.join().unwrap();
+        });
+    }
+
+    #[test]
+    fn qa_shared_look_with_every_rule() {
+        qa_shared_look(Without::Nothing);
+    }
+    #[test]
+    #[should_panic(expected = "QA: a living publisher's place would be padded")]
+    fn qa_shared_look_without_the_tail_before_the_word() {
+        qa_shared_look(Without::TailBeforeWord);
+    }
+    #[test]
+    #[should_panic(expected = "QA: a living publisher's place would be padded")]
+    fn qa_shared_look_without_the_word_before_the_place() {
+        qa_shared_look(Without::WordBeforePlace);
+    }
+    #[test]
+    #[should_panic(expected = "QA: a living publisher's place would be padded")]
+    fn qa_shared_look_without_the_word_before_the_add() {
+        qa_shared_look(Without::WordBeforeAdd);
+    }
+
+    /// The length of an exclusive frame, and what stands behind it: the next frame's word,
+    /// or at the term's end the active term count.
+    fn qa_exclusive_look(at_the_end: bool, without: Without) {
+        loom::model(move || {
+            let places = Arc::new([FrameCells::zeroed(), FrameCells::zeroed()]);
+            let count = Arc::new(ActiveTermCountCells::zeroed());
+            count.store(0);
+            let publisher = {
+                let (places, count) = (Arc::clone(&places), Arc::clone(&count));
+                thread::spawn(move || {
+                    let default = fields().default_frame_header();
+                    for (index, place) in places.iter().enumerate() {
+                        if index == 1 && at_the_end {
+                            assert!(count.compare_exchange(0, 1));
+                        }
+                        let claimed = layout::claim_header(&default, index as u32 * 64, 40, -5, 0);
+                        place.claim(&claimed);
+                        place.publish(layout::frame_word(&layout::committed_header(&claimed)));
+                    }
+                })
+            };
+            let proof = || {
+                if at_the_end {
+                    count.load() > 0
+                } else {
+                    places[1].word() != 0
+                }
+            };
+            let word = places[0].word();
+            let (left, again);
+            match without {
+                Without::SecondLook => {
+                    left = proof();
+                    again = word;
+                }
+                Without::ProofFirst => {
+                    again = places[0].word();
+                    left = proof();
+                }
+                _ => {
+                    left = proof();
+                    again = places[0].word();
+                }
+            }
+            assert!(
+                layout::frame_word_length(word) >= 0 || !left || again != word,
+                "QA: a frame in use would be padded"
+            );
+            publisher.join().unwrap();
+        });
+    }
+
+    #[test]
+    fn qa_exclusive_look_inside_a_term_with_every_rule() {
+        qa_exclusive_look(false, Without::Nothing);
+    }
+    #[test]
+    fn qa_exclusive_look_at_a_terms_end_with_every_rule() {
+        qa_exclusive_look(true, Without::Nothing);
+    }
+    #[test]
+    #[should_panic(expected = "QA: a frame in use would be padded")]
+    fn qa_exclusive_look_inside_a_term_without_the_second_look() {
+        qa_exclusive_look(false, Without::SecondLook);
+    }
+    #[test]
+    #[should_panic(expected = "QA: a frame in use would be padded")]
+    fn qa_exclusive_look_inside_a_term_with_the_second_look_before_the_proof() {
+        qa_exclusive_look(false, Without::ProofFirst);
+    }
+    #[test]
+    #[should_panic(expected = "QA: a frame in use would be padded")]
+    fn qa_exclusive_look_at_a_terms_end_without_the_second_look() {
+        qa_exclusive_look(true, Without::SecondLook);
+    }
+    #[test]
+    #[should_panic(expected = "QA: a frame in use would be padded")]
+    fn qa_exclusive_look_at_a_terms_end_with_the_second_look_before_the_proof() {
+        qa_exclusive_look(true, Without::ProofFirst);
+    }
+
+    /// The end of a shared log: the driver closes the tail and then loads the word.
+    fn qa_end(without: Without) {
+        const TERM: u32 = 128;
+        loom::model(move || {
+            let tail = Arc::new(TailCells::zeroed());
+            tail.store(Tail::pack(-5, 0));
+            let slot = Arc::new(PublisherCells::empty());
+            let places = Arc::new([FrameCells::zeroed(), FrameCells::zeroed()]);
+            assert!(slot.take(7));
+            let publisher = {
+                let (tail, slot, places) =
+                    (Arc::clone(&tail), Arc::clone(&slot), Arc::clone(&places));
+                thread::spawn(move || {
+                    for index in 0..2i64 {
+                        let at = if without == Without::WordBeforeAdd {
+                            let at = tail.fetch_add(64).raw_term_offset();
+                            slot.enter(index * 64);
+                            at
+                        } else {
+                            slot.enter(index * 64);
+                            tail.fetch_add(64).raw_term_offset()
+                        };
+                        if at < TERM {
+                            let claimed = layout::claim_header(
+                                &fields().default_frame_header(),
+                                at,
+                                40,
+                                -5,
+                                0,
+                            );
+                            let place = &places[at as usize / 64];
+                            place.claim(&claimed);
+                            place.publish(layout::frame_word(&layout::committed_header(&claimed)));
+                        }
+                        slot.leave();
+                    }
+                })
+            };
+            let (end, word);
+            if without == Without::CloseBeforeWord {
+                word = slot.word();
+                end = tail.fetch_add(TERM).raw_term_offset().min(TERM);
+            } else {
+                end = tail.fetch_add(TERM).raw_term_offset().min(TERM);
+                word = slot.word();
+            }
+            if word == NO_CLAIM {
+                for at in (0..end).step_by(64) {
+                    let length = layout::frame_word_length(places[at as usize / 64].word());
+                    assert!(length > 0, "QA: the end is past an open place");
+                }
+            }
+            publisher.join().unwrap();
+        });
+    }
+
+    #[test]
+    fn qa_end_with_every_rule() {
+        qa_end(Without::Nothing);
+    }
+    #[test]
+    #[should_panic(expected = "QA: the end is past an open place")]
+    fn qa_end_without_the_close_before_the_word() {
+        qa_end(Without::CloseBeforeWord);
+    }
+    #[test]
+    #[should_panic(expected = "QA: the end is past an open place")]
+    fn qa_end_without_the_word_before_the_add() {
+        qa_end(Without::WordBeforeAdd);
     }
 }
