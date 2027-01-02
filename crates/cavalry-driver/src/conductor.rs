@@ -1264,6 +1264,11 @@ impl Publication {
     /// held it in every look. Who did may have moved on since the last, and what is open
     /// there is then another's that is dead.
     fn is_held_still(&self, place: i64, without: &mut WithoutSlot) -> bool {
+        let early = broken!("the place before who stands").then(|| {
+            without.see_slots(self.registration_id, &self.log);
+            without.standing(self.registration_id).next().is_some()
+        });
+        at!("driver: the place at a join");
         let Some(claimed_to) = self.sound_producer_position() else {
             return false;
         };
@@ -1274,7 +1279,9 @@ impl Publication {
         without.see_slots(self.registration_id, &self.log);
         look.open
             && (look.holders & self.claim_looks.holders != 0
-                || without.standing(self.registration_id).next().is_some())
+                || early.unwrap_or_else(|| {
+                    without.standing(self.registration_id).next().is_some()
+                }))
     }
 
     /// Whether a publisher of a closed publication may still write: into a claim that it

@@ -82,7 +82,7 @@ const JOINING: &str = "ended over a claim: one that lives was joining, without i
 /// It stands between the store that takes its name out of its slot and the one that empties
 /// the slot, and the driver had not seen the slot before.
 const LEAVING: &str = "ended over a claim: one that lives was leaving, its slot without its \
-                       name and its remove not sent";
+                       name and its remove not sent, and no look had seen it";
 /// The same, and one that lives has its slot, which says that it stands nowhere: its client
 /// went before it took that slot, and the driver counts it as one without.
 const LATE: &str = "ended over a claim: one that lives took its slot after its client had gone, \
@@ -124,6 +124,11 @@ struct Actor {
     /// Since when it is registered, and since when it has its slot.
     added: i64,
     slot_since: Option<i64>,
+    /// Since when its slot says whose it is, and whether the driver looked at a claim while
+    /// it did.
+    named_since: Option<i64>,
+    was_named: bool,
+    looked_at: bool,
     /// Its client went before it had taken its slot.
     late: bool,
     /// It takes no slot.
@@ -521,9 +526,14 @@ impl World {
                 .iter()
                 .find(|(slot, client, _)| Some(*slot) == actor.slot && *client == actor.client)
                 .map_or(NO_WORD, |&(_, _, word)| word);
-            if actor.slot_since.is_none() && actor.slot.is_some() && actor.at != Some("slot named")
-            {
+            if actor.slot_since.is_none() && actor.slot.is_some() {
                 actor.slot_since = Some(self.now);
+            }
+            if !actor.slot.is_some_and(|slot| is_named(&self.log, slot, actor.registration)) {
+                actor.named_since = None;
+            } else if actor.named_since.is_none() {
+                actor.named_since = Some(self.now);
+                actor.was_named = true;
             }
             if word != actor.word {
                 actor.word = word;
@@ -547,22 +557,23 @@ impl World {
             })
         {
             let lives = |actor: &&Actor| !actor.gone && actor.died.is_none();
+            // Registered, and its slot did not say whose it is in any of the fifteen looks.
+            let unnamed = |actor: &&Actor| {
+                self.now - actor.added >= 13 * SECOND
+                    && !actor.looked_at
+                    && actor.named_since.is_none_or(|since| since >= self.now)
+            };
+            let mut unnamed = self.actors.iter().filter(lives).filter(unnamed);
             let what = if self.own_last {
                 OWN
+            } else if let Some(actor) = unnamed.next() {
+                if actor.was_named && actor.named_since.is_none() {
+                    LEAVING
+                } else {
+                    JOINING
+                }
             } else if at_a_join {
                 MOVED_ON
-            } else if self.actors.iter().filter(lives).any(|actor| {
-                let until = actor.slot_since.unwrap_or(self.now);
-                self.now - actor.added >= 13 * SECOND && until >= self.now
-            }) {
-                JOINING
-            } else if self
-                .actors
-                .iter()
-                .filter(lives)
-                .any(|actor| actor.at == Some("slot empty") && self.now - actor.since >= 13 * SECOND)
-            {
-                LEAVING
             } else if self.actors.iter().filter(lives).any(|actor| actor.late) {
                 LATE
             } else {
@@ -706,6 +717,9 @@ impl World {
             word_since: self.now,
             added: self.now,
             slot_since: None,
+            named_since: None,
+            was_named: false,
+            looked_at: false,
             late: false,
             slotless,
             asked: 0,
@@ -879,6 +893,12 @@ impl World {
                 self.close_client(who);
             }
         }
+        let looks = |world: &Self| {
+            world
+                .index()
+                .map_or(0, |index| world.h.conductor.publications[index].claim_looks.count)
+        };
+        let looked = looks(self);
         self.driving(true);
         if self.whole {
             self.whole_cycle();
@@ -887,6 +907,11 @@ impl World {
             self.h.conductor.keep_publications(self.now);
         }
         self.driving(false);
+        if looks(self) != looked {
+            for actor in &mut self.actors {
+                actor.looked_at |= actor.named_since.is_some();
+            }
+        }
         if let Some(index) = self.index() {
             let limit = self.h.conductor.publications[index].limit.get();
             for actor in &self.actors {
@@ -1524,7 +1549,7 @@ fn by_chance_of(seed: u64, broken: &'static str, twins: bool) -> (bool, BTreeSet
 
 /// Seeds from `SEARCH_SEED` on, `SEARCH_RUNS` of them.
 fn known(fault: &str) -> bool {
-    fault == JOINING || fault.starts_with('[')
+    fault == JOINING || fault == LEAVING || fault.starts_with('[')
 }
 
 fn seeds(what: &str, broken: &'static str, runs: u64, first: bool) -> usize {
@@ -1599,6 +1624,10 @@ fn two_of_one_client_by_chance() {
 /// once the slots of both were there to see; while one has none, the draft's rule holds.
 #[test]
 fn a_client_with_two_publishers_goes() {
+    assert_eq!(two_of_one_client_that_goes("of one client", ""), 0);
+}
+
+fn two_of_one_client_that_goes(what: &str, broken: &'static str) -> usize {
     let mut found: BTreeMap<String, (usize, String)> = BTreeMap::new();
     let (mut runs, mut red) = (0, 0);
     for first in [None, Some(0), Some(2), Some(5)] {
@@ -1607,7 +1636,7 @@ fn a_client_with_two_publishers_goes() {
                 for late in [0, 3, 12, 20] {
                     for stands in [false, true] {
                         let name = format!("of-one-{:?}", std::thread::current().id());
-                        let mut world = World::new(&name, false, "");
+                        let mut world = World::new(&name, false, broken);
                         let one = || vec![Op::Offer(50)];
                         world.add(192, 0, one(), false);
                         while !world.actors[0].filled {
@@ -1667,11 +1696,11 @@ fn a_client_with_two_publishers_goes() {
             }
         }
     }
-    println!("of one client: {runs} runs, {red} red");
+    println!("{what}: {runs} runs, {red} red");
     for (fault, (times, example)) in found {
-        println!("of one client:   {times} x {fault}; first: {example}");
+        println!("{what}:   {times} x {fault}; first: {example}");
     }
-    assert_eq!(red, 0);
+    red
 }
 
 /// Ten times as many, in four parts.
@@ -2255,6 +2284,186 @@ insides! {
     inside_a_late_close LATE_CLOSES
 }
 
+/// What the first publisher does in the claim at which the reader stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum First {
+    Dies,
+    Forgets,
+    Lives,
+}
+
+/// What the driver does while the one that joins goes on inside it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Meets {
+    Look(usize),
+    /// The first one's client is closed, the second's, or both, the second's last.
+    FirstCloses,
+    SecondCloses,
+    BothClose,
+    /// The second's client went at the first look.
+    LookAfterItWent,
+    /// A third one joins.
+    Join,
+}
+
+/// A second publisher is registered and has taken `stop` steps of its own, to its slot and
+/// on, and takes `steps` more at one step of the driver.
+#[derive(Clone, Copy, Debug)]
+struct Joining {
+    first: First,
+    /// It is registered after so many looks.
+    after: usize,
+    /// The driver cannot ask whether its client lives: the lock's file has no name.
+    unasked: bool,
+    meets: Meets,
+    stop: usize,
+    point: usize,
+    steps: usize,
+}
+
+#[allow(clippy::type_complexity)]
+fn joining(case: Joining, broken: &'static str) -> Option<(Option<&'static str>, BTreeSet<String>)> {
+    let name = format!("joining-{:?}", std::thread::current().id());
+    let mut world = World::new(&name, false, broken);
+    let after = if case.first == First::Forgets { After::Forget } else { After::Commit };
+    world.add(192, 0, vec![Op::Claim(20, after)], false);
+    while !world.actors[0].filled {
+        world.step(0);
+        world.pass(SECOND / 500);
+    }
+    while world.actors[0].at != Some("in the claim") {
+        world.step(0);
+    }
+    match case.first {
+        First::Dies => world.kill(0),
+        First::Lives => {}
+        First::Forgets => {
+            while !world.actors[0].gone && world.actors[0].at != Some("rests") {
+                world.step(0);
+            }
+        }
+    }
+    let looks = match case.meets {
+        Meets::Look(looks) => looks,
+        _ => 15,
+    };
+    for look in 0..looks {
+        if look == case.after {
+            world.add(0, 0, vec![Op::Offer(50), Op::Claim(30, After::Commit)], false);
+            for _ in 0..case.stop {
+                world.step(1);
+            }
+            if matches!(world.actors[1].at, Some("rests")) || world.actors[1].gone {
+                return None;
+            }
+            if case.unasked {
+                let path = world.h.conductor.client_lock_path(world.actors[1].client);
+                std::fs::remove_file(path).expect("its name goes");
+            }
+            if case.meets == Meets::LookAfterItWent {
+                world.close_client(1);
+            }
+        }
+        world.pass(SECOND);
+    }
+    if case.meets == Meets::BothClose {
+        world.close_client(0);
+    }
+    world.arm(1, case.point, case.steps);
+    match case.meets {
+        Meets::Look(_) | Meets::LookAfterItWent => world.pass(SECOND),
+        Meets::FirstCloses => world.close_client(0),
+        Meets::SecondCloses | Meets::BothClose => world.close_client(1),
+        Meets::Join => {
+            if world.open() {
+                world.share();
+                if !world.open() {
+                    world.other = None;
+                }
+            }
+        }
+    }
+    let hit = world.disarm();
+    for _ in 0..3 {
+        world.pass(SECOND);
+        world.talk();
+    }
+    world.judge();
+    Some((hit, world.findings()))
+}
+
+fn joinings(what: &str, first: First, broken: &'static str) -> usize {
+    let mut found: BTreeMap<String, (usize, String)> = BTreeMap::new();
+    let mut at: BTreeMap<&'static str, usize> = BTreeMap::new();
+    let (mut runs, mut red) = (0, 0);
+    let began = std::time::Instant::now();
+    for meets in [
+        Meets::Look(14),
+        Meets::Look(15),
+        Meets::FirstCloses,
+        Meets::SecondCloses,
+        Meets::BothClose,
+        Meets::LookAfterItWent,
+        Meets::Join,
+    ] {
+        for after in [0, 1, 13] {
+            for unasked in [false, true] {
+                'stops: for stop in 0..12 {
+                    for steps in [1, 2, 4, 8] {
+                        for point in 0.. {
+                            let case = Joining { first, after, unasked, meets, stop, point, steps };
+                            let Some((hit, bad)) = joining(case, broken) else {
+                                break 'stops;
+                            };
+                            let Some(hit) = hit else { break };
+                            runs += 1;
+                            *at.entry(hit).or_default() += 1;
+                            red += usize::from(!bad.iter().all(|fault| known(fault)));
+                            for fault in bad {
+                                let example = format!("{case:?} at \"{hit}\"");
+                                found.entry(fault).or_insert((0, example)).0 += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!("{what}: {runs} runs, {red} red after {:?}; the driver's steps {at:?}", began.elapsed());
+    for (fault, (times, example)) in found {
+        println!("{what}:   {times} x {fault}; first: {example}");
+    }
+    assert!(runs > 0, "{what}: no run");
+    red
+}
+
+#[test]
+fn one_joins_beside_one_that_died() {
+    assert_eq!(joinings("joins, the first died", First::Dies, ""), 0);
+}
+
+#[test]
+fn one_joins_beside_one_that_forgot() {
+    assert_eq!(joinings("joins, the first forgot", First::Forgets, ""), 0);
+}
+
+#[test]
+fn one_joins_beside_one_that_lives() {
+    assert_eq!(joinings("joins, the first lives", First::Lives, ""), 0);
+}
+
+/// Who stands is asked before the place at a join. Who had no slot in fifteen looks stood
+/// there either way.
+#[test]
+fn order_who_stands_at_a_join() {
+    let rule = "the place before who stands";
+    let mut red = inside("order at a join", &[JOINS], rule, false);
+    for first in [First::Dies, First::Lives] {
+        red += joinings("order at a join, one joins", first, rule);
+    }
+    assert_eq!(red, 0);
+}
+
 /// The driver's reads in another order, or one of them left out: is a fault found?
 macro_rules! orders {
     ($($name:ident $part:ident $red:literal $rule:literal)*) => {
@@ -2483,6 +2692,15 @@ fn traces() {
 /// The search goes without `rule` and has to find a fault.
 fn finds(rule: &'static str) {
     let what = format!("without \"{rule}\"");
+    if rule == "the slot names its registration" {
+        // One client with one publisher does not show it.
+        let red = two_of_one_client_that_goes(&what, rule);
+        let bad = |seed: &u64| by_chance_of(*seed, rule, true).1.iter().any(|fault| !known(fault));
+        let twins: Vec<u64> = (1..=8_000).filter(bad).collect();
+        println!("{what}: {red} red, and the seeds {twins:?}");
+        assert!(red > 0 && !twins.is_empty());
+        return;
+    }
     if seeds(&what, rule, 4_000, true) > 0 {
         return;
     }
@@ -2545,6 +2763,11 @@ fn one_run() {
     let then = THENS[number(3)];
     println!("{case:?}, step {}, {then:?}", number(2));
     println!("{:?}", scene(&case, number(2), then, ""));
+}
+
+/// Whether the slot says whose it is, by the registration where it has one.
+fn is_named(log: &LogBuffers, slot: usize, registration_id: i64) -> bool {
+    log.publishers().any(|it| it.index == slot && it.registration_id == Some(registration_id))
 }
 
 /// The publisher of a registration, with a slot.
