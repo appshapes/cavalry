@@ -23,6 +23,10 @@ use cavalry_shm::counters::CountersReader;
 use cavalry_shm::counters::generated::SUBSCRIPTION_POSITION;
 
 mod ports;
+#[allow(
+    dead_code,
+    reason = "this test holds logs back, and cuts nobody off and counts nothing"
+)]
 mod relay;
 use ports::free_ports;
 use relay::{Faults, Relay};
@@ -174,9 +178,12 @@ fn a_voter_with_a_longer_log_that_hears_one_candidate_leads_in_the_end() {
         LONG,
         |one| one[0].module.election_state() == ElectionState::CandidateBallot,
     );
-    // Its requests leave in this cycle, and what was sent arrives.
-    members[candidate].module.do_work().expect("a duty cycle");
-    std::thread::sleep(Duration::from_millis(50));
+    // It alone runs until each request has left and arrived. A publication can refuse one,
+    // and the candidate sends it on a later cycle.
+    for _ in 0..50 {
+        members[candidate].module.do_work().expect("a duty cycle");
+        std::thread::sleep(Duration::from_millis(1));
+    }
     for member in back.iter_mut().chain(members.iter_mut()) {
         member.module.do_work().expect("a duty cycle");
     }
