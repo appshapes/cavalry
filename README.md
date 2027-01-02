@@ -180,6 +180,11 @@ client of any language works with this driver, and each client's README says how
 install its package. A client's package does not hold the driver: one driver serves
 every client on a host ([ADR 0196](docs/decisions/0196-ship-the-driver-as-one-release-file-for-each-platform.md)).
 
+The program above does not look at what `poll` returns, because its publisher is open in
+the same process. Across hosts a program looks: a `poll` of −1 is a report, such as a
+publisher whose host went away, and
+[the client's README](clients/python/README.md#when-an-image-goes) says how to read it.
+
 The first release is 0.1.0. Each release attaches the two release files and their
 `.sha256` files to its GitHub Release. Before a release, `just quickstart` runs
 this path from a release file and a wheel it builds from the checkout, in the places the

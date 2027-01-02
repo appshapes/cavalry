@@ -66,7 +66,7 @@ var codeNames = map[int64]string{
 	cavalry.PublicationMaxPositionExceeded: "MAX_POSITION_EXCEEDED", cavalry.PublicationError: "ERROR",
 }
 
-// faultCodes checks the four faults a poll stops on against the codes
+// faultCodes checks the faults a poll stops on against the codes
 // spec/vectors/c-abi.json gives them: the package maps each, 123, an image the driver
 // could not make, among them (ADR 0190). run.sh runs this from conformance/go.
 func faultCodes() {
@@ -88,6 +88,8 @@ func faultCodes() {
 		{"CAVALRY_ERR_FAULT_IMAGES_FULL", cavalry.ErrFaultImagesFull},
 		{"CAVALRY_ERR_FAULT_CLOSED", cavalry.ErrFaultClosed},
 		{"CAVALRY_ERR_FAULT_IMAGE_REFUSED", cavalry.ErrFaultImageRefused},
+		{"CAVALRY_ERR_FAULT_IMAGE_UNREAD", cavalry.ErrFaultImageUnread},
+		{"CAVALRY_ERR_FAULT_IMAGE_END_NOT_SEEN", cavalry.ErrFaultImageEndNotSeen},
 	}
 	given := make([]string, 0, len(codes))
 	for _, c := range codes {

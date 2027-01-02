@@ -69,15 +69,17 @@ public final class Quickstart {
     static final int REPLAY_STREAM = 2001;
     static final long WAIT_NANOS = 10_000_000_000L;
 
-    /** The four faults a poll stops on, as spec/vectors/c-abi.json gives their codes: the
+    /** The faults a poll stops on, as spec/vectors/c-abi.json gives their codes: the
      * package maps each, 123, an image the driver could not make, among them (ADR 0190).
      * run.sh runs this from the repository's root. The file is generated with one define to
      * a line, {@code "NAME": value}, which the pattern reads without a JSON library. */
     static void faultCodes() throws java.io.IOException {
         String vectors = Files.readString(Path.of("spec", "vectors", "c-abi.json"));
         String[] names = {"CAVALRY_ERR_FAULT_IMAGE", "CAVALRY_ERR_FAULT_IMAGES_FULL", "CAVALRY_ERR_FAULT_CLOSED",
-                          "CAVALRY_ERR_FAULT_IMAGE_REFUSED"};
-        int[] codes = {Abi.ERR_FAULT_IMAGE, Abi.ERR_FAULT_IMAGES_FULL, Abi.ERR_FAULT_CLOSED, Abi.ERR_FAULT_IMAGE_REFUSED};
+                          "CAVALRY_ERR_FAULT_IMAGE_REFUSED", "CAVALRY_ERR_FAULT_IMAGE_UNREAD",
+                          "CAVALRY_ERR_FAULT_IMAGE_END_NOT_SEEN"};
+        int[] codes = {Abi.ERR_FAULT_IMAGE, Abi.ERR_FAULT_IMAGES_FULL, Abi.ERR_FAULT_CLOSED, Abi.ERR_FAULT_IMAGE_REFUSED,
+                       Abi.ERR_FAULT_IMAGE_UNREAD, Abi.ERR_FAULT_IMAGE_END_NOT_SEEN};
         List<String> given = new ArrayList<>();
         for (int i = 0; i < names.length; i++) {
             Matcher define = Pattern.compile("\"" + names[i] + "\": (-?\\d+),?$", Pattern.MULTILINE).matcher(vectors);
