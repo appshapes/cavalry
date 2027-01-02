@@ -177,13 +177,14 @@ function main() {
   for (let i = 0; i < 20; i++) openLog(client, 0).close();
   if (client.isClosed) fail(`a log opened and closed with no poll between closed its client: ${client.closed()}`);
 
-  // A log whose own image faults (ADR 0080). The log's replay plays into a log buffer of its
-  // own, the one file that appears under the member's `publications/` when the log is opened.
-  // Before any poll of the log, the round changes one byte of the entry the replay wrote
-  // there, its frame's version, to one no reader accepts (spec/frame.md, "What a reader
-  // rejects"). The poll that reads the frame returns -1 with the fault, once; `fault()`
-  // answers it until the next poll; and `faulted()` answers it from that poll on, the same
-  // code, session and position, whatever is polled after.
+  // A log whose own image faults (ADR 0080). The log's replay plays into a log buffer of
+  // its own, the one file that appears under the member's `publications/` when the log is
+  // opened. Before any poll of the log, the round changes the term id of the entry the
+  // replay wrote there to the one three terms on, which is what a partition holds when the
+  // log went on without its reader (spec/log-buffer.md, "A reader the driver no longer
+  // counts"; ADR 0232). The poll that reads the frame returns -1 with the fault, once;
+  // `fault()` answers it until the next poll; and `faulted()` answers it from that poll on,
+  // the same code, session and position, whatever is polled after.
   const publications = path.join(memberDir, "publications");
   const before = new Set(fs.readdirSync(publications));
   const damaged = openLog(client, 0);
@@ -201,7 +202,10 @@ function main() {
     if (Date.now() > wrote) fail(`the replay wrote no frame at position 0 of ${replayed[0]} within ${WAIT_MS / 1000} s`);
     sleep(IDLE_MS);
   }
-  fs.writeSync(replayLog, Buffer.from([9]), 0, 1, 4); // the frame's version byte
+  const termId = Buffer.alloc(4);
+  fs.readSync(replayLog, termId, 0, 4, 20);
+  termId.writeInt32LE((termId.readInt32LE(0) + 3) | 0, 0);
+  fs.writeSync(replayLog, termId, 0, 4, 20);
   fs.closeSync(replayLog);
   const delivered = [];
   const count = (body, header, position) => { delivered.push(position); };
