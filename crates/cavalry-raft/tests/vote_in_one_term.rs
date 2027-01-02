@@ -14,10 +14,10 @@
 //! In a new cluster every log is empty and no log is heard, so a member did not
 //! withhold there, and the case was never asked. A member that lost its log in the
 //! cluster's first ballot then voted a second time in that term (work item 476, lost-log
-//! search seed 804). Now a member that holds nothing, its log empty and no candidate
-//! term stored, withholds too until every voter has reported, and votes by the case
-//! whether it withholds or not; and it stands in the term above each term named, so
-//! the vote it gives itself keeps the term condition too (ADR 0174).
+//! search seed 804). Now a member whose log is empty withholds too until every voter has
+//! reported, and votes by the case whether it withholds or not (ADR 0174, ADR 0229). One
+//! that stores no candidate term either stands in the term above each term named, so the
+//! vote it gives itself keeps the term condition too (ADR 0174).
 //!
 //! [`Io`]: cavalry_raft::Io
 
@@ -280,15 +280,15 @@ fn a_member_of_a_new_cluster_that_has_heard_every_voter_votes() {
     assert_eq!(member.counts().votes_withheld, 0);
 }
 
-/// A member that voted holds a candidate term, so it is not held back by work item
-/// 476's rule though its log is empty (ADR 0174). A new cluster's member hears both
-/// voters and votes for member 1 in term 0, storing the term; member 1 leads, and stops
-/// before its new leadership term reaches the member. Its ballot ends with no leader word,
-/// and it canvasses again and hears member 0, the leader being gone. It votes for
-/// member 0's request in term 1, as before the rule: a member that remembers its vote
-/// cannot vote twice in a term, so it need not wait for the leader that stopped.
+/// A member whose log is empty counts a voter as heard for as long as its election lasts
+/// (ADR 0174, ADR 0229). A new cluster's member hears both voters and votes for member 1
+/// in term 0, storing the term; member 1 leads, and stops before its new leadership term
+/// reaches the member. Its ballot ends with no leader word, and it canvasses again in the
+/// same election and hears member 0, the leader being gone. It votes for member 0's
+/// request in term 1: member 1 reported in this election, and no log. Started again, it
+/// would wait for member 1 (`empty_log_waits.rs`).
 #[test]
-fn a_member_that_voted_holds_a_candidate_term_and_votes_without_the_stopped_leaders_report() {
+fn a_member_that_voted_votes_again_in_the_election_in_which_the_stopped_leader_reported() {
     let mut io = Stub::new();
     let mut member = wiped(3, &mut io);
     for voter in [0, 1] {
@@ -317,7 +317,7 @@ fn a_member_that_voted_holds_a_candidate_term_and_votes_without_the_stopped_lead
     assert_eq!(
         member.voters_unheard(),
         0,
-        "it holds a candidate term: it waits for none"
+        "both others reported in this election: it waits for none"
     );
     io.clear();
     member
