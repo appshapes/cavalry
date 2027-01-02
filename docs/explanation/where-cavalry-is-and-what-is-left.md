@@ -230,8 +230,8 @@ and cuts, a cluster can stay without a leader for a minute or longer, or until a
 acts, and in some cases no step is known. Some of them can lose a committed entry, or leave
 a member with entries that the cluster does not have, and each of those says so. They were
 found in the code of 0.1.0 before its release, and work items 807, 808, 824, 847, 850, 851,
-862, 899 and 908 have the evidence. The first two were known on 2026-12-31, and the others were
-found on 2027-01-01 and 2027-01-02.
+862, 899, 907 and 908 have the evidence. The first two were known on 2026-12-31, and the
+others were found on 2027-01-01 and 2027-01-02.
 
 - **A leader whose log directory has no room stays leader, and the cluster commits
   nothing until you stop that member.**
@@ -272,6 +272,10 @@ found on 2027-01-01 and 2027-01-02.
   caught up with a leader. When every voter is in that state, nothing ends it by itself.
   The one step is a new cluster, which gives up everything committed. Work item 859 is to
   bring a better one.
+- **A member whose log is empty can go on without a leader after it heard a term from a
+  voter that has lost its log since.** Starting that member again ends it: [When it does
+  not work](../how-to/run-a-cluster.md#when-it-does-not-work), under `WARN
+  cluster.leaders_withheld`. Work item 907.
 - **A member does not see every cut of its log.** It starts and votes as if it had lost
   nothing after a recording of its log was truncated or purged, after its newest segment
   files were removed by hand, after a first recording was deleted that reached past the

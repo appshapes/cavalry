@@ -127,7 +127,12 @@ reports it running with a new pid.
   crashed: its counters are still readable, and the next `cavalry run` takes the
   directory over at once and makes its files anew. Or its process is alive and
   stopped or stalled: `cavalry run` then answers `driver-active` with its pid, as the
-  first entry says.
+  first entry says. Or nothing is wrong, and the host's clock was set forward by more
+  than ten seconds just then, or the host woke from a suspend that long: the heartbeat
+  looks that old until the driver's next cycle, about a millisecond. Run `cavalry doctor`
+  again, and the second look is right. A client that connects in that moment is refused
+  with `driver-timeout` for the same reason, and its second try is right too. A client
+  that is open already stays open. No counter shows such a step yet (work item 285).
 - **A warning per counter.** Every static counter with a non-empty `doctor` text in
   `counters.toml` is reported when it is above 0, with that text, which says what the
   operator does next; [the counters reference](../reference/counters.md) lists them.
