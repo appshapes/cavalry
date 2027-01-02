@@ -96,6 +96,17 @@ fn run_until(
     }
 }
 
+/// Runs the duty cycles of `member` alone until `done`, or for 200 ms.
+fn work_until(member: &mut Member, done: impl Fn(&Member) -> bool) {
+    for _ in 0..200 {
+        member.module.do_work().expect("a duty cycle");
+        if done(member) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 /// How many images of consensus streams the member's driver holds.
 fn consensus_images(member: &Member) -> usize {
     let counters = CountersReader::open(&member.dir).expect("the counters file opens");
@@ -222,14 +233,21 @@ fn leads_where_the_scene_is_made(voters: i32, attempt: u32) -> bool {
         members[candidate].module.do_work().expect("a duty cycle");
         std::thread::sleep(Duration::from_millis(1));
     }
-    for member in back.iter_mut().chain(members.iter_mut()) {
-        member.module.do_work().expect("a duty cycle");
+    // The old leader votes against it, and it reads that vote before any other: with a
+    // quorum's votes and no word of the old leader it would lead at once.
+    let voted = |back: &Member| back.module.counts().votes_against == 1;
+    let lost = |one: &Member| one.module.election_state() == ElectionState::Canvass;
+    work_until(&mut back[0], voted);
+    work_until(&mut members[candidate], lost);
+    // The others find its request, vote for it, and wait for it.
+    for at in (0..members.len()).filter(|&at| at != candidate) {
+        members[at].module.do_work().expect("a duty cycle");
     }
-    // The old leader has voted against it, and the others wait for it. Of three, two are
-    // enough: the third then canvasses once, and the next request takes it.
+    // Of three that wait, two are enough: the third then canvasses once, and the next
+    // request takes it.
     let waiting = |m: &&Member| m.module.election_state() == ElectionState::FollowerBallot;
     let waiting = members.iter().filter(waiting).count();
-    if back[0].module.counts().votes_against != 1 || waiting < (others - 1).min(2) {
+    if !voted(&back[0]) || !lost(&members[candidate]) || waiting < (others - 1).min(2) {
         members.into_iter().chain(back).for_each(stop);
         return false;
     }

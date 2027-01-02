@@ -317,9 +317,9 @@ others were found on 2027-01-01 and 2027-01-02.
   ended. Work item 882 is to make the state in a test and to write the step.
 - **A leader that comes back while another voter is stopped can be waited for, a minute or
   longer.** It needs a leader that stops while it holds an entry no other member has, and
-  that is back about 10 s later, as the others begin to vote. It votes against every other candidate then,
-  and a member that has just started stands at once only when it has heard every voter.
-  While one is stopped it waits 60 s, and 60 s more for each ballot that it loses to
+  that is back about 10 s later, as the others begin to vote. Its log is the longest, so
+  it votes against the others. And a member that has just started stands at once only when
+  it has heard every voter. While one is stopped it waits 60 s, and 60 s more for each ballot that it loses to
   another candidate. In 139 of 140 cases in memory a leader came within 60.5 s, and in one
   after 120.6 s. Start the stopped voter, and the wait ends. Nothing committed is lost.
   Work item 953 is to shorten it. With every voter running and messages of up to 200 ms, a
@@ -329,8 +329,7 @@ others were found on 2027-01-01 and 2027-01-02.
   leader.** A vote then misses its ballot, which lasts 1 s. In memory every cluster tried
   elected within 30 s while messages took at most 500 ms, and within 36 s at 700 ms. With
   messages of up to 1 s, 4 of 300 had no leader after a minute, and with up to 2 s, 259 of
-  300. Nothing committed is lost. Put the voters where messages between
-  them take less.
+  300. Nothing committed is lost. Put the voters where messages between them take less.
 - **A cluster of five can elect no leader, or commit nothing, while two members are
   stopped and a third has an empty log directory.** It is so when the two were stopped
   before the third started, and also where one link is about 100 ms slower than the
