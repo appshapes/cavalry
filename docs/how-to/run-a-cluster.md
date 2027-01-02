@@ -177,6 +177,9 @@ committed once a quorum, two of three, has it on disk.
    rm -rf /tmp/cavalry-member-0 /tmp/cavalry-member-0-log /tmp/cavalry-member-1 /tmp/cavalry-member-1-log /tmp/cavalry-member-2 /tmp/cavalry-member-2-log
    ```
 
+   The command removes the six directories of step 3 with every recording in them. Another
+   cluster on this host that was made at the same paths loses its log too.
+
    Without the `rm`, the members start again on the log they kept, as step 7
    shows, and the positions below are higher. Stop the leader that `doctor` names.
    The two followers hear nothing from it for 10 s, the leader heartbeat timeout, and
