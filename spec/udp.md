@@ -335,6 +335,13 @@ the sender position and L the sender limit:
    arrived, after a heartbeat interval without a data frame sent, a heartbeat; before
    it, only setup frames go, so that a receiver's ask for a setup is answered by a setup
    frame and not by more heartbeats.
+   The first heartbeat with EOS does not wait for the interval: it goes in the duty
+   cycle in which the closed publication's sender position reaches the end of stream
+   position, or in which the sender takes the close when the position is there already,
+   and those after it follow at the interval. This step comes before the end of the
+   linger is looked at, so that for a stream that was sent whole within its linger at
+   least one has been sent (ADR 0221). One that the socket refuses waits for the
+   interval, as step 2 says of every heartbeat.
 4. **Retransmit.** On a NAK for this publication whose term id and offset name a
    position in the resend window, from p − term length ÷ 2 − the longest message up to
    but not including p, the frames of the range it names, from the term, in datagrams
