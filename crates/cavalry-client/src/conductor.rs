@@ -56,6 +56,21 @@ pub(crate) const NO_PENDING: i64 = -1;
 /// the rest is room for an answer that arrives after its caller gave up.
 pub(crate) const RESPONSE_QUEUE: usize = 4;
 
+/// The driver's bound on publications: every registration of every client together, shared
+/// or not (`spec/client-protocol.md`, "Sizes"). An `add publication` past it the driver
+/// refuses with error code 10, and the client keeps nothing of it.
+///
+/// It is also how many registrations a client keeps for the commands that name one,
+/// `Cavalry::publications`. Each add first forgets those whose handle has gone. Each
+/// handle that is left has a registration that the driver counts, so the list is not
+/// full when the driver has room for one more. But the driver ends a publication whose
+/// log is damaged and forgets its registrations, while its handles may stay. For a
+/// client that holds such handles the list can be full: the add then forgets the oldest,
+/// and the publication is added all the same. What is lost is the way from a publication's
+/// id to that handle's own registration: a destination added by that id is then refused
+/// with code 3, unless the id is the registration's own.
+pub(crate) const MAX_PUBLICATIONS: usize = 1024;
+
 /// The driver's bound on subscriptions, those of every client together
 /// (`spec/client-protocol.md`, "Sizes"): an `add subscription` past it the driver
 /// refuses with error code 10. The conductor's registry holds one more,

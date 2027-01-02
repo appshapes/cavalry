@@ -262,7 +262,7 @@ fn shared_publications_share_a_session_and_exclusive_ones_do_not() {
     driver.close().expect("the driver closes");
 }
 
-/// Polls until the one image of `subscription` is there, or has gone without a fault.
+/// Polls `subscription` until it has `count` images, without a fault: `what` is waited for.
 fn wait_for_images(subscription: &mut Subscription, count: usize, what: &str) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while subscription.image_count() != count {
