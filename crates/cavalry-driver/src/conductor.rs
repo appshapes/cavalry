@@ -16458,6 +16458,50 @@ mod replay {
         assert!(left.iter().all(|entry| entry.client_id == CLIENT));
     }
 
+    /// QA, evidence only: the holder's process ended, and its client's time runs out before
+    /// the fifteenth look, as it does by itself. With `full`, the list of the clients that
+    /// have gone has no place for it: their processes live. It is dead all the same, so its
+    /// claim is padded and the stream goes on.
+    fn qa_the_holder_is_dead_when_its_time_runs_out(full: bool) {
+        let (mut h, _held, _other) =
+            joined_past_an_open_claim(&format!("open-claim-gone-full-{full}"));
+        let now = h.now;
+        let lock = living(&mut h, HELD);
+        let clients = i64::try_from(spec::MAX_CLIENTS).expect("small");
+        let mut others = Vec::new();
+        if full {
+            for client_id in 10_000..10_000 + clients {
+                others.push(living(&mut h, client_id));
+                h.conductor.remove_client(client_id, now);
+            }
+            assert_eq!(h.conductor.gone.len(), spec::MAX_CLIENTS);
+        }
+        drop(lock);
+        h.conductor.remove_client(HELD, now);
+        looks(&mut h, now, 0);
+        for look in 1..=3 {
+            h.conductor
+                .keep_publications(now + spec::nanos(spec::CLAIM_LOOK_INTERVAL * (spec::CLAIM_LOOKS + look)));
+        }
+        let statics = &h.conductor.statics;
+        let found = (
+            statics.publication_closed_over_claim.get(),
+            statics.publication_unblocked.get(),
+        );
+        assert_eq!(found, (0, 1), "ended over a claim, padded");
+        drop(others);
+    }
+
+    #[test]
+    fn qa_the_holder_is_dead_when_its_time_runs_out_and_there_is_a_place() {
+        qa_the_holder_is_dead_when_its_time_runs_out(false);
+    }
+
+    #[test]
+    fn qa_the_holder_is_dead_when_its_time_runs_out_and_the_list_is_full() {
+        qa_the_holder_is_dead_when_its_time_runs_out(true);
+    }
+
     /// Two publishers of one client, one after the other without a slot, and neither for
     /// fifteen looks: they do not add up to one that stood still (work item 918, seed 6551
     /// of its search).
