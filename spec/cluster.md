@@ -2907,6 +2907,11 @@ that is a member, a client or a service that stopped or was cut off. What each r
 | a client that connects a session | goes on, and the session connect timeout turns it to the next member | the same |
 | a client, on its session's response channel | tells its caller, and the session stays open | goes on, and waits for the next leader ("Sessions") |
 
+An image that a member could not begin to read, one beyond the 256 of its subscription or one
+whose log the driver had removed, goes the same way: the member goes on, and counts it in
+`cluster.images_beyond_bound` or `cluster.images_gone` ("Counters"; ADR 0223). A load of a
+snapshot ends with nothing read when that image was its own replay's.
+
 A member takes what it did not read as not sent. The timeouts of "Values" act on a peer
 that is silent, and a follower whose leader's log image went holds an election, as "Roles
 and the election" says. A session message is not committed by being sent, and a service

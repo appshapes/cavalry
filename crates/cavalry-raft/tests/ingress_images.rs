@@ -12,7 +12,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use cavalry_client::{Cavalry, MAX_IMAGES, Publication};
-use cavalry_driver::Driver;
+use cavalry_driver::{Driver, IdleStrategy, Idler};
 use cavalry_proto::cluster::{CONSENSUS_STREAM_ID, INGRESS_STREAM_ID};
 use cavalry_raft::{ConsensusModule, ElectionState, Role};
 use cavalry_shm::counters::CountersReader;
@@ -81,14 +81,16 @@ struct Ran {
     given_up: bool,
 }
 
-/// Runs the member as `cavalry run` does (`spawn_member` of the command): a cycle that
-/// faults is tried again after 100 ms, and the member is given up after 10 s of cycles
-/// that fail on end.
+/// Runs the member as `cavalry run` does (`spawn_member` of the command): after a cycle
+/// that found no work it idles by the default strategy, the backoff, which parks for up to
+/// 1 ms. A cycle that faults is tried again after 100 ms, and the member is given up after
+/// 10 s of cycles that fail on end.
 fn run(mut module: ConsensusModule, stop: &AtomicBool, seen: &Seen) -> Ran {
     let mut ran = Ran {
         faults: Vec::new(),
         given_up: false,
     };
+    let mut idler = Idler::new(IdleStrategy::Backoff);
     let mut failing_since: Option<Instant> = None;
     while !stop.load(Ordering::Acquire) {
         match module.do_work() {
@@ -98,7 +100,9 @@ fn run(mut module: ConsensusModule, stop: &AtomicBool, seen: &Seen) -> Ran {
                     && module.election_state() == ElectionState::Closed;
                 seen.leads.store(leads, Ordering::Release);
                 if work == 0 {
-                    std::thread::sleep(Duration::from_micros(200));
+                    idler.idle();
+                } else {
+                    idler.reset();
                 }
             }
             Err(error) => {
@@ -271,10 +275,12 @@ fn a_leader_goes_on_when_one_publication_too_many_reaches_its_ingress() {
     a_leader_with_publications_beyond_its_images("one", 1);
 }
 
-/// A burst of them, more than wait for a subscription between two polls.
+/// A burst of them. A poll passes over one image, so a member that idled after each would
+/// take out fewer than arrive: the 64 that may wait would be there soon, and the next one
+/// would close its client.
 #[test]
 fn a_leader_goes_on_when_a_burst_of_publications_too_many_reaches_its_ingress() {
-    a_leader_with_publications_beyond_its_images("burst", 150);
+    a_leader_with_publications_beyond_its_images("burst", 400);
 }
 
 const CHILD_DIR: &str = "CAVALRY_TEST_HELD_UP_DIR";

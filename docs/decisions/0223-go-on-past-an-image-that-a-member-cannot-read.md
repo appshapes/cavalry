@@ -24,6 +24,11 @@ publications. A member that ends at a bound breaks invariant 3.
 the images beyond the 256, and `cluster.images_gone` those that were gone. The duty cycle
 does not fail, so there is no pause, and the next poll goes on.
 
+**An image that is passed over counts as work of the duty cycle,** as does one of ADR 0190
+or ADR 0220. A poll takes one such image and reads no message. A cycle that said it had done
+nothing would let `cavalry run` idle for up to 1 ms before the next image, and a burst comes
+faster than that.
+
 The 256 images that were there first are read as before. `cavalry doctor` names each count
 above 0. `spec/cluster.md` states the bound and what the publisher beyond it meets.
 
@@ -58,7 +63,8 @@ later either, when fewer are there: its publisher closes it and adds it again.
 ## Evidence
 
 Runs of 2027-01-01 on a Mac: three members on real drivers, each driven by the rule of
-`cavalry run`, and 256 publications to the leader's ingress endpoint. Two runs without the
+`cavalry run`, but with a sleep of 200 µs after a cycle that did nothing, and 256
+publications to the leader's ingress endpoint. Two runs without the
 decision, and five with it, one of them in a run of the whole test suite. The first run
 without it looked at the cluster as the member was given up, and found no other leader yet.
 Every other run watched for 25 s.
@@ -74,6 +80,15 @@ of 32 bytes taken in 25 s, in the two runs that show it: it is read on. The publ
 that was added last said that it was connected too. Nobody reads it: it had between 961 and
 1,024 taken, and then an offer was refused as back-pressured.
 
+**A burst that `cavalry run` would idle in.** Runs of 2027-01-02 on the same Mac, with the
+backoff that `cavalry run` idles by, up to 1 ms, and 400 publications beyond the 256. They
+were added in 273 to 310 ms, which is 1.3 to 1.5 in a millisecond.
+
+| | Passed over as no work | Passed over as work |
+| --- | --- | --- |
+| Runs | 2 | 2 |
+| The member | its client closed, and it was given up after about 10 s | no fault, the same leader, the count 400 |
+
 **An image that was gone.** A member ran in a process of its own, its driver outside it.
 That process was stopped for about 1 s, while a publication came to its consensus endpoint
 and went, until the driver had freed the image's position counter. Without the decision the
@@ -86,13 +101,15 @@ still five times, for 1.0 to 2.0 s, and a member's duty cycle then failed with `
 
 ## Consequences
 
-- A publication beyond the 256 costs a member one poll and no failed cycle.
+- A publication beyond the 256 costs a member one poll and no failed cycle, and the member
+  does not idle after it.
 - **A burst can still close the member's client,** and the member is then given up. Its
-  queue holds 64 images, and a full one closes the client for good (ADR 0021). In the runs
-  150 publications came in 96 to 740 ms. At the fastest, 64 come in about 41 ms. So a duty
-  cycle that takes longer than that during such a burst, for a slow sync or a throttled
-  CPU, fills the queue, and that holds below 256 images too. This is by reading, and no run
-  shows it. Work item 890 is to mend it.
+  queue holds 64 images, and a full one closes the client for good (ADR 0021). So it takes
+  more than 64 that wait at once. That needs them to come faster than the member's duty
+  cycles pass them over, or a duty cycle that is held up, by a slow sync or a throttled CPU.
+  In the runs 150 publications came in 96 to 740 ms. At the fastest, 64 come in about 41 ms,
+  and a cycle held up for longer than that fills the queue, below 256 images too. This is by
+  reading, and no run shows it. Work item 890 is to mend it.
 - **A session can have a publication that a follower never reads,** when the follower was full
   as the session opened. If that follower leads later, the session's messages go there
   unread, and the session timeout closes it after 10 s. The program connects again. This is

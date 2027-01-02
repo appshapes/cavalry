@@ -175,17 +175,17 @@ pub(crate) fn passed_over<T: Default>(
     polled: Result<T, Fault>,
     reads: &mut ReadCounts,
 ) -> Result<T, Fault> {
-    match polled {
+    let passed = match polled {
         Err(Fault::ImagesFull { .. }) => {
             reads.beyond_bound = reads.beyond_bound.saturating_add(1);
-            Ok(T::default())
+            T::default()
         }
         Err(Fault::Image {
             reason: Fault::GONE,
             ..
         }) => {
             reads.gone = reads.gone.saturating_add(1);
-            Ok(T::default())
+            T::default()
         }
         Err(
             Fault::ImageRefused { .. }
@@ -193,18 +193,31 @@ pub(crate) fn passed_over<T: Default>(
                 reason: Fault::UNREAD | Fault::END_NOT_SEEN,
                 ..
             },
-        ) => Ok(T::default()),
-        other => other,
-    }
+        ) => T::default(),
+        other => return other,
+    };
+    reads.passed = reads.passed.saturating_add(1);
+    Ok(passed)
 }
 
-/// What a member's polls passed over and nothing else counts (ADR 0223).
+/// What a member's polls passed over (ADR 0223).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ReadCounts {
     /// `cluster.images_beyond_bound`.
     pub(crate) beyond_bound: u64,
     /// `cluster.images_gone`.
     pub(crate) gone: u64,
+    /// Every fault that [`passed_over`] passed over, the two above among them. Each was a
+    /// poll that took one fault and read no message, so a duty cycle counts it as work:
+    /// what waits behind it is then read at once, and not after the caller has idled.
+    passed: u64,
+}
+
+impl ReadCounts {
+    /// How many faults were passed over since `before` was read.
+    fn passed_since(&self, before: &Self) -> usize {
+        usize::try_from(self.passed.saturating_sub(before.passed)).unwrap_or(usize::MAX)
+    }
 }
 
 /// Why a consensus module did not start, or stopped.
@@ -3610,6 +3623,8 @@ impl ConsensusModule {
     /// One duty cycle: the consensus messages that have arrived, at most 16, what a
     /// follower's log subscription holds, the core's own cycle, and the counters that
     /// moved. Returns how much it did, 0 for nothing, for the caller's idle strategy.
+    /// An image that a poll passed over is work too, though no message was read: while
+    /// more of them wait, the caller is not to idle between them (ADR 0223).
     /// An error is a step the member cannot go on without; the member stays in the
     /// state it was in, and a later call tries the step again. A consensus message
     /// whose step faults does not take the rest of its batch with it: every message
@@ -3634,6 +3649,7 @@ impl ConsensusModule {
         if let Some(held) = self.held_poll_fault.take() {
             return Err(RaftError::Poll(held));
         }
+        let reads_before = self.io.read_counts;
         let Self {
             core,
             consensus,
@@ -3802,7 +3818,8 @@ impl ConsensusModule {
         written?;
         asked?;
         toggled?;
-        Ok(work + session_work? + snapshot_work? + acks_work? + timers_work?)
+        let passed = self.io.read_counts.passed_since(&reads_before);
+        Ok(work + passed + session_work? + snapshot_work? + acks_work? + timers_work?)
     }
 
     /// Reads the consensus module stream, at most [`SERVICE_ACK_LIMIT`] messages a
@@ -4278,9 +4295,42 @@ mod refusal_tests {
             reads,
             ReadCounts {
                 beyond_bound: 2,
-                gone: 1
+                gone: 1,
+                passed: 3,
             }
         );
+    }
+
+    /// Each fault that is passed over counts once as work of the duty cycle, whatever its
+    /// kind, so that a member that meets many of them does not idle between two (ADR
+    /// 0223). A poll that read, and a fault that fails the cycle, add nothing to it.
+    #[test]
+    fn every_fault_that_is_passed_over_is_work() {
+        let image = |reason| Fault::Image {
+            session_id: 4,
+            position: 4096,
+            reason,
+        };
+        let refused = Fault::ImageRefused {
+            error_code: 10,
+            count: 3,
+        };
+        let mut reads = ReadCounts::default();
+        for fault in [
+            Fault::ImagesFull { session_id: 4 },
+            image(Fault::GONE),
+            refused,
+            image(Fault::UNREAD),
+            image(Fault::END_NOT_SEEN),
+        ] {
+            let before = reads;
+            assert_eq!(passed_over::<usize>(Err(fault), &mut reads), Ok(0));
+            assert_eq!(reads.passed_since(&before), 1, "{fault}");
+        }
+        let before = reads;
+        assert_eq!(passed_over(Ok(7usize), &mut reads), Ok(7));
+        assert!(passed_over::<usize>(Err(image("frame")), &mut reads).is_err());
+        assert_eq!(reads.passed_since(&before), 0);
     }
 
     /// An image the driver refused is passed over as a poll that read nothing, and every
