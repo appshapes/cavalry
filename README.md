@@ -46,9 +46,9 @@ and 0.1.0 does not keep all of it:
   on a network and hosts you trust.
 - **A cluster is not highly available in every way.** A leader whose process ends or
   whose host is lost is replaced in about 11 s, and later when a follower that the
-  quorum needs still has to catch up. When the old leader is back about 10 s after it
-  stopped, as the others begin to vote, the cluster can go without a leader for a minute
-  or longer. A leader stopped any other way, on purpose among them, has no stated bound.
+  quorum needs still has to catch up. Where messages between the members take about a
+  second, a cluster can stay without a leader. A leader stopped any other way, on purpose
+  among them, has no stated bound.
   A cluster of one member commits nothing: run three. [Known limits of a
   cluster](docs/explanation/where-cavalry-is-and-what-is-left.md#known-limits-of-a-cluster)
   has these cases and more, and a link to what to do. A leader whose log directory has

@@ -32,6 +32,7 @@ cavalry-raft ingress_images
 cavalry-raft log_directory
 cavalry-raft member_id_hosts
 cavalry-raft module_allocations
+cavalry-raft outvoted_drivers
 cavalry-raft partition
 cavalry-raft restart
 cavalry-raft snapshot
