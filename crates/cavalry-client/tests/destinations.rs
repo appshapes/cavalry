@@ -212,6 +212,43 @@ fn a_control_channel_reaches_every_destination_once_and_in_order() {
     driver.close().expect("closes");
 }
 
+/// A publisher that joined a publication changes its destinations as the first one does,
+/// by the registration id that both handles give, and a client without a publisher there
+/// does not (`spec/client-protocol.md`, "Commands"; work item 926). When the client has
+/// two handles and closes one, the other still does.
+#[test]
+fn a_publisher_that_joined_adds_and_removes_destinations() {
+    let dir = TestDir::new("joined");
+    let driver = Driver::start(dir.path(), dir.path().join("log")).expect("the driver starts");
+    let mut one = Cavalry::connect_to(dir.path()).expect("connects");
+    let mut other = Cavalry::connect_to(dir.path()).expect("connects");
+    let control = format!(
+        "cavalry:udp?control=127.0.0.1:{}|control-mode=manual",
+        free_port()
+    );
+    let destination = "cavalry:udp?endpoint=127.0.0.1:40123";
+    let first = one.add_publication(&control, 9).expect("a publication");
+    let id = first.registration_id();
+    assert_eq!(code_of(other.add_destination(id, destination)), 3);
+    let joined = other.add_publication(&control, 9).expect("a publication");
+    let again = other.add_publication(&control, 9).expect("a publication");
+    assert_eq!(
+        (joined.registration_id(), again.registration_id()),
+        (id, id)
+    );
+    other.add_destination(id, destination).expect("added");
+    other.remove_destination(id, destination).expect("removed");
+    joined.close().expect("closes");
+    other.add_destination(id, destination).expect("added");
+    again.close().expect("closes");
+    assert_eq!(code_of(other.add_destination(id, destination)), 3);
+    one.remove_destination(id, destination).expect("removed");
+    first.close().expect("closes");
+    other.close().expect("closes");
+    one.close().expect("closes");
+    driver.close().expect("closes");
+}
+
 /// The refusals, through the public API's codes (`spec/client-protocol.md`,
 /// "Commands"): a publication with no control address is code 1, a registration this
 /// client does not hold is code 3, a destination of the other family or one naming
