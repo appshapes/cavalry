@@ -292,4 +292,5 @@ page, before the four, is the book's root, `index.html`, which says what each ki
 - [0234. Have the driver name its log directory in a counter](decisions/0234-have-the-driver-name-its-log-directory-in-a-counter.md)
 - [0236. Have a client remove what it added and no handle can remove](decisions/0236-have-a-client-remove-what-it-added-and-no-handle-can-remove.md)
 - [0237. Clean no place that is not committed](decisions/0237-clean-no-place-that-is-not-committed.md)
+- [0238. Have a candidate that a longer log voted against wait before it stands again](decisions/0238-have-a-candidate-that-a-longer-log-voted-against-wait.md)
 - [0235. Tell no end of a stream whose tail was damaged](decisions/0235-tell-no-end-of-a-stream-whose-tail-was-damaged.md)

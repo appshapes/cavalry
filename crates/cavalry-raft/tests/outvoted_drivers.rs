@@ -1,0 +1,235 @@
+//! Five members over five drivers on the loopback, and a voter with a longer log than any
+//! other that is heard again as one of the others stands for leader (`spec/cluster.md`,
+//! "Roles and the election", state 1; ADR 0238; work item 943).
+//!
+//! The leader appends entries that reach no other member, and stops with its driver. The
+//! four others elect. As the first of them waits out its delay before it stands, nobody
+//! but the test runs a duty cycle: the old leader starts again on its log, its driver
+//! connects, and it hears that one candidate and no other voter. It votes against it. The
+//! others vote for it, and wait for it. From then on every member runs.
+//!
+//! The old leader alone can win, and only once it has heard the three. It hears them once
+//! they have waited the election timeout and canvass again, which the candidate leaves them
+//! the time for. Before ADR 0238 it stood again sooner, the three never canvassed, and
+//! nobody led. `tests/outvoted_candidate.rs` holds the same in memory, over many seeds.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use cavalry_driver::Driver;
+use cavalry_proto::cluster::CONSENSUS_STREAM_ID;
+use cavalry_raft::{ConsensusModule, ElectionState, Role};
+use cavalry_shm::counters::CountersReader;
+use cavalry_shm::counters::generated::SUBSCRIPTION_POSITION;
+
+mod ports;
+#[allow(
+    dead_code,
+    reason = "this test holds logs back, and cuts nobody off and counts nothing"
+)]
+mod relay;
+use ports::free_ports;
+use relay::{Faults, Relay};
+
+const NO_FAULTS: Faults = Faults {
+    drop_every: 0,
+    hold_every: 0,
+};
+
+struct TestDir(PathBuf);
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+struct Member {
+    driver: Driver,
+    module: ConsensusModule,
+    dir: PathBuf,
+}
+
+fn start(dir: &Path, relay: &Relay, id: i32) -> Member {
+    let driver_dir = dir.join(format!("member-{id}"));
+    let log_dir = dir.join(format!("member-{id}-log"));
+    let driver = Driver::start(&driver_dir, &log_dir).expect("the driver starts");
+    let module = ConsensusModule::start(&driver_dir, &log_dir, relay.members_string(id), id)
+        .expect("the member starts");
+    Member {
+        driver,
+        module,
+        dir: driver_dir,
+    }
+}
+
+fn stop(member: Member) {
+    member.module.close().expect("the member closes");
+    member.driver.close().expect("the driver closes");
+}
+
+fn states(members: &[Member]) -> Vec<String> {
+    members.iter().map(|m| format!("{:?}", m.module)).collect()
+}
+
+/// Runs the duty cycles of `members` until `done`, or fails with `what` after `within`.
+fn run_until(
+    members: &mut [Member],
+    what: &str,
+    within: Duration,
+    mut done: impl FnMut(&[Member]) -> bool,
+) {
+    let deadline = Instant::now() + within;
+    while !done(members) {
+        assert!(Instant::now() < deadline, "{what}: {:?}", states(members));
+        let mut work = 0;
+        for member in members.iter_mut() {
+            work += member.module.do_work().expect("the member's duty cycle");
+        }
+        if work == 0 {
+            std::thread::sleep(Duration::from_micros(200));
+        }
+    }
+}
+
+/// How many images of consensus streams the member's driver holds.
+fn consensus_images(member: &Member) -> usize {
+    let counters = CountersReader::open(&member.dir).expect("the counters file opens");
+    let is = |id: &u32| {
+        matches!(
+            counters.record(*id),
+            Ok(Some(record)) if record.type_id() == SUBSCRIPTION_POSITION.0
+                && record.key().get(12..16) == Some(&CONSENSUS_STREAM_ID.to_le_bytes()[..])
+        )
+    };
+    (0..counters.capacity()).filter(is).count()
+}
+
+/// Waits, with no duty cycle run, until the member's driver holds `count` of them.
+fn await_images(member: &Member, count: usize) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while consensus_images(member) < count {
+        assert!(Instant::now() < deadline, "{:?}", member.module);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn led(members: &[Member]) -> bool {
+    let closed = |m: &Member| m.module.election_state() == ElectionState::Closed;
+    let leads = |m: &&Member| m.module.role() == Role::Leader;
+    members.iter().all(closed) && members.iter().filter(leads).count() == 1
+}
+
+#[test]
+fn a_voter_with_a_longer_log_that_hears_one_candidate_leads_in_the_end() {
+    const LONG: Duration = Duration::from_secs(60);
+    let dir =
+        TestDir(std::env::temp_dir().join(format!("cavalry-raft-outvoted-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&dir.0);
+    let relay = Relay::start(&free_ports(25), NO_FAULTS);
+    let mut members: Vec<Member> = (0..5).map(|id| start(&dir.0, &relay, id)).collect();
+    for member in &members {
+        await_images(member, 4);
+    }
+    run_until(
+        &mut members,
+        "a first leader and its first entry",
+        LONG,
+        |members| led(members) && members.iter().all(|m| m.module.commit_position() > 0),
+    );
+
+    // The leader appends what no other member receives, and stops.
+    let leads = |m: &Member| m.module.role() == Role::Leader;
+    let at = members.iter().position(leads).expect("a leader");
+    let old = members[at].module.member_id();
+    for id in (0..5).filter(|&id| id != old) {
+        relay.hold_log(id);
+    }
+    let before = members[at].module.append_position();
+    for n in 0..10_u32 {
+        members[at].module.offer(&n.to_le_bytes()).expect("room");
+    }
+    run_until(&mut members, "the leader's own entries", LONG, |members| {
+        members[at].module.append_position() >= before + 10 * 64
+    });
+    let longest = members[at].module.append_position();
+    stop(members.remove(at));
+    for id in (0..5).filter(|&id| id != old) {
+        relay.release_log(id);
+    }
+    assert!(
+        members.iter().all(|m| m.module.append_position() < longest),
+        "nobody else holds them: {:?}",
+        states(&members)
+    );
+
+    // The others elect. The first that waits to stand finds the old leader back.
+    let waits = |m: &Member| m.module.election_state() == ElectionState::Nominate;
+    run_until(&mut members, "one waits to stand", LONG, |members| {
+        members.iter().any(waits)
+    });
+    let candidate = members.iter().position(waits).expect("one waits to stand");
+    let mut back = [start(&dir.0, &relay, old)];
+    await_images(&back[0], 4);
+    // The others' drivers may still hold the image of its earlier run, so a count does not
+    // show that they hold the new one: they are given a second to connect it.
+    std::thread::sleep(Duration::from_secs(1));
+    run_until(&mut back, "the old leader canvasses", LONG, |back| {
+        back[0].module.election_state() == ElectionState::Canvass
+    });
+    run_until(
+        &mut members[candidate..=candidate],
+        "the candidate asks for votes",
+        LONG,
+        |one| one[0].module.election_state() == ElectionState::CandidateBallot,
+    );
+    // It alone runs until each request has left and arrived. A publication can refuse one,
+    // and the candidate sends it on a later cycle.
+    for _ in 0..50 {
+        members[candidate].module.do_work().expect("a duty cycle");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    for member in back.iter_mut().chain(members.iter_mut()) {
+        member.module.do_work().expect("a duty cycle");
+    }
+    let counts = back[0].module.counts();
+    assert_eq!(
+        counts.votes_against,
+        1,
+        "the old leader votes against it: {:?}",
+        states(&back)
+    );
+    // Two of them are enough: the third then canvasses once, and the next request takes it.
+    let waiting = |m: &&Member| m.module.election_state() == ElectionState::FollowerBallot;
+    let waiting = members.iter().filter(waiting).count();
+    assert!(waiting >= 2, "the others wait: {:?}", states(&members));
+
+    // Every member runs from here. The old leader has just started: it may stand once it
+    // has heard every other voter, and on a quorum's reports only after the startup canvass
+    // timeout, 60 s. A leader within 30 s is one that heard them all.
+    members.extend(back);
+    let from = Instant::now();
+    run_until(
+        &mut members,
+        "every member follows one leader",
+        Duration::from_secs(30),
+        led,
+    );
+    let took = from.elapsed();
+    let at = members.iter().position(leads).expect("a leader");
+    println!(
+        "outvoted: {waiting} waited for the candidate; a leader after {} ms",
+        took.as_millis()
+    );
+    assert_eq!(
+        members[at].module.member_id(),
+        old,
+        "{:?}",
+        states(&members)
+    );
+    // The entries that it alone held are committed with the first of its new term.
+    run_until(&mut members, "all of it committed", LONG, |members| {
+        members.iter().all(|m| m.module.commit_position() > longest)
+    });
+    members.into_iter().for_each(stop);
+}
