@@ -2110,6 +2110,7 @@ const LATE_CLOSES: Part = Part {
 fn inside(what: &str, parts: &[Part], broken: &'static str, first: bool) -> usize {
     let mut found: BTreeMap<String, (usize, String)> = BTreeMap::new();
     let mut at: BTreeMap<&'static str, usize> = BTreeMap::new();
+    let mut red_at: BTreeMap<&'static str, usize> = BTreeMap::new();
     let (mut runs, mut red) = (0, 0);
     let began = std::time::Instant::now();
     let mut set = Vec::new();
@@ -2147,6 +2148,9 @@ fn inside(what: &str, parts: &[Part], broken: &'static str, first: bool) -> usiz
                     runs += 1;
                     *at.entry(hit).or_default() += 1;
                     red += usize::from(!bad.is_empty());
+                    if !bad.is_empty() {
+                        *red_at.entry(hit).or_default() += 1;
+                    }
                     for fault in bad {
                         let example = format!("{case:?} at \"{hit}\"");
                         found.entry(fault).or_insert((0, example)).0 += 1;
@@ -2159,6 +2163,7 @@ fn inside(what: &str, parts: &[Part], broken: &'static str, first: bool) -> usiz
         }
     }
     println!("{what}: {runs} runs, {red} red after {:?}; the driver's steps {at:?}", began.elapsed());
+    println!("{what}: red at {red_at:?}");
     for (fault, (times, example)) in found {
         println!("{what}:   {times} x {fault}; first: {example}");
     }
