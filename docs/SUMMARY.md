@@ -281,3 +281,4 @@ page, before the four, is the book's root, `index.html`, which says what each ki
 - [0215. Cut nothing of a cluster member's log by command](decisions/0215-cut-nothing-of-a-cluster-members-log-by-command.md)
 - [0220. Tell a subscription when an image goes before its stream was read to its end](decisions/0220-tell-a-subscription-when-an-image-goes-before-its-stream-was-read-to-its-end.md)
 - [0223. Go on past an image that a member cannot read](decisions/0223-go-on-past-an-image-that-a-member-cannot-read.md)
+- [0224. Take the C ABI to version 9 apart from the poll](decisions/0224-take-the-c-abi-to-version-9-apart-from-the-poll.md)

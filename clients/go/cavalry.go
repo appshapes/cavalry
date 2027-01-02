@@ -35,7 +35,7 @@ import (
 // The header's constants, as the ABI names them (spec/c-abi.md), in Go's casing.
 const (
 	DirEnv                            = "CAVALRY_DIR" // CAVALRY_DIR_ENV
-	ABIVersion                        = 8             // CAVALRY_ABI_VERSION
+	ABIVersion                        = 9             // CAVALRY_ABI_VERSION
 	MaxImages                         = 256           // CAVALRY_MAX_IMAGES
 	ServiceLogStreamID                = 104           // CAVALRY_SERVICE_LOG_STREAM_ID
 	NullPosition                      = -1            // CAVALRY_NULL_POSITION
@@ -82,6 +82,8 @@ const (
 	ErrFaultImagesFull                = 121           // CAVALRY_ERR_FAULT_IMAGES_FULL
 	ErrFaultClosed                    = 122           // CAVALRY_ERR_FAULT_CLOSED
 	ErrFaultImageRefused              = 123           // CAVALRY_ERR_FAULT_IMAGE_REFUSED
+	ErrFaultImageUnread               = 124           // CAVALRY_ERR_FAULT_IMAGE_UNREAD
+	ErrFaultImageEndNotSeen           = 125           // CAVALRY_ERR_FAULT_IMAGE_END_NOT_SEEN
 	ErrTooLong                        = 130           // CAVALRY_ERR_TOO_LONG
 	ErrNull                           = 131           // CAVALRY_ERR_NULL
 	ErrClaimOutstanding               = 132           // CAVALRY_ERR_CLAIM_OUTSTANDING

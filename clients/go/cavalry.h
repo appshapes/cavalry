@@ -21,7 +21,7 @@
  `cavalry_context_init` passes to `cavalry_context_init_v` and the library compares
  with its own.
  */
-#define CAVALRY_ABI_VERSION 8
+#define CAVALRY_ABI_VERSION 9
 
 /*
  The images a subscription holds at most.
@@ -258,6 +258,20 @@
  driver's codes, and what to do. The subscription and the client go on (ADR 0190).
  */
 #define CAVALRY_ERR_FAULT_IMAGE_REFUSED 123
+
+/*
+ A poll stopped because an image went with messages unread, from the position that
+ `cavalry_subscription_fault` gives; neither they nor any sent later are delivered.
+ The subscription and the client go on: poll on (ADR 0220).
+ */
+#define CAVALRY_ERR_FAULT_IMAGE_UNREAD 124
+
+/*
+ A poll stopped because an image went before its end of stream was seen: all was read
+ up to the position, and the publisher may have sent more; what came behind a gap is
+ not delivered. The subscription and the client go on: poll on (ADR 0220).
+ */
+#define CAVALRY_ERR_FAULT_IMAGE_END_NOT_SEEN 125
 
 /*
  A message longer than the publication allows; the message names the length and
@@ -720,7 +734,8 @@ typedef struct {
  */
 typedef struct {
   /*
-   `CAVALRY_ERR_FAULT_IMAGE`, `_IMAGES_FULL`, `_IMAGE_REFUSED`, `_CLOSED`, or 0.
+   `CAVALRY_ERR_FAULT_IMAGE`, `_IMAGES_FULL`, `_IMAGE_REFUSED`, `_IMAGE_UNREAD`,
+   `_IMAGE_END_NOT_SEEN`, `_CLOSED`, or 0.
    From a cluster service's poll it is whichever code `cavalry_errcode` gave after
    that poll: one of the first three, `CAVALRY_ERR_CLUSTER_ENTRY`, or the client's
    or the driver's, which for a client that is closed is `CAVALRY_ERR_CLOSED` and
@@ -728,14 +743,15 @@ typedef struct {
    */
   int32_t code;
   /*
-   The image's session id for 120 and 121, else 0: an image the driver refused,
-   123, names no session (ADR 0190).
+   The image's session id for 120, 121, 124 and 125, else 0: an image the driver
+   refused, 123, names no session (ADR 0190).
    */
   int32_t session_id;
   /*
-   The reader's position when the check failed, for 120, else
-   `CAVALRY_NULL_POSITION`. A 120 with `CAVALRY_NULL_POSITION` is an image that
-   was gone before the client read its announcement: it had no reader (ADR 0078).
+   The reader's position when the check failed, for 120, or when the image went,
+   for 124 and 125 (ADR 0220), else `CAVALRY_NULL_POSITION`. A 120 with
+   `CAVALRY_NULL_POSITION` is an image that was gone before the client read its
+   announcement: it had no reader (ADR 0078).
    For `CAVALRY_ERR_CLUSTER_ENTRY`, the position at which the entry that is no
    entry begins.
    */

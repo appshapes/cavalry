@@ -5,16 +5,17 @@ The `extern "C"` ABI and its cbindgen header. Data plane, and the other crate wh
 
 ## What this does
 
-- Exposes the client API as a C ABI, `spec/c-abi.md` version 8, declared by the
+- Exposes the client API as a C ABI, `spec/c-abi.md` version 9, declared by the
   committed header `include/cavalry.h`, so one Rust core serves every language. The
   thin clients under `clients/` for Python, Node, Go, the JVM and .NET are generated
   over it and released together.
 - Tells a subscriber of every message it will not receive. A poll stops on a fault
   and returns −1 with the fault's code, and `cavalry_subscription_fault` gives its
   fields: 120 an image that failed a check or was gone, 121 an image past the
-  subscription's 256, 122 a closed client, and 123 one or more images the driver
+  subscription's 256, 122 a closed client, 123 one or more images the driver
   could not make for the subscription, its images registry or its counters file at
-  capacity. The subscription's other images go on, and so does the client, after
+  capacity, 124 an image that went with messages unread, and 125 one that went before
+  its end of stream was seen (ADR 0220). The subscription's other images go on, and so does the client, after
   every fault but 122 (`spec/c-abi.md`, "Error codes"; ADR 0190).
 - Feeds a cluster's committed log to a service in C: `cavalry_committed_log` opens the
   log of the member on the client's driver, `cavalry_committed_log_poll` hands the
@@ -252,7 +253,7 @@ Running it prints one line, such as `received "hello" from session -1716223105`.
 program built against another version of the header is refused at its first call:
 
 ```text
-cavalry_context_init refused (abi-version): the program was built against ABI version 7 and this library is version 8; rebuild the program against this library's header; see https://appshapes.github.io/cavalry/0.1.0/reference/c-abi.html#versions-and-what-a-reader-rejects
+cavalry_context_init refused (abi-version): the program was built against ABI version 8 and this library is version 9; rebuild the program against this library's header; see https://appshapes.github.io/cavalry/0.1.0/reference/c-abi.html#versions-and-what-a-reader-rejects
 ```
 
 A session with a cluster is the same calls in C, in this order. The block is
@@ -291,7 +292,9 @@ unsafe {
     // The session's duty cycle: the cluster's replies, and a keepalive when due.
     let mut replies: Vec<(Vec<u8>, i64)> = Vec::new();
     while cavalry_cluster_session_closed(session).is_null() && replies.is_empty() {
-        assert!(cavalry_cluster_session_poll(session, Some(on_reply), (&mut replies as *mut Vec<_>).cast(), 10) >= 0);
+        let taken = cavalry_cluster_session_poll(session, Some(on_reply), (&mut replies as *mut Vec<_>).cast(), 10);
+        // 124 is a report: replies went unread, and the session stays open.
+        assert!(taken >= 0 || cavalry_errcode() == CAVALRY_ERR_FAULT_IMAGE_UNREAD, "{}", CStr::from_ptr(cavalry_errmsg()).to_str()?);
     }
     assert_eq!(cavalry_cluster_session_close(session), 0);
     assert_eq!(cavalry_close(client), 0);
