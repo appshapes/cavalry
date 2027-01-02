@@ -1267,7 +1267,14 @@ impl Cluster {
                     publication.leader,
                     index,
                 );
-                (!publication.closed && parted.is_none()).then_some(image)
+                // A halted leader is a stopped host: nothing of its log leaves it, also not
+                // for a follower that was halted beside it and runs again.
+                let halted = self
+                    .world
+                    .disks
+                    .get(publication.leader)
+                    .is_none_or(|disk| disk.halted);
+                (!publication.closed && !halted && parted.is_none()).then_some(image)
             });
             if let Some(mut image) = reaches
                 && let Some(publication) = self.world.publications.get(image.publication)
@@ -2009,8 +2016,8 @@ impl Cluster {
         }
     }
 
-    /// Stops the member as a stopped process is: no duty cycle, no message read, no
-    /// log received and nothing synced, until [`Cluster::resume`]. A member halted
+    /// Stops the member as a stopped host is: no duty cycle, no message read, no log
+    /// received or sent and nothing synced, until [`Cluster::resume`]. A member halted
     /// before the first step and resumed later is a member that starts late.
     pub fn halt(&mut self, member: i32) {
         if let Some(disk) = self.disk_mut(member) {

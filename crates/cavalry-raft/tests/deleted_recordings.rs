@@ -83,6 +83,9 @@ fn a_member_whose_last_recordings_were_deleted_elects_nobody_without_a_committed
                         );
                     }
                 }
+                for id in [with, behind] {
+                    assert!(!holds(&cluster.log(id), BY_TWO), "member {id}");
+                }
                 let member = cluster.member(with).expect("a member");
                 assert!(member.vote_floor() >= 0, "it withholds");
 
@@ -573,5 +576,21 @@ fn the_whole_voter_leads_two_longer_ones_that_withhold_only_once_both_start_anew
             }
             all_commit_next(&mut cluster, seed);
         }
+    }
+}
+
+/// A leader that is halted sends nothing, also to a follower that was halted before it
+/// and runs again: an entry that this follower never received does not reach it.
+#[test]
+fn a_halted_leaders_log_reaches_no_member_that_runs_again() {
+    for seed in 1..=5 {
+        let mut safety = Safety::new(&[0, 1, 2]);
+        let (mut cluster, [leader, with, behind], end) = committed_by_two(seed, true, &mut safety);
+        cluster.halt(leader);
+        cluster.halt(with);
+        cluster.resume(behind);
+        safety.run(&mut cluster, 5_000);
+        assert_eq!(cluster.append_position(behind), Some(end), "seed {seed}");
+        assert!(!holds(&cluster.log(behind), BY_TWO), "seed {seed}");
     }
 }
