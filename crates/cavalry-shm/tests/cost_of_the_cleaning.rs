@@ -17,6 +17,38 @@ use cavalry_shm::log::{HeaderFields, LogBuffers};
 const TERM: u32 = 64 * 1024 * 1024;
 const ROUNDS: usize = 12;
 
+/// The writing of a term by turns with nothing in the messages and with every body filled,
+/// which is what a publisher of real messages does at the least.
+fn time_the_writing(dir: &std::path::Path, frame: usize) {
+    let mut times = [Vec::new(), Vec::new()];
+    for round in 0..2 * ROUNDS {
+        let filled = round % 2 == 1;
+        let _ = std::fs::remove_dir_all(dir);
+        let fields = HeaderFields::new(LogType::Concurrent, 42, 0, TERM, 1408, TERM / 2, 1, 1001)
+            .expect("fields");
+        let log = LogBuffers::create(dir, &fields).expect("a log");
+        let mut appender = log.appender().expect("an appender");
+        let begin = Instant::now();
+        for n in 0..TERM as usize / frame {
+            let mut claim = appender.try_claim(frame - 32, i64::MAX).expect("a claim");
+            if filled {
+                claim.body().fill(n as u8 | 1);
+            }
+            claim.commit();
+        }
+        times[usize::from(filled)].push(begin.elapsed().as_nanos());
+    }
+    for (name, times) in ["empty", "filled"].iter().zip(&mut times) {
+        times.sort_unstable();
+        println!(
+            "frames of {frame:>4}, a term written with its bodies {name}: {} / {} / {} µs, fastest / middle / slowest ({ROUNDS})",
+            times[0] / 1000,
+            times[ROUNDS / 2] / 1000,
+            times[ROUNDS - 1] / 1000
+        );
+    }
+}
+
 #[test]
 #[ignore = "a measurement"]
 fn the_cost_of_the_look_at_each_frame() {
@@ -25,6 +57,7 @@ fn the_cost_of_the_look_at_each_frame() {
     println!("{} {}", std::env::consts::OS, std::env::consts::ARCH);
     println!("ns for one range: p50 / p99 / p99.99 / max (ranges)");
     for frame in [32usize, 64, 1024] {
+        time_the_writing(&dir, frame);
         for range in [4096i64, 65_536, 4 * 1024 * 1024, 32 * 1024 * 1024] {
             let mut times = [Vec::new(), Vec::new()];
             let mut written = Vec::new();
