@@ -94,6 +94,7 @@ fn leader_killed(
 fn cases_without_a_leader(ids: &[i32], delay_ms: u64, one_stopped: bool) -> Vec<String> {
     let mut late = Vec::new();
     let mut slowest = 0;
+    let mut waited = 0;
     let limit_ms = if one_stopped {
         LIMIT_WITH_ONE_STOPPED_MS
     } else {
@@ -109,14 +110,16 @@ fn cases_without_a_leader(ids: &[i32], delay_ms: u64, one_stopped: bool) -> Vec<
                 cluster.heal_between(killed, id);
             }
             safety.restart(&mut cluster, killed);
-            let mut running = ids.to_vec();
             if one_stopped {
                 let other = ids.iter().copied().find(|&id| id != killed);
                 let other = other.expect("another voter");
                 cluster.halt(other);
-                running.retain(|&id| id != other);
+                safety.run(&mut cluster, 20_000);
+                if cluster.leader().is_none() {
+                    waited += 1;
+                }
+                safety.restart(&mut cluster, other);
             }
-            let ids = running.as_slice();
             let mut took = 0;
             while took < limit_ms && !settled(&cluster, ids) {
                 safety.run(&mut cluster, 1);
@@ -142,6 +145,7 @@ fn cases_without_a_leader(ids: &[i32], delay_ms: u64, one_stopped: bool) -> Vec<
             }
         }
     }
+    println!("had no leader after 20 s with one stopped: {waited}");
     println!(
         "{} voters, messages up to {delay_ms} ms, one more stopped: {one_stopped}: {} of {} cases with no leader in {limit_ms} ms, the slowest of the \
          others {slowest} ms",
