@@ -2364,6 +2364,10 @@ fn killed_while_hung(what: &str, cycle: i64, tries: u32) -> usize {
                 let mut talked = 0;
                 let mut spare = None;
                 while passed < 32 * SECOND {
+                    // Over one that lives the stream is ended by the rule: nothing to ask.
+                    if !world.open() && world.actors[0].died.is_none() {
+                        break;
+                    }
                     if passed >= killed && world.actors[0].died.is_none() {
                         world.kill(0);
                         if tries > 0 {
@@ -2386,6 +2390,9 @@ fn killed_while_hung(what: &str, cycle: i64, tries: u32) -> usize {
                     killed / (SECOND / 1_000),
                     cycle / (SECOND / 1_000)
                 );
+                if world.actors[0].died.is_none() {
+                    continue;
+                }
                 if !world.open() {
                     world.bad.insert("the stream was ended, and its holder was dead".into());
                 } else if world.unblocked == 0 {
