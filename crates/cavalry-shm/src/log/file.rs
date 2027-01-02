@@ -599,11 +599,11 @@ impl LogBuffers {
     }
 
     /// The driver's cleaning: zeroes the bytes from position `from` up to `to`, one
-    /// term at a time, with the first eight bytes of the range written last with a
-    /// release store, and returns the new clean position: the end of the range cleaned,
-    /// which is `to` or the end of `from`'s term, whichever is first. The caller cleans
-    /// only below the slowest subscriber's position, before it raises the limit
-    /// (`spec/log-buffer.md`, "The driver").
+    /// term at a time, with the first eight bytes of the range zeroed first, before a
+    /// release fence, and again last with a release store, and returns the new clean
+    /// position: the end of the range cleaned, which is `to` or the end of `from`'s term,
+    /// whichever is first. The caller cleans only below the slowest subscriber's position,
+    /// before it raises the limit (`spec/log-buffer.md`, "The driver").
     pub fn clean(&self, from: i64, to: i64) -> Result<i64, LogError> {
         self.mapped.require_writable()?;
         let positions = self.mapped.positions;
@@ -618,6 +618,7 @@ impl LogBuffers {
         if length == 0 {
             return Ok(from);
         }
+        self.mapped.frame(partition, offset).clean_begin();
         for cell in (offset + FRAME_ALIGNMENT..offset + length).step_by(FRAME_ALIGNMENT as usize) {
             self.mapped.frame(partition, cell).clean_rest();
         }
@@ -1161,6 +1162,22 @@ pub struct TermReader {
     position: i64,
 }
 
+/// The checks of `spec/frame.md` on the header at `offset` of the term `term_id`, in
+/// their order: [`DataFrameHeader::parse_within`] against the bytes left in the term,
+/// then the position's term id and offset (ADR 0232).
+#[cfg(not(cavalry_unchecked))]
+#[inline(always)]
+fn checked(
+    bytes: &[u8; FRAME_HEADER_LENGTH],
+    term_length: u32,
+    term_id: i32,
+    offset: u32,
+) -> Result<DataFrameHeader, FrameError> {
+    let header = DataFrameHeader::parse_within(bytes, (term_length - offset) as usize)?;
+    header.check_position(term_id, offset)?;
+    Ok(header)
+}
+
 impl TermReader {
     fn new(mapped: Arc<Mapped>, position: i64) -> Result<Self, LogError> {
         let limit = mapped.positions.max_position();
@@ -1224,8 +1241,11 @@ impl TermReader {
         let positions = self.mapped.positions;
         let term_length = positions.term_length();
         let partition = positions.partition_of(self.position);
-        let mut offset = positions.term_offset_of(self.position);
-        let term_begin = self.position - i64::from(offset);
+        let begin = self.position;
+        #[cfg(not(cavalry_unchecked))]
+        let term_id = positions.term_id_of(begin);
+        let mut offset = positions.term_offset_of(begin);
+        let term_begin = begin - i64::from(offset);
         let mut fragments = 0;
         while fragments < limit && offset < term_length {
             let frame = self.mapped.frame(partition, offset);
@@ -1236,7 +1256,10 @@ impl TermReader {
             let bytes = frame.header(word);
             // The spec's checks, built out only to measure their cost (ADR 0010).
             #[cfg(not(cavalry_unchecked))]
-            let header = DataFrameHeader::parse_within(&bytes, (term_length - offset) as usize)?;
+            let header = match checked(&bytes, term_length, term_id, offset) {
+                Ok(header) => header,
+                Err(error) => return Err(self.rejected(begin, fragments > 0, error)),
+            };
             #[cfg(cavalry_unchecked)]
             let header = DataFrameHeader::decode_unchecked(&bytes);
             let frame_length = header.frame_length() as u32;
@@ -1247,6 +1270,10 @@ impl TermReader {
             }
             offset += aligned_length(frame_length);
             self.position = term_begin + i64::from(offset);
+        }
+        #[cfg(not(cavalry_unchecked))]
+        if fragments > 0 {
+            self.look_again(begin)?;
         }
         Ok(Poll {
             position: self.position,
@@ -1276,8 +1303,11 @@ impl TermReader {
         let positions = self.mapped.positions;
         let term_length = positions.term_length();
         let partition = positions.partition_of(self.position);
-        let mut offset = positions.term_offset_of(self.position);
-        let term_begin = self.position - i64::from(offset);
+        let begin = self.position;
+        #[cfg(not(cavalry_unchecked))]
+        let term_id = positions.term_id_of(begin);
+        let mut offset = positions.term_offset_of(begin);
+        let term_begin = begin - i64::from(offset);
         // Where in this term the read stops: the limit's offset, or the term's end when
         // the limit is past it. The position is 0 or more and so is the term's begin,
         // so the difference cannot overflow, and it is above the offset here.
@@ -1296,7 +1326,10 @@ impl TermReader {
             let bytes = frame.header(word);
             // The spec's checks, built out only to measure their cost (ADR 0010).
             #[cfg(not(cavalry_unchecked))]
-            let header = DataFrameHeader::parse_within(&bytes, (term_length - offset) as usize)?;
+            let header = match checked(&bytes, term_length, term_id, offset) {
+                Ok(header) => header,
+                Err(error) => return Err(self.rejected(begin, fragments > 0, error)),
+            };
             #[cfg(cavalry_unchecked)]
             let header = DataFrameHeader::decode_unchecked(&bytes);
             let frame_length = header.frame_length() as u32;
@@ -1307,6 +1340,10 @@ impl TermReader {
             }
             offset += aligned_length(frame_length);
             self.position = term_begin + i64::from(offset);
+        }
+        #[cfg(not(cavalry_unchecked))]
+        if fragments > 0 {
+            self.look_again(begin)?;
         }
         Ok(Poll {
             position: self.position,
@@ -1343,8 +1380,11 @@ impl TermReader {
         let positions = self.mapped.positions;
         let term_length = positions.term_length();
         let partition = positions.partition_of(self.position);
-        let mut offset = positions.term_offset_of(self.position);
-        let term_begin = self.position - i64::from(offset);
+        let begin = self.position;
+        #[cfg(not(cavalry_unchecked))]
+        let term_id = positions.term_id_of(begin);
+        let mut offset = positions.term_offset_of(begin);
+        let term_begin = begin - i64::from(offset);
         // As in `bounded_poll`: the limit's offset in this term, or the term's end.
         let limit_offset = if limit_position <= self.position {
             offset
@@ -1352,6 +1392,9 @@ impl TermReader {
             (limit_position - term_begin).min(i64::from(term_length)) as u32
         };
         let mut fragments = 0;
+        // Whether the handler was given a frame, taken or not: then the read looks again.
+        #[cfg(not(cavalry_unchecked))]
+        let mut handled = false;
         while fragments < limit && offset < limit_offset {
             let frame = self.mapped.frame(partition, offset);
             let word = frame.word();
@@ -1361,13 +1404,20 @@ impl TermReader {
             let bytes = frame.header(word);
             // The spec's checks, built out only to measure their cost (ADR 0010).
             #[cfg(not(cavalry_unchecked))]
-            let header = DataFrameHeader::parse_within(&bytes, (term_length - offset) as usize)?;
+            let header = match checked(&bytes, term_length, term_id, offset) {
+                Ok(header) => header,
+                Err(error) => return Err(self.rejected(begin, handled, error)),
+            };
             #[cfg(cavalry_unchecked)]
             let header = DataFrameHeader::decode_unchecked(&bytes);
             let frame_length = header.frame_length() as u32;
             let mut action = Action::Continue;
             if header.frame_type() == FrameType::Data {
                 let body = self.mapped.body(partition, offset, frame_length);
+                #[cfg(not(cavalry_unchecked))]
+                {
+                    handled = true;
+                }
                 action = handler(body, &header);
                 if action == Action::Abort {
                     // The position is the frame's first byte: nothing moved for it.
@@ -1381,10 +1431,46 @@ impl TermReader {
                 break;
             }
         }
+        #[cfg(not(cavalry_unchecked))]
+        if handled {
+            self.look_again(begin)?;
+        }
         Ok(Poll {
             position: self.position,
             fragments,
         })
+    }
+
+    /// The look after the handlers: [`LogError::Overwritten`], with the position back at
+    /// `begin`, when the term this read began in was cleaned or written again while they
+    /// ran (`spec/log-buffer.md`, "A reader the driver no longer counts"; ADR 0232). One
+    /// fence, two loads and two compares for a read that delivered something, and none
+    /// for one that did not.
+    #[cfg(not(cavalry_unchecked))]
+    #[inline(always)]
+    fn look_again(&mut self, begin: i64) -> Result<(), LogError> {
+        let positions = self.mapped.positions;
+        let frame = self.mapped.frame(
+            positions.partition_of(begin),
+            positions.term_offset_of(begin),
+        );
+        if frame.is_still_of(positions.term_id_of(begin)) {
+            return Ok(());
+        }
+        self.position = begin;
+        Err(LogError::Overwritten { position: begin })
+    }
+
+    /// What a read that met a bad frame returns: [`LogError::Overwritten`] when its
+    /// handlers were given frames and the look after them fails, since then those are in
+    /// doubt as well, and the frame's own failure otherwise.
+    #[cfg(not(cavalry_unchecked))]
+    #[cold]
+    fn rejected(&mut self, begin: i64, handled: bool, error: FrameError) -> LogError {
+        if handled && let Err(overwritten) = self.look_again(begin) {
+            return overwritten;
+        }
+        LogError::Frame(error)
     }
 
     /// Scans a block of committed frames from the position: it loads each frame's length
@@ -1423,6 +1509,8 @@ impl TermReader {
         }
         let term_length = positions.term_length();
         let partition = positions.partition_of(position);
+        #[cfg(not(cavalry_unchecked))]
+        let term_id = positions.term_id_of(position);
         let start = positions.term_offset_of(position);
         let end = (start as usize)
             .saturating_add(limit)
@@ -1440,7 +1528,7 @@ impl TermReader {
             let bytes = frame.header(word);
             // The spec's checks, built out only to measure their cost (ADR 0010).
             #[cfg(not(cavalry_unchecked))]
-            let header = DataFrameHeader::parse_within(&bytes, (term_length - offset) as usize)?;
+            let header = checked(&bytes, term_length, term_id, offset)?;
             #[cfg(cavalry_unchecked)]
             let header = DataFrameHeader::decode_unchecked(&bytes);
             let aligned = aligned_length(header.frame_length() as u32);
