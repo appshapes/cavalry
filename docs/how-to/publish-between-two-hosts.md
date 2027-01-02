@@ -45,12 +45,17 @@ the channel changed is this task on one host.
 
    ```rust,ignore
    // ignore: needs a driver on each of two hosts, which the book's tests do not have
-   use cavalry::Cavalry;
+   use cavalry::{Cavalry, Fault};
 
    let mut client = Cavalry::connect()?;
    let mut subscription = client.add_subscription("cavalry:udp?endpoint=10.0.0.2:40123", 1001)?;
    loop {
-       subscription.poll(|body, header| println!("{} bytes from session {}", body.len(), header.session_id()), 64)?;
+       match subscription.poll(|body, header| println!("{} bytes from session {}", body.len(), header.session_id()), 64) {
+           Ok(_) => {}
+           // One publisher's stream stopped short. The subscription goes on: poll on.
+           Err(fault @ Fault::Image { .. }) => eprintln!("{fault}"),
+           Err(fault) => return Err(fault.into()),
+       }
        if subscription.is_connected() { /* the image has joined */ }
    }
    ```
@@ -79,7 +84,12 @@ the channel changed is this task on one host.
    subscriber reads nothing past the gap until it is filled
    ([the receiver](../reference/udp.md#the-receiver)). Closing the publication ends
    the stream: the sender's heartbeats carry end of stream, the image ends at the last
-   message, and the subscription sees the image go.
+   message, and the subscription sees the image go. A poll that returns no fault then
+   says that the subscriber read every message. When the publisher's host goes instead,
+   or the subscriber has not read to the end 10 s after the stream ended, a poll
+   returns `Fault::Image` with the reason `end-not-seen` or `unread`, and the position that the
+   subscriber read to
+   ([an image that goes](../reference/client-protocol.md#an-image-that-goes)).
 
 ## How to verify it worked
 

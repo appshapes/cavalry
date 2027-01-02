@@ -3657,7 +3657,7 @@ fn echo(options: &Options, dir: &std::path::Path, link: &Link) -> Result<(), Str
     // Messages of another image, the multi-destination cast rows', read and not echoed.
     let mut unechoed: u64 = 0;
     let mut last = tick();
-    let mut ended = false;
+    let mut end_not_seen = false;
     loop {
         let polled = subscription.poll(
             |body, header| {
@@ -3695,10 +3695,16 @@ fn echo(options: &Options, dir: &std::path::Path, link: &Link) -> Result<(), Str
             },
             1,
         );
-        // The link stream's image went with its end not seen: leave the loop as for an
-        // image that is missing, below, so that the counters give the echo's own error.
-        let Some(delivered) = echo_polled(polled, session)? else {
-            break;
+        let delivered = match echo_polled(polled, session)? {
+            EchoPolled::Delivered(delivered) => delivered,
+            // Poll again before looking at the images: the link stream's may have gone in
+            // the same poll, and its own fault waits then.
+            EchoPolled::OtherWent => continue,
+            // The error below says so, with the counters.
+            EchoPolled::EndNotSeen => {
+                end_not_seen = true;
+                break;
+            }
         };
         if delivered > 0 {
             last = tick();
@@ -3713,13 +3719,11 @@ fn echo(options: &Options, dir: &std::path::Path, link: &Link) -> Result<(), Str
             // leave now, and not when the receiver retires the image, which it does in
             // the same cycle, so that the exit does not wait on the retire. The other
             // image's end, which comes first, is not the link stream's.
-            Some(image) if image.is_end_of_stream() => {
-                ended = true;
-                break;
-            }
+            Some(image) if image.is_end_of_stream() => break,
             Some(_) => {}
-            // The link stream's image went, with its end or without it: the counters
-            // below say which.
+            // The link stream's image went. With no fault it was read to its end, and the
+            // client may apply its going before this loop has looked at the flag above;
+            // without its end, the poll has said so (ADR 0220).
             None => break,
         }
         if span_ns(last, tick()) > LINK_TIMEOUT.as_nanos() as u64 {
@@ -3732,11 +3736,9 @@ fn echo(options: &Options, dir: &std::path::Path, link: &Link) -> Result<(), Str
         }
         std::hint::spin_loop();
     }
-    // The image's end from the counters, as `doctor` would read it: the receiver
-    // retires an image that reached its end of stream in the same cycle it stores the
-    // end, when every reader is already there, and the client may apply the image's
-    // going before the loop above has looked at the flag; `image.ended` and
-    // `image.timed_out` say which it was (`spec/udp.md`, "The receiver", step 5).
+    // What the error below names, as `doctor` would read it: the driver's counters, which
+    // are for every image and so decide nothing here (`spec/udp.md`, "The receiver",
+    // step 5).
     let (image_ended, image_timed_out) = {
         let reader = CountersReader::open(dir).map_err(|e| e.to_string())?;
         (
@@ -3748,9 +3750,8 @@ fn echo(options: &Options, dir: &std::path::Path, link: &Link) -> Result<(), Str
                 .map_err(|e| e.to_string())?,
         )
     };
-    let ended = ended || (image_ended > 0 && image_timed_out == 0);
     close_stream(dir, publication, subscription, client, driver, &pins, true)?;
-    if !ended {
+    if end_not_seen {
         return Err(format!(
             "the stream from {source} went after {echoed} messages without its end: the other \
              host's harness stopped, or its image timed out here after 10 s without a datagram \
@@ -3768,29 +3769,40 @@ fn echo(options: &Options, dir: &std::path::Path, link: &Link) -> Result<(), Str
     Ok(())
 }
 
+/// What one poll of the echo's subscription came to, when it does not end the run with an
+/// error: see [`echo_polled`].
+#[derive(Debug, PartialEq, Eq)]
+enum EchoPolled {
+    /// The messages it delivered.
+    Delivered(usize),
+    /// The multi-destination cast rows' image went before its stream was read to its end.
+    OtherWent,
+    /// The link stream's image went with its end not seen.
+    EndNotSeen,
+}
+
 /// What the echo makes of one poll of its subscription, whose link stream's image is of
-/// session `session`: the messages it delivered, `None` when the link stream's image went
-/// with its end not seen, or the error that ends the run.
+/// session `session`.
 ///
 /// An image that went before its stream was read to its end is a fault of the poll (ADR
-/// 0220, "The readers inside Cavalry"). Of the multi-destination cast rows' image, which
-/// is read and echoed nowhere, either reason is passed over as a poll that read nothing.
-/// Of the link stream's image, `end-not-seen` is that image going without its end, which
-/// the echo tells from the counters `image.ended` and `image.timed_out`, as it does for an
-/// image that is missing. Its `unread` ends the run with the fault's text, as every other
-/// fault does: messages of the link stream were not echoed.
-fn echo_polled(polled: Result<usize, Fault>, session: i32) -> Result<Option<usize>, String> {
+/// 0220, "The readers inside Cavalry"). The multi-destination cast rows' image is read and
+/// echoed nowhere, so how it goes does not matter. Of the link stream's image,
+/// `end-not-seen` is the echo's own error, which names the counters. Its `unread` ends the
+/// run with the fault's text, as every other fault does: messages of the link stream were
+/// not echoed.
+fn echo_polled(polled: Result<usize, Fault>, session: i32) -> Result<EchoPolled, String> {
     match polled {
+        Ok(delivered) => Ok(EchoPolled::Delivered(delivered)),
         Err(Fault::Image {
             session_id,
             reason: Fault::UNREAD | Fault::END_NOT_SEEN,
             ..
-        }) if session_id != session => Ok(Some(0)),
+        }) if session_id != session => Ok(EchoPolled::OtherWent),
         Err(Fault::Image {
             reason: Fault::END_NOT_SEEN,
             ..
-        }) => Ok(None),
-        polled => polled.map(Some).map_err(|e| e.to_string()),
+        }) => Ok(EchoPolled::EndNotSeen),
+        Err(fault) => Err(fault.to_string()),
     }
 }
 
@@ -5932,9 +5944,9 @@ mod tests {
         assert_ne!(alone, 0);
     }
 
-    /// The echo passes over the other image going before its end, either reason; leaves
-    /// its loop for the counters when the link stream's image went with its end not seen;
-    /// and ends the run at the link stream's `unread` and at every other fault (ADR 0220,
+    /// The echo passes over the other image going before its end, either reason; ends with
+    /// its own error when the link stream's image went with its end not seen; and ends the
+    /// run at the link stream's `unread` and at every other fault (ADR 0220,
     /// "The readers inside Cavalry").
     #[test]
     fn the_echo_passes_over_the_other_image_going_and_not_its_own_unread() {
@@ -5947,15 +5959,18 @@ mod tests {
                 reason,
             })
         };
-        assert_eq!(echo_polled(Ok(3), LINK), Ok(Some(3)));
+        assert_eq!(echo_polled(Ok(3), LINK), Ok(EchoPolled::Delivered(3)));
         for reason in [Fault::UNREAD, Fault::END_NOT_SEEN] {
             assert_eq!(
                 echo_polled(went(OTHER, reason), LINK),
-                Ok(Some(0)),
+                Ok(EchoPolled::OtherWent),
                 "{reason}"
             );
         }
-        assert_eq!(echo_polled(went(LINK, Fault::END_NOT_SEEN), LINK), Ok(None));
+        assert_eq!(
+            echo_polled(went(LINK, Fault::END_NOT_SEEN), LINK),
+            Ok(EchoPolled::EndNotSeen)
+        );
         for (session_id, reason) in [
             (LINK, Fault::UNREAD),
             (LINK, Fault::GONE),

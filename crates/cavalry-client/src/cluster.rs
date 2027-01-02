@@ -729,12 +729,12 @@ impl ClusterSession {
     /// for the next leader, as above. Send again what has no answer.
     ///
     /// A leader that is lost after every reply of its was read is no fault here: its
-    /// image goes with the reason [`Fault::END_NOT_SEEN`], which the session passes over.
-    /// Replies that its loss cut off are those of an earlier term, above. One case is not
-    /// reported: when nothing reaches the client for 10 s while the leader still hears
-    /// it, and then the leader's image is back in the same term, the messages sent
-    /// meanwhile are lost and the session goes on. A program that lives from messages it
-    /// did not ask for has its service number them.
+    /// image goes with no fault, or with the reason [`Fault::END_NOT_SEEN`], which the
+    /// session passes over. Replies that its loss cut off are those of an earlier term,
+    /// above. One case is not reported: when nothing reaches the client for 10 s while
+    /// the leader still hears it, and then the leader's image is back in the same term,
+    /// the messages sent meanwhile are lost and the session goes on. A program that lives
+    /// from messages it did not ask for has its service number them.
     ///
     /// When the keepalive interval, 500 ms, has passed since the session last sent
     /// anything, a keepalive is sent. A message [`offer`](Self::offer) sent counts
