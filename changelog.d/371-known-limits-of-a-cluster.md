@@ -1,8 +1,6 @@
 - Two how-to pages say how a cluster's leader is stopped: [Upgrade a cluster one member at
   a time](docs/how-to/upgrade-a-cluster.md) and [Promote a standby to a
-  voter](docs/how-to/promote-a-standby.md). Start it again within about 5 s, or wait
-  until another member leads. A leader that is back about 10 s after it stopped can leave
-  the cluster without one for a minute or longer.
+  voter](docs/how-to/promote-a-standby.md). Start it again at once.
 - The book names the [known limits of a
   cluster](docs/explanation/where-cavalry-is-and-what-is-left.md#known-limits-of-a-cluster),
   and [Run a cluster of three members](docs/how-to/run-a-cluster.md) has the steps where

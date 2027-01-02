@@ -204,8 +204,8 @@ commit of ADR 0187 it does not yet name them.
 
 | Fault | Today | The line asks | Lands |
 | --- | --- | --- | --- |
-| The leader's process ends, or its host is lost | Replaced in about 11 s: a timeout of 10 s, then an election of under 1 s. Tests over three drivers on the loopback. A leader that is back about 10 s after it stopped, as the others begin to vote, can leave the cluster without a leader for a minute or longer ([Known limits](#known-limits-of-a-cluster)) | The bound stated, and held with processes ended | The beta ships this; the rest after it |
-| The leader is stopped on purpose | The same 11 s, and the same exception | It hands the lead over at once | After the beta |
+| The leader's process ends, or its host is lost | Replaced in about 11 s: a timeout of 10 s, then an election of under 1 s. Tests over three drivers on the loopback. It takes a minute or longer where the old leader comes back and another voter is stopped, and messages that take about a second can keep the members from electing one ([Known limits](#known-limits-of-a-cluster)) | The bound stated, and held with processes ended | The beta ships this; the rest after it |
+| The leader is stopped on purpose | The same 11 s, and the same exceptions | It hands the lead over at once | After the beta |
 | The leader's consensus module is silent while its driver runs | Replaced after 10.3 s to 52.2 s in 17 runs (work item 280) | Within the bound | After the beta |
 | The leader's service is gone, or its recorder cannot sync | Nothing detects a service that is gone (ADR 0118), and no test holds what a member does whose recorder cannot sync. Seen on 2026-12-31 (work item 808): a leader whose log directory has no room stays leader, and the cluster commits nothing until that member is stopped. Nothing committed was lost, and `cavalry doctor` on that member reports `recording-write-failed` | It gives the lead up | After the beta |
 | A follower is cut off or started again | It rejoins about 10 s after the cut is mended, but for one case in which the cluster settles later ([Known limits](#known-limits-of-a-cluster)); tests over drivers | As today | Done |
@@ -230,9 +230,9 @@ thing: the elections of 0.1.0 are not yet robust under faults. After some losses
 and cuts, a cluster can stay without a leader for a minute or longer, or until an operator
 acts, and in some cases no step is known. Some of them can lose a committed entry, or leave
 a member with entries that the cluster does not have, and each of those says so. They were
-found in the code of 0.1.0 before its release, and work items 807, 808, 824, 847, 850, 851,
-862, 899 and 908 have the evidence. The first two were known on 2026-12-31, and the others were
-found on 2027-01-01 and 2027-01-02.
+found in the code of 0.1.0 before its release, and work items 807, 808, 824, 847, 851, 862,
+899, 908, 943 and 953 have the evidence. The first two were known on 2026-12-31, and the
+others were found on 2027-01-01 and 2027-01-02.
 
 - **A leader whose log directory has no room stays leader, and the cluster commits
   nothing until you stop that member.**
@@ -315,12 +315,23 @@ found on 2027-01-01 and 2027-01-02.
   you give up a whole one: keep every log directory. By the code, nothing committed is
   lost while the cluster stands still, and the others go on once that member's process has
   ended. Work item 882 is to make the state in a test and to write the step.
-- **A cluster can go without a leader after its leader restarts.** It needs a leader
-  that stops while it holds an entry no other member has, and that is back about 10 s
-  later, as the others begin to vote. With three voters the cluster can then be
-  without a leader for about a minute or longer, and with five voters it can stay
-  without one. A leader that runs again within about 5 s avoids it. This was shown in
-  memory, and has not been made on running drivers.
+- **A leader that comes back while another voter is stopped can be waited for, a minute or
+  longer.** It needs a leader that stops while it holds an entry no other member has, and
+  that is back about 10 s later, as the others begin to vote. Its log is the longest, so
+  it votes against the others. And a member that has just started stands at once only when
+  it has heard every voter. While one is stopped it waits 60 s, and 60 s more for each
+  ballot that it loses to another candidate. In 139 of 140 cases in memory a leader came
+  within 60.5 s, and in one after 120.6 s. Start the stopped voter, and the wait ends.
+  Nothing committed is lost. Work item 953 is to shorten it. With every voter running, a
+  member led within 3.3 s of such a start in memory, with messages of up to 200 ms, and on
+  drivers on one host within 4 s of the moment when every member ran. After a cut in place
+  of a start it took up to 13.6 s in memory where messages were up to 200 ms late, and
+  28.1 s at 500 ms.
+- **Where messages between the members take about a second, a cluster can elect no
+  leader.** A vote then misses its ballot, which lasts 1 s. In memory every cluster tried
+  elected within 30 s while messages took at most 500 ms, and within 36 s at 700 ms. With
+  messages of up to 1 s, 4 of 300 had no leader after a minute, and with up to 2 s, 259 of
+  300. Nothing committed is lost. Put the voters where messages between them take less.
 - **A cluster of five can elect no leader, or commit nothing, while two members are
   stopped and a third has an empty log directory.** It is so when the two were stopped
   before the third started, and also where one link is about 100 ms slower than the

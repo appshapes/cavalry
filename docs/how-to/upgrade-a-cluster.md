@@ -81,14 +81,10 @@ has why.
 
 5. Do steps 2 to 4 for the other follower.
 
-6. The leader is last. Do steps 2 to 4 for it, and start it again at once, so that it runs
-   again within about 5 s. A leader that is back about 10 s after it stopped, as the others
-   begin to vote, can leave the cluster without a leader for a minute or longer
-   ([Known limits of a cluster](../explanation/where-cavalry-is-and-what-is-left.md#known-limits-of-a-cluster)).
-   If you cannot start it at once, wait until `doctor` on one of the others says `the
-   leader` and `election closed`, and then start it. Do not wait when `doctor` prints
-   `WARN cluster.vote_floor` for one of the others: no leader is elected until the
-   member you stopped runs, so start it. When it stops, the two others wait the leader
+6. The leader is last. Do steps 2 to 4 for it, and start it again at once: while it is
+   stopped, one more member that fails leaves no quorum. When `doctor` prints `WARN
+   cluster.vote_floor` for one of the others, no leader is elected until the member you
+   stopped runs. When it stops, the two others wait the leader
    heartbeat timeout, 10 s, and then elect one of them. About 11 s after the stop,
    `doctor` on one of them says `the leader in term` with the next term. Nothing is
    committed in those seconds. A client's session moves to the new leader by itself.
@@ -160,10 +156,9 @@ compute another state from the same log (`spec/cluster.md`, "Versions and the up
 - After the leader's stop, no member says `the leader in term`, and `doctor`
   prints `WARN cluster-no-leader`. Fewer than two members run: check that the
   member of the step before came back, as step 4 asks, and start it. When all three
-  run and reach each other, and the leader of step 6 was back about 10 s after it
-  stopped, the reason is another one:
-  "A cluster can go without a leader after its leader restarts" in
-  [Run a cluster of three members](run-a-cluster.md#when-it-does-not-work) has the step.
+  run and reach each other, and messages between them take at most 500 ms, a leader comes
+  within 90 s of the last start. If none does, [Run a cluster of three
+  members](run-a-cluster.md#when-it-does-not-work) has the other reasons.
 - A member that lost its log directory during the upgrade holds a vote floor, and
   `cavalry doctor` prints `WARN cluster.vote_floor` for it. When that member runs a
   build of version 3 of the cluster protocol or later and the leader an older one,
