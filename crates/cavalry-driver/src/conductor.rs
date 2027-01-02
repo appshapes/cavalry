@@ -4172,6 +4172,7 @@ impl Conductor {
         } else {
             let _ = publication.log.set_end_of_stream_position(end);
         }
+        publication.stalled = None;
         publication.closing = Some((end, now));
         let registration_id = publication.registration_id;
         // Over UDP the sender lingers the publication: what is left goes, heartbeats
