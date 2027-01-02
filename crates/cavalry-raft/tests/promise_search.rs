@@ -810,3 +810,48 @@ fn search(late: bool) {
     println!("  stood still at the end, by seed: {still:?}");
     assert!(kinds.is_empty(), "a promise is broken: {kinds:?}");
 }
+
+/// Diagnosis, not for the tree: what each seed did that left a voter out.
+#[test]
+#[ignore = "a diagnosis"]
+fn zz_who_is_left_out() {
+    for (seed, late) in [(611, false), (395, false), (1266, false), (304, true)] {
+        let mut hunt = Hunt::new(seed, late);
+        let still = hunt.hunt();
+        println!("seed {seed} late {late}: {still:?}");
+        for what in &hunt.moves {
+            println!("    {what}");
+        }
+        for round in 0..3 {
+            println!("  {round} at {}: {:#?}", hunt.c.time_ms(), hunt.members());
+            let leader = hunt.c.leader().unwrap_or(0);
+            for &id in &hunt.ids {
+                println!(
+                    "    replays {leader} to {id}: {}, held {} and {}",
+                    hunt.c.replays_on_offer(leader, id),
+                    hunt.c.held_stream_count(leader, id),
+                    hunt.c.held_stream_count(id, leader)
+                );
+            }
+            hunt.run(60_000);
+        }
+        let out = hunt
+            .ids
+            .iter()
+            .copied()
+            .find(|&id| hunt.c.election_state(id) != Some(ElectionState::Closed));
+        if let Some(id) = out {
+            hunt.c.restart(id);
+            hunt.run(30_000);
+            println!("  after a start of {id}: {:#?}", hunt.members());
+            if let Some(leader) = hunt.c.leader() {
+                hunt.c.restart(leader);
+                hunt.run(60_000);
+                println!(
+                    "  after a start of the leader {leader}: {:#?}",
+                    hunt.members()
+                );
+            }
+        }
+    }
+}
