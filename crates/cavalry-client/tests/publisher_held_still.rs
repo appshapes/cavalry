@@ -63,8 +63,8 @@ use cavalry_proto::client_protocol::Command as ClientCommand;
 use cavalry_shm::clock::epoch_time;
 use cavalry_shm::command_ring::{CommandRing, Producer};
 use cavalry_shm::counters::generated::{
-    CLIENT_TIMED_OUT, LOG_BUFFER_REJECTED_FRAME, LOG_BUFFER_REJECTED_TAIL, PUBLICATION_CLAIMS_HELD,
-    PUBLICATION_CLOSED_OVER_CLAIM, PUBLICATION_UNBLOCKED,
+    CLIENT_TIMED_OUT, COMMAND_RING_UNBLOCKED, LOG_BUFFER_REJECTED_FRAME, LOG_BUFFER_REJECTED_TAIL,
+    PUBLICATION_CLAIMS_HELD, PUBLICATION_CLOSED_OVER_CLAIM, PUBLICATION_UNBLOCKED,
 };
 use cavalry_shm::counters::{CounterId, CountersReader};
 use cavalry_shm::log::LogBuffers;
@@ -162,6 +162,23 @@ fn publish_within(
 // P, the process that is held still
 // ---------------------------------------------------------------------------------------
 
+/// Claims a command in the driver's ring, says so and commits it never: where a process
+/// stands that is killed while its client sends a keepalive.
+fn stand_in_a_command() -> ! {
+    let dir = PathBuf::from(std::env::var(DIR).expect("the driver's directory"));
+    let ring = CommandRing::open(&dir, true).expect("the command ring opens");
+    let mut producer = ring
+        .producer(Duration::from_secs(10))
+        .expect("a producer of commands");
+    let _claim = producer
+        .try_claim(1, 16, epoch_time())
+        .expect("a command is claimed");
+    println!("claimed a command");
+    loop {
+        std::thread::sleep(Duration::from_secs(60));
+    }
+}
+
 /// P's life: it does what each line of its input says, and says what it was told.
 fn publisher(exclusive: bool) {
     let (dir, channel) = (
@@ -207,9 +224,15 @@ fn publisher(exclusive: bool) {
                     }
                 };
                 println!("held {}", claim.position_after() - FRAME);
-                while input.recv().is_ok_and(|line| line == "drop the client") {
-                    drop(client.take());
-                    println!("dropped");
+                while let Ok(line) = input.recv() {
+                    match line.as_str() {
+                        "drop the client" => {
+                            drop(client.take());
+                            println!("dropped");
+                        }
+                        "claim a command" => stand_in_a_command(),
+                        _ => break,
+                    }
                 }
                 fill(claim.body(), P, number);
                 told.push_back((claim.commit() - FRAME, number));
@@ -463,7 +486,7 @@ impl Reader {
         );
         let thread = std::thread::spawn(move || {
             // A client that drops closes its subscriptions: it lives as long as they do.
-            let _client = client;
+            let client = client;
             let mut batch: Vec<Got> = Vec::with_capacity(64);
             while !end_by.load(Ordering::Acquire) {
                 let session = seen_by.lock().expect("seen").session;
@@ -526,7 +549,11 @@ impl Reader {
                         _ => seen.position,
                     };
                     if seen.faults.len() < 8 {
-                        seen.faults.push((at, fault.reason().to_string()));
+                        let mut told = fault.reason().to_string();
+                        if matches!(fault, Fault::Closed) {
+                            told = format!("{told}, its client {:?}", client.closed());
+                        }
+                        seen.faults.push((at, told));
                     }
                     if matches!(fault, Fault::Closed) {
                         seen.gone = true;
@@ -689,6 +716,9 @@ enum Then {
     /// Its process runs on and one thread of it stands in the claim, and the process is
     /// killed after so many seconds: the driver gives the client up 10 s after that.
     HungThenKilled(u64),
+    /// The same, but it is killed between the claim of a command and its commit, where a
+    /// kill falls by chance while the client sends a keepalive.
+    KilledInACommand(u64),
     /// Its process runs on and one thread of it is held for 17 s, with no other publisher
     /// on the stream.
     HeldAlone,
@@ -779,12 +809,13 @@ struct Watched {
 
 impl Watched {
     fn start(dir: &Path, since: Instant, held_still: u32) -> Self {
-        const WATCHED: [(CounterId, &str); 6] = [
+        const WATCHED: [(CounterId, &str); 7] = [
             (PUBLICATION_CLAIMS_HELD, "claims_held"),
             (PUBLICATION_CLOSED_OVER_CLAIM, "closed_over_claim"),
             (PUBLICATION_UNBLOCKED, "unblocked"),
             (LOG_BUFFER_REJECTED_FRAME, "rejected_frame"),
             (LOG_BUFFER_REJECTED_TAIL, "rejected_tail"),
+            (COMMAND_RING_UNBLOCKED, "command_ring_unblocked"),
             (CLIENT_TIMED_OUT, "client_timed_out"),
         ];
         let end = Arc::new(AtomicBool::new(false));
@@ -792,7 +823,7 @@ impl Watched {
         let reader = CountersReader::open(dir).expect("the counters file opens");
         let clients = dir.join("clients");
         let thread = std::thread::spawn(move || {
-            let mut last = [0_i64; 6];
+            let mut last = [0_i64; 7];
             let mut locks: Vec<(String, String)> = Vec::new();
             let mut said = Vec::new();
             while !ended.load(Ordering::Acquire) {
@@ -1022,7 +1053,12 @@ fn play(scene: &Scene) -> Result<Outcome, String> {
         Place::InsideAClaim => {
             p.say("hold");
             let held = p.hear();
-            if !alone && !matches!(scene.then, Then::HungThenKilled(_)) {
+            if !alone
+                && !matches!(
+                    scene.then,
+                    Then::HungThenKilled(_) | Then::KilledInACommand(_)
+                )
+            {
                 signals.send("STOP", p.child.id());
                 assert!(stands(p.child.id()), "P stands");
             }
@@ -1063,8 +1099,11 @@ fn play(scene: &Scene) -> Result<Outcome, String> {
         }
     };
     let stopped = Instant::now();
-    let watched = matches!(scene.then, Then::HungThenKilled(_))
-        .then(|| Watched::start(&near, stopped, p.child.id()));
+    let watched = matches!(
+        scene.then,
+        Then::HungThenKilled(_) | Then::KilledInACommand(_)
+    )
+    .then(|| Watched::start(&near, stopped, p.child.id()));
     let from = at - 50 * FRAME;
     r1.from.store(from, Ordering::Release);
     r2.from.store(from, Ordering::Release);
@@ -1093,8 +1132,12 @@ fn play(scene: &Scene) -> Result<Outcome, String> {
             p.child.wait().expect("P has gone");
             until(17);
         }
-        Then::HungThenKilled(seconds) => {
+        Then::HungThenKilled(seconds) | Then::KilledInACommand(seconds) => {
             until(seconds);
+            if matches!(scene.then, Then::KilledInACommand(_)) {
+                p.say("claim a command");
+                assert_eq!(p.hear(), "claimed a command");
+            }
             p.child.kill().expect("P is killed");
             p.child.wait().expect("P has gone");
             for second in seconds + 1..=seconds + 16 {
@@ -1139,7 +1182,7 @@ fn play(scene: &Scene) -> Result<Outcome, String> {
     let mut told = Vec::new();
     if !matches!(
         scene.then,
-        Then::Killed | Then::KilledLate | Then::HungThenKilled(_)
+        Then::Killed | Then::KilledLate | Then::HungThenKilled(_) | Then::KilledInACommand(_)
     ) {
         if scene.place == Place::InsideAClaim {
             p.say("finish");
@@ -1167,7 +1210,11 @@ fn play(scene: &Scene) -> Result<Outcome, String> {
     r1.stand_at(i64::MAX);
     r2.stand_at(i64::MAX);
     y.publish(5);
-    said.push(format!("Y was refused: {:?}", y.refused));
+    said.push(format!(
+        "Y was refused: {:?}, its client: {:?}",
+        y.refused,
+        client.closed()
+    ));
     if let Some(watched) = watched {
         said.push(format!("its directory: {}", dir.0.display()));
         said.push(watched.end());
@@ -1860,7 +1907,8 @@ fn main() {
     use Over::{Ipc, Recorded, Udp};
     use Place::{BeforeItsHeader, InsideAClaim};
     use Then::{
-        HeldAlone, HungThenKilled, Killed, KilledLate, WokenBefore, WokenSoonAfter, WokenTermsLater,
+        HeldAlone, HungThenKilled, Killed, KilledInACommand, KilledLate, WokenBefore,
+        WokenSoonAfter, WokenTermsLater,
     };
     let scenes = [
         scene("claim-woken-before", InsideAClaim, WokenBefore, Ipc),
@@ -1875,6 +1923,12 @@ fn main() {
         scene("claim-killed-late", InsideAClaim, KilledLate, Ipc),
         scene("claim-hung-3-killed", InsideAClaim, HungThenKilled(3), Ipc),
         scene("claim-hung-7-killed", InsideAClaim, HungThenKilled(7), Ipc),
+        scene(
+            "claim-command-7-killed",
+            InsideAClaim,
+            KilledInACommand(7),
+            Ipc,
+        ),
         scene("claim-held-alone", InsideAClaim, HeldAlone, Ipc),
         scene("claim-udp", InsideAClaim, WokenSoonAfter, Udp),
         scene("claim-recorded", InsideAClaim, WokenSoonAfter, Recorded),
