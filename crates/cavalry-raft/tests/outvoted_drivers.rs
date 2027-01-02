@@ -131,7 +131,12 @@ fn a_voter_with_a_longer_log_that_hears_one_candidate_leads_in_the_end() {
     for member in &members {
         await_images(member, 4);
     }
-    run_until(&mut members, "a first leader", LONG, led);
+    run_until(
+        &mut members,
+        "a first leader and its first entry",
+        LONG,
+        |members| led(members) && members.iter().all(|m| m.module.commit_position() > 0),
+    );
 
     // The leader appends what no other member receives, and stops.
     let leads = |m: &Member| m.module.role() == Role::Leader;
