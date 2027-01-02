@@ -173,3 +173,53 @@ fn a_quorum_elects_when_the_longest_log_is_back_and_one_more_voter_stops() {
     let late = [three, five].concat();
     assert!(late.is_empty(), "{}", late.join("\n"));
 }
+
+#[test]
+#[ignore = "reads one case"]
+fn zz_read_the_red_case() {
+    let all = [0, 1, 2];
+    let first_stands = leader_killed(&all, 7, 20, None).3;
+    let back = first_stands.saturating_sub(110);
+    let (mut safety, mut cluster, killed, _) = leader_killed(&all, 7, 20, Some(back));
+    for &id in all.iter().filter(|&&id| id != killed) {
+        cluster.heal_between(killed, id);
+    }
+    safety.restart(&mut cluster, killed);
+    let other = all.iter().copied().find(|&id| id != killed).expect("one");
+    cluster.halt(other);
+    println!("killed {killed}, also stopped {other}");
+    let mut before = String::new();
+    for ms in 0..400_000 {
+        let now: Vec<String> = all
+            .iter()
+            .filter(|&&id| id != other)
+            .map(|&id| {
+                let m = cluster.member(id).expect("a member");
+                format!(
+                    "{id}: {:?} {:?} term {} log {:?} floor {}",
+                    m.role(),
+                    m.election_state(),
+                    m.leadership_term_id(),
+                    cluster.append_position(id),
+                    m.vote_floor()
+                )
+            })
+            .collect();
+        let now = now.join(" | ");
+        if now != before && !(4_000..58_000).contains(&ms) && ms < 75_000 || ms % 50_000 == 0 {
+            println!("{ms}: {now}");
+        }
+        before = now;
+        if settled(
+            &cluster,
+            &all.iter()
+                .copied()
+                .filter(|&id| id != other)
+                .collect::<Vec<_>>(),
+        ) {
+            println!("settled at {ms}");
+            return;
+        }
+        safety.run(&mut cluster, 1);
+    }
+}
