@@ -8,7 +8,8 @@ use std::time::Duration;
 /// How often the conductor stores its clock in the consumer heartbeat.
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(1);
 
-/// A consumer heartbeat older than this is `driver-timeout` to a client.
+/// A consumer heartbeat that has not changed for this long is `driver-timeout` to an open
+/// client; one older than this is to a client that connects.
 pub const DRIVER_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How often a client sends `client keepalive` when it has sent nothing else.
@@ -34,6 +35,11 @@ pub const COMMAND_RING_UNBLOCK_TIMEOUT: Duration = CLIENT_LIVENESS_TIMEOUT;
 /// How long a publication's consumer position may stand still with the producer beyond
 /// it before the claim there is treated as a dead publisher's.
 pub const PUBLICATION_UNBLOCK_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// How long the cleaning of a publication's log stands at an open claim before the claim
+/// is counted in `publication.cleaning_held` (ADR 0237). A publisher that runs commits
+/// within microseconds, and a subscriber that joins meanwhile is no news.
+pub const CLEANING_HELD_AFTER: Duration = Duration::from_secs(1);
 
 /// The least time between two loads of one publication's producer position by the
 /// conductor: the publisher stores to that line on every commit, and a load on every

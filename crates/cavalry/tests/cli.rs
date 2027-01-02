@@ -728,6 +728,518 @@ fn record_truncates_purges_and_deletes_a_stopped_recording() {
     driver.close().expect("closes");
 }
 
+/// The retained position and the stop of recording 0 as the catalog in `log` holds them.
+fn extent_of_recording_0(log: &Path) -> (i64, i64) {
+    let descriptor = cavalry_log::catalog::CatalogReader::open(log)
+        .expect("the catalog opens")
+        .get(0)
+        .expect("the catalog is read")
+        .expect("recording 0 is there");
+    (descriptor.retained_position(), descriptor.stop_position())
+}
+
+/// This instant as a point of the command line, `@<nanoseconds since the epoch>`.
+fn this_instant() -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after the epoch")
+        .as_nanos();
+    format!("@{now}")
+}
+
+/// `cavalry record` with a point that is an instant, sent to the driver of `dir`: the time
+/// index it reads is that of `log_dir`, or of the default log directory under `data` when
+/// none is named. Returns everything it printed.
+fn record_by_an_instant(
+    dir: &TestDir,
+    args: &[&str],
+    log_dir: Option<&Path>,
+    data: &Path,
+) -> String {
+    let mut command = cavalry();
+    command
+        .env("XDG_DATA_HOME", data)
+        .arg("record")
+        .args(args)
+        .arg("--dir")
+        .arg(dir.0.join("driver"));
+    if let Some(log_dir) = log_dir {
+        command.arg("--log-dir").arg(log_dir);
+    }
+    let out = command.output().expect("runs");
+    format!(
+        "{}\nstdout: {}\nstderr: {}",
+        out.status,
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+/// A cut by an instant takes nothing that was written before the instant, whichever log
+/// directory the command reads (work item 919). The default log directory holds the log of
+/// an earlier driver, and the driver that runs records elsewhere. Both have a recording 0,
+/// of 640 bytes there and of 6,400 here, and the instant is after every byte of both. The
+/// command names no log directory.
+#[test]
+fn a_cut_by_an_instant_reads_no_log_directory_of_another_driver() {
+    let data = TestDir::new("cut-by-an-instant-data");
+    let earlier = TestDir(data.0.join("cavalry"));
+    let (driver, client, after) = recorded(&earlier, 1001, 10, false);
+    assert_eq!(after, 640);
+    client.close().expect("closes");
+    driver.close().expect("closes");
+
+    let dir = TestDir::new("cut-by-an-instant");
+    let log = dir.0.join("log");
+    let (driver, client, after) = recorded(&dir, 1001, 100, false);
+    assert_eq!(after, 6400);
+    let instant = this_instant();
+    let cut = ["--truncate", "0", "--to", instant.as_str()];
+
+    // The control: with the driver's own log directory the same cut takes nothing.
+    let own = record_by_an_instant(&dir, &cut, Some(&log), &data.0);
+    assert_eq!(extent_of_recording_0(&log), (0, 6400), "{own}");
+
+    let default = record_by_an_instant(&dir, &cut, None, &data.0);
+    assert_eq!(
+        extent_of_recording_0(&log),
+        (0, 6400),
+        "a cut to an instant after every byte took some: {default}"
+    );
+    client.close().expect("closes");
+    driver.close().expect("closes");
+}
+
+/// A purge before an instant takes nothing that was written after the instant, whichever
+/// log directory the command reads (work item 919). Another driver's log directory is
+/// named, whose recording 0 was past its first segment by then. Of the recording 0 of the
+/// driver that runs, ten messages were written by then, and the rest after it.
+#[test]
+fn a_purge_before_an_instant_reads_no_log_directory_of_another_driver() {
+    const SEGMENT: i64 = cavalry_log::layout::SEGMENT_FILE_LENGTH as i64;
+    // Ten messages, the instant, and then a little more than one segment file.
+    let record_past_a_segment = |dir: &TestDir| {
+        let (driver, mut client, mut publication, recording, ten) = recording(dir, 1001, 10, false);
+        std::thread::sleep(Duration::from_millis(50));
+        let instant = this_instant();
+        std::thread::sleep(Duration::from_millis(50));
+        let body = vec![b'x'; publication.max_message_length().min(1 << 20)];
+        let mut after = ten;
+        while after < SEGMENT + (1 << 20) {
+            wait("the offer goes through", || {
+                publication
+                    .offer(&body)
+                    .map(|position| after = position)
+                    .is_ok()
+            });
+        }
+        wait("the recording is synced", || {
+            recording.synced_position() == after
+        });
+        client.stop_recording(0).expect("stops");
+        publication.close().expect("closes");
+        (driver, client, after, instant)
+    };
+    let data = TestDir::new("purge-by-an-instant-data");
+    let earlier = TestDir::new("purge-by-an-instant-earlier");
+    let (driver, client, ..) = record_past_a_segment(&earlier);
+    client.close().expect("closes");
+    driver.close().expect("closes");
+
+    let dir = TestDir::new("purge-by-an-instant");
+    let log = dir.0.join("log");
+    let (driver, client, after, instant) = record_past_a_segment(&dir);
+    let purge = ["--purge", "0", "--before", instant.as_str()];
+
+    // The control: with the driver's own log directory the same purge takes nothing.
+    let own = record_by_an_instant(&dir, &purge, Some(&log), &data.0);
+    assert_eq!(extent_of_recording_0(&log), (0, after), "{own}");
+
+    let other = record_by_an_instant(&dir, &purge, Some(&earlier.0.join("log")), &data.0);
+    assert_eq!(
+        extent_of_recording_0(&log),
+        (0, after),
+        "a purge before an instant took what was written after it: {other}"
+    );
+    client.close().expect("closes");
+    driver.close().expect("closes");
+}
+
+/// Every point that is read from a log directory, `start` among them, and a replay's
+/// instants: another directory named, by the flag or by its variable, is refused with what
+/// to do, and nothing is cut or played; with none named the driver's own is read, whatever
+/// the default one holds (ADR 0234).
+#[test]
+fn a_point_is_read_from_the_drivers_own_log_directory_or_refused() {
+    let data = TestDir::new("own-log-data");
+    // An earlier driver's log in the default directory, whose recording 0 has 640 bytes in
+    // all, and so reads another position for every point.
+    let earlier = TestDir(data.0.join("cavalry"));
+    let (driver, client, _) = recorded(&earlier, 1001, 10, false);
+    client.close().expect("closes");
+    driver.close().expect("closes");
+    let other = earlier.0.join("log");
+
+    let dir = TestDir::new("own-log");
+    let log = dir.0.join("log");
+    let before = this_instant();
+    std::thread::sleep(Duration::from_millis(20));
+    let (driver, client, after) = recorded(&dir, 1001, 100, false);
+    assert_eq!(after, 6400);
+    let instant = this_instant();
+    let run = |args: &[&str], flag: Option<&Path>, variable: Option<&Path>| {
+        let mut command = cavalry();
+        command
+            .env("XDG_DATA_HOME", &data.0)
+            .args(args)
+            .arg("--dir")
+            .arg(dir.0.join("driver"));
+        if let Some(flag) = flag {
+            command.arg("--log-dir").arg(flag);
+        }
+        if let Some(variable) = variable {
+            command.env("CAVALRY_LOG_DIR", variable);
+        }
+        let out = command.output().expect("runs");
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    let cuts: [&[&str]; 7] = [
+        &["record", "--truncate", "0", "--to", &instant],
+        &["record", "--truncate", "0", "--to", "start"],
+        &["record", "--truncate", "0", "--to", "64"],
+        &["record", "--purge", "0", "--before", &instant],
+        &["record", "--purge", "0", "--before", "start"],
+        &["record", "--delete", "0"],
+        &["record", "--stop", "0"],
+    ];
+    let replay_to: &[&str] = &[
+        "replay",
+        "--recording",
+        "0",
+        "--from",
+        "0",
+        "--to",
+        &instant,
+    ];
+    let replay_from: &[&str] = &["replay", "--recording", "0", "--from", &before];
+    for args in cuts.iter().chain([&replay_to, &replay_from]) {
+        for (flag, variable) in [(Some(other.as_path()), None), (None, Some(other.as_path()))] {
+            let (success, stdout, stderr) = run(args, flag, variable);
+            assert!(!success, "{args:?} went through: {stdout}");
+            assert!(
+                stderr.contains("is not the log directory the driver records into")
+                    && stderr.contains(&*log.to_string_lossy())
+                    && stderr.contains("leave out --log-dir")
+                    && stderr.contains("look the recording up first with `cavalry doctor`")
+                    && stderr.contains("how-to/record-a-stream.html#when-it-does-not-work"),
+                "{args:?}: {stderr}"
+            );
+            assert_eq!(stdout, "", "{args:?}");
+            assert_eq!(extent_of_recording_0(&log), (0, 6400), "{args:?}");
+        }
+    }
+    // A replay between two positions reads no directory, so none is refused.
+    let (success, _, stderr) = run(
+        &["replay", "--recording", "0", "--from", "0", "--to", "640"],
+        Some(&other),
+        None,
+    );
+    assert!(success, "{stderr}");
+
+    // None named: the driver's own. The last index entry is at the last sync's position, so
+    // the replay's end is past the 640 that the default directory has.
+    let (success, stdout, stderr) = run(replay_to, None, None);
+    assert!(success, "{stderr}");
+    assert!(
+        stdout.lines().filter(|line| line.contains(' ')).count() > 11,
+        "{stdout}"
+    );
+    let (success, stdout, stderr) = run(replay_from, None, None);
+    assert!(
+        success && stdout.contains("ended at position 6400"),
+        "{stdout}{stderr}"
+    );
+    // `start` of the driver's own recording: nothing lies before it, and a cut to it is
+    // the whole.
+    let (success, _, stderr) = run(cuts[4], None, None);
+    assert!(!success && stderr.contains("error code 23"), "{stderr}");
+    let (success, stdout, stderr) = run(cuts[1], None, None);
+    assert!(
+        success && stdout.contains("truncated to 0"),
+        "{stdout}{stderr}"
+    );
+    assert_eq!(extent_of_recording_0(&log), (0, 0));
+    client.close().expect("closes");
+    driver.close().expect("closes");
+}
+
+/// What the driver cannot say, and a path that leads elsewhere (ADR 0234): a path of 110
+/// bytes is in the counter's label and one of 111 is not, and then the command asks for
+/// the directory; and where another directory has come to the path, the command refuses it
+/// and takes the driver's by its new name.
+#[test]
+fn a_log_directory_that_the_driver_cannot_say_or_that_moved_is_asked_for() {
+    let record = |dir: &TestDir, log_dir: Option<&Path>| {
+        let out = record_by_an_instant(
+            dir,
+            &["--truncate", "0", "--to", "3200"],
+            log_dir,
+            &dir.0.join("data"),
+        );
+        (out.contains("recording 0 truncated to 3200"), out)
+    };
+    for (length, said) in [(110, true), (111, false)] {
+        let dir = TestDir::new(&format!("bound-{length}"));
+        let base = dir.0.join("").as_os_str().len();
+        assert!(
+            base < length,
+            "the temporary directory's path is too long for this test"
+        );
+        let log = dir.0.join("l".repeat(length - base));
+        assert_eq!(log.as_os_str().len(), length);
+        let driver = Driver::start(dir.0.join("driver"), &log).expect("the driver starts");
+        let mut client = Cavalry::connect_to(dir.0.join("driver")).expect("connects");
+        let mut publication = client
+            .add_exclusive_publication("cavalry:ipc", 1001)
+            .expect("a publication");
+        let recording = client
+            .start_recording("cavalry:ipc", 1001)
+            .expect("a recording");
+        let mut after = 0;
+        for _ in 0..100 {
+            wait("the offer goes through", || {
+                publication
+                    .offer(&[b'm'; 32])
+                    .map(|position| after = position)
+                    .is_ok()
+            });
+        }
+        wait("the recording is synced", || {
+            recording.synced_position() == after
+        });
+        client.stop_recording(0).expect("stops");
+        assert_eq!(extent_of_recording_0(&log), (0, 6400));
+        let (cut, out) = record(&dir, None);
+        assert_eq!(cut, said, "{out}");
+        if !said {
+            assert!(
+                out.contains("name the directory with --log-dir")
+                    && out.contains("how-to/record-a-stream.html#when-it-does-not-work"),
+                "{out}"
+            );
+            assert_eq!(extent_of_recording_0(&log), (0, 6400));
+            assert!(record(&dir, Some(&log)).0);
+        }
+        drop(publication);
+        client.close().expect("closes");
+        driver.close().expect("closes");
+    }
+
+    let dir = TestDir::new("moved");
+    let (driver, client, _) = recorded(&dir, 1001, 100, false);
+    let (log, moved) = (dir.0.join("log"), dir.0.join("moved"));
+    std::fs::rename(&log, &moved).expect("moved");
+    std::fs::create_dir(&log).expect("another directory");
+    std::fs::copy(moved.join("catalog"), log.join("catalog")).expect("another catalog");
+    let (cut, out) = record(&dir, None);
+    assert!(
+        !cut && out.contains("does not lead to the driver's catalog")
+            && out.contains("with --log-dir"),
+        "{out}"
+    );
+    assert_eq!(extent_of_recording_0(&moved), (0, 6400));
+    // The driver itself writes by the path, so it is put back before the cut is let go.
+    std::fs::rename(&log, dir.0.join("gone")).expect("moved away");
+    std::fs::rename(&moved, &log).expect("moved back");
+    assert!(record(&dir, None).0);
+    client.close().expect("closes");
+    driver.close().expect("closes");
+}
+
+/// `doctor` prints where the running driver records, reads that directory when none is
+/// named, and warns when `CAVALRY_LOG_DIR` names another (ADR 0234).
+#[test]
+fn doctor_says_where_the_driver_records_and_warns_of_another_directory() {
+    let dir = TestDir::new("doctor-log");
+    let log = dir.0.join("log");
+    let driver = Driver::start(dir.0.join("driver"), &log).expect("the driver starts");
+    let doctor = |variable: Option<&Path>| {
+        let mut command = cavalry();
+        command
+            .env("XDG_DATA_HOME", dir.0.join("data"))
+            .arg("doctor")
+            .arg("--dir")
+            .arg(dir.0.join("driver"));
+        if let Some(variable) = variable {
+            command.env("CAVALRY_LOG_DIR", variable);
+        }
+        let out = command.output().expect("runs");
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        said.lines()
+            .find(|line| line.contains("log-directory-of-driver"))
+            .unwrap_or_else(|| panic!("no finding: {said}"))
+            .to_string()
+    };
+    for named in [None, Some(log.as_path())] {
+        let line = doctor(named);
+        assert!(
+            line.contains("note log-directory-of-driver")
+                && line.contains(&format!("records into {}", log.display())),
+            "{line}"
+        );
+    }
+    let other = dir.0.join("other");
+    let line = doctor(Some(&other));
+    assert!(
+        line.contains("WARN log-directory-of-driver")
+            && line.contains(&format!("records into {}", log.display()))
+            && line.contains(&*other.to_string_lossy())
+            && line.contains("Unset CAVALRY_LOG_DIR")
+            && line.contains("how-to/record-a-stream.html#when-it-does-not-work"),
+        "{line}"
+    );
+    driver.close().expect("closes");
+}
+
+/// The stop that `cavalry record` prints when it started a recording, and the one in the
+/// driver's refusal to cut a live recording, name the driver: typed as printed in a shell
+/// whose own driver is another, they reach the one that has the recording (work item 930).
+#[test]
+fn a_printed_stop_reaches_its_driver_from_any_shell() {
+    let dir = TestDir::new("printed-stop");
+    let driver_dir = dir.0.join("driver");
+    let driver = Driver::start(&driver_dir, dir.0.join("log")).expect("the driver starts");
+    let mut client = Cavalry::connect_to(&driver_dir).expect("connects");
+    let publication = client
+        .add_exclusive_publication("cavalry:ipc", 1001)
+        .expect("a publication");
+    // The shell's own driver directory has no driver, so a command that names none fails.
+    let shell = |args: &[&str]| {
+        let out = cavalry()
+            .env("CAVALRY_DIR", dir.0.join("the-shells-own"))
+            .env_remove("CAVALRY_LOG_DIR")
+            .args(args)
+            .output()
+            .expect("runs");
+        let said = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        (out.status.success(), said(&out.stdout), said(&out.stderr))
+    };
+    let named = driver_dir.to_string_lossy();
+    let stop = format!("cavalry record --dir {named} --stop 0");
+    let (success, started, stderr) = shell(&["record", "1001", "--dir", &named]);
+    assert!(success, "{stderr}");
+    assert!(started.contains(&format!("`{stop}`")), "{started}");
+    let purge = [
+        "record", "--purge", "0", "--before", "start", "--dir", &named,
+    ];
+    let (success, stdout, refused) = shell(&purge);
+    assert!(!success, "a live recording was purged: {stdout}");
+    assert!(refused.contains(&format!("`{stop}`")), "{refused}");
+
+    let typed: Vec<&str> = stop.split(' ').skip(1).collect();
+    let (success, stdout, stderr) = shell(&typed);
+    assert!(success, "`{stop}`: {stderr}");
+    assert_eq!(stdout, "recording 0 stopped\n");
+    publication.close().expect("closes");
+    client.close().expect("closes");
+    driver.close().expect("closes");
+}
+
+/// The stop and the purge that `cavalry doctor` prints for a live recording over half of
+/// its disk, typed as printed, reach the driver that doctor was pointed at with `--dir`, and
+/// never the one that the shell's commands reach without it (work item 930). Both drivers
+/// have a recording 0. It needs a filesystem that one segment file is over half of.
+#[test]
+#[ignore = "needs a directory on a filesystem of about 230 MiB, in CAVALRY_CLI_TEST_SMALL_DISK"]
+fn the_stop_and_the_purge_that_doctor_prints_reach_the_driver_it_looked_at() {
+    const SEGMENT: i64 = cavalry_log::layout::SEGMENT_FILE_LENGTH as i64;
+    let small = std::env::var_os("CAVALRY_CLI_TEST_SMALL_DISK").expect("the small disk's path");
+    let small = TestDir(PathBuf::from(small).join(format!("log-{}", std::process::id())));
+
+    // The shell's own driver, and its live recording 0 of more than one segment file.
+    let own = TestDir::new("printed-own");
+    let (own_driver, own_client, mut publication, recording_0, mut after) =
+        recording(&own, 1001, 10, false);
+    let body = vec![b'x'; publication.max_message_length().min(1 << 20)];
+    while after < SEGMENT + (1 << 20) {
+        wait("the offer goes through", || {
+            publication
+                .offer(&body)
+                .map(|position| after = position)
+                .is_ok()
+        });
+    }
+    wait("the recording is synced", || {
+        recording_0.synced_position() == after
+    });
+
+    // The other driver, whose live recording 0 takes over half of the small disk.
+    let other = TestDir::new("printed-other");
+    let other_dir = other.0.join("driver");
+    let other_driver = Driver::start(&other_dir, &small.0).expect("the other driver starts");
+    let mut other_client = Cavalry::connect_to(&other_dir).expect("connects");
+    let _other_publication = other_client
+        .add_exclusive_publication("cavalry:ipc", 2002)
+        .expect("a publication");
+    let other_recording = other_client
+        .start_recording("cavalry:ipc", 2002)
+        .expect("a recording");
+
+    let shell = |args: &[&str]| {
+        let out = cavalry()
+            .env("CAVALRY_DIR", own.0.join("driver"))
+            .env("XDG_DATA_HOME", own.0.join("data"))
+            .env_remove("CAVALRY_LOG_DIR")
+            .args(args)
+            .output()
+            .expect("runs");
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        (said, String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let (report, _) = shell(&["doctor", "--dir", &other_dir.to_string_lossy()]);
+    let finding = report
+        .lines()
+        .find(|line| line.contains("recording-over-half"))
+        .unwrap_or_else(|| panic!("no finding: {report}"));
+    let printed: Vec<&str> = finding
+        .split('`')
+        .filter_map(|part| part.strip_prefix("cavalry "))
+        .collect();
+    assert_eq!(printed.len(), 2, "a stop and a purge: {finding}");
+    let instant = this_instant();
+    let mut answers = Vec::new();
+    for command in printed {
+        let command = command.replace("<position or instant>", &instant);
+        let args: Vec<&str> = command.split(' ').collect();
+        let (stdout, stderr) = shell(&args);
+        answers.push(format!("`cavalry {command}`: {stdout}{stderr}"));
+    }
+    let answers = answers.concat();
+    println!("{finding}\n{answers}");
+
+    assert_eq!(
+        (
+            recording_0.stop_position(),
+            extent_of_recording_0(&own.0.join("log")).0
+        ),
+        (None, 0),
+        "what doctor printed for the other driver stopped the shell's driver's recording, or \
+         removed its first bytes: {answers}"
+    );
+    wait("the other driver's recording stops", || {
+        other_recording.stop_position().is_some()
+    });
+    publication.close().expect("closes");
+    own_client.close().expect("closes");
+    own_driver.close().expect("closes");
+    other_client.close().expect("closes");
+    other_driver.close().expect("closes");
+}
+
 /// `cavalry record` cuts no recording of a cluster member's log, and cuts every other
 /// recording as it did: on a driver that hosts no member, whether or not a log directory
 /// is named, and beside a member with its log directory named. A client stands in for the
@@ -804,21 +1316,28 @@ fn record_cuts_no_recording_of_a_cluster_members_log() {
     goes(&["--stop", "2"], true);
 
     // No member hosted and no log directory named, and the default one holds a member's
-    // files: the command reads them there and refuses, and names the directory it read.
+    // files: it is not the driver's, and nothing there is read (ADR 0234).
     let default_log_dir = dir.0.join("home/cavalry/log");
     std::fs::create_dir_all(&default_log_dir).expect("the default log directory");
-    RecordingsFile::open(&default_log_dir, 1)
-        .expect("the list")
-        .write(
-            0,
-            [ListedRecording {
-                recording_id: 3,
-                start_position: 0,
-            }],
-        )
-        .expect("written");
+    let lists_recording = |log_dir: &Path, recording_id| {
+        RecordingsFile::open(log_dir, 1)
+            .expect("the list")
+            .write(
+                0,
+                [ListedRecording {
+                    recording_id,
+                    start_position: 0,
+                }],
+            )
+            .expect("written");
+    };
+    lists_recording(&default_log_dir, 2);
+    goes(&["--stop", "2"], false);
+    // The driver's own holds a member's files, as after a start without the cluster's
+    // keys: the command refuses, and names the directory it read.
+    lists_recording(&log_dir, 3);
     refused(&["--stop", "3"], false, "this driver hosts no member now");
-    refused(&["--stop", "3"], false, &default_log_dir.to_string_lossy());
+    refused(&["--stop", "3"], false, &log_dir.to_string_lossy());
 
     // A member: recordings 0 and 4 hold its log, and 2 and 3 are another program's.
     RecordingsFile::open(&log_dir, 1)
@@ -852,9 +1371,8 @@ fn record_cuts_no_recording_of_a_cluster_members_log() {
     refused(&["--truncate", "0", "--to", "3200"], true, part);
     refused(&["--purge", "0", "--before", "0"], true, part);
     refused(&["--delete", "0"], true, part);
-    // Without the log directory nothing says whose a recording is.
-    refused(&["--stop", "4"], false, "with --log-dir");
-    refused(&["--stop", "3"], false, "with --log-dir");
+    // With none named the command reads the driver's own, and says the same.
+    refused(&["--stop", "4"], false, part);
     assert!(log_dir.join("0-0.rec").exists(), "nothing was cut");
 
     // In an election the member records no live log, and nothing proves the directory.

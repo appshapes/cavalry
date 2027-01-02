@@ -55,6 +55,15 @@ The client API implementation, re-exported by the `cavalry` crate. Data plane.
   `Fault::END_NOT_SEEN`, and the position that was read to. An image that went with no
   fault was read whole once a poll has returned no fault, since each poll
   returns one. It is a report and no end: the program polls on (ADR 0220).
+- Hands a subscriber no message of a later term as the next one. A process that was
+  stopped for longer than the client liveness timeout, 10 s, may poll before it learns
+  that the driver went on without it. Such a poll returns `Fault::Image` with the reason
+  `Fault::TERM`, and nothing of the later messages. When the process was stopped inside
+  its handler the reason is `Fault::OVERWRITTEN`: what that poll delivered of the image,
+  from the fault's position on, may not be what was published, and the program has to
+  check what it did with it. The client is closed next; connect a new one. Reads that
+  fail are counted in `client.rejected_frames`, which the client adds at the first one,
+  for a client that was not timed out (ADR 0232).
 - Tells a subscription of every image the driver could not make for it, its images
   registry of 2,048 or its counters file full: the subscription's next poll returns
   `Fault::ImageRefused`, `image-refused`, with how many were refused since the poll
@@ -366,7 +375,9 @@ The client API implementation, re-exported by the `cavalry` crate. Data plane.
   stream_id, channel)` asks the driver for a replay onto a stream a subscription of this
   or any client reads as any stream, its image's positions the recording's, and returns
   a `Replay` whose `position()` reads the replayer's counter and whose `ended()` says
-  where and why it ended once `replay stopped` has arrived; `Cavalry::stop_replay(id)`,
+  where and why it ended once `replay stopped` has arrived. Between the end and that
+  event `position()` is the last one read, and never the value of the counter that the
+  driver gave the record to. `Cavalry::stop_replay(id)`,
   or `Replay::stop(&mut client)`, ends it from any client, and dropping the handle stops
   nothing (ADR 0030). `Image::position_of(&header)` is a frame's position in the
   recording, and `Image::positions()` the same arithmetic as a value a handler holds; a

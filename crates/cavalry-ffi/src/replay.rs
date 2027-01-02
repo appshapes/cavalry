@@ -75,7 +75,10 @@ pub unsafe extern "C" fn cavalry_replay_constants(
     0
 }
 
-/// How far the replayer has written the replay.
+/// How far the replayer has written the replay: its end position once
+/// `cavalry_replay_ended` says it ended. Between the end and the client's reading of it, the
+/// highest position this handle has returned, or the replay's start position when it has
+/// read none.
 ///
 /// # Safety
 ///

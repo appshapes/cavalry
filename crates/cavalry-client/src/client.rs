@@ -4,6 +4,7 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::thread::JoinHandle;
 
 use std::time::{Duration, Instant};
@@ -28,13 +29,14 @@ use crate::conductor::{
 };
 use crate::counter::Counter;
 use crate::error::{ClientError, Closed};
-use crate::publication::Publication;
+use crate::publication::{NOTHING_TO_REMOVE, Publication, PublicationRegistration};
 use crate::recording::{ArmedRecording, Recording, RecordingAnswer, RecordingStop};
 use crate::replay::{Replay, ReplayEnd};
 use crate::response::Response;
 use crate::service::ClusterService;
 use crate::subscription::{
-    IMAGE_QUEUE, ImageEvent, RETIRE_QUEUE, Registration, Retired, Subscription,
+    ADD_GAVE_UP, IMAGE_QUEUE, ImageEvent, NOT_REMOVED, REMOVAL_NOT_SENT, RETIRE_QUEUE,
+    Registration, Retired, Subscription,
 };
 
 /// The environment variable that names the driver directory (`config.toml`, `dir`;
@@ -129,6 +131,10 @@ struct Attached {
     /// The handle on `clients/`, opened before the three files: the client's lock
     /// file is made through it (`cavalry_shm::client_lock`).
     clients: ClientsDir,
+    /// The consumer heartbeat as this read found it, and how old it was on the epoch
+    /// clock: where the conductor begins to watch it ([`Shared::new`]).
+    heartbeat: i64,
+    heartbeat_age: i64,
 }
 
 /// Why one read of the driver directory attached nothing.
@@ -233,7 +239,8 @@ impl Attached {
                 reason: Closed::DriverClosed,
             }));
         }
-        if epoch_time().saturating_sub(heartbeat) > nanos(DRIVER_TIMEOUT) {
+        let heartbeat_age = epoch_time().saturating_sub(heartbeat);
+        if heartbeat_age > nanos(DRIVER_TIMEOUT) {
             return Err(Unattached::Refused(ClientError::DriverGone {
                 dir: dir.to_path_buf(),
                 reason: Closed::DriverTimeout,
@@ -262,6 +269,8 @@ impl Attached {
             counters,
             writer,
             clients,
+            heartbeat,
+            heartbeat_age,
         })
     }
 }
@@ -304,10 +313,58 @@ pub struct Cavalry {
     registrations: spsc::Producer<Registration>,
     replay_registrations: spsc::Producer<ReplayRegistration>,
     recording_registrations: spsc::Producer<RecordingRegistration>,
+    publication_registrations: spsc::Producer<PublicationRegistration>,
+    /// This client's registrations of publications, for the commands that name one.
+    /// Each add drops those whose handle has gone, and the driver's 1,024 registrations
+    /// bound the rest.
+    publications: Vec<PublisherRegistration>,
     conductor: Option<JoinHandle<()>>,
     /// The client's watch, where it has one (ADR 0177).
     watch: Option<JoinHandle<()>>,
     scratch: Vec<u8>,
+}
+
+/// One registration of a publication by this client.
+struct PublisherRegistration {
+    /// The publication's: what its handles give, and its log's name.
+    registration_id: i64,
+    /// This registration's own: the correlation id of its add command.
+    own_registration_id: i64,
+    /// [`NOT_REMOVED`] while the handle lives.
+    removal: Arc<AtomicI64>,
+}
+
+impl PublisherRegistration {
+    fn lives(&self) -> bool {
+        self.removal.load(Ordering::Acquire) == NOT_REMOVED
+    }
+}
+
+/// Queues what an add command registers with the conductor, before the command goes, so
+/// that the answer finds it. The conductor drains the queue every cycle; a queue still
+/// full after the response timeout is the error of the add, which is then not sent.
+fn register<T>(
+    queue: &mut spsc::Producer<T>,
+    shared: &Shared,
+    mut registration: T,
+    command: &'static str,
+) -> Result<(), ClientError> {
+    let deadline = Instant::now() + RESPONSE_TIMEOUT;
+    loop {
+        match queue.offer(registration) {
+            Ok(()) => return Ok(()),
+            Err(back) => {
+                registration = back;
+                if let Some(reason) = shared.closed() {
+                    return Err(ClientError::Closed(reason));
+                }
+                if Instant::now() >= deadline {
+                    return Err(ClientError::ResponseTimeout { command });
+                }
+                std::thread::sleep(Duration::from_micros(50));
+            }
+        }
+    }
 }
 
 impl Cavalry {
@@ -442,7 +499,7 @@ impl Cavalry {
         let mut scratch = vec![0u8; COMMAND_SCRATCH];
         // How many ids in a row had a lock file of their name already.
         let mut taken = 0;
-        let (broadcast, counters, counters_writer, ring, producer, conductor_producer) = loop {
+        let (broadcast, counters, counters_writer, ring, producer, conductor_producer, found) = loop {
             let unfinished = match Attached::open(&dir) {
                 Ok(attached) => {
                     match Self::first_command(&dir, &attached, &mut scratch, &mut taken) {
@@ -453,6 +510,8 @@ impl Cavalry {
                                 counters,
                                 writer,
                                 clients: _,
+                                heartbeat,
+                                heartbeat_age,
                             } = attached;
                             break (
                                 broadcast,
@@ -461,6 +520,7 @@ impl Cavalry {
                                 ring,
                                 (client_id, lock, producer),
                                 conductor_producer,
+                                (heartbeat, heartbeat_age),
                             );
                         }
                         // The directory of the locks was removed under the client: a
@@ -505,10 +565,12 @@ impl Cavalry {
         // a share of it, the same file by construction.
         let own_writer = counters_writer.share();
 
-        let shared = Arc::new(Shared::new(nano_time(), Some(lock)));
+        let shared = Arc::new(Shared::new(nano_time(), found.0, found.1, Some(lock)));
         let (response_producer, responses) = spsc::queue::<Response>(RESPONSE_QUEUE);
         let (registrations, registration_consumer) =
             spsc::queue::<Registration>(REGISTRATION_QUEUE);
+        let (publication_registrations, publication_registration_consumer) =
+            spsc::queue::<PublicationRegistration>(REGISTRATION_QUEUE);
         let (replay_registrations, replay_registration_consumer) =
             spsc::queue::<ReplayRegistration>(REPLAY_QUEUE);
         let (recording_registrations, recording_registration_consumer) =
@@ -522,6 +584,7 @@ impl Cavalry {
             Arc::clone(&shared),
             response_producer,
             registration_consumer,
+            publication_registration_consumer,
             replay_registration_consumer,
             recording_registration_consumer,
             client_id,
@@ -588,10 +651,10 @@ impl Cavalry {
                                 correlation_id: producer.next_correlation_id(),
                             };
                             if let Ok(length) = command.write(&mut scratch) {
-                                let _ = producer.write(
+                                let _ = shared.write(
+                                    &mut producer,
                                     command.command_type() as i32,
                                     &scratch[..length],
-                                    epoch_time(),
                                 );
                             }
                         }
@@ -618,6 +681,8 @@ impl Cavalry {
             registrations,
             replay_registrations,
             recording_registrations,
+            publication_registrations,
+            publications: Vec::new(),
             conductor: Some(handle),
             watch,
             scratch,
@@ -646,11 +711,9 @@ impl Cavalry {
         let (retired, retired_consumer) = spsc::queue::<Retired>(RETIRE_QUEUE);
         // Registered before the command goes, so that the first image, which follows the
         // answer, finds its subscription; the conductor drains this queue every cycle.
-        let removal = Arc::new(std::sync::atomic::AtomicI64::new(
-            crate::subscription::NOT_REMOVED,
-        ));
+        let removal = Arc::new(AtomicI64::new(NOT_REMOVED));
         let refusals = Arc::new(crate::subscription::Refusals::new());
-        let mut registration = Registration {
+        let registration = Registration {
             registration_id: correlation_id,
             images,
             retired: retired_consumer,
@@ -658,45 +721,50 @@ impl Cavalry {
             refusals: Arc::clone(&refusals),
             answered: false,
         };
-        let deadline = Instant::now() + RESPONSE_TIMEOUT;
-        loop {
-            match self.registrations.offer(registration) {
-                Ok(()) => break,
-                Err(back) => {
-                    registration = back;
-                    if let Some(reason) = self.shared.closed() {
-                        return Err(ClientError::Closed(reason));
-                    }
-                    if Instant::now() >= deadline {
-                        return Err(ClientError::ResponseTimeout {
-                            command: "add subscription",
-                        });
-                    }
-                    std::thread::sleep(Duration::from_micros(50));
-                }
-            }
-        }
+        register(
+            &mut self.registrations,
+            &self.shared,
+            registration,
+            "add subscription",
+        )?;
         let command = Command::AddSubscription {
             client_id: self.client_id,
             correlation_id,
             stream_id,
             channel: channel.as_bytes(),
         };
-        // On a refusal the queue halves drop with `incoming` and `retired`, and the
-        // conductor sweeps the registration on its next cycle.
-        match self.request(&command, correlation_id, "add subscription")? {
+        // On a refusal the conductor has forgotten the registration. An add that gave up
+        // waiting may be registered yet: the conductor is told before the queue halves
+        // drop with `incoming` and `retired`, and removes it when it is.
+        let response = match self.request(&command, correlation_id, "add subscription") {
+            Ok(response) => response,
+            Err(error) => {
+                if matches!(error, ClientError::ResponseTimeout { .. }) {
+                    removal.store(ADD_GAVE_UP, Ordering::Release);
+                }
+                return Err(error);
+            }
+        };
+        match response {
             Response::SubscriptionReady { .. } => {
                 // The conductor admits or refuses every queued registration before it
                 // hands over an answer, and a refused one is dropped there: its halves
                 // here see their peer gone (`Registry::admit`).
                 let refused = incoming.peer_dropped();
+                let producer = match self.ring.producer(DRIVER_TIMEOUT) {
+                    Ok(producer) => producer,
+                    Err(error) => {
+                        removal.store(REMOVAL_NOT_SENT, Ordering::Release);
+                        return Err(error.into());
+                    }
+                };
                 let subscription = Subscription::new(
                     correlation_id,
                     stream_id,
                     channel.to_string(),
                     self.client_id,
                     Arc::clone(&self.shared),
-                    self.ring.producer(DRIVER_TIMEOUT)?,
+                    producer,
                     incoming,
                     retired,
                     removal,
@@ -774,8 +842,47 @@ impl Cavalry {
         } else {
             "add publication"
         };
-        match self.request(&command, correlation_id, name)? {
+        // Registered before the command goes, as a subscription is: the conductor
+        // removes a publication that no handle can.
+        let removal = Arc::new(AtomicI64::new(NOT_REMOVED));
+        register(
+            &mut self.publication_registrations,
+            &self.shared,
+            PublicationRegistration {
+                registration_id: correlation_id,
+                removal: Arc::clone(&removal),
+                answered: false,
+            },
+            name,
+        )?;
+        let (added, otherwise) = match self.request(&command, correlation_id, name) {
+            // The driver has registered it, so an add that fails from here on leaves
+            // the conductor its removal to send.
+            Ok(response) => (
+                self.opened(response, &removal, (channel, stream_id, exclusive), name),
+                REMOVAL_NOT_SENT,
+            ),
+            Err(error @ ClientError::ResponseTimeout { .. }) => (Err(error), ADD_GAVE_UP),
+            Err(error) => (Err(error), NOTHING_TO_REMOVE),
+        };
+        if added.is_err() {
+            removal.store(otherwise, Ordering::Release);
+        }
+        added
+    }
+
+    /// The handle on the publication that `response` says the driver has added: its log
+    /// opened and its limit counter found.
+    fn opened(
+        &mut self,
+        response: Response,
+        removal: &Arc<AtomicI64>,
+        (channel, stream_id, exclusive): (&str, i32, bool),
+        name: &'static str,
+    ) -> Result<Publication, ClientError> {
+        match response {
             Response::PublicationReady {
+                correlation_id: own_registration_id,
                 registration_id,
                 session_id,
                 stream_id: ready_stream,
@@ -807,6 +914,12 @@ impl Cavalry {
                             what: format!("limit counter id {limit_counter_id}"),
                         })?,
                     )?;
+                self.publications.retain(PublisherRegistration::lives);
+                self.publications.push(PublisherRegistration {
+                    registration_id,
+                    own_registration_id,
+                    removal: Arc::clone(removal),
+                });
                 Publication::new(
                     log,
                     limit,
@@ -814,6 +927,8 @@ impl Cavalry {
                     self.ring.producer(DRIVER_TIMEOUT)?,
                     self.client_id,
                     registration_id,
+                    own_registration_id,
+                    Arc::clone(removal),
                     session_id,
                     stream_id,
                     channel.to_string(),
@@ -1040,6 +1155,19 @@ impl Cavalry {
         channel: &str,
         add: bool,
     ) -> Result<(), ClientError> {
+        // The caller names the publication, and the command names a registration of this
+        // client's on it: another id when its handle joined (`spec/client-protocol.md`,
+        // "Commands"). With no handle there, the id goes as it is, and the driver
+        // refuses it.
+        let registration_id = self
+            .publications
+            .iter()
+            .find(|registration| {
+                registration.registration_id == registration_id && registration.lives()
+            })
+            .map_or(registration_id, |registration| {
+                registration.own_registration_id
+            });
         let correlation_id = self.producer.next_correlation_id();
         let (command, name) = if add {
             (
@@ -1453,6 +1581,7 @@ impl Cavalry {
                     session_id,
                     stream_id,
                     channel.to_string(),
+                    &self.counters,
                     position,
                     end,
                 ))
@@ -1563,10 +1692,10 @@ impl Cavalry {
     /// Encodes and writes `command` on the ring, and notes the time for the keepalive.
     fn send(&mut self, command: &Command<'_>) -> Result<(), ClientError> {
         let length = command.write(&mut self.scratch)?;
-        match self.producer.write(
+        match self.shared.write(
+            &mut self.producer,
             command.command_type() as i32,
             &self.scratch[..length],
-            epoch_time(),
         ) {
             Ok(()) => {
                 self.shared.sent(nano_time());
@@ -1999,10 +2128,10 @@ impl Cavalry {
                 correlation_id: self.producer.next_correlation_id(),
             };
             if let Ok(length) = command.write(&mut self.scratch) {
-                let _ = self.producer.write(
+                let _ = self.shared.write(
+                    &mut self.producer,
                     command.command_type() as i32,
                     &self.scratch[..length],
-                    epoch_time(),
                 );
             }
         }
@@ -2147,6 +2276,44 @@ mod tests {
             next.close().expect("the next driver closes");
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    /// An add that fails after the driver's answer, here because the log cannot be
+    /// opened, leaves no registration behind: the driver ends the publication and
+    /// removes its log while the client stays open (`spec/client-protocol.md`,
+    /// "Commands"; work item 927).
+    #[test]
+    fn an_add_whose_log_does_not_open_leaves_nothing_with_the_driver() {
+        let dir =
+            std::env::temp_dir().join(format!("cavalry-client-owed-open-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let driver = Driver::start(&dir, dir.join("log")).expect("the driver starts");
+        let mut client = Cavalry::connect_to(&dir).expect("connects");
+        let logs = dir.join("publications");
+        let (from, aside) = (logs.clone(), dir.join("aside"));
+        let moved = Rc::new(RefCell::new(None));
+        let name = Rc::clone(&moved);
+        BEFORE_LOG_OPEN.with(|test| {
+            *test.borrow_mut() = Some(Box::new(move |registration_id| {
+                let log = from.join(format!("{registration_id}.logbuffer"));
+                std::fs::rename(&log, &aside).expect("the log is moved aside");
+                *name.borrow_mut() = Some((aside, log));
+            }));
+        });
+        let added = client.add_publication("cavalry:ipc", 1);
+        BEFORE_LOG_OPEN.with(|test| *test.borrow_mut() = None);
+        assert!(added.is_err(), "the log is not there");
+        assert_eq!(client.closed(), None, "the client stays open");
+        let (aside, log) = moved.borrow_mut().take().expect("the log was moved");
+        std::fs::rename(aside, log).expect("the log is back");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while std::fs::read_dir(&logs).map_or(0, Iterator::count) > 0 {
+            assert!(Instant::now() < deadline, "the log stays");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        client.close().expect("closes");
+        driver.close().expect("closes");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The variable that names the directory of the driver the child runs.

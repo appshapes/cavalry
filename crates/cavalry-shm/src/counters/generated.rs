@@ -26,10 +26,10 @@ pub const PUBLICATION_UNBLOCKED: CounterId = CounterId(5);
 /// `log_buffer.rejected_position`, a static counter: Positions the driver found outside the spec's bounds and refused to use: a subscriber's position, whose client is evicted (ADR 0010); or the position of the live recording that the sender follows for a cavalry:udp publication whose channel names ssc=true while no receiver answers, when it is not a frame boundary or lies more than two terms past the sender position, which the sender does not move to and counts once for each such position, evicting no client (spec/udp.md, The sender; ADR 0112).
 pub const LOG_BUFFER_REJECTED_POSITION: CounterId = CounterId(6);
 
-/// `log_buffer.rejected_tail`, a static counter: Tail counters the driver found inconsistent with the active term count and refused to use; the publication is closed (ADR 0010).
+/// `log_buffer.rejected_tail`, a static counter: Publications whose tail counter the driver found inconsistent with the active term count and refused to use, or found to have gone back, each counted once however often it is found; the publication is closed (ADR 0010, ADR 0235).
 pub const LOG_BUFFER_REJECTED_TAIL: CounterId = CounterId(7);
 
-/// `log_buffer.rejected_frame`, a static counter: Frames a subscriber found outside spec/frame.md's bounds in a term and reported; nothing after such a frame is delivered on that image.
+/// `log_buffer.rejected_frame`, a static counter: Frames that a reader of the driver's own, the sender, a recording or a replay, found in a log or a recording and rejected by a check of spec/frame.md; nothing from such a frame on is sent, recorded or replayed. And frames whose length the driver's cleaning found impossible; the publication is closed (ADR 0237). A frame that a subscriber rejects is counted by its client, in client.rejected_frames (ADR 0232).
 pub const LOG_BUFFER_REJECTED_FRAME: CounterId = CounterId(8);
 
 /// `command_ring.unblocked`, a static counter: Padding records the driver wrote over a claim in the command ring that a client made and did not commit within the unblock timeout (spec/command-ring.md, Unblocking).
@@ -149,7 +149,7 @@ pub const SENDER_FRAMES_SENT: CounterId = CounterId(46);
 /// `sender.setups_sent`, a static counter: Setup frames sent: one every setup interval until a publication's first status message without the send-setup flag, and one for each status message with it (spec/udp.md, The sender).
 pub const SENDER_SETUPS_SENT: CounterId = CounterId(47);
 
-/// `sender.heartbeats_sent`, a static counter: Heartbeats sent: one after each heartbeat interval without a data frame, once a publication has its first status message (spec/udp.md, Heartbeat).
+/// `sender.heartbeats_sent`, a static counter: Heartbeats sent: one after each heartbeat interval without a data frame, once a publication has its first status message, and one at once when a closed publication has sent everything (spec/udp.md, Heartbeat).
 pub const SENDER_HEARTBEATS_SENT: CounterId = CounterId(48);
 
 /// `sender.retransmits_sent`, a static counter: NAKs answered with the frames of the range they name, from the publication's own term (spec/udp.md, The sender).
@@ -647,6 +647,24 @@ pub const CLUSTER_IMAGES_GONE: CounterId = CounterId(222);
 /// `cluster.committed_bytes_given_up`, a client counter: Bytes of the cluster's log between the end of one cluster member's log and the highest commit position a leader had told it, added as the member began to lead a term: entries the cluster had committed and goes on without, since no voter that took part in the election held them (spec/cluster.md, The commit position; ADR 0225). At least that many bytes are gone: the member counts from the last position it was told, so more can be gone, and 0 does not show that nothing is; key: member id (i32), little-endian; label text: the member id in decimal.
 pub const CLUSTER_COMMITTED_BYTES_GIVEN_UP: CounterId = CounterId(223);
 
+/// `cluster.log_recordings_turned_away`, a client counter: Recordings that one cluster member turned away as it began to lead: its driver started each of the log publication of an earlier run of the member, whose process was killed less than the client timeout before, in place of the member's own (spec/cluster.md, The log; ADR 0231); key: member id (i32), little-endian; label text: the member id in decimal.
+pub const CLUSTER_LOG_RECORDINGS_TURNED_AWAY: CounterId = CounterId(224);
+
+/// `log.directory`, a instance gauge: 1 from the driver's start: which log directory the driver records into, so that a command that reads the directory reads that one (ADR 0234); key: the device number (u64) and the inode number (u64) of the directory's catalog file, little-endian, as the driver's host gives them, by which a reader checks that a path leads to this catalog; label text: the directory's absolute path, or no text, and no space after the name, where the path is over 110 bytes or not UTF-8.
+pub const LOG_DIRECTORY: CounterId = CounterId(225);
+
+/// `client.rejected_frames`, a client counter: Reads of one client's subscriptions that failed, each of which ended its image with a fault to the program: a frame that a check of spec/frame.md rejected, or a log that was cleaned or written again while the handler ran (spec/log-buffer.md, A reader the driver no longer counts; ADR 0232). The client's conductor adds this counter at the first such read and not before, so most clients have none, and stores the count with a release store; key: client id (i64), little-endian. The driver frees the counter when the client closes or is timed out, and a client that was timed out can add none: client.timed_out is the count of those.
+pub const CLIENT_REJECTED_FRAMES: CounterId = CounterId(228);
+
+/// `publication.cleaning_held`, a static counter: Open claims at which the driver's cleaning of a publication's log stood for a second: a publisher claimed and has not committed, and every subscriber and recording that is left joined the stream past the claim. Each claim counts once. The publisher limit stays within a window of the claim until the publisher commits, or until the unblock timeout, when the claim becomes a padding frame and is counted in publication.unblocked as well (spec/log-buffer.md, The driver; ADR 0237).
+pub const PUBLICATION_CLEANING_HELD: CounterId = CounterId(229);
+
+/// `sender.dropped_frames`, a static counter: Datagrams a send endpoint dropped because their version or type is not one this version reads, they fail another check of spec/udp.md, What a reader rejects, or they are a frame that goes to a receiver: a setup frame, a heartbeat or data (spec/udp.md, The sender; ADR 0235).
+pub const SENDER_DROPPED_FRAMES: CounterId = CounterId(226);
+
+/// `sender.dropped_unknown`, a static counter: Status messages, NAKs and RTT measurements that arrived at a send endpoint for a session and stream no publication on it has (spec/udp.md, The sender; ADR 0235). A few after a publication closes are ordinary: its receiver still answers for a moment.
+pub const SENDER_DROPPED_UNKNOWN: CounterId = CounterId(227);
+
 /// Every entry of `counters.toml`, in the file's order.
 pub const COUNTERS: &[CounterDef] = &[
     CounterDef {
@@ -710,15 +728,15 @@ pub const COUNTERS: &[CounterDef] = &[
         name: "log_buffer.rejected_tail",
         kind: Kind::Counter,
         scope: Scope::Static,
-        doc: "Tail counters the driver found inconsistent with the active term count and refused to use; the publication is closed (ADR 0010).",
-        doctor: "A publisher wrote an impossible tail: a buggy binding or a hostile process. The driver's log names the publication; rebuild or remove the client.",
+        doc: "Publications whose tail counter the driver found inconsistent with the active term count and refused to use, or found to have gone back, each counted once however often it is found; the publication is closed (ADR 0010, ADR 0235).",
+        doctor: "A publisher wrote an impossible tail: a buggy binding or a hostile process. The driver closed that publication, and its subscribers can have missed its last messages: each is told unread or end-not-seen, and image.timed_out rises on another host. That publisher is not told: it is refused as back-pressured or admin-action from then on. Rebuild or remove the client that wrote the tail, and publish again on a new publication.",
     },
     CounterDef {
         id: LOG_BUFFER_REJECTED_FRAME,
         name: "log_buffer.rejected_frame",
         kind: Kind::Counter,
         scope: Scope::Static,
-        doc: "Frames a subscriber found outside spec/frame.md's bounds in a term and reported; nothing after such a frame is delivered on that image.",
+        doc: "Frames that a reader of the driver's own, the sender, a recording or a replay, found in a log or a recording and rejected by a check of spec/frame.md; nothing from such a frame on is sent, recorded or replayed. And frames whose length the driver's cleaning found impossible; the publication is closed (ADR 0237). A frame that a subscriber rejects is counted by its client, in client.rejected_frames (ADR 0232).",
         doctor: "A publisher wrote a corrupt frame, or a term was overwritten: check publication.unblocked and the driver's log for the publication.",
     },
     CounterDef {
@@ -759,7 +777,14 @@ pub const COUNTERS: &[CounterDef] = &[
         kind: Kind::Counter,
         scope: Scope::Static,
         doc: "Clients the driver timed out because no command of theirs arrived within the client liveness timeout; their publications and subscriptions were removed and a client timeout event sent (spec/client-protocol.md, Liveness and timeouts).",
-        doctor: "A client stopped sending keepalives: it is stuck, paused under a debugger, or its conductor thread died. Its own driver timeout closes it. Find the process by the client id in the client timeout event and look at what stopped its conductor.",
+        doctor: concat!(
+            "A client stopped sending keepalives: it is stuck, paused under a debugger, or its conductor thread died. Its own driver timeout closes it. Find the process by the client id in the client timeout event and look at what stopped its conductor. A process that was only stopped, and is continued, has to connect again. A poll of its old client can still come first: where the log went on without it, the poll delivers nothing of the later messages and ends the image with the reason term, or with overwritten when it was stopped inside its handler, and then what that poll delivered is in doubt; see ",
+            cavalry_proto::doc_url!(
+                "reference/log-buffer",
+                "a-reader-the-driver-no-longer-counts"
+            ),
+            "."
+        ),
     },
     CounterDef {
         id: CLIENT_PROTOCOL_REJECTED_COMMAND,
@@ -1076,7 +1101,7 @@ pub const COUNTERS: &[CounterDef] = &[
         name: "sender.heartbeats_sent",
         kind: Kind::Counter,
         scope: Scope::Static,
-        doc: "Heartbeats sent: one after each heartbeat interval without a data frame, once a publication has its first status message (spec/udp.md, Heartbeat).",
+        doc: "Heartbeats sent: one after each heartbeat interval without a data frame, once a publication has its first status message, and one at once when a closed publication has sent everything (spec/udp.md, Heartbeat).",
         doctor: "",
     },
     CounterDef {
@@ -1453,7 +1478,7 @@ pub const COUNTERS: &[CounterDef] = &[
         kind: Kind::Counter,
         scope: Scope::Static,
         doc: "Images retired because no accepted datagram or heartbeat arrived for the image liveness timeout, 10 s (spec/udp.md, The receiver, step 5).",
-        doctor: "The sender stopped, its host went away, the link dropped everything for 10 s, the publisher removed this host from its destinations, or the publication was closed and its linger, at most 5 s, ended before the end of the stream had reached this host. The subscribers got unavailable image, and the last messages can be missing. A sender that comes back creates a new image after the cool-down. A publisher whose whole stream matters is to close only once each subscriber has answered that it has the last message.",
+        doctor: "The sender stopped, its host went away, the link dropped everything for 10 s, the publisher removed this host from its destinations, the publication was closed and its linger, at most 5 s, ended before the end of the stream had reached this host, or the publisher's driver closed the publication because a client had damaged it, which log_buffer.rejected_tail or log_buffer.rejected_frame counts on the publisher's host. The subscribers got unavailable image, and the last messages can be missing. A sender that comes back creates a new image after the cool-down. A publisher whose whole stream matters is to close only once each subscriber has answered that it has the last message.",
     },
     CounterDef {
         id: IMAGE_UNSUBSCRIBED,
@@ -2130,9 +2155,11 @@ pub const COUNTERS: &[CounterDef] = &[
         scope: Scope::Client,
         doc: "The members to which one cluster member's own members string gives a vote: one bit for each member of the string in the rising order of their ids, the lowest id's bit the lowest, set for a voter and clear for a standby; 7 for a string of four members whose highest id is a standby. It does not change while the member runs: a member takes its string when it starts (spec/cluster.md, Standbys; ADR 0134). key and label as cluster.elections.",
         doctor: concat!(
-            "Every member of a cluster holds the same value while the members run with one members string. Two values on two members are a change of a standby's mark that is not complete, or a member that was started with an older string: read ",
+            "Every member of a cluster holds the same value while the members run with one members string. Two values on two members are a change of a standby's mark that is not complete, or a member that was started with an older string. If a voter lost its log directory during the change, do first what ",
+            cavalry_proto::doc_url!("how-to/promote-a-standby"),
+            ", If a voter loses its log directory during the change, says: that voter can have to run with the older string until it has caught up, and with the cluster's string too early it can cost a committed entry. Else read ",
             cavalry_proto::doc_url!("how-to/run-a-cluster"),
-            ", Before you stop a member, and start that member again with the cluster's string (",
+            ", Before you stop a member, and start the member that has the older string again with the cluster's string (",
             cavalry_proto::doc_url!("how-to/promote-a-standby"),
             ")."
         ),
@@ -2490,5 +2517,57 @@ pub const COUNTERS: &[CounterDef] = &[
             cavalry_proto::doc_url!("how-to/run-a-cluster"),
             ", When it does not work."
         ),
+    },
+    CounterDef {
+        id: CLUSTER_LOG_RECORDINGS_TURNED_AWAY,
+        name: "cluster.log_recordings_turned_away",
+        kind: Kind::Counter,
+        scope: Scope::Client,
+        doc: "Recordings that one cluster member turned away as it began to lead: its driver started each of the log publication of an earlier run of the member, whose process was killed less than the client timeout before, in place of the member's own (spec/cluster.md, The log; ADR 0231); key: member id (i32), little-endian; label text: the member id in decimal.",
+        doctor: "This member's process was killed while it led and was started again within 10 s, beside a driver that ran on. The member asked again until it had the recording of its own log, so there is nothing to act on. If the count rises at each start, find what kills the member's process: each kill of a leader is an election. The count does not fall until the member starts again.",
+    },
+    CounterDef {
+        id: LOG_DIRECTORY,
+        name: "log.directory",
+        kind: Kind::Gauge,
+        scope: Scope::Instance,
+        doc: "1 from the driver's start: which log directory the driver records into, so that a command that reads the directory reads that one (ADR 0234); key: the device number (u64) and the inode number (u64) of the directory's catalog file, little-endian, as the driver's host gives them, by which a reader checks that a path leads to this catalog; label text: the directory's absolute path, or no text, and no space after the name, where the path is over 110 bytes or not UTF-8.",
+        doctor: "`cavalry doctor` prints the directory, and warns when the one it was told to read, by --log-dir or CAVALRY_LOG_DIR, is another (log-directory-of-driver).",
+    },
+    CounterDef {
+        id: CLIENT_REJECTED_FRAMES,
+        name: "client.rejected_frames",
+        kind: Kind::Counter,
+        scope: Scope::Client,
+        doc: "Reads of one client's subscriptions that failed, each of which ended its image with a fault to the program: a frame that a check of spec/frame.md rejected, or a log that was cleaned or written again while the handler ran (spec/log-buffer.md, A reader the driver no longer counts; ADR 0232). The client's conductor adds this counter at the first such read and not before, so most clients have none, and stores the count with a release store; key: client id (i64), little-endian. The driver frees the counter when the client closes or is timed out, and a client that was timed out can add none: client.timed_out is the count of those.",
+        doctor: concat!(
+            "A subscriber of this client met a frame that it must not deliver, and ended that image with a fault, which names the session, the position and the reason: look for it in that client's program. Nothing from that position on was delivered, except with the reason overwritten, where what the same poll had delivered is in doubt. With version or type, the publisher runs another Cavalry release: start the driver and its clients from one release. With length, or with term from a client that was never stopped, a program wrote into the log what the page forbids, a faulty binding most likely: find the publisher by the session, and stop it. With term or overwritten from a client that was stopped for a while, the log went on without it: connect again; see ",
+            cavalry_proto::doc_url!("reference/log-buffer", "what-a-reader-rejects"),
+            "."
+        ),
+    },
+    CounterDef {
+        id: PUBLICATION_CLEANING_HELD,
+        name: "publication.cleaning_held",
+        kind: Kind::Counter,
+        scope: Scope::Static,
+        doc: "Open claims at which the driver's cleaning of a publication's log stood for a second: a publisher claimed and has not committed, and every subscriber and recording that is left joined the stream past the claim. Each claim counts once. The publisher limit stays within a window of the claim until the publisher commits, or until the unblock timeout, when the claim becomes a padding frame and is counted in publication.unblocked as well (spec/log-buffer.md, The driver; ADR 0237).",
+        doctor: "Publishers of a stream can be told back pressured although its subscribers keep up: another publisher of the same stream stood between claim and commit, as a paused container or a thread held in a debugger does, while a subscriber was restarted. If publication.unblocked rose as well, it stood for 15 s. Find that publisher and keep claim and commit on one thread with nothing blocking between them.",
+    },
+    CounterDef {
+        id: SENDER_DROPPED_FRAMES,
+        name: "sender.dropped_frames",
+        kind: Kind::Counter,
+        scope: Scope::Static,
+        doc: "Datagrams a send endpoint dropped because their version or type is not one this version reads, they fail another check of spec/udp.md, What a reader rejects, or they are a frame that goes to a receiver: a setup frame, a heartbeat or data (spec/udp.md, The sender; ADR 0235).",
+        doctor: "A peer of another version, or something that is not Cavalry, answers this driver's send endpoint: the subscriber's host may run another version, or the port a channel names is another program's. Check both drivers' versions and the channel's port. While a receiver's status messages are among the dropped, its stream does not move.",
+    },
+    CounterDef {
+        id: SENDER_DROPPED_UNKNOWN,
+        name: "sender.dropped_unknown",
+        kind: Kind::Counter,
+        scope: Scope::Static,
+        doc: "Status messages, NAKs and RTT measurements that arrived at a send endpoint for a session and stream no publication on it has (spec/udp.md, The sender; ADR 0235). A few after a publication closes are ordinary: its receiver still answers for a moment.",
+        doctor: "",
     },
 ];

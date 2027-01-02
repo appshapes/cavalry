@@ -3,14 +3,16 @@
 
 use std::fmt;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
 
 use cavalry_proto::client_protocol::Command;
 use cavalry_shm::command_ring::Producer;
 use cavalry_shm::counters::CounterValue;
 use cavalry_shm::log::{BufferClaim, ClaimError, LogBuffers, TermAppender};
 
-use crate::conductor::{Shared, epoch_time};
+use crate::conductor::Shared;
 use crate::error::ClientError;
+use crate::subscription::REMOVAL_NOT_SENT;
 
 /// Why a claim or an offer did not write: the result codes, as a type the caller
 /// cannot drop by mistake. Nothing was written. The caller decides: wait on
@@ -124,6 +126,26 @@ fn refusal(shared: &Shared, error: ClaimError) -> Offer {
     }
 }
 
+/// What an `add publication` registers with the conductor before the command goes: what
+/// the conductor needs to remove the publication when its handle could not, or when
+/// there never was one.
+pub(crate) struct PublicationRegistration {
+    /// The correlation id of the add command, which is the client's registration.
+    pub(crate) registration_id: i64,
+    /// [`NOT_REMOVED`](crate::subscription::NOT_REMOVED) while the add is under way and
+    /// while the handle lives; then [`NOTHING_TO_REMOVE`], [`REMOVAL_NOT_SENT`] or
+    /// [`ADD_GAVE_UP`](crate::subscription::ADD_GAVE_UP). The client's thread stores it,
+    /// and the conductor acts on it.
+    pub(crate) removal: Arc<AtomicI64>,
+    /// Whether the conductor has read the driver's `publication ready` for it. The
+    /// conductor's alone.
+    pub(crate) answered: bool,
+}
+
+/// [`PublicationRegistration::removal`] when the driver has the remove command, or has
+/// nothing to remove: the conductor forgets the registration.
+pub(crate) const NOTHING_TO_REMOVE: i64 = -4;
+
 /// A client's handle for writing one stream on one channel: claim a frame and commit
 /// it, or offer a message, each against the limit the driver maintains. One
 /// publication is used from one thread at a time. Closing sends `remove publication`;
@@ -136,6 +158,12 @@ pub struct Publication {
     producer: Producer,
     client_id: i64,
     registration_id: i64,
+    /// This handle's own registration, which its commands name: the correlation id of
+    /// its add command, and another than `registration_id` when it joined a publication.
+    own_registration_id: i64,
+    /// What became of this registration, for the conductor and for the client
+    /// ([`PublicationRegistration::removal`]).
+    removal: Arc<AtomicI64>,
     session_id: i32,
     stream_id: i32,
     channel: String,
@@ -154,6 +182,8 @@ impl Publication {
         producer: Producer,
         client_id: i64,
         registration_id: i64,
+        own_registration_id: i64,
+        removal: Arc<AtomicI64>,
         session_id: i32,
         stream_id: i32,
         channel: String,
@@ -168,6 +198,8 @@ impl Publication {
             producer,
             client_id,
             registration_id,
+            own_registration_id,
+            removal,
             session_id,
             stream_id,
             channel,
@@ -237,7 +269,8 @@ impl Publication {
     }
 
     /// The id under which the driver knows this publication: the log's name, and the
-    /// first registration's id when the publication is shared.
+    /// first registration's id when the publication is shared, so that every publisher
+    /// of it gives the same one.
     pub fn registration_id(&self) -> i64 {
         self.registration_id
     }
@@ -286,20 +319,34 @@ impl Publication {
         // removed this publication's registration with the client: a command from it
         // now would read to the driver as a new client's first (ADR 0179).
         if self.shared.closed().is_some() {
+            self.removal.store(NOTHING_TO_REMOVE, Ordering::Release);
             return;
         }
         let command = Command::RemovePublication {
             client_id: self.client_id,
             correlation_id: self.producer.next_correlation_id(),
-            registration_id: self.registration_id,
+            // This handle's own, and not the publication's, which the driver knows as
+            // another client's, or as another handle's of this one (`spec/client-protocol.md`,
+            // "Commands", remove publication).
+            registration_id: self.own_registration_id,
         };
-        if let Ok(length) = command.write(&mut self.scratch) {
-            let _ = self.producer.write(
-                command.command_type() as i32,
-                &self.scratch[..length],
-                epoch_time(),
-            );
-        }
+        let sent = command.write(&mut self.scratch).is_ok_and(|length| {
+            self.shared
+                .write(
+                    &mut self.producer,
+                    command.command_type() as i32,
+                    &self.scratch[..length],
+                )
+                .is_ok()
+        });
+        // A full ring takes no command, and nobody is left to send it again but the
+        // conductor: until the driver has it, the stream does not end.
+        let removal = if sent {
+            NOTHING_TO_REMOVE
+        } else {
+            REMOVAL_NOT_SENT
+        };
+        self.removal.store(removal, Ordering::Release);
     }
 }
 
