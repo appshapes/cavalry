@@ -861,3 +861,57 @@ fn search(late: bool) {
     still.retain(|why, _| !why.explained());
     assert!(still.is_empty(), "a cluster stands still: {still:?}");
 }
+
+/// Diagnosis, not for the tree: why nobody leads.
+#[test]
+#[ignore = "a diagnosis"]
+fn zz_why_nobody_leads() {
+    for seed in [984, 1755] {
+        let mut hunt = Hunt::new(seed, false);
+        let still = hunt.hunt();
+        println!("seed {seed}: {still:?}");
+        for what in hunt.moves.iter().rev().take(24).rev() {
+            println!("    {what}");
+        }
+        for &id in &hunt.ids {
+            println!("  {id}: record {:?}", hunt.c.record_of_terms(id));
+        }
+        let before: Vec<_> = hunt.ids.iter().map(|&id| hunt.c.counts(id)).collect();
+        let votes = hunt.c.votes_cast().len();
+        let mut last = String::new();
+        for _ in 0..6_000 {
+            hunt.step();
+            let now: Vec<String> = hunt
+                .ids
+                .iter()
+                .map(|&id| format!("{id}:{:?}", hunt.c.election_state(id).expect("a member")))
+                .collect();
+            let now = now.join(" ");
+            if now != last {
+                println!("    {} {now}", hunt.c.time_ms());
+                last = now;
+            }
+        }
+        for vote in hunt.c.votes_cast().iter().skip(votes) {
+            println!("    vote {vote:?}");
+        }
+        for (&id, was) in hunt.ids.iter().zip(before) {
+            let (was, is) = (was.expect("a member"), hunt.c.counts(id).expect("a member"));
+            println!(
+                "    {id} in 6 s: candidacies {}, lost {}, for {}, against {}, withheld {}, failed {}",
+                is.candidacies - was.candidacies,
+                is.ballots_lost - was.ballots_lost,
+                is.votes_for - was.votes_for,
+                is.votes_against - was.votes_against,
+                is.votes_withheld - was.votes_withheld,
+                is.elections_failed - was.elections_failed,
+            );
+        }
+        hunt.run(600_000);
+        println!(
+            "  600 s later: leader {:?}, {:#?}",
+            hunt.c.leader(),
+            hunt.members()
+        );
+    }
+}
