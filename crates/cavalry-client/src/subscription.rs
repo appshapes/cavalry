@@ -456,8 +456,8 @@ impl Image {
     /// driver stores the end of stream position before it announces that the image goes.
     ///
     /// A message at the reader's position is looked for before the positions are
-    /// compared: for a log whose tail was damaged the driver stores the slowest
-    /// reader's position as the end. Padding holds no message and is passed, so that an
+    /// compared, so that one that was there and not read is told as `unread`, also where
+    /// the driver stored no end. Padding holds no message and is passed, so that an
     /// unread frame of it at the end is no report. Once for each image, when it goes:
     /// no allocation, no lock, no system call.
     fn went(&mut self) -> Option<&'static str> {
