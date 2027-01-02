@@ -136,15 +136,9 @@ It promotes member 3. Then it shows the two changes that replace a lost voter.
    member during step 4. When no member prints `WARN cluster-voters`, a service
    manager has started it already: go to step 6.
 
-   Stop it, and start it again at once, so that it runs again within about 5 s. A leader
-   that is back about 10 s after it stopped can leave the cluster without a leader for a
-   minute or longer ([Known limits of a
-   cluster](../explanation/where-cavalry-is-and-what-is-left.md#known-limits-of-a-cluster)).
-   If you cannot start it at once, count the other voters of the new string that run,
-   and no standby. Where they are a quorum of the new string without it, wait until
-   `doctor` on one of them says `the leader` and `election closed`, and then start it.
-   Do not count a member for which `doctor` prints `WARN cluster.vote_floor`. Where they
-   are no quorum, do not wait: start it. When it still led, the other members hear
+   Stop it, and start it again at once. Where the other voters of the new string are no
+   quorum without it, or `doctor` prints `WARN cluster.vote_floor` for one of them, the
+   cluster can have no leader until it runs again. When it still led, the other members hear
    nothing from it for 10 s, the leader heartbeat timeout, and the members elect a
    leader: about 11 s after you stopped it, `doctor` on one member says `the leader`,
    with a term above the one you wrote down in step 3. Where the others are not a quorum
@@ -341,10 +335,9 @@ them.
   fewer than a quorum of the new string's voters run or reach each other. The line
   names the quorum, such as `3 of 4`. A cluster of four voters needs three. Start the
   members that are stopped, with the new string. When every voter runs and reaches the
-  others, and the leader you started again in step 5 was back about 10 s after it
-  stopped, the reason is another one:
-  "A cluster can go without a leader after its leader restarts" in
-  [Run a cluster of three members](run-a-cluster.md#when-it-does-not-work) has the step.
+  others, and messages between them take at most 500 ms, a leader comes within 90 s of the
+  last start. If none does, [Run a cluster of three
+  members](run-a-cluster.md#when-it-does-not-work) has the other reasons.
 - A member that was away during the change starts with the string it had. Give it
   the new string before you start it. On the log directory it kept, it then
   follows the leader and replicates what it missed. Do not start a voter alone
