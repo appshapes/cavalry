@@ -8,7 +8,8 @@ use std::time::Duration;
 /// How often the conductor stores its clock in the consumer heartbeat.
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(1);
 
-/// A consumer heartbeat older than this is `driver-timeout` to a client.
+/// A consumer heartbeat that has not changed for this long is `driver-timeout` to an open
+/// client; one older than this is to a client that connects.
 pub const DRIVER_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How often a client sends `client keepalive` when it has sent nothing else.

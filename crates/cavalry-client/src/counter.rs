@@ -8,7 +8,7 @@ use crate::owned::Owned as Cell;
 use cavalry_proto::client_protocol::Command;
 use cavalry_shm::command_ring::Producer;
 
-use crate::conductor::{Shared, epoch_time};
+use crate::conductor::Shared;
 use crate::error::ClientError;
 
 /// A counter this client added with [`Cavalry::add_counter`](crate::Cavalry::add_counter):
@@ -171,10 +171,10 @@ impl Counter {
             registration_id: self.registration_id,
         };
         if let Ok(length) = command.write(&mut self.scratch) {
-            let _ = self.producer.write(
+            let _ = self.shared.write(
+                &mut self.producer,
                 command.command_type() as i32,
                 &self.scratch[..length],
-                epoch_time(),
             );
         }
     }
