@@ -167,6 +167,8 @@ struct Book {
     /// The run and term it was last seen to lead, and how many entries of its log have
     /// been noted as written.
     leads: Option<(i64, i64, usize)>,
+    /// Where its log ended then.
+    noted_end: i64,
 }
 
 /// Committed entries that nobody protects any more.
@@ -560,6 +562,12 @@ impl Promises {
                 .count(),
         };
         let mut noted = from;
+        if self.books[place].leads == Some((run, term, from))
+            && self.books[place].noted_end == cluster.log_end(id)
+        {
+            return;
+        }
+        self.books[place].noted_end = cluster.log_end(id);
         for (begin, end, bytes) in cluster.entries_held(id).skip(from) {
             self.written.entry((term, begin)).or_default().push(Entry {
                 begin,

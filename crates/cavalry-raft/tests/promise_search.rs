@@ -51,6 +51,9 @@ impl Draw {
     }
 }
 
+/// The most entries that one seed offers.
+const MAX_ENTRIES: u32 = 600;
+
 /// What a move waits for.
 #[derive(Clone, Copy, Debug)]
 enum When {
@@ -97,6 +100,7 @@ struct Hunt {
     held: Option<(i32, i32)>,
     late_moves: bool,
     entry: u32,
+    ending: bool,
     moves: Vec<String>,
     late: u32,
     losses: u32,
@@ -124,7 +128,7 @@ impl Hunt {
         c.keep_replays_of_a_stopped_run(draw.one_in(2));
         c.keep_replays_on_offer(draw.one_in(2));
         let p = Promises::new(&c, &ids);
-        let offers = draw.pick(&[5, 20, 100]);
+        let offers = draw.pick(&[300, 1_000, 3_000]);
         Self {
             c,
             p,
@@ -135,6 +139,7 @@ impl Hunt {
             held: None,
             late_moves,
             entry: 0,
+            ending: false,
             moves: Vec::new(),
             late: 0,
             losses: 0,
@@ -152,11 +157,20 @@ impl Hunt {
     }
 
     fn offer(&mut self) {
-        // Each entry has a number of its own.
-        if self
-            .c
-            .offer(format!("entry {:06}", self.entry).as_bytes())
-            .is_ok()
+        // Each entry has a number of its own. Logs stay short, because the check reads
+        // them whole.
+        if self.entry < MAX_ENTRIES
+            && self
+                .c
+                .offer(
+                    format!(
+                        "{} {:06}",
+                        if self.ending { "last" } else { "entry" },
+                        self.entry
+                    )
+                    .as_bytes(),
+                )
+                .is_ok()
         {
             self.entry += 1;
         }
@@ -383,8 +397,12 @@ impl Hunt {
             return Some(Still::NoLeader);
         }
         let past = self.p.highest_told();
+        self.entry = 0;
+        self.ending = true;
         for _ in 0..30_000 {
-            self.offer();
+            if self.draw.one_in(50) {
+                self.offer();
+            }
             if !self.step() {
                 return None;
             }
@@ -438,8 +456,13 @@ impl Hunt {
                     When::Committed,
                     When::Nobody,
                 ]);
-                let most = self.draw.pick(&[200, 2_000, 15_000, 40_000]);
+                let most = self.draw.pick(&[200, 2_000, 12_000, 25_000]);
                 let after = self.draw.pick(&[0, 1, 2, 5, 20, 300]);
+                if self.draw.one_in(3) {
+                    for _ in 0..1 + self.draw.below(8) {
+                        self.offer();
+                    }
+                }
                 if !self.wait(when, most) || !self.run(after) {
                     return None;
                 }
@@ -507,7 +530,7 @@ fn no_promise_is_broken_where_logs_are_lost_and_messages_come_late() {
 
 fn search(late: bool) {
     let from = setting("PROMISE_SEARCH_FROM", 1);
-    let count = setting("PROMISE_SEARCH_COUNT", 120);
+    let count = setting("PROMISE_SEARCH_COUNT", 300);
     let show = setting("PROMISE_SEARCH_SHOW", 3);
     let threads = setting("PROMISE_SEARCH_THREADS", 3).max(1);
     let started = std::time::Instant::now();
