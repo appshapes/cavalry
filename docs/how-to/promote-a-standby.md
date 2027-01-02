@@ -325,12 +325,12 @@ them.
   a second change would put this member two marks from the others.
 - `WARN cluster.standby_vote_requests`: a candidate asked this member for a vote,
   and this member is a standby by its own string, so two members ran with strings
-  that differ. The steps of this page do not cause it: a standby that is promoted
-  is started with the new string first, and the voter that "Replace a lost voter
-  with a standby" makes a standby does not run. It rises when a voter that runs is
-  made a standby and an election falls before every member has the new string. A
-  candidate that had heard this member in that election waited 1 s, the election
-  timeout, for the vote. It is a count, and it stays until this member starts
+  that differ. Two changes of this page do not cause it. The promotion in "Steps"
+  starts the standby with the new string first. The voter that "Replace a lost voter
+  with a standby" makes a standby does not run. The count rises when a voter that
+  runs is made a standby and an election falls before every member has the new
+  string. A candidate that had heard this member in that election waited 1 s, the
+  election timeout, for the vote. It is a count, and it stays until this member starts
   again. If you made no such change since this member started, read the voters in
   every member's `note cluster-member` line and start the member whose line
   differs with the cluster's string.

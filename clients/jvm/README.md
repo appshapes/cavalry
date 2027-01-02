@@ -536,7 +536,7 @@ cargo build --release -p cavalry-ffi --lib                              # libcav
 javac --release 25 -d clients/jvm/build/classes clients/jvm/src/com/appshapes/cavalry/*.java
 target/release/cavalry run &                                            # one driver per host
 java --enable-native-access=ALL-UNNAMED -cp clients/jvm/build/classes clients/jvm/example/Example.java
-kill -TERM %1
+kill -TERM $!
 ```
 
 ```java

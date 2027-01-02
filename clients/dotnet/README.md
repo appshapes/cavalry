@@ -544,7 +544,7 @@ cargo build --release -p cavalry --bin cavalry   # the driver
 cargo build --release -p cavalry-ffi --lib       # libcavalry_ffi, which Abi loads
 target/release/cavalry run &                     # one driver per host
 dotnet run --project clients/dotnet/example      # builds the library and the program, then runs it
-kill -TERM %1
+kill -TERM $!
 ```
 
 ```csharp
