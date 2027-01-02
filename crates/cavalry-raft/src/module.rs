@@ -4128,7 +4128,8 @@ impl ConsensusModule {
         self.core.append_position()
     }
 
-    /// The commit position this member knows, which never falls.
+    /// The commit position this member knows. It falls in one case alone: to the end of
+    /// the member's log, as the member begins to lead a term or takes a leader (ADR 0225).
     pub fn commit_position(&self) -> i64 {
         self.core.commit_position()
     }
