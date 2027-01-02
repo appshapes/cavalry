@@ -194,7 +194,8 @@ holds; a member that records an image from its join position holds every positio
 from there.
 
 A leadership term is the span of the log one leader writes. Its leadership term id is
-an `i64` from 0 upward, one more than the term before it, never reused; −1 is no term.
+an `i64` from 0 upward, one more than the term before it, and used once but in the case of
+"A term that is led again", below; −1 is no term.
 The term base log position is the position at which the term's first entry, its new
 leadership term event, begins. The log leadership term id of a member is the highest
 term in its record of recorded terms, −1 for none, which is not the term of its last
@@ -237,7 +238,10 @@ append position is the end
 of the contiguous span its recordings hold, as "The log" defines it, never a
 recording's position beyond a hole; the commit position is the position the leader has
 found a quorum has appended ("Roles and the election"). An entry at or below the
-commit position is committed and never changes; an entry above it may be truncated by
+commit position is committed and never changes, unless every voter that holds it loses its
+log ("A term that is led again", below), or a voter's log was cut at its end and its start
+does not miss it, or in the cases that work item 908 is open for, in which a voter that
+holds it keeps its log; an entry above it may be truncated by
 the next leader, and the service reads nothing above it ("The service").
 
 The entries, each a template of this page:
@@ -955,21 +959,47 @@ and the position is at or past the leader's term base log position: a position b
 the base, a canvass position for an older term and an append position for an older
 term count for nothing, since a member whose highest recorded term is older may vote
 for a log that lacks what the leader would commit, Raft's rule that a leader commits
-no older term's entries by counting replicas (ADR 0058). The quorum position is the
-quorum-th highest position among the members that count, 0 when fewer than a quorum
-count; the commit position is the lesser of the quorum position and the leader's own
-append position, and it does not fall but in the one case below: during an election
-it stays where it was until a quorum has recorded the leader's term, and then it
-becomes the term base log position. The `commit-position` vectors pin the count. The
-leader sends commit position to every follower when it rises and, as its heartbeat,
-when the leader heartbeat interval has passed since the last. A follower that has had
-no commit position or new leadership term from its leader for the leader heartbeat
-timeout holds an election; a leader whose active members fall below a quorum holds
-one too, counted in `cluster.leader_quorum_losses`. A follower whose image of its
-leader's log is no longer available (`spec/client-protocol.md`, "Events", unavailable
-image) holds one as well, counted in `cluster.log_images_lost`: it can append nothing
-more from an image it does not have, and the image it joins after is checked where it
-joins (state 15).
+no older term's entries by counting replicas (ADR 0058). The leader counts the report
+and not the log: a member that reported a position and then lost its log counts at
+that position until the leader reads its next report or the last one is as old as the
+leader heartbeat timeout. So an entry can be called committed while fewer logs than a
+quorum hold it, and while a voter that holds it keeps its log, what is to keep the entry
+is that such a member withholds its vote ("A member that lost its log"; ADRs 0145 and
+0227). Work item 908 is open for the cases in which that does not keep it. A member
+whose log was truncated at its end, which its start does not miss, does not withhold.
+The quorum position is the quorum-th highest position among the members that count, 0
+when fewer than a quorum count; the commit position is the lesser of the quorum
+position and the leader's own append position, and it does not fall but in the one
+case below: during an election it stays where it was until a
+quorum has recorded the leader's term, and then it becomes the term base log
+position. The `commit-position` vectors pin the count. The leader sends commit
+position to every follower when it rises and, as its heartbeat, when the leader
+heartbeat interval has passed since the last. A follower that has had no commit
+position or new leadership term from its leader for the leader heartbeat timeout
+holds an election; a leader whose active members fall below a quorum holds one too,
+counted in `cluster.leader_quorum_losses`. A follower whose image of its leader's log
+is no longer available (`spec/client-protocol.md`, "Events", unavailable image) holds
+one as well, counted in `cluster.log_images_lost`: it can append nothing more from an
+image it does not have, and the image it joins after is checked where it joins (state
+15).
+
+**A term that is led again.** A member's log directory holds the terms it knows as well as
+its log ("The log"). When every voter that stored a term loses its log directory, no voter
+knows of the term any more. A member that never heard of it can then stand in it, and lead
+it a second time (ADR 0227). What the first leader of the term had committed is gone from
+the voters with their logs. The second leader writes other entries at the same positions, under
+the same leadership term id, so a term and a position no longer name one entry. Three
+things follow:
+
+- A member that kept entries of the first leadership, as a standby can, takes the second
+  leader, truncates nothing and appends after what it has. Its log then differs from the
+  leader's, and no counter says so. A log directory that was lost and is found again is such
+  a log too. So neither is started beside the second leader: that member starts on an empty
+  log directory.
+- A client cannot tell a late reply of the first leader from a reply of the second. What
+  "Replies" says of a stale reply holds between two terms, and not within this one.
+- A cluster session id can be given again. A new leader goes on after the last id in its log,
+  and the session open events of the first leadership are gone from it.
 
 **A commit position past a member's log.** A leader tells its commit position to a
 follower that holds less, as one that is catching up does. Such a member goes on from
