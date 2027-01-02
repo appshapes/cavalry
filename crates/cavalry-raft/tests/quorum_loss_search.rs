@@ -10,9 +10,10 @@
 //! loses its logs in one of three ways:
 //! - every one at one moment, as hosts that lose their log directories;
 //! - one after another, up to 20 s apart;
-//! - as an operator does it by `docs/how-to/run-a-cluster.md`: one voter is stopped for
-//!   good, the others have lost recordings and withhold their votes, and where nobody
-//!   leads each is started on a new log directory, one after another.
+//! - as an operator does it by `docs/how-to/run-a-cluster.md`, "When a recording of a
+//!   member's log was deleted": one voter is stopped for good, the others have lost
+//!   recordings and withhold their votes, and where nobody leads each is started on a
+//!   new log directory, one after another.
 //!
 //! Members are halted, cut from each other and started again on the directories they have
 //! meanwhile, and for up to 35 s after the last loss. In one settling of three a member is

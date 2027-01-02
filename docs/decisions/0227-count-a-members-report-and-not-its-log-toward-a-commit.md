@@ -99,11 +99,12 @@ found again does the same is by reading.
 - After the voters of a leadership have lost their logs, a standby that kept its log, and a
   log directory that is found again, are not started beside the new leader. Each of those two
   members starts on an empty log directory. A directory that is found again is started on only
-  before a leader has been elected without it. When its member was started on another
-  directory meanwhile, it can have voted there, and the one that was found knows nothing of
-  that vote. Then it is started on only in the state that `docs/how-to/run-a-cluster.md`
-  names under "A new cluster can elect no leader when its first leader loses its log", in
-  which every member can run and none is elected.
+  before a leader has been elected without it. An operator cannot see that none was, once a
+  voter was started on an empty directory since the loss. So the directory is used only while
+  no voter was, and in one state besides: it is the last leader's, that member was started on
+  no other directory since, and every voter that was started on an empty one still holds its
+  vote floor, so that it withholds its vote. `docs/how-to/run-a-cluster.md` has the steps,
+  under "After a quorum has lost its log directories".
 - A program that has read replies of the first leadership can read a later one of the second as
   if it were of the same one.
 - This is the case in which no voter that held the entries kept its log. Work item 908 is for the

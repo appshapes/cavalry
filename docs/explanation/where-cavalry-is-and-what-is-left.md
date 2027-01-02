@@ -350,8 +350,8 @@ found on 2027-01-01 and 2027-01-02.
   entries committed since. A lost log directory that is found again does the same, when its
   member is started on it after a leader was elected without it. Once a voter was started on an
   empty directory since the loss, 0.1.0 has no way to bring those entries back that was shown
-  to be safe. By reading, a client cannot tell a late reply of the first leader from one of
-  the second. [After a quorum has lost its log
+  to be safe, but in one state that the steps name. By reading, a client cannot tell a late
+  reply of the first leader from one of the second. [After a quorum has lost its log
   directories](../how-to/run-a-cluster.md#after-a-quorum-has-lost-its-log-directories) says how
   the cluster runs again, and what never to do. [ADR
   0227](../decisions/0227-count-a-members-report-and-not-its-log-toward-a-commit.md) has the
