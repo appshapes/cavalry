@@ -21680,6 +21680,57 @@ mod held {
         assert_eq!(h.counter(COUNTERS_RETIRED), 0);
     }
 
+    /// A client is killed between claiming a command and committing it, at second 7 of two
+    /// others, which send a keepalive every 500 ms behind it. The driver reads none of them
+    /// until it has unblocked the ring.
+    #[test]
+    fn a_client_that_dies_in_a_command_ends_no_other_client() {
+        let mut h = Harness::new("ring-blocked-by-a-dead-client");
+        let locks: Vec<_> = [7, 8, 9].map(|id| lock(&h, id)).into();
+        let mut locks: Vec<_> = locks.into_iter().map(Some).collect();
+        let ring = CommandRing::open(h.dir.path(), true).expect("the ring");
+        let mut producer = ring.producer(spec::DRIVER_TIMEOUT).expect("a producer");
+        let begin = h.now;
+        let mut timed_out = Vec::new();
+        for tick in 1..=400i64 {
+            h.now = begin + tick * 100 * MS;
+            if tick % 5 == 0 {
+                for client_id in [7, 8, 9] {
+                    if client_id == 7 && tick > 70 {
+                        continue;
+                    }
+                    let command = Command::ClientKeepalive {
+                        client_id,
+                        correlation_id: tick * 10 + client_id,
+                    };
+                    let mut bytes = [0u8; 64];
+                    let length = command.write(&mut bytes).expect("a keepalive");
+                    if client_id == 7 && tick == 70 {
+                        let claim = producer
+                            .try_claim(command.command_type() as i32, length, h.now)
+                            .expect("a claim");
+                        std::mem::forget(claim);
+                        locks[0] = None;
+                        continue;
+                    }
+                    producer
+                        .write(command.command_type() as i32, &bytes[..length], h.now)
+                        .expect("written");
+                }
+            }
+            let now = h.now;
+            let before = h.conductor.clients.len();
+            h.conductor.duty_cycle(now);
+            if h.conductor.clients.len() < before {
+                timed_out.push((tick, before - h.conductor.clients.len()));
+            }
+        }
+        println!("timed out, by tenths of a second and how many: {timed_out:?}");
+        let living: Vec<i64> = h.conductor.clients.iter().map(|client| client.id).collect();
+        assert_eq!(living, [8, 9], "the two that live; {timed_out:?}");
+        assert_eq!(h.counter(CLIENT_TIMED_OUT), 1);
+    }
+
     /// The driver takes a gone client's lock while a command the client wrote is still
     /// unread in the ring: the client wrote it, dropped everything and so let go of its
     /// lock, all before the driver read on. The driver keeps the client until it has
