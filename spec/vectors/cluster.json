@@ -3166,7 +3166,7 @@
     },
     {
       "kind": "arithmetic",
-      "name": "withholds-not-a-new-clusters-member-once-every-voter-reported",
+      "name": "withholds-not-an-empty-log-once-every-voter-reported-none",
       "rule": "withholds",
       "inputs": {
         "own": [
@@ -3175,8 +3175,7 @@
         ],
         "vote_floor": -1,
         "log_heard": false,
-        "all_reported": true,
-        "candidate_term": -1
+        "all_reported": true
       },
       "fields": {
         "withholds": false
@@ -3184,7 +3183,7 @@
     },
     {
       "kind": "arithmetic",
-      "name": "withholds-a-new-clusters-member-until-every-voter-reported",
+      "name": "withholds-an-empty-log-until-every-voter-reported",
       "rule": "withholds",
       "inputs": {
         "own": [
@@ -3193,29 +3192,10 @@
         ],
         "vote_floor": -1,
         "log_heard": false,
-        "all_reported": false,
-        "candidate_term": -1
+        "all_reported": false
       },
       "fields": {
         "withholds": true
-      }
-    },
-    {
-      "kind": "arithmetic",
-      "name": "withholds-not-a-new-clusters-member-that-holds-a-candidate-term",
-      "rule": "withholds",
-      "inputs": {
-        "own": [
-          -1,
-          0
-        ],
-        "vote_floor": -1,
-        "log_heard": false,
-        "all_reported": false,
-        "candidate_term": 0
-      },
-      "fields": {
-        "withholds": false
       }
     },
     {
@@ -3229,8 +3209,7 @@
         ],
         "vote_floor": -1,
         "log_heard": true,
-        "all_reported": true,
-        "candidate_term": -1
+        "all_reported": true
       },
       "fields": {
         "withholds": true
@@ -3238,7 +3217,7 @@
     },
     {
       "kind": "arithmetic",
-      "name": "withholds-an-empty-log-beside-a-log-whatever-its-candidate-term",
+      "name": "withholds-an-empty-log-beside-a-log-before-every-voter-reported",
       "rule": "withholds",
       "inputs": {
         "own": [
@@ -3247,8 +3226,7 @@
         ],
         "vote_floor": -1,
         "log_heard": true,
-        "all_reported": true,
-        "candidate_term": 2
+        "all_reported": false
       },
       "fields": {
         "withholds": true
@@ -3265,8 +3243,7 @@
         ],
         "vote_floor": 8192,
         "log_heard": false,
-        "all_reported": true,
-        "candidate_term": 3
+        "all_reported": true
       },
       "fields": {
         "withholds": true
@@ -3283,8 +3260,7 @@
         ],
         "vote_floor": 8192,
         "log_heard": true,
-        "all_reported": true,
-        "candidate_term": 3
+        "all_reported": true
       },
       "fields": {
         "withholds": true
@@ -3301,8 +3277,7 @@
         ],
         "vote_floor": -1,
         "log_heard": true,
-        "all_reported": true,
-        "candidate_term": 3
+        "all_reported": true
       },
       "fields": {
         "withholds": false
@@ -3319,8 +3294,7 @@
         ],
         "vote_floor": -1,
         "log_heard": false,
-        "all_reported": false,
-        "candidate_term": -1
+        "all_reported": false
       },
       "fields": {
         "withholds": false
@@ -3337,8 +3311,7 @@
         ],
         "vote_floor": 8192,
         "log_heard": false,
-        "all_reported": true,
-        "candidate_term": 3
+        "all_reported": true
       },
       "fields": {
         "withholds": true
@@ -3355,8 +3328,7 @@
         ],
         "vote_floor": 0,
         "log_heard": false,
-        "all_reported": true,
-        "candidate_term": 0
+        "all_reported": true
       },
       "fields": {
         "withholds": true
