@@ -567,6 +567,9 @@ fn test() {
                 reconnected += 1;
             }
         }
+        if reconnected == 0 {
+            println!("feed_held_still: stop {stops} of at most {STOPS} closed neither client");
+        }
     }
     assert!(
         reconnected > 0,

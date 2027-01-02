@@ -107,7 +107,7 @@ The server imports `Cavalry`, `Driver`, `Flags`, `Image`, `NULL_LENGTH`, `Offer`
 | The server | Calls | Relies on |
 | --- | --- | --- |
 | Starts and stops its driver | `Driver::start`, `Driver::dir`, `Driver::close` | A driver starts again on the directories that its last run left, stopped or killed, with no step by an operator. |
-| Connects its client | `Cavalry::connect_to`, `Cavalry::is_closed`, `Cavalry::close` | `is_closed` is true once the driver or the client's own conductor closed the client, as after a stall of 12 s. A second client connects to the same driver in the same process, after the first has gone or beside it. |
+| Connects its client | `Cavalry::connect_to`, `Cavalry::is_closed`, `Cavalry::close` | `is_closed` is true once the driver or the client's own conductor closed the client, as the driver can after a stall of 12 s (the end of "A start beside an earlier client that the driver still has" says when it does). A second client connects to the same driver in the same process, after the first has gone or beside it. |
 | Adds the feed at a position | `Cavalry::add_exclusive_publication` on `cavalry:udp?control=<address>\|control-mode=manual\|init-term-id=0\|term-id=<n>\|term-offset=<n>`, stream 10 | The publication's first frame is at position `term-id` × the term length + `term-offset`. The position may be in any term, and need not be where a term begins. |
 | Connects the feed, pinned shape | `Cavalry::add_subscription` on `cavalry:udp?endpoint=<address>`, `Cavalry::add_destination`, `Cavalry::remove_destination`, `Subscription::poll`, `Subscription::close` | A destination that is a subscription of the same driver connects the publication. A destination added again after the publication was closed and added again is accepted. |
 | Connects the feed, other shape | the channel keys `ssc=true` and `term-length=1m` | A live recording connects the publication, with no subscriber at all. |
@@ -272,8 +272,8 @@ holds both ends since its commit 9c9ac593 (Brigade's work item 387), and
 Both exist, and they answer different questions.
 
 - The copy runs in every pull request, in about 6 s for `feed_shape.rs` and 21 s for
-  `feed_held_still.rs`, which holds its processes still for 12 s. It fails at the call
-  that broke. It needs nothing but this repository. It can go stale: it is the server's
+  `feed_held_still.rs`, which holds its processes still for 12 s, and again when that
+  closed neither client, six times at most. It fails at the call that broke. It needs nothing but this repository. It can go stale: it is the server's
   file as Brigade released it in server 0.10.0, the tag `server-v0.10.0`, commit
   020dc2fd. `git log 020dc2fd.. -- server/crates/brigade-log/src/feed.rs` in Brigade's
   repository lists what changed since.
