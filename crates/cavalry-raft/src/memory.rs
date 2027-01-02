@@ -37,9 +37,14 @@
 //!   interval, so a loss delays the cluster and never stops it.
 //! - A message is late by at most [`MAX_DELAY_MS`], the leader heartbeat timeout;
 //!   [`Cluster::set_delivery`] holds a longer delay to it.
+//! - The messages a test makes late on their way ([`Cluster::make_late`]) are at most
+//!   [`MAX_LATE`], allocated when the cluster is made; no more than there is room for
+//!   become late, and the call says how many did.
 //! - A member runs at most one replay to each other member: one started to a member
 //!   that has one takes its place, and one that stopped is dropped when the member that
-//!   started it asks how it ended. So eight members hold 56 replays at most.
+//!   started it asks how it ended. So eight members hold 56 replays at most, and twice as
+//!   many where a test lets one outlive its run
+//!   ([`Cluster::keep_replays_of_a_stopped_run`]).
 //! - The logs and the records of terms have no bound: a log publication holds every
 //!   entry appended to it for the cluster's life, each member's log holds every entry
 //!   that reached it, and a member's record of terms holds every term it records. A
@@ -93,8 +98,14 @@ pub const MAX_HELD_BACK: usize = 8;
 /// The most consensus messages the in-memory cluster holds in held streams at once
 /// ([`Cluster::hold_stream`]): one sent while that many are held is lost, as a datagram
 /// the network drops is, and counted in [`Cluster::held_stream_losses`]. Its sender
-/// takes it as sent.
-pub const MAX_HELD_STREAM: usize = 1_024;
+/// takes it as sent. The fullest that 3,000 seeds of `tests/lost_log_search.rs`, of 60 s
+/// each, held was 1,716 (work item 913); a driver's publication takes 8 MiB of them
+/// (`spec/udp.md`, "Values").
+pub const MAX_HELD_STREAM: usize = 2_048;
+
+/// The most consensus messages the in-memory cluster keeps late on their way at once
+/// ([`Cluster::make_late`]), which takes no more than there is room for.
+pub const MAX_LATE: usize = 256;
 
 /// The most votes the in-memory cluster records for [`Cluster::votes_cast`]: one cast
 /// past that many is not recorded, and is counted in [`Cluster::votes_unrecorded`].
@@ -172,6 +183,11 @@ struct Publication {
     sender_held_at: Option<i64>,
 }
 
+/// The session id of the log publication of a leader of `term`.
+fn log_session_id(term: i64) -> i32 {
+    1_000 + i32::try_from(term).unwrap_or(0)
+}
+
 /// A member's image of a log publication.
 #[derive(Clone, Copy)]
 struct Image {
@@ -207,6 +223,10 @@ struct Replay {
     /// on a stream with no image (`spec/client-protocol.md`, "Commands", start
     /// recording; ADR 0092).
     recorded: Option<bool>,
+    /// The replaying member's log directory as it was when that member started again
+    /// or lost it, which the replay reads on ([`Cluster::keep_replays_of_a_stopped_run`]):
+    /// `None` while the run that started the replay runs.
+    outlives: Option<Box<Disk>>,
     /// Asked to stop: it stops on the next step.
     stopping: bool,
     /// How it ended, until the member that started it has asked.
@@ -395,6 +415,15 @@ struct World {
     /// The replays started and not yet asked about after they stopped: one at most
     /// from one member to another.
     replays: Vec<Replay>,
+    /// Whether a replay that has not reached its member stays on offer over that
+    /// member's start ([`Cluster::keep_replays_on_offer`]).
+    replays_stay: bool,
+    /// Whether a replay that has not reached its member outlives the run that started it
+    /// ([`Cluster::keep_replays_of_a_stopped_run`]).
+    replays_outlive: bool,
+    /// The messages late on their way, in the order they became so: at most
+    /// [`MAX_LATE`].
+    late: Vec<Flight>,
     back_pressured: bool,
     loss_one_in: u64,
     max_delay_ms: u64,
@@ -700,7 +729,7 @@ impl Io for MemberIo<'_> {
         if let Some(disk) = self.world.disks.get_mut(self.own) {
             disk.took_a_log_cut_short |= disk.cut_short;
         }
-        let session_id = 1_000 + i32::try_from(term).unwrap_or(0);
+        let session_id = log_session_id(term);
         self.world.publications.push(Publication {
             session_id,
             leader: self.own,
@@ -962,6 +991,7 @@ impl Io for MemberIo<'_> {
         let World { disks, replays, .. } = &mut self.world;
         replays.retain(|replay| {
             replay.from != from
+                || replay.outlives.is_some()
                 || disks
                     .get(replay.to)
                     .is_none_or(|disk| disk.member != member)
@@ -975,6 +1005,7 @@ impl Io for MemberIo<'_> {
             unheard_since_ns: None,
             joined: false,
             recorded: None,
+            outlives: None,
             stopping: false,
             stopped: None,
         });
@@ -986,7 +1017,11 @@ impl Io for MemberIo<'_> {
         let disks = &self.world.disks;
         let runs = |index: usize| disks.get(index).is_some_and(|disk| disk.member == member);
         for replay in &mut self.world.replays {
-            if replay.from == self.own && runs(replay.to) && replay.stopped.is_none() {
+            if replay.from == self.own
+                && replay.outlives.is_none()
+                && runs(replay.to)
+                && replay.stopped.is_none()
+            {
                 replay.stopping = true;
             }
         }
@@ -1190,6 +1225,9 @@ impl Cluster {
                 publications: Vec::new(),
                 cuts: Vec::new(),
                 replays: Vec::new(),
+                replays_stay: false,
+                replays_outlive: false,
+                late: Vec::with_capacity(MAX_LATE),
                 back_pressured: false,
                 loss_one_in: 0,
                 max_delay_ms: 0,
@@ -1420,8 +1458,12 @@ impl Cluster {
             ..
         } = &mut self.world;
         let rate = *replay_rate;
+        // No member asks how a replay of a run that stopped ended.
+        replays.retain(|replay| replay.outlives.is_none() || replay.stopped.is_none());
         for replay in replays.iter_mut() {
-            if replay.stopped.is_some() || disks.get(replay.from).is_none_or(|disk| disk.halted()) {
+            let stands =
+                replay.outlives.is_none() && disks.get(replay.from).is_none_or(|disk| disk.halted());
+            if replay.stopped.is_some() || stands {
                 continue;
             }
             let heard = unheard_since(disks, cuts, replay.from, replay.to).is_none();
@@ -1447,8 +1489,10 @@ impl Cluster {
                 // stands to its end. The image joined at the replay's start, and its
                 // recording extends the member's log only where it is contiguous
                 // with it: an entry that begins where the member's log ends.
-                let entries: Vec<Entry> = disks
-                    .get(replay.from)
+                let entries: Vec<Entry> = replay
+                    .outlives
+                    .as_deref()
+                    .or_else(|| disks.get(replay.from))
                     .map(|disk| {
                         // A replication's replay is of one recording: it ends where
                         // the recording it began in ends, when that is below its end.
@@ -1473,6 +1517,7 @@ impl Cluster {
                 // A catch-up's replay follows the live recording for as long as the
                 // replaying member holds its log publication.
                 let follows = replay.end.is_none()
+                    && replay.outlives.is_none()
                     && publications.iter().any(|publication| {
                         publication.leader == replay.from && !publication.closed
                     });
@@ -1722,6 +1767,33 @@ impl Cluster {
             .unwrap_or_default()
     }
 
+    /// Every entry of the member's log, as [`Cluster::entries`] gives them, lent and not
+    /// copied, so that a check can read whole logs at each step (work item 913).
+    pub fn entries_held(&self, member: i32) -> impl Iterator<Item = (i64, i64, &[u8])> {
+        self.index(member)
+            .and_then(|index| self.world.disks.get(index))
+            .into_iter()
+            .flat_map(|disk| &disk.log)
+            .map(|entry| (entry.position, entry.position_after, entry.bytes.as_slice()))
+    }
+
+    /// Whether a leader of `term` appended exactly this entry: `bytes` from `position` to
+    /// `position_after`. Every entry that any run appended counts for the cluster's life,
+    /// whatever became of the run and of its log.
+    pub fn appended_in(&self, term: i64, position: i64, position_after: i64, bytes: &[u8]) -> bool {
+        let session_id = log_session_id(term);
+        self.world
+            .publications
+            .iter()
+            .filter(|publication| publication.session_id == session_id)
+            .filter_map(|publication| {
+                let entries = &publication.entries;
+                let at = entries.binary_search_by_key(&position, |entry| entry.position);
+                at.ok().and_then(|at| entries.get(at))
+            })
+            .any(|entry| entry.position_after == position_after && entry.bytes == bytes)
+    }
+
     /// The position after the last entry the member's log holds, 0 for an empty log:
     /// where a cut left it.
     pub fn log_end(&self, member: i32) -> i64 {
@@ -1842,6 +1914,7 @@ impl Cluster {
             return;
         };
         self.lose_in_flight_to(index);
+        self.leave_replays_of(index);
         if let Some(run) = self.world.runs.get_mut(index) {
             *run = run.saturating_add(1);
         }
@@ -1943,6 +2016,7 @@ impl Cluster {
             *core = new;
         }
         self.lose_in_flight_to(index);
+        self.leave_replays_of(index);
         if let Some(run) = self.world.runs.get_mut(index) {
             *run = run.saturating_add(1);
         }
@@ -2396,15 +2470,103 @@ impl Cluster {
     /// not wait for a stop that would never come. This is a model's shortcut: a driver
     /// ends such a replay at its member's stop, or once the replay connect timeout has
     /// passed with no subscriber, and until then its image can reach the new run's
-    /// catch-up subscription, which costs time and no entry. The model leaves that out
-    /// (ADR 0163).
+    /// catch-up subscription. The model leaves that out (ADR 0163), unless a test asks
+    /// for it with [`Cluster::keep_replays_on_offer`].
     fn end_replays_of(&mut self, index: usize) {
-        self.world.replays.retain(|replay| replay.from != index);
+        let stay = self.world.replays_stay;
+        self.world
+            .replays
+            .retain(|replay| replay.from != index || replay.outlives.is_some());
         for replay in &mut self.world.replays {
-            if replay.to == index {
+            // One whose image the member had ends here in either case: over a driver
+            // the next run's image of it joins where the replay's sender stands by
+            // then, which this model does not play.
+            if replay.to == index && (!stay || replay.joined) {
                 replay.stopping = true;
             }
         }
+    }
+
+    /// Before the member at `index` starts again or loses its log: each replay of its
+    /// run that has not reached its member reads on in the log directory as it is now,
+    /// where a test asked for that ([`Cluster::keep_replays_of_a_stopped_run`]), in the
+    /// place of one that an earlier run left to the same member.
+    fn leave_replays_of(&mut self, index: usize) {
+        let World {
+            disks,
+            replays,
+            replays_outlive,
+            ..
+        } = &mut self.world;
+        let Some(disk) = disks.get(index).filter(|_| *replays_outlive) else {
+            return;
+        };
+        let leaves = |replay: &Replay| {
+            replay.from == index
+                && replay.outlives.is_none()
+                && !replay.joined
+                && !replay.stopping
+                && replay.stopped.is_none()
+        };
+        let to: Vec<usize> = replays
+            .iter()
+            .filter(|replay| leaves(replay))
+            .map(|replay| replay.to)
+            .collect();
+        replays.retain(|replay| {
+            replay.from != index || replay.outlives.is_none() || !to.contains(&replay.to)
+        });
+        for replay in replays.iter_mut().filter(|replay| leaves(replay)) {
+            replay.outlives = Some(Box::new(disk.clone()));
+        }
+    }
+
+    /// Whether a replay that has not reached its member yet outlives the run that
+    /// started it, when the member that replays starts again or loses its log. It reads
+    /// on in the log as it was then, and no run can stop it: it ends at that log's end,
+    /// at a start of the member it goes to unless [`Cluster::keep_replays_on_offer`] is
+    /// on, or after the replay connect timeout. One at most from one member to another
+    /// outlives its run: the newest. Off at the start, where a member's replays end with
+    /// its run.
+    pub fn keep_replays_of_a_stopped_run(&mut self, on: bool) {
+        self.world.replays_outlive = on;
+    }
+
+    /// Offers the replays from `from` to `to` before any other member's: the first to
+    /// reach the member's catch-up subscription takes the recording armed on it. Without
+    /// this they come in the order they were started. Over a driver each is offered again
+    /// at its interval, so any of them can come first.
+    pub fn offer_replays_first(&mut self, from: i32, to: i32) {
+        if let (Some(from), Some(to)) = (self.index(from), self.index(to)) {
+            self.world
+                .replays
+                .sort_by_key(|replay| (replay.from, replay.to) != (from, to));
+        }
+    }
+
+    /// How many replays from `from` to `to` have not ended, the ones that outlived the
+    /// run that started them included.
+    pub fn replays_on_offer(&self, from: i32, to: i32) -> usize {
+        let (Some(from), Some(to)) = (self.index(from), self.index(to)) else {
+            return 0;
+        };
+        self.world
+            .replays
+            .iter()
+            .filter(|replay| (replay.from, replay.to) == (from, to) && replay.stopped.is_none())
+            .count()
+    }
+
+    /// Whether a replay that has not reached its member yet stays on offer when that
+    /// member starts again, as it does over a driver: until the member that runs it
+    /// stops it, or the replay connect timeout has passed with no subscriber
+    /// (`spec/client-protocol.md`, "Values"). Off at the start, where such a replay ends
+    /// at the member's start. A leader whose module stands still, or that hears nothing
+    /// of the member's new run, stops none, so its replay can be the first to reach the
+    /// catch-up subscription of that run, whichever leader the run asked (work item
+    /// 912).
+    pub fn keep_replays_on_offer(&mut self, on: bool) {
+        self.world.replays_stay = on;
     }
 
     /// Holds the live sender of `leader`'s open log publication at `at`, or lets it send
@@ -2555,6 +2717,78 @@ impl Cluster {
             .iter()
             .filter(|flight| flight.to == to && sender_of(flight) == from && flight.run == run)
             .count()
+    }
+
+    /// Ends the hold of the stream from `from` to `to` and makes the last `keep` messages
+    /// it kept late on their way, as datagrams that a network delivers long after they
+    /// were sent; the ones before them are lost, as datagrams are. Returns how many became
+    /// late: fewer where the stream kept fewer, or where [`MAX_LATE`] are late already.
+    ///
+    /// A late message keeps the session of the run that wrote it, and nothing takes it
+    /// away but [`Cluster::deliver_late`] and [`Cluster::drop_late`]: no start of its
+    /// sender or of its reader, on a kept log or an empty one. One that the stream kept
+    /// from an earlier run of its sender, which [`Cluster::release_stream`] drops, can
+    /// become late as well (work item 913).
+    pub fn make_late(&mut self, from: i32, to: i32, keep: usize) -> usize {
+        let (Some(from), Some(to)) = (self.index(from), self.index(to)) else {
+            return 0;
+        };
+        self.world.held_streams.retain(|&pair| pair != (from, to));
+        let of = |flight: &Flight| flight.to == to && sender_of(flight) == from;
+        let kept = self.world.stream_queue.iter().filter(|it| of(it)).count();
+        let room = MAX_LATE.saturating_sub(self.world.late.len());
+        let mut lost = kept.saturating_sub(keep.min(room));
+        let became = kept.saturating_sub(lost);
+        let queue = std::mem::take(&mut self.world.stream_queue);
+        self.world.stream_queue.reserve(MAX_HELD_STREAM);
+        for flight in queue {
+            if !of(&flight) {
+                self.world.stream_queue.push(flight);
+            } else if lost > 0 {
+                lost = lost.saturating_sub(1);
+            } else {
+                self.world.late.push(flight);
+            }
+        }
+        became
+    }
+
+    /// The messages late on their way, in the order they became so: of each its sender,
+    /// its reader and its bytes, which [`Message::parse`] reads. A message's place here is
+    /// what [`Cluster::deliver_late`] and [`Cluster::drop_late`] take.
+    pub fn late_messages(&self) -> impl Iterator<Item = (i32, i32, &[u8])> {
+        let id = |index: usize| self.world.disks.get(index).map_or(-1, |disk| disk.id);
+        self.world.late.iter().map(move |flight| {
+            (
+                id(sender_of(flight)),
+                id(flight.to),
+                flight.bytes.as_slice(),
+            )
+        })
+    }
+
+    /// Delivers the late message at `place` of [`Cluster::late_messages`] at the next step,
+    /// whoever its sender and its reader are by then. Returns whether it was sent: not
+    /// where there is none, and not while [`IN_FLIGHT_CAPACITY`] are in flight, when it
+    /// stays late.
+    pub fn deliver_late(&mut self, place: usize) -> bool {
+        if place >= self.world.late.len() || self.world.net.len() >= IN_FLIGHT_CAPACITY {
+            return false;
+        }
+        let mut flight = self.world.late.remove(place);
+        flight.deliver_at_ns = self.world.clock.now_ns.saturating_add(STEP_NS);
+        self.world.net.push_back(flight);
+        true
+    }
+
+    /// Loses the late message at `place` of [`Cluster::late_messages`]. Returns whether
+    /// there was one.
+    pub fn drop_late(&mut self, place: usize) -> bool {
+        let there = place < self.world.late.len();
+        if there {
+            self.world.late.remove(place);
+        }
+        there
     }
 
     /// Sends the first `count` messages the stream from place `from` to place `to` kept,

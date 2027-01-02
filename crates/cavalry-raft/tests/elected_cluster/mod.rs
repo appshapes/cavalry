@@ -4,6 +4,8 @@
 
 #![allow(dead_code)]
 
+pub mod promises;
+
 use std::collections::HashMap;
 
 use cavalry_proto::cluster::quorum;
