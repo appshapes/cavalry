@@ -1581,6 +1581,7 @@ impl Cavalry {
                     session_id,
                     stream_id,
                     channel.to_string(),
+                    &self.counters,
                     position,
                     end,
                 ))
