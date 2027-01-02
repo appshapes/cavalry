@@ -3,4 +3,5 @@
 
 pub mod config;
 pub mod doctor;
+pub mod driver_log;
 pub mod run;

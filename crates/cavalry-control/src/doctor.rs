@@ -82,6 +82,7 @@ use crate::config::generated::{
     CLUSTER_MEMBER_ID as MEMBER_ID_KEY, CLUSTER_MEMBERS as MEMBERS_KEY,
     CONDUCTOR_IDLE_STRATEGY as IDLE_STRATEGY_KEY, DIR as DIR_KEY, LOG_DIR as LOG_DIR_KEY,
 };
+use crate::driver_log::DriverLog;
 
 /// The driver timeout of `spec/client-protocol.md`: a heartbeat older than this is a
 /// stopped driver.
@@ -1060,8 +1061,11 @@ fn hosts_a_member(reader: &CountersReader) -> bool {
     })
 }
 
-/// The purge that frees a stopped recording's segment files, for a finding.
-fn purge_advice(recording: &StoppedRecording) -> String {
+/// The purge that frees a stopped recording's segment files, for a finding. The commands
+/// name `log_dir`, whose catalog the recording is in: doctor can be given another
+/// directory than the driver's, where a recording of the same id is another one, and
+/// `cavalry record` then refuses them (ADR 0234).
+fn purge_advice(log_dir: &Path, recording: &StoppedRecording) -> String {
     let several = if recording.purgeable > SEGMENTS_PER_PURGE {
         format!(
             ", sent as several purges of at most {SEGMENTS_PER_PURGE} segments each, one \
@@ -1071,14 +1075,16 @@ fn purge_advice(recording: &StoppedRecording) -> String {
         String::new()
     };
     format!(
-        "`cavalry record --purge {} --before {}` removes the {} segment files before that \
-         position, the highest segment base at or below its stop, {} MiB{several}, and \
-         `cavalry record --delete {}` removes every file of it",
+        "`cavalry record --purge {} --before {} --log-dir {}` removes the {} segment files \
+         before that position, the highest segment base at or below its stop, {} \
+         MiB{several}, and `cavalry record --delete {} --log-dir {}` removes every file of it",
         recording.recording_id,
         recording.purge_position,
+        log_dir.display(),
         recording.purgeable,
         recording.mib(recording.purgeable),
-        recording.recording_id
+        recording.recording_id,
+        log_dir.display()
     )
 }
 
@@ -1115,7 +1121,7 @@ fn low_space_check(
             recording.recording_id,
             recording.purgeable,
             recording.mib(1),
-            purge_advice(&recording)
+            purge_advice(log_dir, &recording)
         ),
         (None, Some(recording)) => {
             doc = DOC_MEMBERS_DISK;
@@ -1249,7 +1255,7 @@ fn over_half_checks(
                     DOC_MEMBERS_DISK,
                 )
             } else {
-                (purge_advice(&recording), DOC_RECORDING_COMMANDS)
+                (purge_advice(log_dir, &recording), DOC_RECORDING_COMMANDS)
             };
             findings.push(Finding {
                 check: "recording-over-half",
@@ -1366,6 +1372,7 @@ fn counters_checks(
             });
         }
     }
+    checks += driver_log_check(&reader, log_dir, running, findings);
     // The counters with a check of their own below are reported there, never a second
     // time here.
     let member_log = member_log_of(&reader, log_dir);
@@ -4879,6 +4886,52 @@ pub fn examine_config(config: &Config) -> Report {
     finish(&config.dir, findings, checks)
 }
 
+/// Where the driver records, from its own word (ADR 0234), and whether `log_dir`, which
+/// doctor was told to read, is that directory: a command that is given another reads the
+/// wrong recordings. A driver that closed says where it recorded, and nothing of where the
+/// next one will, so only a running one's directory is compared. Returns how many checks
+/// ran.
+fn driver_log_check(
+    reader: &CountersReader,
+    log_dir: Option<&Path>,
+    running: bool,
+    findings: &mut Vec<Finding>,
+) -> usize {
+    let Some(driver) = DriverLog::read(reader) else {
+        return 0;
+    };
+    let place = match &driver.path {
+        Some(path) => path.display().to_string(),
+        None => "a log directory whose path is too long for it to say, or not UTF-8".to_string(),
+    };
+    let (level, message) = match log_dir {
+        Some(log_dir) if running && !driver.is(log_dir) => (
+            Level::Warn,
+            format!(
+                "the driver records into {place}, and doctor was given {} by --log-dir, {} or \
+                 the default: what this report says of a log directory is of that one, and \
+                 `cavalry record` and `cavalry replay` refuse it. Unset {}, or name the \
+                 driver's directory",
+                log_dir.display(),
+                LOG_DIR_KEY.env,
+                LOG_DIR_KEY.env
+            ),
+        ),
+        _ if running => (Level::Note, format!("the driver records into {place}")),
+        _ => (
+            Level::Note,
+            format!("the last driver here recorded into {place}"),
+        ),
+    };
+    findings.push(Finding {
+        check: "log-directory-of-driver",
+        level,
+        message,
+        doc: crate::driver_log::DOC,
+    });
+    1
+}
+
 /// The checks of the `cluster.members` and `cluster.member.id` keys: what `cavalry run`
 /// would refuse or a member could not reach, said before the member is started. Returns
 /// how many checks ran: none for a driver that is in no cluster.
@@ -8161,11 +8214,13 @@ mod tests {
             format!(
                 "the filesystem under {} has 5120 MiB free of 102400 MiB, under a tenth: \
                  recording 0 holds the most segment files a purge frees, 3 of 128 MiB; \
-                 `cavalry record --purge 0 --before {}` removes the 3 segment files before \
-                 that position, the highest segment base at or below its stop, 384 MiB, and \
-                 `cavalry record --delete 0` removes every file of it",
+                 `cavalry record --purge 0 --before {} --log-dir {}` removes the 3 segment \
+                 files before that position, the highest segment base at or below its stop, \
+                 384 MiB, and `cavalry record --delete 0 --log-dir {}` removes every file of it",
                 log_dir.display(),
-                3 * SEGMENT
+                3 * SEGMENT,
+                log_dir.display(),
+                log_dir.display()
             )
         );
         assert_eq!(findings[0].level, Level::Warn);

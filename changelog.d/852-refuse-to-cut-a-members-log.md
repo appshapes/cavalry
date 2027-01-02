@@ -7,8 +7,9 @@
   only copy of the log below it. It refuses where it can see that the recording is a
   member's. A program that calls the client's functions itself is not refused, and [the
   page on a member's disk](docs/how-to/run-a-cluster.md#free-room-on-a-members-disk)
-  names the other ways. On a driver that hosts a member the command needs the member's
-  log directory, `--log-dir` when it is not the default one ([ADR
+  names the other way. On a driver that hosts a member the command reads the log
+  directory that the driver records into, and refuses every cut while the member records
+  no live log, as in an election ([ADR
   0213](docs/decisions/0213-withhold-the-vote-of-a-member-whose-last-recordings-are-missing.md)).
 - `cavalry doctor` names a member's older snapshots, which can be deleted to free room:
   `note log-directory-snapshots`. Nothing removes them by itself.
