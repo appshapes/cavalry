@@ -1163,7 +1163,7 @@ id = 109
 name = "cluster.commit_position"
 kind = "gauge"
 scope = "client"
-doc = "The commit position one cluster member knows: the position the leader has found a quorum has appended, which never falls; an entry at or below it is committed and a service reads nothing above it (spec/cluster.md, The log). The member's consensus module adds the counter and stores the value with a release store; a service loads it with an acquire load before it polls the log; key: member id (i32), little-endian; label text: the member id in decimal."
+doc = "The commit position one cluster member knows: the position the leader has found a quorum has appended, which falls in one case alone, to the end of the member's own log as the member begins to lead a term or takes a leader (ADR 0225); an entry at or below it is committed and a service reads nothing above it (spec/cluster.md, The log). The member's consensus module adds the counter and stores the value with a release store; a service loads it with an acquire load before it polls the log; key: member id (i32), little-endian; label text: the member id in decimal."
 doctor = "A cluster.commit_position that stays where it is while the member's recording.position moves is a commit that waits for a quorum: check that a majority of the members in the members string are running and that each reaches the others' consensus endpoints."
 
 # The counts of one cluster member's consensus module (spec/cluster.md, "Counters";
@@ -2049,6 +2049,14 @@ kind = "counter"
 scope = "client"
 doc = "Images one cluster member was announced and could not read, since the driver had removed the image's log before the member's client opened it: the publisher left, and the client was held up for more than 1 s (spec/cluster.md, Counters; ADR 0223); key: member id (i32), little-endian; label text: the member id in decimal."
 doctor = "This member's process was held up for more than 1 s while a peer or a cluster client left. Nothing committed is lost. A client whose connect was in that image has to connect again. Look for what holds the process up, as `cavalry doctor` does for CPU throttling on this host. The count does not fall until the member starts again: see docs/how-to/run-a-cluster.md, When it does not work."
+
+[[counter]]
+id = 223
+name = "cluster.committed_bytes_given_up"
+kind = "counter"
+scope = "client"
+doc = "Bytes of the cluster's log between the end of one cluster member's log and the highest commit position a leader had told it, added as the member began to lead a term: entries the cluster had committed and goes on without, since no voter that took part in the election held them (spec/cluster.md, The commit position; ADR 0225). At least that many bytes are gone: the member counts from the last position it was told, so more can be gone, and 0 does not show that nothing is; key: member id (i32), little-endian; label text: the member id in decimal."
+doctor = "At least this many bytes of committed entries are gone: this member was elected without them, which happens only when the voters that held them lost their logs or the ends of them: with their log directories, by a start on new ones, or by a truncation. Keep every old log directory of the cluster, since one can hold the entries. No command of this version puts them back. Each later entry is committed by a quorum as before. The count does not fall until the member starts again: see docs/how-to/run-a-cluster.md, When it does not work."
 
 [[state_machine]]
 name = "cluster_role"
