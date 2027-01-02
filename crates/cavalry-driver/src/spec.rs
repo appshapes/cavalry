@@ -16,7 +16,7 @@ pub const DRIVER_TIMEOUT: Duration = Duration::from_secs(10);
 pub const KEEPALIVE_INTERVAL: Duration = Duration::from_millis(500);
 
 /// A client whose last command is older than this is timed out.
-pub const CLIENT_LIVENESS_TIMEOUT: Duration = Duration::from_secs(10);
+pub const CLIENT_LIVENESS_TIMEOUT: Duration = Duration::from_secs(3_600); // 945, a draft that is red on purpose
 
 /// An add or remove command unanswered for this long is reported to the caller as lost.
 pub const RESPONSE_TIMEOUT: Duration = Duration::from_secs(10);
