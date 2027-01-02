@@ -2402,18 +2402,18 @@ fn no_leader_message(member: &MemberCounters, state: i64, cluster: Option<&Clust
     } else {
         ""
     };
-    // A member that holds nothing, its log empty and no candidate term stored, as a new
-    // cluster's members before their first vote, neither stands nor votes until it has
-    // heard every voter (work item 476), and the gauge counts the voters it waits for:
-    // 0 for any other member. A standby casts no vote and stands for nothing anyway.
+    // A member whose log is empty, as a new cluster's members' are before their first
+    // entry, neither stands nor votes until it has heard every voter, whatever candidate
+    // term it stores (work items 476 and 908), and the gauge counts the voters it waits
+    // for: 0 for a member whose log holds anything. A standby casts no vote and stands for nothing anyway.
     let unheard = match member.voters_unheard {
         Some(unheard) if unheard > 0 && member.standby != Some(1) => format!(
-            " It holds nothing, its log empty and no candidate term stored, as a new \
-             cluster's members do before their first vote and as a lost log directory \
-             leaves a member, and it has not heard {unheard} of the other {who}s in this \
-             election: such a member neither stands nor votes until it has heard every \
-             {who}, so a new cluster elects no leader until each of its members has \
-             started. Start each {who} that does not run, and restart none that does: a \
+            " Its log is empty, as a new cluster's members' are before their first entry \
+             and as a lost log directory leaves one, and it has not heard {unheard} of \
+             the other {who}s in this election: such a member neither stands nor votes \
+             until it has heard every {who}. So a new cluster elects no leader until each \
+             {who} has started, and one whose first leader stopped before the others held \
+             any of its log waits for that one. Start each {who} that does not run, and restart none that does: a \
              {who} that runs and is not heard does not reach this member."
         ),
         _ => String::new(),
@@ -2431,10 +2431,9 @@ fn no_leader_message(member: &MemberCounters, state: i64, cluster: Option<&Clust
         "member {id} follows no leader: its election is in {}{began}. The members elect \
          their leader: each canvasses, one that no member which reported is ahead of \
          nominates itself after a delay of up to half a second, and it leads once {of} has \
-         voted for it. At its start a member that holds a log or a candidate term waits \
-         in canvass up to {startup} s for every {who} to report, and moves to nominate at \
-         once when all have; one that holds nothing, its log empty and no candidate term \
-         stored, waits for every {who}, with no bound. If this member stays without a \
+         voted for it. At its start a member that holds a log waits in canvass up to \
+         {startup} s for every {who} to report, and moves to nominate at once when all \
+         have; one whose log is empty waits for every {who}, with no bound. If this member stays without a \
          leader, fewer than a quorum of the {who}s run or reach each other: run \
          doctor on each member's host, and check that each reaches the consensus endpoint \
          of every other, the third field of its entry in {members}.{unheard}{standby}{replicated}{}",
@@ -8748,9 +8747,9 @@ mod tests {
                                  |1,127.0.0.1:9010,127.0.0.1:9011,127.0.0.1:9012,127.0.0.1:9013,127.0.0.1:9014\
                                  |2,127.0.0.1:9020,127.0.0.1:9021,127.0.0.1:9022,127.0.0.1:9023,127.0.0.1:9024";
 
-    /// A member of a new cluster that holds nothing, its log empty and no candidate term
-    /// stored, and that has not heard every voter, is told it neither stands nor votes
-    /// until it has, and to start or restart the voter it has not heard (work item 476).
+    /// A member whose log is empty, a new cluster's among them, and that has not heard
+    /// every voter, is told it neither stands nor votes until it has, and to start the
+    /// voter it has not heard (work items 476 and 908).
     /// The core counts the voters it waits for only for such a member: one whose gauge
     /// reads 0, as a member that holds a log reads, is told nothing of it, and nor is a
     /// standby, which casts no vote.
@@ -8781,11 +8780,10 @@ mod tests {
         let message = &no_leader(findings);
         assert!(
             message.contains(
-                "It holds nothing, its log empty and no candidate term stored, as a new \
-                 cluster's members do before their first vote and as a lost log directory \
-                 leaves a member, and it has not heard 1 of the other members in this \
-                 election: such a member neither stands nor votes until it has heard every \
-                 member"
+                "Its log is empty, as a new cluster's members' are before their first entry \
+                 and as a lost log directory leaves one, and it has not heard 1 of the other \
+                 members in this election: such a member neither stands nor votes until it \
+                 has heard every member"
             ),
             "{message}"
         );
@@ -8799,12 +8797,12 @@ mod tests {
         let (_, findings) =
             cluster_findings_in("holds-a-log-waits", 0, Some(&cluster), &waiting(4096, 0));
         let message = &no_leader(findings);
-        assert!(!message.contains("It holds nothing"), "{message}");
+        assert!(!message.contains("Its log is empty"), "{message}");
         let mut standby = waiting(0, 1).to_vec();
         standby.push((CLUSTER_STANDBY, 1));
         let (_, findings) = cluster_findings_in("standby-waits", 0, Some(&cluster), &standby);
         let message = &no_leader(findings);
-        assert!(!message.contains("It holds nothing"), "{message}");
+        assert!(!message.contains("Its log is empty"), "{message}");
     }
 
     /// A member that has no leader is told where its election stands, why it began,
@@ -10793,8 +10791,7 @@ mod tests {
         assert!(
             no_leader.contains(
                 "for every voter to report, and moves to nominate at once when all have; one \
-                 that holds nothing, its log empty and no candidate term stored, waits for \
-                 every voter, with no bound. If this member stays without a leader, fewer \
+                 whose log is empty waits for every voter, with no bound. If this member stays without a leader, fewer \
                  than a quorum of the voters run or reach each other"
             ),
             "{no_leader}"

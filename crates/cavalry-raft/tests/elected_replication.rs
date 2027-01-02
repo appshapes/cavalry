@@ -115,9 +115,8 @@ fn a_cluster_started_together_elects_its_leader_replicates_and_commits() {
 }
 
 /// A cold start with a member missing elects no leader until that member starts (work
-/// item 476). A member that holds nothing, its log empty and no candidate term stored,
-/// as each does before its first vote, cannot tell a new cluster from one whose logs
-/// were lost, and one that lost its log in the cluster's first ballot may have voted
+/// item 476). A member whose log is empty, as each one's is before the cluster's first
+/// entry, cannot tell a new cluster from one whose logs were lost, and one that lost its log in the cluster's first ballot may have voted
 /// there. So in a cluster of empty logs it neither stands nor votes until every other
 /// voter has reported. Two of three run for 120 s, twice the startup canvass timeout:
 /// both still canvass, neither has stood, voted or stored a term, and an offer is
@@ -219,9 +218,8 @@ fn first_leader_stops_unheard(
 
 /// A new cluster's first leader that stops before its new leadership term reaches
 /// either member that voted for it is replaced as before work item 476 (ADR 0174). Each
-/// of the two stored the term as its candidate term when it voted, so it remembers its
-/// vote and holds something, and neither took the leader, so neither holds a vote
-/// floor. Their election has not closed, and each heard every voter in it, the stopped
+/// of the two stored the term as its candidate term when it voted, and neither took the
+/// leader, so neither holds a vote floor. Their election has not closed, and each heard every voter in it, the stopped
 /// leader's canvass position among them, so each reads `voters_unheard` 0 and neither
 /// waits: one of them leads a later term within 5 s of the stop, about 2 s at seeds 1
 /// to 5, and what it commits is on both.
@@ -271,7 +269,7 @@ fn a_new_clusters_first_leader_that_stops_unheard_is_replaced_by_the_two_that_vo
 }
 
 /// What work item 476's rule costs a new cluster whose first leader stops early (ADR
-/// 0174): a member that holds nothing and has not heard that leader in its present
+/// 0174): a member whose log is empty and that has not heard that leader in its present
 /// election waits for it. Member 2 hears neither other member while members 0 and 1
 /// elect, so it neither votes nor stores a term. The leader stops before its new
 /// leadership term reaches the member that voted for it, which holds a candidate term
