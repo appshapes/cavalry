@@ -1328,6 +1328,58 @@ impl TermAppender {
         })
     }
 
+    /// QA: [`Self::offer`] of a long message, which stops for `pause` in its first fragment.
+    pub fn qa_offer_paused(
+        &mut self,
+        message: &[u8],
+        limit: i64,
+        pause: impl FnOnce(),
+    ) -> Result<i64, ClaimError> {
+        let reserved_value = 0;
+        let mut pause = Some(pause);
+        let max_payload = self.max_payload_length();
+        let full = message.len() / max_payload;
+        let rest = message.len() % max_payload;
+        let framed = full as u32 * (max_payload as u32 + FRAME_HEADER)
+            + if rest > 0 {
+                aligned_length(rest as u32 + FRAME_HEADER)
+            } else {
+                0
+            };
+        let (partition, term_id, mut term_offset, position_after) = self.place(framed, limit)?;
+        let mut remaining = message;
+        let mut flags = Flags::BEGIN;
+        while !remaining.is_empty() {
+            let take = remaining.len().min(max_payload);
+            if take == remaining.len() {
+                flags = flags | Flags::END;
+            }
+            let frame_length = take as u32 + FRAME_HEADER;
+            let mut header = layout::claim_header(
+                &self.default_header,
+                term_offset,
+                frame_length,
+                term_id,
+                reserved_value,
+            );
+            header[5] = flags.bits();
+            let frame = self.mapped.frame(partition, term_offset);
+            frame.claim(&header);
+            if let Some(pause) = pause.take() {
+                pause();
+            }
+            self.mapped
+                .body_mut(partition, term_offset, frame_length)
+                .copy_from_slice(&remaining[..take]);
+            frame.publish(layout::frame_word(&layout::committed_header(&header)));
+            remaining = &remaining[take..];
+            term_offset += aligned_length(frame_length);
+            flags = Flags::NONE;
+        }
+        self.leave();
+        Ok(position_after)
+    }
+
     /// Copies `message` in as one frame, or as consecutive fragments of
     /// [`TermAppender::max_payload_length`] bytes with the BEGIN flag on the first and
     /// END on the last, each committed in order, while the producer position is below

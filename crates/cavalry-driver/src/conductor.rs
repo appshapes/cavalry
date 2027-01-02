@@ -16258,6 +16258,193 @@ mod replay {
         }
     }
 
+    fn qa_lone(test: &str) -> Harness {
+        let mut h = Harness::new(test);
+        h.conductor.term_length = cavalry_shm::log::layout::MIN_TERM_LENGTH;
+        let now = h.now;
+        h.conductor.add_publication(HELD, 2, STREAM, IPC_CHANNEL, false, now);
+        h.conductor.add_subscription(CLIENT, 3, STREAM, IPC_CHANNEL, now);
+        h.conductor.keep_publications(now);
+        h
+    }
+
+    /// QA 1: a lone publisher is held for 15 looks, commits, and everything is read. Then
+    /// another one joins the stream, and it goes on.
+    #[test]
+    fn qa1_a_held_claim_that_was_committed_ends_no_stream() {
+        let mut h = qa_lone("qa1");
+        let second = spec::nanos(Duration::from_secs(1));
+        let mut now = h.now + spec::nanos(spec::PRODUCER_POSITION_INTERVAL);
+        let publication = &h.conductor.publications[0];
+        let mut held = publication.log.appender_of(HELD).expect("an appender");
+        let claim = held.try_claim(64, publication.limit.get()).expect("the claim");
+        h.conductor.keep_publications(now);
+        looks(&mut h, now, 0);
+        assert_eq!(h.conductor.statics.publication_claims_held.get(), 1);
+        now += 15 * second;
+        claim.commit();
+        h.conductor.images[0].position.store_release(96);
+        for at in 1..=60 {
+            h.conductor.keep_publications(now + at * second);
+        }
+        now += 60 * second;
+        h.conductor.add_publication(CLIENT, 6, STREAM, IPC_CHANNEL, false, now);
+        println!("qa1: publications {}, closed over a claim {}", h.conductor.publications.len(),
+            h.conductor.statics.publication_closed_over_claim.get());
+        assert!(held.try_claim(64, i64::MAX).is_ok(), "the healthy publisher was told closed");
+    }
+
+    /// QA 3: clients that cannot be asked about go, one after another, from a stream that
+    /// lives: what is kept of them is bounded.
+    #[test]
+    fn qa3_what_is_kept_of_clients_without_a_slot_is_bounded() {
+        let mut h = qa_lone("qa3");
+        let now = h.now;
+        for client in 1_000..1_300 {
+            h.conductor.add_publication(client, client * 10, STREAM, IPC_CHANNEL, false, now);
+            h.conductor.remove_client(client, now);
+        }
+        let kept = h.conductor.publications[0].unslotted_gone.len();
+        println!("qa3: kept {kept}");
+        assert!(kept <= spec::MAX_CLIENTS, "{kept} are kept");
+    }
+
+    /// QA 4: an exclusive publisher forgets a claim and goes on. `exact` is a claim that
+    /// ends with its term, so that what comes behind it is in the next one.
+    fn qa_forgotten(test: &str, exact: bool) -> i64 {
+        let mut h = Harness::new(test);
+        h.conductor.term_length = cavalry_shm::log::layout::MIN_TERM_LENGTH;
+        let term = i64::from(cavalry_shm::log::layout::MIN_TERM_LENGTH);
+        let mut now = h.now;
+        h.conductor.add_publication(HELD, 2, STREAM, IPC_CHANNEL, true, now);
+        h.conductor.add_subscription(CLIENT, 3, STREAM, IPC_CHANNEL, now);
+        h.conductor.keep_publications(now);
+        let mut p = h.conductor.publications[0].log.appender_of(HELD).expect("an appender");
+        let place = if exact { term - 96 } else { term - 1_056 };
+        let mut at = 0;
+        while at < place {
+            let limit = h.conductor.publications[0].limit.get();
+            let body = if at == 0 { 0 } else { 32 };
+            match p.offer(&[7; 64][..body], limit, 0) {
+                Ok(position) => at = position,
+                Err(error) => panic!("{error} at {at}"),
+            }
+            h.conductor.images[0].position.store_release(at);
+            now += spec::nanos(spec::PRODUCER_POSITION_INTERVAL);
+            h.conductor.keep_publications(now);
+        }
+        assert_eq!(at, place);
+        let limit = h.conductor.publications[0].limit.get();
+        std::mem::forget(p.try_claim(64, limit).expect("the claim"));
+        let mut behind = 0;
+        for _ in 0..20 {
+            if p.offer(&[7; 32], limit, 0).is_ok() {
+                behind += 1;
+            }
+        }
+        assert!(behind >= 19, "{behind} behind it");
+        now += spec::nanos(spec::PRODUCER_POSITION_INTERVAL);
+        h.conductor.keep_publications(now);
+        for round in 0..4 {
+            looks(&mut h, now + round * spec::nanos(spec::PUBLICATION_UNBLOCK_TIMEOUT), 0);
+        }
+        println!("{test}: unblocked {}, held {}", h.conductor.statics.publication_unblocked.get(),
+            h.conductor.statics.publication_claims_held.get());
+        h.conductor.statics.publication_unblocked.get()
+    }
+
+    #[test]
+    fn qa4_control_a_forgotten_claim_with_a_frame_behind_it() {
+        assert_eq!(qa_forgotten("qa4-control", false), 1);
+    }
+
+    #[test]
+    fn qa4_a_forgotten_claim_that_ends_with_its_term() {
+        assert_eq!(qa_forgotten("qa4-exact", true), 1);
+    }
+
+    /// QA 5: the holder's client was given up and lives, and the one registration left has
+    /// no slot. Somebody else shares the stream, so it is ended after fifteen looks.
+    #[test]
+    fn qa5_a_publisher_without_a_slot_is_not_held_for_good() {
+        let mut h = qa_lone("qa5");
+        let now = h.now + spec::nanos(spec::PRODUCER_POSITION_INTERVAL);
+        let publication = &h.conductor.publications[0];
+        let mut held = publication.log.appender_of(HELD).expect("an appender");
+        std::mem::forget(held.try_claim(64, publication.limit.get()).expect("the claim"));
+        h.conductor.add_publication(CLIENT, 6, STREAM, IPC_CHANNEL, false, now);
+        h.conductor.remove_client(HELD, now);
+        assert_eq!(h.conductor.publications[0].registrations.len(), 1);
+        h.conductor.keep_publications(now);
+        for round in 0..4 {
+            looks(&mut h, now + round * spec::nanos(spec::PUBLICATION_UNBLOCK_TIMEOUT), 0);
+        }
+        println!("qa5: closing {:?}, held {}", h.conductor.publications[0].closing,
+            h.conductor.statics.publication_claims_held.get());
+        assert!(h.conductor.publications[0].closing.is_some(), "it waits for good");
+    }
+
+    /// QA 6: the claim's publisher is dead. A publisher is added before the last look, and
+    /// has not opened the log yet. Nobody alive stands in the claim, so the stream goes on.
+    #[test]
+    fn qa6_a_publisher_that_is_just_joining_ends_no_stream() {
+        let (mut h, _held, _other) = joined_past_an_open_claim("qa6");
+        let now = h.now;
+        h.conductor.forget_publishers_of(HELD);
+        looks(&mut h, now, 1);
+        h.conductor.add_publication(77, 6, STREAM, IPC_CHANNEL, false, now);
+        h.conductor.keep_publications(now + spec::nanos(spec::PUBLICATION_UNBLOCK_TIMEOUT));
+        println!("qa6: closing {:?}, unblocked {}", h.conductor.publications[0].closing,
+            h.conductor.statics.publication_unblocked.get());
+        assert!(h.conductor.publications[0].closing.is_none(), "ended for nothing");
+    }
+
+    /// QA 9: a publisher stands still inside the first fragment of a message of three, with
+    /// the header written. It lives, so nothing of it is padded, and the reader gets all
+    /// three once it goes on.
+    fn qa_fragments(test: &str, exclusive: bool) -> (i64, Vec<usize>, i64, i64) {
+        let mut h = Harness::new(test);
+        h.conductor.term_length = cavalry_shm::log::layout::MIN_TERM_LENGTH;
+        let now = h.now;
+        h.conductor.add_publication(HELD, 2, STREAM, IPC_CHANNEL, exclusive, now);
+        h.conductor.add_subscription(CLIENT, 3, STREAM, IPC_CHANNEL, now);
+        h.conductor.keep_publications(now);
+        let limit = h.conductor.publications[0].limit.get();
+        let log = LogBuffers::open(h.dir.path(), 2, true).expect("the log");
+        let mut held = log.appender_of(HELD).expect("an appender");
+        let mut reader = log.reader(0).expect("a reader");
+        let mut got = Vec::new();
+        let full = held.max_payload_length();
+        let message = vec![7; 2 * full + 100];
+        let stood = now + spec::nanos(spec::PRODUCER_POSITION_INTERVAL);
+        let told = held
+            .qa_offer_paused(&message, limit, || {
+                h.conductor.keep_publications(stood);
+                looks(&mut h, stood, 0);
+                let _ = reader.poll(64, |body, _| got.push(body.len()));
+            })
+            .expect("the message");
+        let _ = reader.poll(64, |body, _| got.push(body.len()));
+        let padded = h.conductor.statics.publication_unblocked.get();
+        println!(
+            "{test}: padded {padded}, told {told}, the reader got {got:?} and stands at {}",
+            reader.position()
+        );
+        (padded, got, told, reader.position())
+    }
+
+    #[test]
+    fn qa9_an_exclusive_publisher_in_a_fragment_is_waited_for() {
+        let (padded, got, told, at) = qa_fragments("qa9-exclusive", true);
+        assert_eq!((padded, got.len(), told), (0, 3, at));
+    }
+
+    #[test]
+    fn qa9_control_a_shared_publisher_in_a_fragment_is_waited_for() {
+        let (padded, got, told, at) = qa_fragments("qa9-shared", false);
+        assert_eq!((padded, got.len(), told), (0, 3, at));
+    }
+
     /// A recording that is the first reader begins at the producer position, past an open
     /// claim, as a subscriber does.
     #[test]

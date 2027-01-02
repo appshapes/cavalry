@@ -876,6 +876,105 @@ mod loom_tests {
         });
     }
 
+    fn qa_word(slot: &PublisherCells) -> i64 {
+        if slot.client_id().is_some() { slot.word() } else { NO_CLAIM }
+    }
+
+    /// QA 7: the one that takes the slot again claims as well.
+    #[test]
+    fn qa7_a_slot_that_is_taken_again_shows_its_new_claim() {
+        loom::model(|| {
+            let tail = Arc::new(TailCells::zeroed());
+            tail.store(Tail::pack(-5, 0));
+            let slot = Arc::new(PublisherCells::empty());
+            let places = Arc::new([FrameCells::zeroed(), FrameCells::zeroed()]);
+            assert!(slot.take(7));
+            // The place is given, and the tail not loaded: loom keeps one last load for
+            // each atomic, and this one would hide the driver's.
+            let claim = |tail: &TailCells, slot: &PublisherCells, places: &[FrameCells; 2], at| {
+                slot.enter(at);
+                let at = tail.fetch_add(64).raw_term_offset();
+                let claimed =
+                    layout::claim_header(&fields().default_frame_header(), at, 40, -5, 0);
+                let place = &places[at as usize / 64];
+                place.claim(&claimed);
+                place.publish(layout::frame_word(&layout::committed_header(&claimed)));
+            };
+            let first = {
+                let (tail, slot, places) =
+                    (Arc::clone(&tail), Arc::clone(&slot), Arc::clone(&places));
+                thread::spawn(move || {
+                    claim(&tail, &slot, &places, 0);
+                    slot.empty_it();
+                })
+            };
+            let second = {
+                let (tail, slot, places) =
+                    (Arc::clone(&tail), Arc::clone(&slot), Arc::clone(&places));
+                thread::spawn(move || {
+                    if slot.take(8) {
+                        claim(&tail, &slot, &places, 64);
+                    }
+                })
+            };
+            let claimed_to = i64::from(tail.load().raw_term_offset());
+            let word = qa_word(&slot);
+            for at in [0, 64] {
+                if at < claimed_to {
+                    let length = layout::frame_word_length(places[at as usize / 64].word());
+                    assert!(length > 0 || word <= at, "place {at}: word {word}");
+                }
+            }
+            first.join().unwrap();
+            second.join().unwrap();
+        });
+    }
+
+    /// QA 8: the driver closes the tail and then looks at the word. With no word there,
+    /// everything below the end is committed, and nobody gets a place past it.
+    #[test]
+    fn qa8_an_end_is_stored_only_where_everything_below_it_is_committed() {
+        const TERM: u32 = 128;
+        loom::model(|| {
+            let tail = Arc::new(TailCells::zeroed());
+            tail.store(Tail::pack(-5, 0));
+            let slot = Arc::new(PublisherCells::empty());
+            let places = Arc::new([FrameCells::zeroed(), FrameCells::zeroed()]);
+            assert!(slot.take(7));
+            let publisher = {
+                let (tail, slot, places) =
+                    (Arc::clone(&tail), Arc::clone(&slot), Arc::clone(&places));
+                thread::spawn(move || {
+                    let mut told = 0;
+                    for n in 0..2i64 {
+                        slot.enter(n * 64);
+                        let at = tail.fetch_add(64).raw_term_offset();
+                        if at < TERM {
+                            let claimed = layout::claim_header(
+                                &fields().default_frame_header(), at, 40, -5, 0);
+                            let place = &places[at as usize / 64];
+                            place.claim(&claimed);
+                            place.publish(layout::frame_word(
+                                &layout::committed_header(&claimed)));
+                            told = at + 64;
+                        }
+                        slot.leave();
+                    }
+                    told
+                })
+            };
+            let end = tail.fetch_add(TERM).raw_term_offset().min(TERM);
+            let word = slot.word();
+            if word == NO_CLAIM {
+                for at in (0..end).step_by(64) {
+                    let length = layout::frame_word_length(places[at as usize / 64].word());
+                    assert!(length > 0, "the end is {end} and {at} is open");
+                }
+            }
+            assert!(publisher.join().unwrap() <= end, "a position past the end");
+        });
+    }
+
     /// A slot that one publisher gives back and another takes, beside a driver that looks
     /// at the first one's place: the first has committed there, so the driver finds the
     /// place committed whenever it finds the word gone or the second one's. The second's
