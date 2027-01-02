@@ -787,6 +787,18 @@ deleted](#when-a-recording-of-a-members-log-was-deleted) first.
   first build of version 1`. Both are of major 0. Start every member on one major:
   [Upgrade a cluster one member at a time](upgrade-a-cluster.md) has what to do when
   two builds are not of one major.
+- `WARN cluster.images_beyond_bound`: more than 256 publications reached one of this
+  member's endpoints at one time, nearly always its ingress endpoint. The member goes on
+  with the 256 that were there first, and never reads the others, though each of them
+  says that it is connected. A cluster has at most 10 sessions, so look for a program
+  that adds publications and does not close them, and for a few hundred programs that
+  connect at one moment: each that is trying to connect holds one publication to every
+  member. Let only the cluster's own programs reach the ingress ports. A client that was
+  among the others connects again once fewer than 256 are there ([ADR
+  0223](../decisions/0223-go-on-past-an-image-that-a-member-cannot-read.md)).
+- `WARN cluster.images_gone`: a peer or a cluster client left while this member's process
+  was held up for more than 1 s. Nothing committed is lost. Look for what holds the process
+  up: `doctor` on this host reports CPU throttling.
 - `WARN cluster.leader_heartbeat_timeouts`: the follower heard nothing from its leader
   for 10 s and began its election again. Check that the leader runs, that `doctor` on
   the leader's host shows no `cluster-quorum-lost`, and that this host reaches the
