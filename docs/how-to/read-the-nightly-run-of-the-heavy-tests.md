@@ -181,7 +181,8 @@ works for that person.
 
 - **A session's branch:** its tree holds no line that an app, the agent on GitHub or
   Dependabot, wrote and `master` has not. It may run before a person has read its diff.
-  Start it with the second command and never over `ssh`. Look first that no run is in progress
+  Start it with `gh workflow run heavy.yml -f branch=<branch>`, the second command at the
+  head of this section, and never over `ssh`. Look first that no run is in progress
   or waiting, `gh run list --workflow heavy.yml --limit 5`: a second run that waits
   cancels the one that waited before it. Start none from 05:00 UTC until the night's run
   has ended, and none before that which could still be going at 05:37 UTC.
