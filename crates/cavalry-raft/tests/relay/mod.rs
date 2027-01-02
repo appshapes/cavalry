@@ -29,6 +29,10 @@
 //! - [`Relay::cut`] and [`Relay::mend`]: while a member is cut, every datagram to it
 //!   and from it is lost, in both directions, on every link. That is a partition
 //!   with the member alone on its side.
+//! - [`Relay::refuse`] and [`Relay::accept`]: what one member sends to another's own
+//!   endpoints is lost, and nothing else: the other still reaches it, and its status
+//!   messages and NAKs for what the other sends go back. That is a firewall on the other's
+//!   host that refuses what this one sends first and lets answers through.
 //! - [`Relay::hold_log`] and [`Relay::release_log`]: while a member's log is held,
 //!   every data frame sent to its `log` endpoint is lost, and nothing else is: its
 //!   image of the leader's log stays, fed by the heartbeats, and holds no entry past
@@ -87,6 +91,9 @@ pub struct Totals {
 struct Shared {
     stop: AtomicBool,
     cut: [AtomicBool; 8],
+    /// Whether what a member sends first to another is refused: one bit of the sender's for
+    /// each other.
+    refused: [AtomicUsize; 8],
     log_held: [AtomicBool; 8],
     forwarded: AtomicUsize,
     dropped: AtomicUsize,
@@ -199,6 +206,21 @@ impl Relay {
             .store(false, Ordering::Release);
     }
 
+    /// Loses every datagram that `from` sends to an endpoint of `to`, until
+    /// [`Relay::accept`]. What `to` sends, and `from`'s answers to it, pass.
+    #[allow(dead_code)]
+    pub fn refuse(&self, from: i32, to: i32) {
+        let place = |id: i32| usize::try_from(id).expect("a member id");
+        self.shared.refused[place(from)].fetch_or(1 << place(to), Ordering::AcqRel);
+    }
+
+    /// Ends a [`Relay::refuse`].
+    #[allow(dead_code)]
+    pub fn accept(&self, from: i32, to: i32) {
+        let place = |id: i32| usize::try_from(id).expect("a member id");
+        self.shared.refused[place(from)].fetch_and(!(1 << place(to)), Ordering::AcqRel);
+    }
+
     /// Holds the member's log: every data frame sent to its `log` endpoint is lost
     /// until [`Relay::release_log`].
     pub fn hold_log(&self, member: i32) {
@@ -268,7 +290,8 @@ fn serve(links: &mut [Link], faults: Faults, shared: &Shared) {
                 moved += 1;
                 link.sender = Some(from);
                 let datagram = &buffer[..length];
-                if is_cut() {
+                let refused = shared.refused[link.from].load(Ordering::Acquire) >> link.to & 1 == 1;
+                if refused || is_cut() {
                     shared.cut_count.fetch_add(1, Ordering::AcqRel);
                     continue;
                 }

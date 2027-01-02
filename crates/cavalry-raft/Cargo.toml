@@ -84,3 +84,9 @@ harness = false
 [[test]]
 name = "throttle"
 harness = false
+
+# The cuts of a leader on five drivers, held as a program with no test harness: it makes
+# rounds of a scene by name and count (`tests/cut_off_leader_drivers.rs`).
+[[test]]
+name = "cut_off_leader_drivers"
+harness = false
