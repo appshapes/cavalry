@@ -317,7 +317,7 @@ others were found on 2027-01-01 and 2027-01-02.
   ended. Work item 882 is to make the state in a test and to write the step.
 - **A leader that comes back while another voter is stopped can be waited for, a minute or
   longer.** It needs a leader that stops while it holds an entry no other member has, and
-  that is back about 10 s later, as the others begin to vote. Nobody else can win then,
+  that is back about 10 s later, as the others begin to vote. It votes against every other candidate then,
   and a member that has just started stands at once only when it has heard every voter.
   While one is stopped it waits 60 s, and 60 s more for each ballot that it loses to
   another candidate. In 139 of 140 cases in memory a leader came within 60.5 s, and in one

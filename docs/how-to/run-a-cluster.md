@@ -721,7 +721,7 @@ directories](#after-a-quorum-has-lost-its-log-directories) first.
   not been made on running drivers.
 - **A leader that comes back while another voter is stopped can be waited for, a minute or
   longer.** It needs a leader that stops while it holds an entry no other member has, and
-  that is back about 10 s later, as the others begin to vote. Nobody else can win then. A
+  that is back about 10 s later, as the others begin to vote. It votes against every other candidate then. A
   member that has just started stands for leader at once only when it has heard every
   voter. While one is stopped it waits 60 s, the startup canvass timeout, and 60 s more
   for each ballot that it loses to another candidate. In 139 of 140 cases in memory, with

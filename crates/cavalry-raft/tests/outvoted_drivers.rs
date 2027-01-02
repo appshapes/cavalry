@@ -8,7 +8,8 @@
 //! it hears that one candidate and no other voter. It votes against it. The others vote for
 //! it, and wait for it. From then on every member runs.
 //!
-//! The old leader alone can win. It has just started, so it stands once it has heard every
+//! The old leader votes against every other candidate, so it is the one that can win, but
+//! for a ballot that its vote does not reach in time. It has just started, so it stands once it has heard every
 //! other voter, and on a quorum's reports only after 60 s. It hears the others once they
 //! have waited the election timeout and canvass again, which the candidate leaves them the
 //! time for. Before ADR 0238 it stood again sooner and the others never canvassed: three
@@ -145,7 +146,7 @@ fn the_longest_log_leads(voters: i32) {
     panic!("the scene was not made in five attempts");
 }
 
-/// Whether the scene was made. Where it was, the old leader led and its log is committed.
+/// Whether the scene was made. Where it was, one member led and the cluster commits again.
 fn leads_where_the_scene_is_made(voters: i32, attempt: u32) -> bool {
     const LONG: Duration = Duration::from_secs(60);
     let dir = TestDir(std::env::temp_dir().join(format!(
@@ -243,18 +244,24 @@ fn leads_where_the_scene_is_made(voters: i32, attempt: u32) -> bool {
     let took = from.elapsed();
     let at = members.iter().position(leads).expect("a leader");
     println!(
-        "outvoted: {voters} voters, {waiting} waited for the candidate; a leader after {} ms",
+        "outvoted: {voters} voters, {waiting} waited for the candidate; {} leads after {} ms",
+        if members[at].module.member_id() == old {
+            "the old leader"
+        } else {
+            "another"
+        },
         took.as_millis()
     );
-    assert_eq!(
-        members[at].module.member_id(),
-        old,
-        "{:?}",
-        states(&members)
-    );
-    // The entries that it alone held are committed with the first of its new term.
-    run_until(&mut members, "all of it committed", LONG, |members| {
-        members.iter().all(|m| m.module.commit_position() > longest)
+    // What was committed is still there, and the first entry of the new term is committed
+    // after it. Where the old leader leads, so are the entries that it alone held; where
+    // another does, those are gone: no quorum ever held them.
+    let past = if members[at].module.member_id() == old {
+        longest
+    } else {
+        before
+    };
+    run_until(&mut members, "the cluster commits", LONG, |members| {
+        members.iter().all(|m| m.module.commit_position() > past)
     });
     members.into_iter().for_each(stop);
     true

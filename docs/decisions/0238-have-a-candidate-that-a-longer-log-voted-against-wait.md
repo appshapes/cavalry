@@ -24,7 +24,8 @@ the others that stands A.
 3. L began its election after the three had stopped canvassing. It has heard A alone. L
    and A are two of five, which is no quorum, so L may not stand ("Logs compared").
 
-A can never win, L can never stand, and nothing ends it. In a cluster of three, L and A
+A wins no ballot that L's vote reaches in time, L can never stand, and nothing else ends
+it. In a cluster of three, L and A
 are a quorum, and L stands. That is so after a cut. Where L was stopped and started again,
 it stands only once it has heard every other voter, or on a quorum's reports after the
 startup canvass timeout, 60 s. So three voters had no leader for a minute too, and that
