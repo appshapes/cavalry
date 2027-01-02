@@ -50,9 +50,11 @@ The client API implementation, re-exported by the `cavalry` crate. Data plane.
   subscription's next poll returns `Fault::Image` with the reason `Fault::GONE` and
   `NULL_POSITION`, once, which says that frames published after the join, if any,
   were not delivered, and the subscription and the client go on (ADR 0078).
-- Names the two reasons of a `Fault::Image` for an image that goes before its stream was
-  read to its end: `Fault::UNREAD` and `Fault::END_NOT_SEEN` (ADR 0220). No poll returns
-  them yet.
+- Tells a subscription when an image goes before its stream was read to its end: a
+  poll returns `Fault::Image` with the reason `Fault::UNREAD` or
+  `Fault::END_NOT_SEEN`, and the position that was read to. An image that went with no
+  fault was read whole once a poll has returned no fault, since each poll
+  returns one. It is a report and no end: the program polls on (ADR 0220).
 - Tells a subscription of every image the driver could not make for it, its images
   registry of 2,048 or its counters file full: the subscription's next poll returns
   `Fault::ImageRefused`, `image-refused`, with how many were refused since the poll

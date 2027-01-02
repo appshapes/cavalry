@@ -357,12 +357,13 @@ evidence. The first two were known on 2026-12-31, and the others were found on 2
   them. A program whose publication the leader does not read fails its connect after 20
   s, and can connect again once fewer are there. A session that was opened in the crowd
   can have a publication that a follower never reads: if that follower leads later, the
-  session is closed after 10 s, and the program connects again. And when more
-  than 64 new publications wait for the member at once, its client closes, and `cavalry
-  run` gives the member up after 10 s. That needs them to come faster than the member's
-  duty cycles pass them over, or a duty cycle that is held up, by a slow disk or a
-  throttled CPU. At the fastest rate run on one Mac, 64 came in about 41 ms. Start that
-  member again.
+  session is closed after 10 s, and the program connects again. And when more than 64
+  announcements, of publications that come or go, wait in the client's queue at once,
+  its client closes, and `cavalry run` gives the member up after 10 s. A poll empties
+  that queue, and keeps the faults in a list of 256. So it needs the member's thread or
+  its client's to be held up, by a slow disk or a throttled CPU, or that list to be
+  full. At the fastest rate run on one Mac, 64 came in about 41 ms. Start that member
+  again.
   Before the mend of work item 887, a leader was given up in this way in a run on one
   Mac, and another member led when the test looked, 26 s after the burst. Work item 890
   is to mend the rest.

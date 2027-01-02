@@ -11,7 +11,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use cavalry_client::{Cavalry, CommittedLog, Publication, Subscription};
+use cavalry_client::{Cavalry, CommittedLog, Fault, Publication, Subscription};
 use cavalry_driver::Driver;
 use cavalry_proto::cluster::{
     CONSENSUS_STREAM_ID, EGRESS_STREAM_ID, INGRESS_STREAM_ID, Message, Stream,
@@ -291,6 +291,10 @@ struct Client {
     ingress: Option<Publication>,
     /// What arrived on the response channel, each message as a line.
     events: Vec<String>,
+    /// The image of the leader whose driver the test stopped, by its session id, until
+    /// the poll has said that its end was not seen (ADR 0220). Any other fault of a poll
+    /// fails the test.
+    lost_image: Option<i32>,
 }
 
 impl Client {
@@ -310,6 +314,7 @@ impl Client {
             egress,
             ingress: None,
             events: Vec::new(),
+            lost_image: None,
         }
     }
 
@@ -352,42 +357,48 @@ impl Client {
 
     fn poll(&mut self) {
         let events = &mut self.events;
-        self.egress
-            .poll(
-                |body, _| {
-                    let line =
-                        match Message::parse(Stream::Egress, body).expect("an egress message") {
-                            Message::SessionEvent {
-                                cluster_session_id,
-                                correlation_id,
-                                leadership_term_id,
-                                leader_member_id,
-                                code,
-                                detail,
-                                ..
-                            } => format!(
-                                "event {code:?} session {cluster_session_id} correlation \
+        let polled = self.egress.poll(
+            |body, _| {
+                let line = match Message::parse(Stream::Egress, body).expect("an egress message") {
+                    Message::SessionEvent {
+                        cluster_session_id,
+                        correlation_id,
+                        leadership_term_id,
+                        leader_member_id,
+                        code,
+                        detail,
+                        ..
+                    } => format!(
+                        "event {code:?} session {cluster_session_id} correlation \
                              {correlation_id} term {leadership_term_id} leader \
                              {leader_member_id} detail {:?}",
-                                String::from_utf8_lossy(detail)
-                            ),
-                            Message::NewLeaderEvent {
-                                leadership_term_id,
-                                cluster_session_id,
-                                leader_member_id,
-                                ingress_endpoints,
-                            } => format!(
-                                "new leader session {cluster_session_id} term \
+                        String::from_utf8_lossy(detail)
+                    ),
+                    Message::NewLeaderEvent {
+                        leadership_term_id,
+                        cluster_session_id,
+                        leader_member_id,
+                        ingress_endpoints,
+                    } => format!(
+                        "new leader session {cluster_session_id} term \
                              {leadership_term_id} leader {leader_member_id} endpoints {:?}",
-                                String::from_utf8_lossy(ingress_endpoints)
-                            ),
-                            other => format!("{other:?}"),
-                        };
-                    events.push(line);
-                },
-                16,
-            )
-            .expect("the egress polls");
+                        String::from_utf8_lossy(ingress_endpoints)
+                    ),
+                    other => format!("{other:?}"),
+                };
+                events.push(line);
+            },
+            16,
+        );
+        match polled {
+            Ok(_) => {}
+            Err(Fault::Image {
+                session_id,
+                reason: Fault::END_NOT_SEEN,
+                ..
+            }) if self.lost_image == Some(session_id) => self.lost_image = None,
+            Err(fault) => panic!("the egress polls: {fault:?}"),
+        }
     }
 
     fn close(self) {
@@ -651,10 +662,15 @@ fn a_session_survives_its_leader_and_is_told_of_the_new_one() {
         members.iter().all(|m| counter(m, CLUSTER_SESSIONS.0) == 1)
     });
 
-    // The leader is lost, its driver with it.
+    // The leader is lost, its driver first, so that the end of its stream to the client
+    // is never sent.
+    let [image] = client.egress.images() else {
+        panic!("one member has answered: {:?}", client.egress);
+    };
+    client.lost_image = Some(image.session_id());
     let lost = members.remove(0);
-    drop(lost.module);
     lost.driver.close().expect("the driver closes");
+    drop(lost.module);
     client.events.clear();
     run_until(&mut members, "the client heard of the new leader", |_| {
         client.poll();
@@ -722,6 +738,16 @@ fn a_session_survives_its_leader_and_is_told_of_the_new_one() {
         assert_eq!(counter(member, CLUSTER_SESSIONS_TIMED_OUT.0), 0);
         assert_eq!(counter(member, CLUSTER_MESSAGES_REJECTED.0), 0);
     }
+    // The client read all that the lost leader sent, and cannot know that: the leader went
+    // without an end of stream, and a poll says so.
+    run_until(
+        &mut members,
+        "the client was told of the lost stream",
+        |_| {
+            client.poll();
+            client.lost_image.is_none()
+        },
+    );
 
     service.close();
     client.close();
