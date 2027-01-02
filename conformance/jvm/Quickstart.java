@@ -16,7 +16,9 @@
 // the handler exactly on stream 1005 (reservedValues); adds publications from four threads
 // through one Client at once (sharedClient); does the same 1,000 over cavalry:udp on the
 // loopback; and replays the recording onto stream 2001, each frame at the position the
-// recording holds it at, with the end reported. Every wait is bounded at 10 s, and a wait
+// recording holds it at, with the end reported; and checks what a subscriber is told when its
+// stream goes without an end, on stream 1010 (imagesThatGo). Every wait is bounded, at 10 s
+// but for an image's going, and a wait
 // that runs out says how far it got. It exits 1 with the function, the code and
 // cavalry_errmsg when a call failed, or with the code's name when a result code did.
 //
@@ -47,14 +49,17 @@ import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.management.GarbageCollectorMXBean;
 import java.lang.management.ManagementFactory;
+import java.io.RandomAccessFile;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -68,6 +73,8 @@ public final class Quickstart {
     static final int STREAM = 1001;
     static final int REPLAY_STREAM = 2001;
     static final long WAIT_NANOS = 10_000_000_000L;
+    /** An image goes a linger of 5 s after its stream ended (spec/client-protocol.md). */
+    static final long GOING_NANOS = 30_000_000_000L;
 
     /** The faults a poll stops on, as spec/vectors/c-abi.json gives their codes: the
      * package maps each, 123, an image the driver could not make, among them (ADR 0190).
@@ -823,6 +830,129 @@ public final class Quickstart {
         }
     }
 
+    /** Writes an impossible tail into the log of a publication that is open and still: a term
+     * id that fits no term (spec/log-buffer.md, "Tail counters"). The metadata page is the
+     * file's last 4,096 bytes; tail counter 0 is the active one while the first term is. The
+     * file is little-endian and RandomAccessFile reads big-endian, so the bytes are turned. */
+    static void damageTheTail(Path path) throws java.io.IOException {
+        try (RandomAccessFile log = new RandomAccessFile(path.toFile(), "rw")) {
+            long page = log.length() - 4096;
+            byte[] magic = new byte[8];
+            log.seek(page);
+            log.readFully(magic);
+            log.seek(page + 512);
+            int termCount = Integer.reverseBytes(log.readInt());
+            if (!new String(magic, java.nio.charset.StandardCharsets.ISO_8859_1).equals("CVLYLOGB") || termCount != 0) {
+                fail("images that go: " + path + " has the magic " + Arrays.toString(magic) + " and the active term count "
+                    + termCount + "; expected a log in its first term");
+            }
+            log.seek(page + 128);
+            long tail = Long.reverseBytes(log.readLong());
+            log.seek(page + 128);
+            log.writeLong(Long.reverseBytes(tail + (7L << 32)));
+        }
+    }
+
+    /** Polls with {@code limit} until a poll stops on a fault, and returns what the subscriber
+     * was told, in the words a program acts on. An image that is gone after a poll with no
+     * fault was read to its end (spec/client-protocol.md, "An image that goes"): here it was
+     * not. */
+    static String told(String who, Subscription subscription, int limit) throws InterruptedException {
+        FragmentHandler unexpected = (body, header) ->
+            fail("images that go: " + who + " was handed a message of " + body.byteSize() + " bytes; expected none");
+        long until = System.nanoTime() + GOING_NANOS;
+        while (subscription.poll(unexpected, limit) >= 0) {
+            if (subscription.imageCount() == 0) {
+                fail("images that go: " + who + " was told nothing when its image went, as of a stream that was read to its end");
+            }
+            if (passed(until)) fail("images that go: " + who + "'s image did not go in 30 s");
+            Thread.sleep(1);
+        }
+        Subscription.Fault fault = subscription.fault();
+        String reason = fault.code() == Abi.ERR_FAULT_IMAGE_END_NOT_SEEN ? "all read, no end seen"
+            : fault.code() == Abi.ERR_FAULT_IMAGE_UNREAD ? "messages left unread" : "fault " + fault.code();
+        // Once: the next poll stops on nothing, and the image is out of the subscription.
+        int again = subscription.poll(unexpected, limit);
+        int after = subscription.fault().code();
+        if (again != 0 || after != 0 || subscription.imageCount() != 0) {
+            fail("images that go: " + who + "'s poll after the fault returned " + again + " with fault " + after + " and "
+                + subscription.imageCount() + " image(s); expected 0, no fault and no image");
+        }
+        return reason + ", session " + fault.sessionId() + ", position " + fault.position();
+    }
+
+    /** Polls until the subscriber has read as many messages as {@code expected}, which they
+     * must be, and no more; the session they came from. */
+    static int readFew(String who, Subscription subscription, List<Integer> expected) {
+        List<Integer> got = new ArrayList<>();
+        int[] session = new int[1];
+        long until = deadline();
+        while (got.size() < expected.size()) {
+            int count = subscription.poll((body, header) -> {
+                got.add(indexOf(body));
+                session[0] = header.sessionId();
+            }, expected.size() - got.size());
+            if (count < 0) fail("images that go: " + who + "'s poll stopped on fault " + subscription.fault().code() + ": " + Abi.errmsg());
+            if (passed(until)) fail("images that go: " + who + " read " + got.size() + " of " + expected.size() + " in 10 s");
+        }
+        if (!got.equals(expected)) fail("images that go: " + who + " read " + got + "; expected " + expected);
+        return session[0];
+    }
+
+    /** The names of the logs in a driver's publications directory. */
+    static Set<String> logsOf(Path publications) throws java.io.IOException {
+        Set<String> names = new HashSet<>();
+        try (var files = Files.list(publications)) {
+            files.forEach(file -> names.add(file.getFileName().toString()));
+        }
+        return names;
+    }
+
+    /** What a subscriber is told when its image goes and its stream did not end whole
+     * (spec/client-protocol.md, "An image that goes"; work item 929): 125 when it had read
+     * every message and no end was seen, 124 when messages were left unread. The round makes
+     * both with one damaged tail, since the driver tells no end of such a stream: one
+     * subscriber has read all three messages and the other the first alone. */
+    static void imagesThatGo(Client client) throws Exception {
+        String name = "images that go";
+        Path publications = Path.of(client.dir(), "publications");
+        Subscription reader = client.addSubscription("cavalry:ipc", STREAM + 9);
+        Subscription behind = client.addSubscription("cavalry:ipc", STREAM + 9);
+        Subscription otherSub = client.addSubscription("cavalry:ipc", STREAM + 10);
+        Publication otherPub = client.addPublication("cavalry:ipc", STREAM + 10);
+        Set<String> before = logsOf(publications);
+        Publication publication = client.addPublication("cavalry:ipc", STREAM + 9);
+        Set<String> logs = logsOf(publications);
+        logs.removeAll(before);
+        if (logs.size() != 1) fail(name + ": adding a publication made " + logs + "; expected one log");
+        long[] ends = new long[3];
+        for (int i = 0; i < ends.length; i++) ends[i] = offerOrFail(name, publication, message(i), i);
+        readFew("the one behind", behind, List.of(0));
+        int session = readFew("the reader", reader, List.of(0, 1, 2));
+
+        damageTheTail(publications.resolve(logs.iterator().next()));
+        // The one behind is asked second and with a limit of 0, which applies what the driver
+        // said and reads nothing: a poll that read on would read the two messages it has left.
+        String was = told("the reader", reader, 16);
+        String expected = "all read, no end seen, session " + session + ", position " + ends[2];
+        if (!was.equals(expected)) fail(name + ": the reader was told: " + was + "; expected: " + expected);
+        was = told("the one behind", behind, 0);
+        expected = "messages left unread, session " + session + ", position " + ends[0];
+        if (!was.equals(expected)) fail(name + ": the one behind was told: " + was + "; expected: " + expected);
+
+        // The client and its other streams go on.
+        offerOrFail(name, otherPub, message(9), 0);
+        readFew("another stream's subscriber", otherSub, List.of(9));
+        publication.close();
+        reader.close();
+        behind.close();
+        otherPub.close();
+        otherSub.close();
+        say(name + ": after a damaged tail the subscriber that had read all three messages was told "
+            + "ERR_FAULT_IMAGE_END_NOT_SEEN at position " + ends[2] + ", and the one that had read one of them "
+            + "ERR_FAULT_IMAGE_UNREAD at position " + ends[0] + ", each once; another stream of the client went on");
+    }
+
     public static void main(String[] args) throws Exception {
         // The load-time check (spec/c-abi.md, "Versions and what a reader rejects"): the check
         // Abi makes when it loads refuses a package whose ABI_VERSION is not the library's,
@@ -936,6 +1066,8 @@ public final class Quickstart {
                 fail("a driver that hosts no cluster member gave a committed log");
             }
             say("no committed log on a driver that hosts no cluster member");
+
+            imagesThatGo(client);
         }
 
         // The report, never gated: the laptop's or the runner's cost of this side of the
