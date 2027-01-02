@@ -3,8 +3,9 @@
 - **Status:** Accepted
 - **Date:** 2027-01-01
 - **Invariants affected:** 1, 4
-- **Amends:** `spec/udp.md`, "The sender", step 3, within version 4. No frame changes, and
-  no channel key. ADR 0220 in two sentences, which "Consequences" names
+- **Supersedes:** two sentences of ADR 0220, which "Consequences" names, and nothing else of
+  it. It amends `spec/udp.md`, "The sender", step 3, within version 4: no frame changes, and
+  no channel key.
 
 ## Context
 
@@ -23,6 +24,12 @@ A run of 2027-01-01 showed it (work item 886). A publisher with two destinations
 
 No loss and no fault of a network is needed for this. It is the sender's own order of
 things.
+
+**The cut is another case, and this record does not change it.** The linger can also end while
+a part of the stream is still unsent, because a slow subscriber holds the sender back, or under
+`fc=min` another destination that went silent. That part is then never sent: the stream is cut.
+The subscriber is told by a fault when its image goes (ADR 0220), and not how much is missing.
+Work item 886 has both cases.
 
 ## Decision
 
@@ -61,8 +68,8 @@ The frame, its flags and its position are unchanged.
 - **Send several at once, against loss.** This option lost for now. Copies sent together are
   often lost together, and within the linger the heartbeats repeat anyway.
 - **Count the linger from the moment when everything was sent.** That changes how long a
-  closed publication may live, and has to have a bound of its own. It belongs to the mend of
-  the cut itself (work item 886), and not here.
+  closed publication may live, and has to have a bound of its own. It would be a mend of the
+  cut ("Context"), which work item 886 leaves open, and not of this case.
 
 ## Consequences
 
@@ -79,8 +86,7 @@ The frame, its flags and its position are unchanged.
   the linger is over, nobody repeats it, and the image times out as today. The same holds
   when the publisher's driver dies. So an image that went before its end was seen still does
   not prove that messages are missing.
-- **It brings back nothing that was not sent.**
-
+- **It brings back nothing that was not sent.** A stream that is cut ("Context") stays cut.
 - **ADR 0220 is changed in two sentences.** It says that the heartbeat with the end of stream
   goes 100 ms after the last data, and that a stream that closed normally gives its fault
   when the last data was sent in the last 100 ms of the linger. Neither holds from this
@@ -105,4 +111,13 @@ The frame, its flags and its position are unchanged.
 
 ## Revisit when
 
-- The mend of the cut (work item 886) changes when the linger begins or ends.
+- A decision changes when a closed publication's linger begins or ends, for example so that a
+  stream whose sender is held back is no longer cut ("Context"; work item 886). The order of
+  the heartbeat and the end of the linger has to be looked at again then.
+
+## References
+
+- Work item 886.
+- ADR 0220, the faults for an image that went; ADR 0195, what 0.1.x promises; ADR 0054, the
+  linger of a control channel; ADR 0098, a receiver that returns.
+- `spec/udp.md`, "The sender", step 3.

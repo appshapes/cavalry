@@ -73,7 +73,8 @@ pub const RECEIVER_WINDOW_LENGTH: u32 = 128 * 1024;
 pub const SOCKET_RCVBUF_LENGTH: u32 = 128 * 1024;
 /// How often the sender sends a setup frame until a status message arrives.
 pub const SETUP_INTERVAL: Duration = Duration::from_millis(100);
-/// How long without a data frame sent before the sender sends a heartbeat.
+/// How long without a data frame sent before the sender sends a heartbeat. The first one
+/// with EOS does not wait for it (`spec/udp.md`, "The sender", step 3).
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_millis(100);
 /// How long without a status message sent before the receiver sends one.
 pub const STATUS_MESSAGE_INTERVAL: Duration = Duration::from_millis(200);
