@@ -1105,6 +1105,141 @@ fn doctor_says_where_the_driver_records_and_warns_of_another_directory() {
     driver.close().expect("closes");
 }
 
+/// The stop that `cavalry record` prints when it started a recording, and the one in the
+/// driver's refusal to cut a live recording, name the driver: typed as printed in a shell
+/// whose own driver is another, they reach the one that has the recording (work item 930).
+#[test]
+fn a_printed_stop_reaches_its_driver_from_any_shell() {
+    let dir = TestDir::new("printed-stop");
+    let driver_dir = dir.0.join("driver");
+    let driver = Driver::start(&driver_dir, dir.0.join("log")).expect("the driver starts");
+    let mut client = Cavalry::connect_to(&driver_dir).expect("connects");
+    let publication = client
+        .add_exclusive_publication("cavalry:ipc", 1001)
+        .expect("a publication");
+    // The shell's own driver directory has no driver, so a command that names none fails.
+    let shell = |args: &[&str]| {
+        let out = cavalry()
+            .env("CAVALRY_DIR", dir.0.join("the-shells-own"))
+            .env_remove("CAVALRY_LOG_DIR")
+            .args(args)
+            .output()
+            .expect("runs");
+        let said = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        (out.status.success(), said(&out.stdout), said(&out.stderr))
+    };
+    let named = driver_dir.to_string_lossy();
+    let stop = format!("cavalry record --dir {named} --stop 0");
+    let (success, started, stderr) = shell(&["record", "1001", "--dir", &named]);
+    assert!(success, "{stderr}");
+    assert!(started.contains(&format!("`{stop}`")), "{started}");
+    let purge = [
+        "record", "--purge", "0", "--before", "start", "--dir", &named,
+    ];
+    let (success, stdout, refused) = shell(&purge);
+    assert!(!success, "a live recording was purged: {stdout}");
+    assert!(refused.contains(&format!("`{stop}`")), "{refused}");
+
+    let typed: Vec<&str> = stop.split(' ').skip(1).collect();
+    let (success, stdout, stderr) = shell(&typed);
+    assert!(success, "`{stop}`: {stderr}");
+    assert_eq!(stdout, "recording 0 stopped\n");
+    publication.close().expect("closes");
+    client.close().expect("closes");
+    driver.close().expect("closes");
+}
+
+/// The stop and the purge that `cavalry doctor` prints for a live recording over half of
+/// its disk, typed as printed, reach the driver that doctor was pointed at with `--dir`, and
+/// never the one that the shell's commands reach without it (work item 930). Both drivers
+/// have a recording 0. It needs a filesystem that one segment file is over half of.
+#[test]
+#[ignore = "needs a directory on a filesystem of about 230 MiB, in CAVALRY_CLI_TEST_SMALL_DISK"]
+fn the_stop_and_the_purge_that_doctor_prints_reach_the_driver_it_looked_at() {
+    const SEGMENT: i64 = cavalry_log::layout::SEGMENT_FILE_LENGTH as i64;
+    let small = std::env::var_os("CAVALRY_CLI_TEST_SMALL_DISK").expect("the small disk's path");
+    let small = TestDir(PathBuf::from(small).join(format!("log-{}", std::process::id())));
+
+    // The shell's own driver, and its live recording 0 of more than one segment file.
+    let own = TestDir::new("printed-own");
+    let (own_driver, own_client, mut publication, recording_0, mut after) =
+        recording(&own, 1001, 10, false);
+    let body = vec![b'x'; publication.max_message_length().min(1 << 20)];
+    while after < SEGMENT + (1 << 20) {
+        wait("the offer goes through", || {
+            publication
+                .offer(&body)
+                .map(|position| after = position)
+                .is_ok()
+        });
+    }
+    wait("the recording is synced", || {
+        recording_0.synced_position() == after
+    });
+
+    // The other driver, whose live recording 0 takes over half of the small disk.
+    let other = TestDir::new("printed-other");
+    let other_dir = other.0.join("driver");
+    let other_driver = Driver::start(&other_dir, &small.0).expect("the other driver starts");
+    let mut other_client = Cavalry::connect_to(&other_dir).expect("connects");
+    let _other_publication = other_client
+        .add_exclusive_publication("cavalry:ipc", 2002)
+        .expect("a publication");
+    let other_recording = other_client
+        .start_recording("cavalry:ipc", 2002)
+        .expect("a recording");
+
+    let shell = |args: &[&str]| {
+        let out = cavalry()
+            .env("CAVALRY_DIR", own.0.join("driver"))
+            .env("XDG_DATA_HOME", own.0.join("data"))
+            .env_remove("CAVALRY_LOG_DIR")
+            .args(args)
+            .output()
+            .expect("runs");
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        (said, String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let (report, _) = shell(&["doctor", "--dir", &other_dir.to_string_lossy()]);
+    let finding = report
+        .lines()
+        .find(|line| line.contains("recording-over-half"))
+        .unwrap_or_else(|| panic!("no finding: {report}"));
+    let printed: Vec<&str> = finding
+        .split('`')
+        .filter_map(|part| part.strip_prefix("cavalry "))
+        .collect();
+    assert_eq!(printed.len(), 2, "a stop and a purge: {finding}");
+    let instant = this_instant();
+    let mut answers = Vec::new();
+    for command in printed {
+        let command = command.replace("<position or instant>", &instant);
+        let args: Vec<&str> = command.split(' ').collect();
+        let (stdout, stderr) = shell(&args);
+        answers.push(format!("`cavalry {command}`: {stdout}{stderr}"));
+    }
+    let answers = answers.concat();
+    println!("{finding}\n{answers}");
+
+    assert_eq!(
+        (
+            recording_0.stop_position(),
+            extent_of_recording_0(&own.0.join("log")).0
+        ),
+        (None, 0),
+        "what doctor printed for the other driver stopped the shell's driver's recording, or \
+         removed its first bytes: {answers}"
+    );
+    wait("the other driver's recording stops", || {
+        other_recording.stop_position().is_some()
+    });
+    publication.close().expect("closes");
+    own_client.close().expect("closes");
+    own_driver.close().expect("closes");
+    other_client.close().expect("closes");
+    other_driver.close().expect("closes");
+}
+
 /// `cavalry record` cuts no recording of a cluster member's log, and cuts every other
 /// recording as it did: on a driver that hosts no member, whether or not a log directory
 /// is named, and beside a member with its log directory named. A client stands in for the
