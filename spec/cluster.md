@@ -187,7 +187,19 @@ once a second, the recording sync interval. So a member asks its driver to sync 
 recording of the log, `sync recording`, whenever the recorder has written past what
 it has synced, once for each position written that it sees and without waiting for
 the answer: its append position then follows what it has recorded by one sync, and a
-commit waits for one sync on a quorum (ADR 0069). A replay of the log takes each position from
+commit waits for one sync on a quorum (ADR 0069).
+The leader's recording is the one its driver makes of the leader's own publication, by
+the session id, and of no other. A driver starts a recording of the oldest live
+publication of the stream that none records (`spec/client-protocol.md`, "Commands"), and
+it keeps the publications of a process that was killed until the client timeout: a
+member that is a client of a driver in another process, and is started again within that
+time, can be given a recording of its earlier run's publication. Such a recording is no
+part of the log, and its synced position says nothing of what the leader has recorded. The
+member turns it away, counted in `cluster.log_recordings_turned_away`, holds it and asks
+again, since the driver would start the same one again if it were stopped first, and
+appends nothing until it has its own. Then it stops the ones it turned away. It holds 16 at
+most; with 16 live it asks for none and fails the step, which the next duty cycle tries
+again, until the driver has removed the earlier publications (ADR 0231). A replay of the log takes each position from
 one recording, the one that begins first among those that hold it, and moves to the
 next recording at the first position the current one lacks; where two recordings
 overlap, which state 13 makes, the positions they share are read from the earlier
@@ -2952,6 +2964,7 @@ that a reader of a counters file knows which transition it saw.
 | `cluster.log_recordings_listed` | a list of the recordings of the member's log written to its log recordings file and synced: the list a creation writes, and each list after it, at the four moments of `spec/durable-log.md`, "The driver" ("The log"; ADR 0108) |
 | `cluster.log_recordings_unsynced` | a duty cycle in which the member could not write or sync its log recordings file, so that the recording it had to list stayed out of its log and its append position did not count it; the next cycle writes again ("The log"; ADR 0108) |
 | `cluster.log_recordings_forgotten` | a recording of its log that the member forgot, its table holding 1,024 stopped ones already: the member replays nothing below its oldest kept recording to a member or a service from then on, and starts again on its log directory only from a snapshot of a position at or above where its log then begins ("A member's start"; ADR 0091, ADR 0108, ADR 0130) |
+| `cluster.log_recordings_turned_away` | a recording that the driver started of an earlier run's log publication in place of the leader's own, which the member turned away ("The log"; ADR 0231) |
 | `cluster.truncations_finished` | a start that found the end of the member's log cut: the last recordings its file names were gone from the catalog, or its record of terms held a term based above the end of its log. It finishes a truncation the member's stop had cut short, and cannot tell it from a deletion or a truncation by another client ("A member's start"; ADR 0108, ADR 0213) |
 | `cluster.snapshot_position` | a gauge: the log position of the newest snapshot of its consensus module that the member's snapshots file lists, −1 while it lists none ("Snapshots"; ADR 0129) |
 | `cluster.snapshot_actions` | a cluster action asking for a snapshot that the member appended while it led, at the snapshot interval, for its own process or for a control toggle ("Snapshots") |
