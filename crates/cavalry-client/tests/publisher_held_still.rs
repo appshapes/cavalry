@@ -705,7 +705,7 @@ enum Place {
 enum Then {
     /// It goes on after 12 s: nothing was padded yet.
     WokenBefore,
-    /// After 17 s, 2 s after the unblock timeout.
+    /// After 18 s, 2 s after the driver's second try of the holder's lock.
     WokenSoonAfter,
     /// Once another message has the claim's place, three terms later.
     WokenTermsLater,
@@ -719,7 +719,7 @@ enum Then {
     /// The same, but it is killed between the claim of a command and its commit, where a
     /// kill falls by chance while the client sends a keepalive.
     KilledInACommand(u64),
-    /// Its process runs on and one thread of it is held for 17 s, with no other publisher
+    /// Its process runs on and one thread of it is held for 18 s, with no other publisher
     /// on the stream.
     HeldAlone,
 }
@@ -1121,11 +1121,11 @@ fn play(scene: &Scene) -> Result<Outcome, String> {
     };
     match scene.then {
         Then::WokenBefore => until(12),
-        Then::HeldAlone => until(17),
+        Then::HeldAlone => until(18),
         Then::WokenSoonAfter => {
-            until(16);
-            y.publish(5);
             until(17);
+            y.publish(5);
+            until(18);
         }
         Then::Killed => {
             p.child.kill().expect("P is killed");
@@ -1153,7 +1153,7 @@ fn play(scene: &Scene) -> Result<Outcome, String> {
             until(18);
         }
         Then::WokenTermsLater => {
-            until(17);
+            until(18);
             let place = at + 3 * look.term_length();
             r1.stand_at(place);
             r2.stand_at(place);
@@ -1618,7 +1618,7 @@ fn play_fragments(
     });
     assert_eq!(r1.position(), at, "it stands at it");
     let mut passed = None;
-    while stopped.elapsed() < Duration::from_secs(17) {
+    while stopped.elapsed() < Duration::from_secs(18) {
         if let Some(alive) = &mut alive {
             alive.say();
         }
