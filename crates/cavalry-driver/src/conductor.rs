@@ -3147,7 +3147,7 @@ impl Conductor {
                     && publication.udp.is_none()
             })
         };
-        if let Some(index) = live.filter(|&index| !self.end_held(index, now)) {
+        if let Some(index) = live.filter(|&index| !self.end_held(index, client_id, now)) {
             let publication = &mut self.publications[index];
             publication.registrations.push(registration);
             self.registration_count += 1;
@@ -3425,7 +3425,7 @@ impl Conductor {
                         .as_ref()
                         .is_some_and(|udp| udp.endpoint_id == endpoint_id)
             });
-            if let Some(index) = live.filter(|&index| !self.end_held(index, now)) {
+            if let Some(index) = live.filter(|&index| !self.end_held(index, client_id, now)) {
                 let held = self.publications[index]
                     .udp
                     .as_ref()
@@ -6338,7 +6338,7 @@ impl Conductor {
                 }
             }
             // Who held the claim is dead: the next look finds the place left.
-            Verdict::End if self.give_up_dead_holders(index, now) => {}
+            Verdict::End if self.give_up_dead_holders(index, None, now) => {}
             Verdict::End => {
                 self.statics.publication_closed_over_claim.increment();
                 self.close_damaged(index, now);
@@ -6353,8 +6353,9 @@ impl Conductor {
 
     /// Ends the publication at `index` when its only publisher is held in a claim that the
     /// driver has waited for past the unblock timeout: whoever shares the stream from now
-    /// on gets a new one (ADR 0233). Returns whether it did.
-    fn end_held(&mut self, index: usize, now: i64) -> bool {
+    /// on gets a new one (ADR 0233). Client `joins` is the one that wants to share it.
+    /// Returns whether it did.
+    fn end_held(&mut self, index: usize, joins: i64, now: i64) -> bool {
         let publication = &self.publications[index];
         let held = publication.claim_looks.counted
             && publication.stalled.is_some_and(|(place, _)| {
@@ -6365,7 +6366,7 @@ impl Conductor {
         if !held {
             return false;
         }
-        if self.give_up_dead_holders(index, now) {
+        if self.give_up_dead_holders(index, Some(joins), now) {
             // With its last publisher gone the publication has closed, with its end.
             return self.publications[index].closing.is_some();
         }
@@ -6381,9 +6382,16 @@ impl Conductor {
     /// given up as if its time had run out, and one that had gone already leaves its
     /// slots. Returns whether there was one. At most one try for each client, and only
     /// here, so never for a message.
-    fn give_up_dead_holders(&mut self, index: usize, now: i64) -> bool {
+    ///
+    /// The client `joins`, whose command is being served, is not asked about: what the
+    /// command adds is registered for it, and only the time of a client that the driver
+    /// knows runs out.
+    fn give_up_dead_holders(&mut self, index: usize, joins: Option<i64>, now: i64) -> bool {
         let mut dead = false;
         for client_id in self.publications[index].may_hold_the_claim() {
+            if Some(client_id) == joins {
+                continue;
+            }
             if self.gone.iter().any(|gone| gone.client_id == client_id) {
                 let path = self.client_gone_path(client_id);
                 if matches!(self.try_client_lock(&path), LockTry::Taken) {
@@ -15936,28 +15944,38 @@ mod replay {
         }
     }
 
+    /// A lone publisher of client `HELD` whose claim the driver has looked at for its
+    /// fifteen looks: the client's lock and the log beside the harness.
+    fn held_alone(name: &str) -> (Harness, std::fs::File, LogBuffers) {
+        let mut h = Harness::new(name);
+        let now = h.now;
+        let lock = living(&mut h, HELD);
+        h.conductor
+            .add_publication(HELD, 2, STREAM, IPC_CHANNEL, false, now);
+        h.conductor
+            .add_subscription(CLIENT, 3, STREAM, IPC_CHANNEL, now);
+        h.conductor.keep_publications(now);
+        let limit = h.conductor.publications[0].limit.get();
+        let log = LogBuffers::open(h.dir.path(), 2, true).expect("the log");
+        let mut held = log.appender_of(HELD).expect("an appender");
+        std::mem::forget(held.try_claim(64, limit).expect("the claim"));
+        h.now += spec::nanos(spec::PRODUCER_POSITION_INTERVAL);
+        let stood = h.now;
+        h.conductor.keep_publications(stood);
+        looks(&mut h, stood, 0);
+        assert_eq!(h.conductor.statics.publication_claims_held.get(), 1);
+        std::mem::forget(held);
+        (h, lock, log)
+    }
+
     /// A lone publisher hung in a claim, its process was killed and a new one adds the
     /// publication at once. The stream gets its end, and no fault, since nobody is left
     /// who could write; one that lives gets none.
     #[test]
     fn a_killed_publisher_s_stream_ends_whole_when_the_next_one_joins() {
         for dies in [true, false] {
-            let mut h = Harness::new(&format!("open-claim-restarted-{dies}"));
-            let now = h.now;
-            let lock = living(&mut h, HELD);
-            h.conductor
-                .add_publication(HELD, 2, STREAM, IPC_CHANNEL, false, now);
-            h.conductor
-                .add_subscription(CLIENT, 3, STREAM, IPC_CHANNEL, now);
-            h.conductor.keep_publications(now);
-            let limit = h.conductor.publications[0].limit.get();
-            let log = LogBuffers::open(h.dir.path(), 2, true).expect("the log");
-            let mut held = log.appender_of(HELD).expect("an appender");
-            std::mem::forget(held.try_claim(64, limit).expect("the claim"));
-            let stood = now + spec::nanos(spec::PRODUCER_POSITION_INTERVAL);
-            h.conductor.keep_publications(stood);
-            looks(&mut h, stood, 0);
-            assert_eq!(h.conductor.statics.publication_claims_held.get(), 1);
+            let (mut h, lock, log) = held_alone(&format!("open-claim-restarted-{dies}"));
+            let stood = h.now;
             let lock = (!dies).then_some(lock);
             h.conductor
                 .add_publication(CLIENT, 6, STREAM, IPC_CHANNEL, false, stood);
@@ -15968,6 +15986,29 @@ mod replay {
             assert_eq!(ended, i64::from(!dies));
             drop(lock);
         }
+    }
+
+    /// The process that hung in its claim wrote a command that adds the publication once
+    /// more, and was killed before the driver read it. Whoever is registered afterwards
+    /// is a client the driver knows, so that its time runs out.
+    #[test]
+    fn a_dead_holder_that_joins_its_own_stream_leaves_no_registration_for_good() {
+        let (mut h, lock, log) = held_alone("open-claim-joins-itself");
+        drop(lock);
+        let now = h.now;
+        h.conductor
+            .add_publication(HELD, 6, STREAM, IPC_CHANNEL, false, now);
+        for publication in &h.conductor.publications {
+            for registration in &publication.registrations {
+                let known = h
+                    .conductor
+                    .clients
+                    .iter()
+                    .any(|client| client.id == registration.client_id);
+                assert!(known, "a registration of a client that has gone");
+            }
+        }
+        drop(log);
     }
 
     /// The holder's client was given up and lives, and the one publisher left has no slot:
