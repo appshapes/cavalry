@@ -1,17 +1,20 @@
-//! Five members over five drivers on the loopback, and a voter with a longer log than any
-//! other that is heard again as one of the others stands for leader (`spec/cluster.md`,
+//! Members over drivers on the loopback, five of them and three, and a voter with a longer
+//! log than any other that is heard again as one of the others stands for leader (`spec/cluster.md`,
 //! "Roles and the election", state 1; ADR 0238; work item 943).
 //!
 //! The leader appends entries that reach no other member, and stops with its driver. The
-//! four others elect. As the first of them waits out its delay before it stands, nobody
-//! but the test runs a duty cycle: the old leader starts again on its log, its driver
-//! connects, and it hears that one candidate and no other voter. It votes against it. The
-//! others vote for it, and wait for it. From then on every member runs.
+//! others elect. As the first of them waits out its delay before it stands, nobody but the
+//! test runs a duty cycle: the old leader starts again on its log, its driver connects, and
+//! it hears that one candidate and no other voter. It votes against it. The others vote for
+//! it, and wait for it. From then on every member runs.
 //!
-//! The old leader alone can win, and only once it has heard the three. It hears them once
-//! they have waited the election timeout and canvass again, which the candidate leaves them
-//! the time for. Before ADR 0238 it stood again sooner, the three never canvassed, and
-//! nobody led. `tests/outvoted_candidate.rs` holds the same in memory, over many seeds.
+//! The old leader alone can win. It has just started, so it stands once it has heard every
+//! other voter, and on a quorum's reports only after 60 s. It hears the others once they
+//! have waited the election timeout and canvass again, which the candidate leaves them the
+//! time for. Before ADR 0238 it stood again sooner and the others never canvassed: three
+//! voters were without a leader for the 60 s, and five for good.
+//! `tests/outvoted_candidate.rs` and `tests/longest_log_back.rs` hold the same in memory,
+//! over many seeds.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -121,15 +124,27 @@ fn led(members: &[Member]) -> bool {
 }
 
 #[test]
-fn a_voter_with_a_longer_log_that_hears_one_candidate_leads_in_the_end() {
+fn of_five_voters_the_longest_log_leads_though_it_heard_one_candidate() {
+    the_longest_log_leads(5);
+}
+
+#[test]
+fn of_three_voters_the_longest_log_leads_though_it_heard_one_candidate() {
+    the_longest_log_leads(3);
+}
+
+fn the_longest_log_leads(voters: i32) {
     const LONG: Duration = Duration::from_secs(60);
-    let dir =
-        TestDir(std::env::temp_dir().join(format!("cavalry-raft-outvoted-{}", std::process::id())));
+    let dir = TestDir(std::env::temp_dir().join(format!(
+        "cavalry-raft-outvoted-{voters}-{}",
+        std::process::id()
+    )));
     let _ = std::fs::remove_dir_all(&dir.0);
-    let relay = Relay::start(&free_ports(25), NO_FAULTS);
-    let mut members: Vec<Member> = (0..5).map(|id| start(&dir.0, &relay, id)).collect();
+    let others = voters as usize - 1;
+    let relay = Relay::start(&free_ports(5 * voters as usize), NO_FAULTS);
+    let mut members: Vec<Member> = (0..voters).map(|id| start(&dir.0, &relay, id)).collect();
     for member in &members {
-        await_images(member, 4);
+        await_images(member, others);
     }
     run_until(
         &mut members,
@@ -142,7 +157,7 @@ fn a_voter_with_a_longer_log_that_hears_one_candidate_leads_in_the_end() {
     let leads = |m: &Member| m.module.role() == Role::Leader;
     let at = members.iter().position(leads).expect("a leader");
     let old = members[at].module.member_id();
-    for id in (0..5).filter(|&id| id != old) {
+    for id in (0..voters).filter(|&id| id != old) {
         relay.hold_log(id);
     }
     let before = members[at].module.append_position();
@@ -154,7 +169,7 @@ fn a_voter_with_a_longer_log_that_hears_one_candidate_leads_in_the_end() {
     });
     let longest = members[at].module.append_position();
     stop(members.remove(at));
-    for id in (0..5).filter(|&id| id != old) {
+    for id in (0..voters).filter(|&id| id != old) {
         relay.release_log(id);
     }
     assert!(
@@ -170,7 +185,7 @@ fn a_voter_with_a_longer_log_that_hears_one_candidate_leads_in_the_end() {
     });
     let candidate = members.iter().position(waits).expect("one waits to stand");
     let mut back = [start(&dir.0, &relay, old)];
-    await_images(&back[0], 4);
+    await_images(&back[0], others);
     // The others' drivers may still hold the image of its earlier run, so a count does not
     // show that they hold the new one: they are given a second to connect it.
     std::thread::sleep(Duration::from_secs(1));
@@ -199,10 +214,14 @@ fn a_voter_with_a_longer_log_that_hears_one_candidate_leads_in_the_end() {
         "the old leader votes against it: {:?}",
         states(&back)
     );
-    // Two of them are enough: the third then canvasses once, and the next request takes it.
+    // Of three, two are enough: the third then canvasses once, and the next request takes it.
     let waiting = |m: &&Member| m.module.election_state() == ElectionState::FollowerBallot;
     let waiting = members.iter().filter(waiting).count();
-    assert!(waiting >= 2, "the others wait: {:?}", states(&members));
+    assert!(
+        waiting >= (others - 1).min(2),
+        "the others wait: {:?}",
+        states(&members)
+    );
 
     // Every member runs from here. The old leader has just started: it may stand once it
     // has heard every other voter, and on a quorum's reports only after the startup canvass
@@ -218,7 +237,7 @@ fn a_voter_with_a_longer_log_that_hears_one_candidate_leads_in_the_end() {
     let took = from.elapsed();
     let at = members.iter().position(leads).expect("a leader");
     println!(
-        "outvoted: {waiting} waited for the candidate; a leader after {} ms",
+        "outvoted: {voters} voters, {waiting} waited for the candidate; a leader after {} ms",
         took.as_millis()
     );
     assert_eq!(
