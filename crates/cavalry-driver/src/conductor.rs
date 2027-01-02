@@ -91,6 +91,14 @@ use crate::spec;
 use crate::watch::{WakeDue, Watched};
 
 /// Whether the search goes without a rule; never in a build without it.
+macro_rules! at {
+    ($name:expr) => {
+        #[cfg(cavalry_steps)]
+        cavalry_shm::steps::step($name, false);
+    };
+}
+
+/// Whether the search goes without a rule; never in a build without it.
 macro_rules! broken {
     ($rule:expr) => {{
         #[cfg(cavalry_steps)]
@@ -1086,6 +1094,7 @@ impl Publication {
         }
         self.claim_looks.count = self.claim_looks.count.saturating_add(1);
         self.claim_looks.holders &= look.holders;
+        at!("driver: who has no slot");
         let unslotted = !self.exclusive && self.has_unslotted();
         self.claim_looks.unslotted &= unslotted;
         if broken!("fifteen looks at a slot") {
@@ -4452,7 +4461,10 @@ impl Conductor {
         }
         // First of all: no claim begins after this.
         let _ = publication.log.set_ended();
+        at!("driver: ended");
+        let early = broken!("the close before the word").then(|| publication.may_be_written());
         let mut end = publication.sound_end();
+        at!("driver: tail to close");
         if !publication.exclusive {
             end = end.and_then(|least| {
                 if broken!("the tail is closed") {
@@ -4471,7 +4483,8 @@ impl Conductor {
             return;
         };
         publication.producer = end;
-        if publication.may_be_written() {
+        at!("driver: closed");
+        if early.unwrap_or_else(|| publication.may_be_written()) {
             publication.end_waits = Some(if publication.exclusive {
                 EndWaits::Tail
             } else {
@@ -4496,7 +4509,10 @@ impl Conductor {
         let end = if !publication.may_be_written() {
             match waits {
                 EndWaits::At(end) => Some(end),
-                EndWaits::Tail => publication.sound_end(),
+                EndWaits::Tail => {
+                    at!("driver: the end's tail");
+                    publication.sound_end()
+                }
             }
         } else if now.saturating_sub(since) >= spec::nanos(spec::PUBLICATION_LINGER) {
             None

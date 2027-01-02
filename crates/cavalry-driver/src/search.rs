@@ -20,12 +20,14 @@
 //! - a stream with an end is read to its end, and a publisher that lives comes to the end
 //!   of what it does.
 //!
-//! Not here: the second look at an exclusive place after the proof, since a pass of the
-//! driver is one turn (a `loom` model has it), and a place without a length, behind which
-//! no exclusive publisher has written (a test of the log has it).
+//! A pass of the driver is one turn, except in `a_publisher_goes_on_inside_a_look` and the
+//! tests of the orders, where a publisher goes on between two of the driver's own loads.
+//!
+//! Not here: a place without a length, behind which no exclusive publisher has written (a
+//! test of the log has it).
 
-use std::cell::Cell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 use std::sync::atomic::AtomicI64;
 use std::sync::mpsc;
@@ -95,7 +97,7 @@ struct Actor {
     client: i64,
     registration: i64,
     go: Option<mpsc::Sender<()>>,
-    events: mpsc::Receiver<Event>,
+    events: Rc<mpsc::Receiver<Event>>,
     thread: Option<JoinHandle<()>>,
     lock: Option<File>,
     limit: Arc<AtomicI64>,
@@ -245,6 +247,54 @@ fn publish(
     let _ = events.send(Event::Gone);
 }
 
+/// A publisher's steps in the middle of what the driver does: at the driver's own step
+/// `point`, counted from where this was armed, the publisher takes `steps` of its own.
+struct Inside {
+    on: Cell<bool>,
+    seen: Cell<usize>,
+    point: usize,
+    steps: usize,
+    who: usize,
+    go: mpsc::Sender<()>,
+    events: Rc<mpsc::Receiver<Event>>,
+    /// What the publisher said, which the world hears after the driver is done.
+    said: RefCell<VecDeque<Event>>,
+    /// The driver's step at which it was.
+    hit: Cell<Option<&'static str>>,
+}
+
+impl Inside {
+    fn at(&self, name: &'static str) {
+        if !self.on.get() {
+            return;
+        }
+        let seen = self.seen.get();
+        self.seen.set(seen + 1);
+        if seen != self.point {
+            return;
+        }
+        self.hit.set(Some(name));
+        for _ in 0..self.steps {
+            self.go.send(()).expect("it hears");
+            loop {
+                let event = self
+                    .events
+                    .recv_timeout(Duration::from_secs(30))
+                    .expect("the publisher says something");
+                let stops = matches!(event, Event::At(..) | Event::Waits | Event::Filled | Event::Gone);
+                let done = matches!(event, Event::Waits | Event::Gone);
+                self.said.borrow_mut().push_back(event);
+                if done {
+                    return;
+                }
+                if stops {
+                    break;
+                }
+            }
+        }
+    }
+}
+
 struct Reader {
     subscription: i64,
     joined: i64,
@@ -289,6 +339,9 @@ struct World {
     own_last: bool,
     /// What the count of streams ended over a claim was after a join that raised it.
     at_a_join: i64,
+    inside: Option<Rc<Inside>>,
+    /// What a publisher said inside the driver and is not heard yet.
+    said: VecDeque<Event>,
 }
 
 thread_local! {
@@ -356,6 +409,8 @@ impl World {
             other_lock: None,
             own_last: false,
             at_a_join: 0,
+            inside: None,
+            said: VecDeque::new(),
         };
         world.join();
         world.h.conductor.keep_publications(now);
@@ -392,6 +447,51 @@ impl World {
             bad.insert(format!("[{}]", causes.join("; ")));
         }
         bad
+    }
+
+    /// From here on, and for one pass, one close or one join, publisher `who` takes `steps`
+    /// steps at the driver's step `point`.
+    fn arm(&mut self, who: usize, point: usize, steps: usize) {
+        let actor = &self.actors[who];
+        let inside = Rc::new(Inside {
+            on: Cell::new(false),
+            seen: Cell::new(0),
+            point,
+            steps,
+            who,
+            go: actor.go.clone().expect("it runs"),
+            events: Rc::clone(&actor.events),
+            said: RefCell::new(VecDeque::new()),
+            hit: Cell::new(None),
+        });
+        let hook = Rc::clone(&inside);
+        steps::set_hook(Some(Box::new(move |name, _| hook.at(name))));
+        self.inside = Some(inside);
+    }
+
+    /// The driver begins or ends what it does in one go.
+    fn driving(&self, on: bool) {
+        if let Some(inside) = &self.inside {
+            inside.on.set(on);
+        }
+    }
+
+    /// Takes the steps inside out again, and says at which step of the driver they were.
+    fn disarm(&mut self) -> Option<&'static str> {
+        steps::set_hook(None);
+        let inside = self.inside.take()?;
+        let hit = inside.hit.get();
+        if let Some(name) = hit {
+            say!(self, "publisher {} went on inside the driver, at \"{name}\"", inside.who + 1);
+        }
+        let said: VecDeque<Event> = inside.said.take();
+        let who = inside.who;
+        drop(inside);
+        self.said = said;
+        while !self.said.is_empty() {
+            self.hear(who);
+        }
+        hit
     }
 
     fn joined(&mut self) {
@@ -475,7 +575,7 @@ impl World {
             client,
             registration,
             go: Some(go),
-            events,
+            events: Rc::new(events),
             thread: Some(thread),
             lock: Some(held),
             limit,
@@ -501,10 +601,12 @@ impl World {
     /// Hears what publisher `who` says until it stops.
     fn hear(&mut self, who: usize) {
         loop {
-            let event = self.actors[who]
-                .events
-                .recv_timeout(Duration::from_secs(30))
-                .unwrap_or_else(|error| panic!("publisher {who} says nothing: {error}"));
+            let event = self.said.pop_front().unwrap_or_else(|| {
+                self.actors[who]
+                    .events
+                    .recv_timeout(Duration::from_secs(30))
+                    .unwrap_or_else(|error| panic!("publisher {who} says nothing: {error}"))
+            });
             self.actors[who].since = self.now;
             if self.actors[who].filled || who > 0 {
                 let what = match &event {
@@ -597,7 +699,9 @@ impl World {
         self.actors[who].removed_at = Some(self.now);
         say!(self, "the client of publisher {} is removed", who + 1);
         let client = self.actors[who].client;
+        self.driving(true);
         remove_client(&mut self.h, client, self.now);
+        self.driving(false);
     }
 
     /// One pass of the driver after `time`, and every reader reads what there is.
@@ -651,8 +755,10 @@ impl World {
                 self.close_client(who);
             }
         }
+        self.driving(true);
         self.h.conductor.try_locks(self.now);
         self.h.conductor.keep_publications(self.now);
+        self.driving(false);
         if let Some(index) = self.index() {
             let limit = self.h.conductor.publications[index].limit.get();
             for actor in &self.actors {
@@ -807,9 +913,11 @@ impl World {
     fn share(&mut self) {
         self.other_lock = Some(lock(&self.h, OTHER));
         self.h.conductor.touch_client(OTHER, self.now);
+        self.driving(true);
         self.h
             .conductor
             .add_publication(OTHER, 61, STREAM, IPC_CHANNEL, false, self.now);
+        self.driving(false);
         self.joined();
         self.other = Some(self.log.appender_of(OTHER).expect("an appender"));
     }
@@ -1662,6 +1770,288 @@ fn an_idle_publisher_beside_one_that_dies() {
     println!("idle: {runs} runs, {red} red");
     for (fault, (times, example)) in found {
         println!("idle:   {times} x {fault}; first: {example}");
+    }
+    assert_eq!(red, 0);
+}
+
+/// Where the driver is when a publisher goes on inside what it does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum During {
+    /// The pass after so many looks.
+    Look(usize),
+    /// The close of its client, after so many seconds.
+    Close(usize),
+    /// The pass after the close of its client.
+    AfterClose,
+    /// Another publisher's join after so many looks.
+    Join(usize),
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Within {
+    exclusive: bool,
+    ops: usize,
+    place: Place,
+    /// Another publisher died in the claim that the reader stands at.
+    beside_dead: bool,
+    /// The step that the publisher stands at, of its own.
+    stop: usize,
+    during: During,
+    point: usize,
+    steps: usize,
+}
+
+/// One run with a publisher's steps inside one thing the driver does. None when the
+/// publisher has no such step or is done there; else the driver's step, or none when it
+/// has no such one.
+#[allow(clippy::type_complexity)]
+fn within(case: Within, broken: &'static str) -> Option<(Option<&'static str>, BTreeSet<String>)> {
+    let name = format!("within-{:?}", std::thread::current().id());
+    let mut world = World::new(&name, case.exclusive, broken);
+    let ops = programs()[case.ops].clone();
+    let fill = match case.place {
+        Place::Exact => TERM - 128,
+        Place::Trips => TERM - 32,
+        _ => 192,
+    };
+    // The dead one's claim of 64 bytes stands before the first message.
+    let fill = if case.beside_dead { fill - 64 } else { fill };
+    world.add(fill, 0, ops, false);
+    while !world.actors[0].filled {
+        world.step(0);
+        world.pass(SECOND / 500);
+    }
+    if case.beside_dead {
+        world.add(0, 0, vec![Op::Claim(20, After::Commit)], false);
+        while world.actors[1].at != Some("in the claim") {
+            world.step(1);
+        }
+        world.kill(1);
+    }
+    for _ in 0..=case.stop {
+        if world.actors[0].gone {
+            return None;
+        }
+        world.step(0);
+    }
+    if matches!(world.actors[0].at, None | Some("rests")) {
+        return None;
+    }
+    let hit = match case.during {
+        During::Look(looks) => {
+            for _ in 0..looks {
+                world.pass(SECOND);
+            }
+            world.arm(0, case.point, case.steps);
+            world.pass(SECOND);
+            world.disarm()
+        }
+        During::Close(seconds) => {
+            for _ in 0..seconds {
+                world.pass(SECOND);
+            }
+            world.arm(0, case.point, case.steps);
+            world.close_client(0);
+            world.disarm()
+        }
+        During::AfterClose => {
+            world.close_client(0);
+            world.arm(0, case.point, case.steps);
+            world.pass(SECOND);
+            world.disarm()
+        }
+        During::Join(looks) => {
+            for _ in 0..looks {
+                world.pass(SECOND);
+            }
+            world.arm(0, case.point, case.steps);
+            if world.open() {
+                world.share();
+                if !world.open() {
+                    world.other = None;
+                }
+            }
+            world.disarm()
+        }
+    };
+    for _ in 0..3 {
+        world.pass(SECOND);
+        world.talk();
+    }
+    world.judge();
+    Some((hit, world.findings()))
+}
+
+/// Every step of the driver in one look, close or join, and each number of steps that a
+/// publisher takes there. Returns how many runs had a fault.
+fn inside(what: &str, broken: &'static str, first: bool) -> usize {
+    let mut found: BTreeMap<String, (usize, String)> = BTreeMap::new();
+    let mut at: BTreeMap<&'static str, usize> = BTreeMap::new();
+    let (mut runs, mut red) = (0, 0);
+    let mut set = Vec::new();
+    for (exclusive, beside_dead) in [(false, true), (false, false), (true, false)] {
+        for during in [
+            During::Look(14),
+            During::Look(15),
+            During::Close(0),
+            During::Close(15),
+            During::AfterClose,
+            During::Join(3),
+            During::Join(16),
+        ] {
+            if exclusive && matches!(during, During::Join(_)) {
+                continue;
+            }
+            for place in [Place::Inside, Place::Exact, Place::Trips] {
+                for ops in [0, 1, 2, 4] {
+                    set.push((exclusive, beside_dead, during, place, ops));
+                }
+            }
+        }
+    }
+    'all: for (exclusive, beside_dead, during, place, ops) in set {
+        for stop in 0..24 {
+            let mut there = true;
+            for steps in [1, 2, 3, 4, 5, 6, 8, 12] {
+                for point in 0.. {
+                    let case = Within {
+                        exclusive,
+                        ops,
+                        place,
+                        beside_dead,
+                        stop,
+                        during,
+                        point,
+                        steps,
+                    };
+                    let Some((hit, mut bad)) = within(case, broken) else {
+                        there = false;
+                        break;
+                    };
+                    let Some(hit) = hit else { break };
+                    if first && bad.iter().all(|fault| known(fault)) {
+                        bad.clear();
+                    }
+                    runs += 1;
+                    *at.entry(hit).or_default() += 1;
+                    red += usize::from(!bad.is_empty());
+                    for fault in bad {
+                        let example = format!("{case:?} at \"{hit}\"");
+                        found.entry(fault).or_insert((0, example)).0 += 1;
+                    }
+                    if first && red > 0 {
+                        break 'all;
+                    }
+                }
+                if !there {
+                    break;
+                }
+            }
+            if !there {
+                break;
+            }
+        }
+    }
+    println!("{what}: {runs} runs, {red} red; the driver's steps {at:?}");
+    for (fault, (times, example)) in found {
+        println!("{what}:   {times} x {fault}; first: {example}");
+    }
+    red
+}
+
+#[test]
+fn a_publisher_goes_on_inside_a_look() {
+    assert_eq!(inside("inside", "", false), 0);
+}
+
+/// An order of the driver's reads is changed, and the search has to find a fault inside.
+macro_rules! orders {
+    ($($name:ident $rule:literal)*) => {
+        $(
+            #[test]
+            fn $name() {
+                let red = inside(&format!("order without \"{}\"", $rule), $rule, true);
+                assert!(red > 0, "nothing was found without the order \"{}\"", $rule);
+            }
+        )*
+    };
+}
+
+orders! {
+    order_the_tail_before_the_word "the tail before the word"
+    order_the_word_before_the_place "the word before the place"
+    order_the_second_look "the second look"
+    order_the_proof_before_the_second_look "the proof before the second look"
+    order_the_close_before_the_word "the close before the word"
+}
+
+/// The holder of a claim goes on in the step in which another one joins, or commits, claims
+/// again at the next place and stands still there: the stream is ended only over a claim
+/// that it has stood at in all fifteen looks.
+#[test]
+fn a_join_after_the_holder_went_on() {
+    let mut found: BTreeMap<String, (usize, String)> = BTreeMap::new();
+    let (mut runs, mut red) = (0, 0);
+    let ops = vec![Op::Claim(100, After::Commit), Op::Claim(50, After::Commit)];
+    for looks in [14, 15, 16, 20] {
+        for dead in [false, true] {
+            for stands in [0, 1, 5, 13, 14, 15, 16, 20] {
+                for stop in 0..10 {
+                    for steps in 0..18 {
+                        let name = format!("went-on-{:?}", std::thread::current().id());
+                        let mut world = World::new(&name, false, "");
+                        world.add(192, 0, ops.clone(), false);
+                        while !world.actors[0].filled {
+                            world.step(0);
+                            world.pass(SECOND / 500);
+                        }
+                        for _ in 0..=stop {
+                            world.step(0);
+                        }
+                        // One that dies in a claim behind it.
+                        if dead {
+                            world.add(0, 0, vec![Op::Claim(20, After::Commit)], false);
+                            while world.open() && world.actors[1].at != Some("in the claim") {
+                                world.step(1);
+                            }
+                            world.kill(1);
+                        }
+                        for _ in 0..looks {
+                            world.pass(SECOND);
+                        }
+                        for _ in 0..steps {
+                            world.step(0);
+                        }
+                        for _ in 0..stands {
+                            world.pass(SECOND);
+                        }
+                        if world.open() {
+                            world.share();
+                            if !world.open() {
+                                world.other = None;
+                                // What a join ends is the claim that one that lives has
+                                // stood at in all fifteen looks: its word says so.
+                                world.pass(0);
+                            }
+                        }
+                        world.judge();
+                        runs += 1;
+                        let bad = world.findings();
+                        red += usize::from(!bad.is_empty());
+                        for fault in bad {
+                            let example = format!(
+                                "{looks} looks at step {stop}, {steps} steps, stands {stands}, one dead {dead}"
+                            );
+                            found.entry(fault).or_insert((0, example)).0 += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!("went on: {runs} runs, {red} red");
+    for (fault, (times, example)) in found {
+        println!("went on:   {times} x {fault}; first: {example}");
     }
     assert_eq!(red, 0);
 }

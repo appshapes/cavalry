@@ -17,14 +17,14 @@ pub fn set_hook(hook: Option<Hook>) {
     HOOK.with(|cell| *cell.borrow_mut() = hook);
 }
 
-/// The one rule that this thread's code goes without.
+/// The rules that this thread's code goes without, with " and " between two.
 pub fn set_broken(rule: &'static str) {
     BROKEN.with(|cell| cell.set(rule));
 }
 
 /// Whether this thread's code goes without `rule`.
 pub fn broken(rule: &str) -> bool {
-    BROKEN.with(Cell::get) == rule
+    BROKEN.with(Cell::get).split(" and ").any(|without| without == rule)
 }
 
 /// The stop.

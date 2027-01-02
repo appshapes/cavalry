@@ -796,10 +796,13 @@ impl LogBuffers {
             .iter()
             .enumerate()
             .filter_map(|(index, cells)| {
-                cells.client_id().map(|client_id| PublisherSlot {
-                    index,
-                    client_id,
-                    word: cells.word(),
+                cells.client_id().map(|client_id| {
+                    crate::step!("driver: word");
+                    PublisherSlot {
+                        index,
+                        client_id,
+                        word: cells.word(),
+                    }
                 })
             })
     }
@@ -832,17 +835,32 @@ impl LogBuffers {
         }
         let mut holders = 0u32;
         let mut lowest = NO_CLAIM;
+        crate::step!("driver: words");
+        let early = crate::broken!("the word before the place").then(|| {
+            let word = self
+                .mapped
+                .frame(positions.partition_of(place), positions.term_offset_of(place))
+                .word();
+            crate::step!("driver: words after the place");
+            word
+        });
         for publisher in self.publishers() {
             lowest = lowest.min(publisher.word);
             if publisher.word <= place {
                 holders |= 1 << publisher.index;
             }
         }
+        let claimed_to = if crate::broken!("the tail before the word") {
+            self.producer_position()?
+        } else {
+            claimed_to
+        };
         let frame = self.mapped.frame(
             positions.partition_of(place),
             positions.term_offset_of(place),
         );
-        let word = frame.word();
+        crate::step!("driver: place");
+        let word = early.unwrap_or_else(|| frame.word());
         let length = layout::frame_word_length(word);
         // The place is loaded once more after the proof: its publisher may have committed
         // and gone on between the two.
@@ -852,10 +870,20 @@ impl LogBuffers {
                     let end = place + i64::from(aligned_length(length.unsigned_abs()));
                     return (end < claimed_to).then_some(end);
                 }
+                if crate::broken!("the proof before the second look") && frame.word() != word {
+                    return None;
+                }
+                crate::step!("driver: behind the place");
                 self.end_with_a_store_behind(place, length.unsigned_abs())
             })
             .flatten()
-            .filter(|_| frame.word() == word);
+            .filter(|_| {
+                crate::step!("driver: place again");
+                crate::broken!("the second look")
+                    || crate::broken!("the proof before the second look")
+                    || frame.word() == word
+            });
+        crate::step!("driver: looked");
         Ok(Look {
             open: claimed_to > place && length <= 0,
             left,
@@ -912,6 +940,7 @@ impl LogBuffers {
         let mut offset = positions.term_offset_of(from);
         let mut padded = 0;
         while offset < until {
+            crate::step!("driver: place to pad");
             let length = word(offset);
             let magnitude = length.unsigned_abs();
             let left = term_length - offset;
