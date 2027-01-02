@@ -959,7 +959,10 @@ impl LogBuffers {
             } else {
                 magnitude
             };
-            if length <= 0 {
+            // The look found the first place open, and it is loaded again just above.
+            let unread = offset == positions.term_offset_of(from)
+                && crate::broken!("the place again before the padding");
+            if length <= 0 || unread {
                 let padding = Padding {
                     term_offset: offset,
                     frame_length,
