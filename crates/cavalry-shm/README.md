@@ -25,6 +25,11 @@ the two crates where `unsafe` is permitted.
   ([ADR 0030](../../docs/decisions/0030-replay-a-recording-into-a-subscription.md)),
   and the driver's duties, the limit, cleaning, unblocking and end of stream, are
   methods on the log ([`spec/log-buffer.md`](../../spec/log-buffer.md)).
+- Reads no frame of a term that is not its position's: a reader that the driver stopped
+  counting, because its process was stopped, finds a later term in its partition, and each
+  read ends there with the reason `term`, or with `overwritten` when that happened while
+  its handler ran ([ADR
+  0232](../../docs/decisions/0232-hand-a-reader-no-message-of-a-term-that-is-not-its-positions.md)).
 - Writes an image, a log of type 2, for the driver's receiver: `ImageWriter::insert`
   puts a frame from the wire at its term offset, the first eight bytes last with a
   release store and only where the frame length is 0, so a duplicate changes nothing and
