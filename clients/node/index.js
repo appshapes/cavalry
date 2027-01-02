@@ -695,7 +695,9 @@ class Client {
   }
   /** Opens a session with a cluster: a `ClusterSession`. `members` is the members string the
    * cluster's members were started with, and `responseChannel` a channel of this host for the
-   * cluster's answers, `cavalry:udp?endpoint=<host>:<port>`. The call returns once the leader
+   * cluster's answers, `cavalry:udp?endpoint=<host>:<port>`. Give each open session a
+   * response channel of its own: two sessions with two clusters on one channel take each
+   * other's replies, and nothing refuses the second (ADR 0230). The call returns once the leader
    * has opened the session, and waits for that for 20 s at most beyond its adds, on the
    * calling thread. It throws `CavalryError` with CAVALRY_ERR_CLUSTER_MEMBERS,
    * CAVALRY_ERR_CLUSTER_REFUSED, CAVALRY_ERR_CLUSTER_VERSION or

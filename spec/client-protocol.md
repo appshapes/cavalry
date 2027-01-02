@@ -846,7 +846,15 @@ What the driver does with each, after the checks of "What the driver rejects":
   `cavalry:ipc`, and past the sender position over `cavalry:udp` while the publication
   is connected (`spec/udp.md`, "The sender"), and the replay goes no faster; with no
   subscriber, or the publication not connected, the limit is the position reached, and
-  the replay does not move. A start adds one to `replay.started`.
+  the replay does not move. Over `cavalry:udp` nothing tells the receiving program which
+  image is the replay's or where the replay began: `replay ready` has both, the session id
+  and the start position, and answers the client that asked, which passes them on. Two
+  replays to one endpoint and stream id are two images there. An image begins at the
+  sender position that its setup frame names, as any publication's does. So a
+  receiver that comes late, or starts again while the replay runs, gets an image that
+  begins after the start position. What lies before it is not sent to that image, and no
+  event or counter says so: the receiving program sees it by its image's first position
+  (ADR 0230). A start adds one to `replay.started`.
 - **stop replay.** A replay session id a live replay holds: the driver stops the replay
   at the position reached, answers `operation success` once the replayer has written
   its last frame, and sends `replay stopped` with reason 1 to every client; a second

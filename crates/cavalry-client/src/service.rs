@@ -1496,6 +1496,10 @@ impl ClusterService {
     /// were taken; 0 while the driver, one that runs, hosts no member that has a
     /// log yet.
     ///
+    /// Give every call the client that made the service. The service keeps its position
+    /// and opens the member's log through the client it is given, and nothing compares
+    /// that client with the one before (ADR 0230).
+    ///
     /// Which entries a service answers. An entry is answered by one service: the one
     /// beside the member that led the entry's term, which the term's new leadership
     /// term event names. That service answers it while its member's counters say the

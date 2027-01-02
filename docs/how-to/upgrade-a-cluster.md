@@ -189,4 +189,5 @@ compute another state from the same log (`spec/cluster.md`, "Versions and the up
   holds none of it. Until you stop its members, the cluster goes on, on the older build,
   and keeps what it has committed. Keep the old log
   directories, which hold the only copies, and never start a member of the new cluster
-  on one of them.
+  on one of them. Stop the old cluster's clients before the new one starts, as the
+  [prerequisites of a cluster](run-a-cluster.md#prerequisites) say.

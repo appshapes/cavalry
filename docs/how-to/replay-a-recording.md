@@ -144,7 +144,17 @@ The driver's sender puts the replay's publication on the wire as it puts a clien
 `cavalry:udp` publication, with the recording's term length and MTU, so the
 subscriber's image carries the recording's positions as over `cavalry:ipc`; the
 subscriber's driver creates the image from the sender's setup frame, and a
-`cavalry:ipc` subscription on the replay stream sees nothing of it. Subscribe on the
+`cavalry:ipc` subscription on the replay stream sees nothing of it. The program on the
+other host is not told which image is the replay's. Give the replay a stream id that
+nothing else uses on that endpoint, or pass `replay.session_id()` to that program, which
+compares it with `image.session_id()`. Pass it `replay.start_position()` too. After
+`subscription.poll(|_, _| {}, 0)?` has joined the image, and before the first message is
+read, `image.position()` is where the image begins. A subscription that was there first
+begins at the start position. One that came late, or a program that started again while
+the replay ran, begins further on: the messages before that are not sent to it, and
+nothing else says so. Start the replay again, from the position the program has read to
+([ADR 0230](../decisions/0230-give-each-cluster-session-a-response-channel-of-its-own.md)).
+Subscribe on the
 other host first: a replay no receiver answers ends after the replay connect timeout,
 5 s, with `ended for want of a subscriber`, and `cavalry doctor` on the replaying host
 names `replay.not_connected`. The replay ends and lingers as over `cavalry:ipc`, and

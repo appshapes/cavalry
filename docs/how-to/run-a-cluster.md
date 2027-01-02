@@ -85,6 +85,13 @@ committed once a quorum, two of three, has it on disk.
   member on a new log directory. That gives up everything the cluster has committed:
   the new cluster holds none of it. Keep the old log directories, which hold the only
   copies, and never start a member of the new cluster on one of them.
+- Before a new cluster starts at the addresses of an old one: every client of the old
+  cluster stopped, and 20 s passed since the last one ended. A client that still holds a
+  session of the old cluster can write into a session of the new one, since no message
+  between them names the cluster
+  ([ADR 0230](../decisions/0230-give-each-cluster-session-a-response-channel-of-its-own.md)).
+  Where a client's host was suspended or its clock was set back in those 20 s, stop that
+  host's driver too before you start the new cluster.
 
 ## Steps
 
@@ -398,7 +405,8 @@ directories](#after-a-quorum-has-lost-its-log-directories) first.
     begins, take this choice and leave this member running: it gives up nothing that the
     cluster has committed.
   - Start the cluster again as a new cluster, to have three members: stop every member,
-    give every member a new log directory, and start them together. That gives up
+    give every member a new log directory, stop the old cluster's clients as
+    "Prerequisites" says, and start the members together. That gives up
     everything the cluster has committed: the new cluster holds none of it. Keep the
     old log directories, which hold the only copies, and never start a member of the
     new cluster on one of them.
@@ -500,7 +508,8 @@ directories](#after-a-quorum-has-lost-its-log-directories) first.
     Do not run the `rm` of step 6, which removes the log. A new cluster gives up
     everything the cluster has committed: it holds none of it. Keep the old log
     directories, which hold the only copies, and never start a member of the new cluster
-    on one of them. From then on, start each member with its new command.
+    on one of them. Stop the old cluster's clients first, as "Prerequisites" says. From
+    then on, start each member with its new command.
   - `too-long`: the consensus module appended an entry longer than its own bound.
     That is a fault of Cavalry: report it, with the message.
 
@@ -684,7 +693,8 @@ directories](#after-a-quorum-has-lost-its-log-directories) first.
   it, and the cluster elects.
 
   If not, start the cluster again as a new cluster: stop every member, give every member
-  a new log directory, and start them together. That gives up the entries the cluster
+  a new log directory, stop the old cluster's clients as "Prerequisites" says, and start
+  the members together. That gives up the entries the cluster
   held from those first moments, and some or all of them can be committed and answered
   to a client. Keep the old log directories: one of them can hold the only copy. This
   page has no step yet that takes it back into a cluster. Never start a member of the
@@ -1022,8 +1032,9 @@ directories](#after-a-quorum-has-lost-its-log-directories) first.
     directories](#after-a-quorum-has-lost-its-log-directories) says, and in a new cluster
     the step of "A new cluster can elect no leader", above. If the directory stays lost,
     start the cluster again as a new cluster, every member on a new log directory, which
-    gives up what that leader held: everything the cluster committed. Keep the old log
-    directories, and never start a member of the new cluster on one of them.
+    gives up what that leader held: everything the cluster committed. Stop the old
+    cluster's clients first, as "Prerequisites" says. Keep the old log directories, and
+    never start a member of the new cluster on one of them.
   - When you have only now started a new cluster, every voter runs, none leads, and the
     first leader lost its log directory, or the recordings in it were deleted: do the
     step of "A new cluster can elect no leader", above.
@@ -1063,7 +1074,7 @@ directories](#after-a-quorum-has-lost-its-log-directories) first.
        up all. When a voter without this line has such a log, stop nothing, and keep
        every log directory: this version has no step for it. What is left is a new
        cluster, every member on a new log directory, which gives up everything that this
-       one committed.
+       one committed. Stop the old cluster's clients first, as "Prerequisites" says.
 
     Do not choose between the two steps by the positions. Two logs are compared by their
     last term first, and `cavalry doctor` cannot show that term for a member that has no
@@ -1081,7 +1092,8 @@ directories](#after-a-quorum-has-lost-its-log-directories) first.
     or of every voter's that is left when the log directories of the others are gone for
     good: every voter that runs prints this line, and nobody leads. Nothing ends that by
     itself. Start the cluster again as a new cluster, every member on a new log
-    directory, which gives up everything the cluster committed.
+    directory, which gives up everything the cluster committed. Stop the old cluster's
+    clients first, as "Prerequisites" says.
   - The only voter of a cluster leads with the log it has left, and prints this line from
     then on. A cluster of one member commits nothing, with this line or without it.
 
@@ -1125,7 +1137,8 @@ directories](#after-a-quorum-has-lost-its-log-directories) first.
     begins, take this choice and leave this member running: it gives up nothing that the
     cluster has committed.
   - Start the cluster again as a new cluster, to have three members: stop every member,
-    give every member a new log directory, and start them together. That gives up
+    give every member a new log directory, stop the old cluster's clients as
+    "Prerequisites" says, and start the members together. That gives up
     everything the cluster has committed: the new cluster holds none of it. Keep the
     old log directories, which hold the only copies, and never start a member of the
     new cluster on one of them.
@@ -1861,7 +1874,8 @@ that no other voter prints `WARN cluster.vote_floor`, as below.
   on an empty directory takes no leader before it has heard every other voter. Two ways
   are left. The cluster runs on as it is, and then no member may fail. Or you start a
   new cluster, every member on a new log directory, which gives up everything that this
-  one committed. Keep the old directories in both.
+  one committed. Stop the old cluster's clients first, as "Prerequisites" says. Keep the
+  old directories in both.
 - **It was done on more than one member.** First take each of them by itself through the
   case "The member was started again on the old directory", above, and count only those
   that it does not clear. When one is left, its case is yours. When more are left, stop
