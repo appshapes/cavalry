@@ -1188,12 +1188,17 @@ fn seeds(what: &str, broken: &'static str, runs: u64, first: bool) -> usize {
     let begin = number("SEARCH_SEED", 1);
     let runs = number("SEARCH_RUNS", runs);
     let mut found: BTreeMap<String, (usize, u64)> = BTreeMap::new();
+    let mut lost: BTreeMap<String, Vec<u64>> = BTreeMap::new();
     let (mut done, mut ends, mut red) = (0, 0, 0);
     for seed in begin..begin + runs {
         let (known, bad) = by_chance(seed, broken);
         done += 1;
         ends += usize::from(known);
         red += usize::from(!bad.is_empty());
+        if bad.iter().any(|fault| fault.contains("did not get the message whole")) {
+            let whole: Vec<&str> = bad.iter().map(String::as_str).collect();
+            lost.entry(whole.join(" | ")).or_default().push(seed);
+        }
         for fault in bad {
             found.entry(fault).or_insert((0, seed)).0 += 1;
         }
@@ -1205,12 +1210,145 @@ fn seeds(what: &str, broken: &'static str, runs: u64, first: bool) -> usize {
     for (fault, (times, seed)) in found {
         println!("{what}:   {times} x {fault}; first: seed {seed}");
     }
+    for (whole, seeds) in lost {
+        println!("{what}: LOST {} x {whole}; seeds {seeds:?}", seeds.len());
+    }
     red
 }
 
 #[test]
 fn several_publishers_by_chance() {
     assert_eq!(seeds("chance", "", 4_000, false), 0);
+}
+
+/// Ten times as many, in four parts.
+macro_rules! more {
+    ($($name:ident $begin:literal)*) => {
+        $(
+            #[test]
+            #[ignore = "ten thousand seeds"]
+            fn $name() {
+                let mut red = 0;
+                for seed in $begin..$begin + 10_000 {
+                    let (_, bad) = by_chance(seed, "");
+                    if !bad.is_empty() {
+                        red += 1;
+                        println!("more: seed {seed}: {bad:?}");
+                    }
+                }
+                println!("more: 10000 runs from seed {}, {red} red", $begin);
+                assert_eq!(red, 0);
+            }
+        )*
+    };
+}
+
+more! {
+    more_by_chance_1 10_001
+    more_by_chance_2 20_001
+    more_by_chance_3 30_001
+    more_by_chance_4 40_001
+}
+
+/// What becomes of one of two that stand in a claim at once.
+#[derive(Clone, Copy, Debug)]
+enum Fate {
+    /// It goes on after so many looks.
+    GoesOn(i64),
+    Dies(i64),
+    /// Its client closes, and its handle goes on at the end.
+    Closes(i64),
+    /// Its client closes, and its process dies a look later.
+    ClosesAndDies(i64),
+    /// Its client closes at the first look, and the handle goes on at this one.
+    ClosedAndGoesOn(i64),
+}
+
+/// Two publishers stand, each before one of its steps, and a third one that lives shares
+/// the stream or nobody does.
+fn two(stops: [usize; 2], fates: [Fate; 2], third: bool, broken: &'static str) -> Option<BTreeSet<String>> {
+    let name = format!("two-{:?}", std::thread::current().id());
+    let mut world = World::new(&name, false, broken);
+    world.add(192, 0, vec![Op::Offer(100), Op::Offer(50)], false);
+    while !world.actors[0].filled {
+        world.step(0);
+        world.pass(SECOND / 500);
+    }
+    world.add(0, 0, vec![Op::Claim(100, After::Commit), Op::Offer(50)], false);
+    while !world.actors[1].filled {
+        world.step(1);
+        world.pass(SECOND / 500);
+    }
+    if third {
+        world.share();
+    }
+    for (who, stop) in stops.into_iter().enumerate() {
+        for _ in 0..=stop {
+            world.step(who);
+        }
+        if matches!(world.actors[who].at, None | Some("rests")) {
+            return None;
+        }
+    }
+    for look in 0..22 {
+        for (who, fate) in fates.into_iter().enumerate() {
+            match fate {
+                Fate::GoesOn(at) if look >= at => world.step(who),
+                Fate::Dies(at) if look == at => world.kill(who),
+                Fate::Closes(at) if look == at => world.close_client(who),
+                Fate::ClosesAndDies(at) if look == at => world.close_client(who),
+                Fate::ClosesAndDies(at) if look == at + 1 => world.kill(who),
+                Fate::ClosedAndGoesOn(_) if look == 0 => world.close_client(who),
+                Fate::ClosedAndGoesOn(at) if look >= at => world.step(who),
+                _ => {}
+            }
+        }
+        world.pass(SECOND);
+        world.talk();
+    }
+    world.judge();
+    Some(world.findings())
+}
+
+/// Every two steps at which two publishers stand at once, and what becomes of them about
+/// the fifteenth look.
+#[test]
+fn two_that_stand_at_once() {
+    let mut found: BTreeMap<String, (usize, String)> = BTreeMap::new();
+    let (mut runs, mut red) = (0, 0);
+    let mut firsts = Vec::new();
+    for at in [0, 6, 12, 13, 14, 15, 16] {
+        firsts.extend([
+            Fate::Dies(at),
+            Fate::Closes(at),
+            Fate::ClosesAndDies(at),
+            Fate::ClosedAndGoesOn(at),
+        ]);
+    }
+    let seconds = [Fate::GoesOn(3), Fate::GoesOn(14), Fate::GoesOn(21), Fate::Dies(9), Fate::Closes(9)];
+    for third in [false, true] {
+        for swapped in [false, true] {
+            for (&a, &b) in firsts.iter().flat_map(|a| seconds.iter().map(move |b| (a, b))) {
+                let fates = if swapped { [b, a] } else { [a, b] };
+                for stops in (0..8).flat_map(|i| (0..8).map(move |j| [i, j])) {
+                    let Some(bad) = two(stops, fates, third, "") else {
+                        continue;
+                    };
+                    runs += 1;
+                    red += usize::from(!bad.is_empty());
+                    for fault in bad {
+                        let example = format!("steps {stops:?}, {fates:?}, third {third}");
+                        found.entry(fault).or_insert((0, example)).0 += 1;
+                    }
+                }
+            }
+        }
+    }
+    println!("two: {runs} runs, {red} red");
+    for (fault, (times, example)) in found {
+        println!("two:   {times} x {fault}; first: {example}");
+    }
+    assert_eq!(red, 0);
 }
 
 /// The search goes without `rule` and has to find a fault.
@@ -1261,6 +1399,7 @@ rules! {
     without_fifteen_looks_at_a_slot "fifteen looks at a slot"
     without_a_publisher_that_has_no_slot "no slot"
     without_a_new_count "a new count"
+    without_a_dead_holders_lock "a dead holder's lock"
 }
 
 /// One run, by `SEARCH_ONLY=<exclusive|shared|slotless>:<case>:<step>:<then>`.
