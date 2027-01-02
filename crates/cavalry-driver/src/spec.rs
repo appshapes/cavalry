@@ -95,6 +95,10 @@ pub const IPC_PUBLICATION_WINDOW: u32 = IPC_TERM_LENGTH / 2;
 /// How many clients the driver tracks: every client id it has not forgotten.
 pub const MAX_CLIENTS: usize = 256;
 
+/// How many clients may hold one open claim: those that the driver knows, and as many that
+/// have gone and whose locks it still tries (ADR 0233).
+pub const MAX_HOLDERS: usize = 2 * MAX_CLIENTS;
+
 /// How many publication registrations the driver holds, shared or not.
 pub const MAX_PUBLICATIONS: usize = 1024;
 

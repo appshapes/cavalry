@@ -1010,27 +1010,30 @@ impl LogBuffers {
         TermAppender::new(Arc::clone(&self.mapped))
     }
 
-    /// The appender of a publisher of client `client_id`, which takes a slot in a
-    /// the log: there it says where it may still write, so that the driver pads no place
-    /// of a publisher that lives. In an exclusive log it says so once, for as long as it
-    /// has the slot. With every slot taken it has none, and the driver takes it for one
-    /// that may write anywhere.
+    /// The appender of a publisher of client `client_id`, which takes a slot in the log:
+    /// there it says where it may still write, so that the driver pads no place of a
+    /// publisher that lives. In an exclusive log it says so once, for as long as it has the
+    /// slot. With every slot taken it has none, and the driver takes it for one that may
+    /// write anywhere.
     pub fn appender_of(
         &self,
         client_id: i64,
         registration_id: i64,
     ) -> Result<TermAppender, LogError> {
         let mut appender = TermAppender::new(Arc::clone(&self.mapped))?;
+        // No store for each message in the log that people choose for its speed: the word
+        // says for as long as the handle lives that its publisher may write.
+        let word = if appender.exclusive.is_some() {
+            0
+        } else {
+            NO_CLAIM
+        };
         let publishers = &self.mapped.meta().publishers;
         appender.own = publishers
             .iter()
-            .position(|cells| cells.take(client_id, registration_id));
+            .position(|cells| cells.take(client_id, registration_id, word));
         if appender.exclusive.is_none() {
             appender.slot = appender.own;
-        } else if let Some(cells) = publisher(&self.mapped, appender.own) {
-            // No store for each message in the log that people choose for its speed: the
-            // word says for as long as the handle lives that its publisher may write.
-            cells.enter(0);
         }
         Ok(appender)
     }

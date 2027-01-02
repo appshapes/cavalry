@@ -231,10 +231,11 @@ impl PublisherCells {
     }
 
     /// Takes the slot for the publisher that `registration_id` names, client `client_id`'s,
-    /// if it is empty. The word is stored again, since an earlier driver created it as 0.
-    /// The registration comes last: whoever finds it finds a slot that says where its
-    /// publisher may write, from its first claim on.
-    pub(crate) fn take(&self, client_id: i64, registration_id: i64) -> bool {
+    /// if it is empty, with `word` in it: [`NO_CLAIM`], or the position from which on the
+    /// publisher may write for as long as it has the slot. The registration comes last:
+    /// whoever finds it finds a slot that says where its publisher may write. A word stored
+    /// after it can be missed by a close, and the message after it then lies past the end.
+    pub(crate) fn take(&self, client_id: i64, registration_id: i64, word: i64) -> bool {
         let taken = self
             .client
             .compare_exchange(
@@ -245,7 +246,7 @@ impl PublisherCells {
             )
             .is_ok();
         if taken {
-            self.leave();
+            self.word.store(word, Ordering::Release);
             self.registration
                 .store(registration_id.wrapping_add(1), Ordering::Release);
         }
@@ -820,7 +821,7 @@ mod loom_tests {
             let tail = Arc::new(TailCells::zeroed());
             tail.store(Tail::pack(-5, 0));
             let slot = Arc::new(PublisherCells::empty());
-            assert!(slot.take(7, 7));
+            assert!(slot.take(7, 7, NO_CLAIM));
             let places = Arc::new([FrameCells::zeroed(), FrameCells::zeroed()]);
             let publisher = {
                 let (tail, slot, places) =
@@ -908,7 +909,7 @@ mod loom_tests {
                 let (tail, slot, place) =
                     (Arc::clone(&tail), Arc::clone(&slot), Arc::clone(&place));
                 thread::spawn(move || {
-                    assert!(slot.take(7, 9));
+                    assert!(slot.take(7, 9, NO_CLAIM));
                     slot.enter(0);
                     let before = tail.fetch_add(64);
                     let claimed = layout::claim_header(
@@ -950,6 +951,56 @@ mod loom_tests {
         a_slot_taken_beside_a_look(false);
     }
 
+    /// The first message of an exclusive publisher beside the close of its stream. The driver
+    /// says that the stream has ended, finds the publisher's registration in a slot, and
+    /// stores the end where no word says that it may write. The publisher stores its word
+    /// and looks whether the stream has ended. Each stores one place and loads the other's,
+    /// which release and acquire do not order, so each can miss the other. The word has to
+    /// be there before the registration is (ADR 0233).
+    fn an_exclusive_slot_taken_beside_a_close(word_first: bool) {
+        loom::model(move || {
+            let slot = Arc::new(PublisherCells::empty());
+            let tail = Arc::new(AtomicI64::new(0));
+            let state = Arc::new(AtomicI32::new(1));
+            let publisher = {
+                let (slot, tail, state) =
+                    (Arc::clone(&slot), Arc::clone(&tail), Arc::clone(&state));
+                thread::spawn(move || {
+                    if word_first {
+                        assert!(slot.take(7, 9, 0));
+                    } else {
+                        assert!(slot.take(7, 9, NO_CLAIM));
+                        slot.enter(0);
+                    }
+                    let sent = state.load(Ordering::Acquire) != ENDED;
+                    if sent {
+                        tail.store(64, Ordering::Release);
+                    }
+                    sent
+                })
+            };
+            state.store(ENDED, Ordering::Release);
+            let end = (slot.registration_id() == Some(9) && slot.word() == NO_CLAIM)
+                .then(|| tail.load(Ordering::Acquire));
+            let sent = publisher.join().unwrap();
+            assert!(
+                !sent || end.is_none_or(|end| end == 64),
+                "a message that was taken lies past the end"
+            );
+        });
+    }
+
+    #[test]
+    fn an_exclusive_slot_says_that_its_publisher_writes_before_whose_it_is() {
+        an_exclusive_slot_taken_beside_a_close(true);
+    }
+
+    #[test]
+    #[should_panic(expected = "a message that was taken lies past the end")]
+    fn an_exclusive_slot_that_says_so_afterwards_loses_a_message() {
+        an_exclusive_slot_taken_beside_a_close(false);
+    }
+
     /// A slot that one publisher gives back and another takes, beside a driver that looks
     /// at the first one's place: the first has committed there, so the driver finds the
     /// place committed whenever it finds the word gone or the second one's. The second's
@@ -962,7 +1013,7 @@ mod loom_tests {
             tail.store(Tail::pack(-5, 0));
             let slot = Arc::new(PublisherCells::empty());
             let place = Arc::new(FrameCells::zeroed());
-            assert!(slot.take(7, 7));
+            assert!(slot.take(7, 7, NO_CLAIM));
             let first = {
                 let (tail, slot, place) =
                     (Arc::clone(&tail), Arc::clone(&slot), Arc::clone(&place));
@@ -984,7 +1035,7 @@ mod loom_tests {
             let second = {
                 let (tail, slot) = (Arc::clone(&tail), Arc::clone(&slot));
                 thread::spawn(move || {
-                    if slot.take(8, 8) {
+                    if slot.take(8, 8, NO_CLAIM) {
                         slot.enter(64);
                         tail.fetch_add(64);
                         // In its claim until the end: the word is there.
@@ -1165,7 +1216,7 @@ mod loom_tests {
             tail.store(Tail::pack(-5, 0));
             let slot = Arc::new(PublisherCells::empty());
             let places = Arc::new([FrameCells::zeroed(), FrameCells::zeroed()]);
-            assert!(slot.take(7, 7));
+            assert!(slot.take(7, 7, NO_CLAIM));
             let publisher = {
                 let (tail, slot, places) =
                     (Arc::clone(&tail), Arc::clone(&slot), Arc::clone(&places));

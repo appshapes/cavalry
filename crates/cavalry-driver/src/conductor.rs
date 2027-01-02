@@ -6532,8 +6532,7 @@ impl Conductor {
     /// slots. Returns those that are dead, and whether each had gone before. Never for a
     /// message.
     fn give_up_dead_holders(&mut self, index: usize, now: i64) -> Vec<(i64, bool)> {
-        // At most the clients that the driver knows, those that have gone among them.
-        let mut holders = Vec::with_capacity(self.gone.len() + self.clients.len());
+        let mut holders = Vec::with_capacity(spec::MAX_HOLDERS);
         let publication = &self.publications[index];
         let known = self.clients.iter().filter(|client| client.locks);
         holders.extend(
@@ -6554,9 +6553,10 @@ impl Conductor {
             if !matches!(self.try_client_lock(&path), LockTry::Taken) {
                 return false;
             }
-            if gone {
-                self.forget_publishers_of(client_id);
-            } else {
+            // First, while the driver knows that it is dead: the list of the clients that
+            // have gone can be full, and one without a place there counts as alive.
+            self.forget_publishers_of(client_id);
+            if !gone {
                 self.give_up_client(client_id, now);
             }
             true
@@ -16418,6 +16418,44 @@ mod replay {
             .add_publication(CLIENT, 4, STREAM, IPC_CHANNEL, false, now);
         assert_eq!(h.conductor.publications.len(), 2);
         assert_eq!(h.conductor.without_slot.entries.len(), 1);
+    }
+
+    /// As many clients as the driver can know, those that have gone among them, may hold one
+    /// claim, and all are dead. Each lock is tried once, the list of them keeps its size,
+    /// and none of them stands in the way of anything afterwards: the list of the clients
+    /// that have gone has no room for the later ones, and the driver knows that they are
+    /// dead all the same.
+    #[test]
+    fn holders_of_a_claim_are_bounded() {
+        let mut h = Harness::new("holders-full");
+        h.conductor.term_length = cavalry_shm::log::layout::MIN_TERM_LENGTH;
+        let now = h.now;
+        h.conductor
+            .add_publication(CLIENT, 1, STREAM, IPC_CHANNEL, false, now);
+        let clients = i64::try_from(spec::MAX_CLIENTS).expect("small");
+        for client_id in 10_000..10_000 + 2 * clients {
+            let lock = living(&mut h, client_id);
+            h.conductor.without_slot.add(
+                1,
+                Registration {
+                    client_id,
+                    correlation_id: client_id,
+                },
+            );
+            if client_id < 10_000 + clients {
+                h.conductor.remove_client(client_id, now);
+            }
+            drop(lock);
+        }
+        assert_eq!(h.conductor.gone.len(), spec::MAX_CLIENTS);
+        assert_eq!(h.conductor.clients.len(), spec::MAX_CLIENTS);
+        h.conductor.without_slot.first_look(1);
+        let dead = h.conductor.give_up_dead_holders(0, now);
+        assert_eq!(dead.len(), spec::MAX_HOLDERS);
+        assert_eq!(dead.capacity(), spec::MAX_HOLDERS, "it did not grow");
+        assert!(h.conductor.clients.is_empty());
+        let left = &h.conductor.without_slot.entries;
+        assert!(left.iter().all(|entry| entry.client_id == CLIENT));
     }
 
     /// Two publishers of one client, one after the other without a slot, and neither for
