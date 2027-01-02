@@ -16,6 +16,10 @@
 //! outlives the run that started it. A log is lost mostly while another voter holds all
 //! that was committed, so that there is something to lose.
 //!
+//! Half of the rounds begin with a planned episode: the schedule in which an emptied voter
+//! counts a report older than the entry, with its steps now and then left out and its
+//! waits drawn. Moves drawn one by one do not put its eight steps in a row.
+//!
 //! At the end of a seed every fault is taken away and the cluster has to go on.
 //!
 //! `PROMISE_SEARCH_FROM` and `PROMISE_SEARCH_COUNT` name other seeds, and
@@ -88,6 +92,10 @@ struct Ran {
     late: u32,
     losses: u32,
     still: Option<Still>,
+    /// What each member was at the end, where the cluster stood still.
+    members: Vec<String>,
+    /// How many planned episodes were run.
+    planned: u32,
 }
 
 struct Hunt {
@@ -104,6 +112,7 @@ struct Hunt {
     moves: Vec<String>,
     late: u32,
     losses: u32,
+    planned: u32,
     /// An entry is offered at one step in so many.
     offers: u64,
 }
@@ -143,6 +152,7 @@ impl Hunt {
             moves: Vec::new(),
             late: 0,
             losses: 0,
+            planned: 0,
             offers,
         }
     }
@@ -363,6 +373,198 @@ impl Hunt {
         }
     }
 
+    /// Whether a step of a planned episode is made: most are, and leaving one out now and
+    /// then makes the schedules beside the planned one.
+    fn does(&mut self) -> bool {
+        !self.draw.one_in(12)
+    }
+
+    fn note(&mut self, what: String) {
+        let at = self.c.time_ms();
+        self.moves.push(format!("{at} planned: {what}"));
+    }
+
+    fn burst(&mut self) {
+        for _ in 0..2 + self.draw.below(8) {
+            self.offer();
+        }
+    }
+
+    fn lose_directory(&mut self, id: i32) {
+        self.losses += 1;
+        self.p.wipe(&mut self.c, id);
+        if !self.emptied.contains(&id) {
+            self.emptied.push(id);
+        }
+        self.note(format!("{id} loses its directory"));
+    }
+
+    /// The leader and the other voters, in an order of the seed's.
+    fn cast(&mut self) -> Option<(i32, Vec<i32>)> {
+        let leader = self.c.leader()?;
+        let mut rest: Vec<i32> = self.voters.iter().copied().collect();
+        rest.retain(|&id| id != leader);
+        for at in (1..rest.len()).rev() {
+            let bound = u64::try_from(at + 1).expect("a short list");
+            let with = usize::try_from(self.draw.below(bound)).expect("an index");
+            rest.swap(at, with);
+        }
+        Some((leader, rest))
+    }
+
+    /// An emptied voter counts what another said before that one held the entry (the
+    /// schedule of work item 908, with no late message). Returns whether no promise is
+    /// broken.
+    fn an_aged_report(&mut self) -> bool {
+        let Some((m, rest)) = self.cast() else {
+            return true;
+        };
+        self.planned += 1;
+        let (h, k, behind) = (rest[0], rest[1], rest[2..].to_vec());
+        self.note(format!("an aged report: leads {m}, holds {h}, emptied {k}"));
+        for &id in &behind {
+            if self.does() {
+                self.c.cut(id);
+            }
+        }
+        if self.does() {
+            self.c.cut_one_way(m, h);
+        }
+        self.burst();
+        let after = 50 + self.draw.below(300);
+        if !self.run(after) {
+            return false;
+        }
+        if self.does() {
+            self.c.cut_between(m, k);
+        }
+        self.lose_directory(k);
+        let heard = self.draw.pick(&[30, 100, 400, 400, 1_000]);
+        if !self.run(heard) {
+            return false;
+        }
+        if self.does() {
+            self.c.cut_one_way(h, k);
+        }
+        self.c.heal_between(m, h);
+        if !self.wait(When::Committed, 8_000) {
+            return false;
+        }
+        if self.draw.one_in(6) {
+            self.c.heal_between(h, k);
+        }
+        let after = self.draw.pick(&[0, 1, 5, 50, 300]);
+        if !self.run(after) {
+            return false;
+        }
+        if self.does() {
+            self.c.cut(h);
+        }
+        self.lose_directory(m);
+        self.c.heal_between(m, k);
+        for &id in &behind {
+            if self.does() {
+                self.c.heal(id);
+            }
+        }
+        self.goes_on()
+    }
+
+    /// A report that a voter sent before it held the entry arrives after the leader that
+    /// committed it lost its log.
+    fn a_late_report(&mut self) -> bool {
+        let Some((l, rest)) = self.cast() else {
+            return true;
+        };
+        self.planned += 1;
+        let (h, behind) = (rest[0], rest[1..].to_vec());
+        self.note(format!("a late report: leads {l}, holds {h}"));
+        if let Some((from, to)) = self.held.take() {
+            self.c.release_stream(from, to);
+        }
+        self.c.hold_stream(h, l);
+        if self.does() {
+            self.c.restart(h);
+        }
+        let held = self.draw.pick(&[5, 20, 20, 100]);
+        if !self.run(held) {
+            return false;
+        }
+        let keep = 1 + usize::try_from(self.draw.below(4)).expect("a few");
+        self.c.make_late(h, l, keep);
+        for _ in 0..90 {
+            if settled(&self.c, &self.ids) {
+                break;
+            }
+            if !self.run(1_000) {
+                return false;
+            }
+        }
+        // One of three may fall behind, and two of five.
+        for &id in &behind[..behind.len() / 2 + behind.len() % 2] {
+            if self.does() {
+                self.c.cut(id);
+            }
+        }
+        self.burst();
+        if !self.wait(When::Committed, 2_000) || !self.run(500) {
+            return false;
+        }
+        if self.does() {
+            self.c.cut(h);
+        }
+        self.lose_directory(l);
+        for &id in &behind {
+            self.c.heal(id);
+        }
+        let after = self.draw.pick(&[1, 20, 200, 500, 2_000]);
+        if !self.run(after) {
+            return false;
+        }
+        while self.c.late_messages().count() > 0 && self.c.deliver_late(0) {
+            self.late += 1;
+            if !self.run(1) {
+                return false;
+            }
+        }
+        self.goes_on()
+    }
+
+    /// Waits for a leader and has it commit, while the member that holds all is away.
+    fn goes_on(&mut self) -> bool {
+        for _ in 0..90 {
+            if self.c.leader().is_some() {
+                break;
+            }
+            if !self.run(1_000) {
+                return false;
+            }
+        }
+        for _ in 0..3 {
+            self.burst();
+            if !self.run(700) {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn members(&self) -> Vec<String> {
+        let all = self.ids.iter().filter_map(|&id| {
+            let member = self.c.member(id)?;
+            Some(format!(
+                "{id} {:?} {:?} term {} log {:?} floor {} unheard {}",
+                member.role(),
+                member.election_state(),
+                member.leadership_term_id(),
+                self.c.append_position(id),
+                member.vote_floor(),
+                member.voters_unheard()
+            ))
+        });
+        all.collect()
+    }
+
     fn all_right(&mut self) {
         if let Some((from, to)) = self.held.take() {
             self.c.release_stream(from, to);
@@ -444,6 +646,20 @@ impl Hunt {
         }
         let rounds = 1 + self.draw.below(3);
         for _ in 0..rounds {
+            if self.draw.one_in(2) {
+                let late = self.late_moves && self.draw.one_in(2);
+                let went = if late {
+                    self.a_late_report()
+                } else {
+                    self.an_aged_report()
+                };
+                if !went {
+                    return None;
+                }
+                if self.draw.one_in(2) {
+                    continue;
+                }
+            }
             for _ in 0..4 + self.draw.below(14) {
                 let when = self.draw.pick(&[
                     When::Now,
@@ -494,6 +710,7 @@ impl Hunt {
 fn hunt(seed: u64, late: bool) -> Ran {
     let mut hunt = Hunt::new(seed, late);
     let still = hunt.hunt();
+    let members = still.map_or_else(Vec::new, |_| hunt.members());
     let mut allowed = BTreeMap::new();
     for finding in hunt.p.findings().iter().filter(|it| !it.broken()) {
         *allowed.entry(finding.kind).or_default() += 1;
@@ -508,6 +725,8 @@ fn hunt(seed: u64, late: bool) -> Ran {
         at_stake: hunt.p.at_stake(),
         late: hunt.late,
         losses: hunt.losses,
+        planned: hunt.planned,
+        members,
         still,
     }
 }
@@ -550,7 +769,7 @@ fn search(late: bool) {
             .collect()
     });
     ran.sort_by_key(|it| it.0);
-    let (mut at_stake, mut lates, mut losses) = (0, 0, 0);
+    let (mut at_stake, mut lates, mut losses, mut planned) = (0, 0, 0, 0);
     let mut kinds: BTreeMap<Kind, Vec<u64>> = BTreeMap::new();
     let mut allowed: BTreeMap<Kind, u32> = BTreeMap::new();
     let mut still: BTreeMap<Still, Vec<u64>> = BTreeMap::new();
@@ -559,11 +778,16 @@ fn search(late: bool) {
         at_stake += u32::from(it.at_stake > 0);
         lates += it.late;
         losses += it.losses;
+        planned += it.planned;
         for (&kind, count) in &it.allowed {
             *allowed.entry(kind).or_default() += count;
         }
         if let Some(why) = it.still {
-            still.entry(why).or_default().push(*seed);
+            let seeds = still.entry(why).or_default();
+            seeds.push(*seed);
+            if u64::try_from(seeds.len()).expect("a count") <= show {
+                println!("seed {seed} stood still, {why:?}: {:#?}", it.members);
+            }
         }
         if let Some((kind, text)) = &it.broken {
             kinds.entry(*kind).or_default().push(*seed);
@@ -578,7 +802,7 @@ fn search(late: bool) {
     }
     println!(
         "{count} seeds from {from}, late messages {late}: {at_stake} had something to lose, \
-         {losses} logs lost, {lates} late messages read, {:.1} s",
+         {losses} logs lost, {planned} planned episodes, {lates} late messages read, {:.1} s",
         started.elapsed().as_secs_f32()
     );
     println!("  broken, by seed: {kinds:?}");
