@@ -79,9 +79,28 @@ enum When {
 /// Why a seed's run did not go on once every fault was gone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Still {
+    /// A quorum of the voters lost their logs, and each of them holds nothing or a vote
+    /// floor: the cluster waits for a person (`docs/how-to/run-a-cluster.md`, "After a
+    /// quorum has lost its log directories").
+    QuorumLost,
+    /// A voter whose log is empty passes the leader over: it heard a later term named in
+    /// this election. A start of it ends the wait.
+    LaterTermHeard,
+    /// A member refuses to cut what it was told is committed, which the leader lacks.
+    RefusesToCut,
+    /// None of these, and so a fault.
     NoLeader,
     NothingCommitted,
     NotJoined,
+}
+
+impl Still {
+    fn explained(self) -> bool {
+        matches!(
+            self,
+            Self::QuorumLost | Self::LaterTermHeard | Self::RefusesToCut
+        )
+    }
 }
 
 struct Ran {
@@ -596,7 +615,16 @@ impl Hunt {
             }
         }
         if self.c.leader().is_none() {
-            return Some(Still::NoLeader);
+            let without = self.voters.iter().filter(|&&id| {
+                self.c.append_position(id) == Some(0)
+                    || self.c.member(id).is_some_and(|it| it.vote_floor() >= 0)
+            });
+            let lost = without.count() > self.voters.len() / 2;
+            return Some(if lost {
+                Still::QuorumLost
+            } else {
+                Still::NoLeader
+            });
         }
         let past = self.p.highest_told();
         self.entry = 0;
@@ -616,6 +644,7 @@ impl Hunt {
                 break;
             }
         }
+        let before: Vec<_> = ids.iter().map(|&id| self.c.counts(id)).collect();
         if !self.run(2_000) {
             return None;
         }
@@ -627,7 +656,27 @@ impl Hunt {
         if !committed {
             return Some(Still::NothingCommitted);
         }
-        (!settled(&self.c, &ids)).then_some(Still::NotJoined)
+        if settled(&self.c, &ids) {
+            return None;
+        }
+        // Why each member that has not joined has not. One without a reason is the fault.
+        let mut why = None;
+        for (&id, was) in ids.iter().zip(before) {
+            if self.c.election_state(id) == Some(ElectionState::Closed) {
+                continue;
+            }
+            let (Some(was), Some(is)) = (was, self.c.counts(id)) else {
+                return Some(Still::NotJoined);
+            };
+            why = Some(if is.leaders_withheld > was.leaders_withheld {
+                Still::LaterTermHeard
+            } else if is.truncations_refused > was.truncations_refused {
+                Still::RefusesToCut
+            } else {
+                return Some(Still::NotJoined);
+            });
+        }
+        Some(why.unwrap_or(Still::NotJoined))
     }
 
     fn hunt(&mut self) -> Option<Still> {
@@ -785,7 +834,7 @@ fn search(late: bool) {
         if let Some(why) = it.still {
             let seeds = still.entry(why).or_default();
             seeds.push(*seed);
-            if u64::try_from(seeds.len()).expect("a count") <= show {
+            if !why.explained() && u64::try_from(seeds.len()).expect("a count") <= show {
                 println!("seed {seed} stood still, {why:?}: {:#?}", it.members);
             }
         }
@@ -809,65 +858,6 @@ fn search(late: bool) {
     println!("  allowed: {allowed:?}");
     println!("  stood still at the end, by seed: {still:?}");
     assert!(kinds.is_empty(), "a promise is broken: {kinds:?}");
-}
-
-/// Diagnosis, not for the tree: what each seed did that left a voter out.
-#[test]
-#[ignore = "a diagnosis"]
-fn zz_who_is_left_out() {
-    for (seed, late) in [(611, false), (395, false), (1266, false), (304, true)] {
-        let mut hunt = Hunt::new(seed, late);
-        let still = hunt.hunt();
-        println!("seed {seed} late {late}: {still:?}");
-        for what in &hunt.moves {
-            println!("    {what}");
-        }
-        for round in 0..1 {
-            println!("  {round} at {}: {:#?}", hunt.c.time_ms(), hunt.members());
-            let leader = hunt.c.leader().unwrap_or(0);
-            for &id in &hunt.ids {
-                println!(
-                    "    replays {leader} to {id}: {}, held {} and {}",
-                    hunt.c.replays_on_offer(leader, id),
-                    hunt.c.held_stream_count(leader, id),
-                    hunt.c.held_stream_count(id, leader)
-                );
-            }
-            let before: Vec<_> = hunt.ids.iter().map(|&id| hunt.c.counts(id)).collect();
-            hunt.run(60_000);
-            for (&id, was) in hunt.ids.iter().zip(before) {
-                let (was, is) = (was.expect("a member"), hunt.c.counts(id).expect("a member"));
-                println!(
-                    "    {id} in 60 s: leaders withheld {}, leadership terms ignored {}, \
-                     replications {}, unavailable {}, truncations refused {}, mismatches {}, \
-                     ballots lost {}",
-                    is.leaders_withheld - was.leaders_withheld,
-                    is.leadership_terms_ignored - was.leadership_terms_ignored,
-                    is.log_replications - was.log_replications,
-                    is.log_replications_unavailable - was.log_replications_unavailable,
-                    is.truncations_refused - was.truncations_refused,
-                    is.join_position_mismatches - was.join_position_mismatches,
-                    is.ballots_lost - was.ballots_lost,
-                );
-            }
-        }
-        let out = hunt
-            .ids
-            .iter()
-            .copied()
-            .find(|&id| hunt.c.election_state(id) != Some(ElectionState::Closed));
-        if let Some(id) = out {
-            hunt.c.restart(id);
-            hunt.run(30_000);
-            println!("  after a start of {id}: {:#?}", hunt.members());
-            if let Some(leader) = hunt.c.leader() {
-                hunt.c.restart(leader);
-                hunt.run(60_000);
-                println!(
-                    "  after a start of the leader {leader}: {:#?}",
-                    hunt.members()
-                );
-            }
-        }
-    }
+    still.retain(|why, _| !why.explained());
+    assert!(still.is_empty(), "a cluster stands still: {still:?}");
 }
