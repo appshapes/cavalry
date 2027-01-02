@@ -1389,16 +1389,28 @@ set that owner's word.
   removed subscription, a client keeps the subscription's registration id until it
   has read the driver's answer to its `remove subscription`, `operation success` or
   an error: the driver announces nothing for the subscription after that answer. An
-  `add subscription` whose answer the client never read leaves the driver with a
-  subscription that the client does not know, and the records of its images are held
-  until the client has gone.
+  `add subscription` that the client stopped waiting for, at the response timeout, may
+  still be registered by the driver. The client keeps its registration id until it reads
+  the driver's answer to the add. An error ends it there. After `subscription ready` the
+  client sends `remove subscription`, and from then on the subscription is a removed one
+  (ADR 0236).
 
 A client sends `remove subscription` and `remove counter` after the handles they
 concern are given up. A client that is closed sends neither, nor `remove publication`:
 the driver removed everything of it when it closed or was timed out, and drops a
 command that names a client that has gone ("The driver directory"). A client that
 finds itself closed between the look and the command sends a command that the driver
-drops. It stores nothing into a record and lets no record go. A handle on a record belongs to one thread at a time, and is not
+drops. It stores nothing into a record and lets no record go.
+
+A `remove subscription` or a `remove publication` that finds no room on the command ring is
+sent when there is room. An `add publication` or an `add exclusive publication` that the
+client stopped waiting for, or whose log it could not open, is removed once the driver has
+answered that it is ready (ADR 0236). Until the driver has read such a remove, the
+publication does not end for its subscribers, and the subscription holds its publishers back
+as one that reads nothing. A `remove counter` that finds no room is not sent again: the
+counter stays until the client closes.
+
+A handle on a record belongs to one thread at a time, and is not
 copied. A caller of the C ABI that uses a handle from a second thread while the first
 closes it has broken that, and the fault is the caller's (`spec/c-abi.md`). So has a
 process that the client's process forked and that closes, drops or polls what it

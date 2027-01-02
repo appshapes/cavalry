@@ -289,3 +289,4 @@ page, before the four, is the book's root, `index.html`, which says what each ki
 - [0229. Have a voter with an empty log wait for every other voter, whatever term it stores](decisions/0229-have-a-voter-with-an-empty-log-wait-for-every-other-voter.md)
 - [0231. Have a leader record its own publication alone](decisions/0231-have-a-leader-record-its-own-publication-alone.md)
 - [0232. Hand a reader no message of a term that is not its position's](decisions/0232-hand-a-reader-no-message-of-a-term-that-is-not-its-positions.md)
+- [0236. Have a client remove what it added and no handle can remove](decisions/0236-have-a-client-remove-what-it-added-and-no-handle-can-remove.md)
