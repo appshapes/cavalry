@@ -86,7 +86,9 @@ them after the beta.
   the counters a service adds for its member, as a warning when the leader holds
   timers, which a service that has stopped told it of, and as a note when it holds
   none (`cluster-no-service`; ADR 0167); a leader that lost its quorum (`cluster-quorum-lost`); a
-  commit position behind the leader's own append position (`cluster-commit-waits`);
+  commit position behind the leader's own append position (`cluster-commit-waits`); a
+  leader whose recording of its log its driver is not making
+  (`cluster-leader-not-recorded`; ADR 0231);
   and, with each counter's own doctor sentence from `counters.toml`, consensus messages
   the member rejected, as from a member of another version
   (`cluster.messages_rejected`), a leader it stopped hearing
