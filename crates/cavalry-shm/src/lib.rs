@@ -27,5 +27,17 @@ macro_rules! step {
     };
 }
 pub(crate) use step;
+
+/// Whether the search goes without a rule; never in a build without it.
+macro_rules! broken {
+    ($rule:expr) => {{
+        #[cfg(cavalry_steps)]
+        let broken = crate::steps::broken($rule);
+        #[cfg(not(cavalry_steps))]
+        let broken = false;
+        broken
+    }};
+}
+pub(crate) use broken;
 // What the two ring layouts share: the header, the record word, the trailer slots.
 pub(crate) mod ring;
