@@ -6,16 +6,16 @@
 #![allow(missing_docs)]
 
 use std::hint::{black_box, spin_loop};
-use std::sync::Barrier;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::*};
 use std::time::Instant;
 
 const SLOTS: usize = 4096;
 const FRAME: i64 = 64;
-/// Messages in one timed batch: many, so that the clock's own cost does not show.
-const BATCH: usize = 250;
-const ROUNDS: usize = 8_000;
-const WARM: usize = 800;
+/// Messages in one timed batch: enough that the clock's own cost is a part of a
+/// nanosecond a message, the same for each way.
+const BATCH: usize = 50;
+const ROUNDS: usize = 100_000;
+const WARM: usize = 5_000;
 
 const WAYS: [&str; 6] = [
     "today: two stores",
@@ -34,6 +34,22 @@ struct Frame {
 
 #[repr(C, align(128))]
 struct Line(AtomicI64);
+
+/// The publishers begin each batch together, and spin for it: one that is parked comes
+/// back after the other has finished.
+struct Gate {
+    publishers: i64,
+    arrived: Line,
+}
+
+impl Gate {
+    fn wait(&self) {
+        let round = self.arrived.0.fetch_add(1, AcqRel) / self.publishers;
+        while self.arrived.0.load(Acquire) < (round + 1) * self.publishers {
+            spin_loop();
+        }
+    }
+}
 
 struct Shared {
     frames: Vec<Frame>,
@@ -102,7 +118,7 @@ fn batch<const WAY: usize>(shared: &Shared, mine: &Line, tag: u64, paced: bool) 
     begin.elapsed().as_nanos() as f64 / BATCH as f64
 }
 
-fn publisher(shared: &Shared, gate: &Barrier, tag: u64, paced: bool) -> [Vec<f64>; 6] {
+fn publisher(shared: &Shared, gate: &Gate, tag: u64, paced: bool) -> [Vec<f64>; 6] {
     let mine = Line(AtomicI64::new(i64::MAX));
     let mut times: [Vec<f64>; 6] = Default::default();
     for round in 0..WARM + ROUNDS {
@@ -152,7 +168,10 @@ fn measure(publishers: usize, reader: bool) {
         read: Line(AtomicI64::new(0)),
         stop: AtomicBool::new(false),
     };
-    let gate = Barrier::new(publishers);
+    let gate = Gate {
+        publishers: publishers as i64,
+        arrived: Line(AtomicI64::new(0)),
+    };
     let (shared, gate) = (&shared, &gate);
     let times: Vec<[Vec<f64>; 6]> = std::thread::scope(|scope| {
         if reader {
@@ -173,17 +192,22 @@ fn measure(publishers: usize, reader: bool) {
             "no reader"
         }
     );
+    println!(
+        "  {:<24} {:>7} {:>7} {:>7} {:>8} {:>9}  ns a message, in batches of {BATCH}",
+        "", "p50", "p90", "p99", "p99.99", "max"
+    );
     for (way, name) in WAYS.iter().enumerate() {
         let mut ns: Vec<f64> = times.iter().flat_map(|t| t[way].iter().copied()).collect();
         ns.sort_by(f64::total_cmp);
         let at = |p: f64| ns[((ns.len() - 1) as f64 * p) as usize];
         println!(
-            "  {name:<24} p10 {:6.1}  p50 {:6.1}  p90 {:6.1}  p99 {:7.1}  ns a message, {} batches of {BATCH}",
-            at(0.1),
+            "  {name:<24} {:7.1} {:7.1} {:7.1} {:8.1} {:9.1}  {} messages",
             at(0.5),
             at(0.9),
             at(0.99),
-            ns.len()
+            at(0.9999),
+            at(1.0),
+            ns.len() * BATCH
         );
     }
 }
