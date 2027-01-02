@@ -93,8 +93,8 @@ head is released (ADR 0018).
 A producer writes a record in place:
 
 1. It loads the consumer heartbeat with an acquire load: −1 is `driver-closed`, and a
-   value older than the driver timeout is `driver-timeout`; nothing is written either
-   way. It loads the head cache position with an acquire load.
+   value older than the driver timeout, on the clock reading the producer was given, is
+   `driver-timeout`; nothing is written either way. It loads the head cache position with an acquire load.
 2. It loads the tail position with an acquire load. A tail that is not a multiple of 8 or
    is below the head cache is `tail`, and nothing is written.
 3. If the aligned length is more than capacity − (tail − head cache), it loads the head
@@ -221,8 +221,10 @@ producer slower than it has already been timed out as a client.
 
 The consumer stores its epoch clock, the host's wall clock, in the consumer heartbeat
 with a release store at least once per heartbeat interval, and stores −1 when it closes.
-A producer loads it before it claims (step 1) and takes its age from its own epoch
-clock. The intervals are the driver's to specify, with the clock each is measured on
+A producer loads it before it claims (step 1) and takes its age from a clock reading its
+client gives it: the client's epoch clock for the one command of a connect, and after
+that a reading the client makes from how long it has seen the heartbeat stand, so that a
+step of the host's clock refuses no command of an open client (ADR 0226). The intervals are the driver's to specify, with the clock each is measured on
 and what a step of the host's clock does to the heartbeat's age
 (`spec/client-protocol.md`, "Liveness and timeouts"). A client that finds
 `driver-closed` or `driver-timeout` reports it to its caller and closes.

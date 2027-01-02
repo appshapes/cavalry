@@ -18,7 +18,7 @@ use cavalry_shm::command_ring::Producer;
 use cavalry_shm::log::{Action, LogBuffers, LogError, Positions, TermReader};
 use cavalry_shm::spsc;
 
-use crate::conductor::{Shared, epoch_time};
+use crate::conductor::Shared;
 use crate::error::ClientError;
 
 /// How many image events may wait for a subscription between two polls.
@@ -1042,11 +1042,11 @@ impl Subscription {
         };
         let sent = command.write(&mut self.scratch).is_ok_and(|length| {
             self.removal.store(correlation_id, Ordering::Release);
-            self.producer
+            self.shared
                 .write(
+                    &mut self.producer,
                     command.command_type() as i32,
                     &self.scratch[..length],
-                    epoch_time(),
                 )
                 .is_ok()
         });
