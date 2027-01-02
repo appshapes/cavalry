@@ -7,7 +7,8 @@
 //! on it.
 //!
 //! The **nano clock** is for an interval one process measures by itself: every timeout
-//! but the driver timeout. It never goes back and a step of the host's clock does not
+//! but the driver timeout of a reader that looks at the heartbeat once (ADR 0226). It
+//! never goes back and a step of the host's clock does not
 //! move it. Its readings count from the process's first reading, so they mean nothing to
 //! another process, and one stored where an epoch time belongs is decades old, which
 //! every check of a heartbeat refuses.

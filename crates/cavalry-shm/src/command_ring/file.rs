@@ -412,8 +412,9 @@ impl Producer {
     }
 
     /// Claims a record for a message of `length` bytes and type `type_id`, with
-    /// `now_nanos` the client's epoch clock for the heartbeat check: the message is written
-    /// in place through [`Claim::body`] and published by [`Claim::commit`]. A type below
+    /// `now_nanos` the clock reading the heartbeat's age is taken from, which an open client
+    /// makes from how long it has seen the heartbeat stand (`spec/client-protocol.md`,
+    /// "Liveness and timeouts"; ADR 0226): the message is written in place through [`Claim::body`] and published by [`Claim::commit`]. A type below
     /// 1 is [`CommandRingError::Type`] and a message over
     /// [`Producer::max_message_length`] is [`CommandRingError::Message`], both before
     /// anything is read; a closed or stopped driver is [`CommandRingError::DriverClosed`]
