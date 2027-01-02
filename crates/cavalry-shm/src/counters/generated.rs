@@ -29,7 +29,7 @@ pub const LOG_BUFFER_REJECTED_POSITION: CounterId = CounterId(6);
 /// `log_buffer.rejected_tail`, a static counter: Tail counters the driver found inconsistent with the active term count and refused to use; the publication is closed (ADR 0010).
 pub const LOG_BUFFER_REJECTED_TAIL: CounterId = CounterId(7);
 
-/// `log_buffer.rejected_frame`, a static counter: Frames a subscriber found outside spec/frame.md's bounds in a term and reported; nothing after such a frame is delivered on that image.
+/// `log_buffer.rejected_frame`, a static counter: Frames that a reader of the driver's own, the sender, a recording or a replay, found in a log or a recording and rejected by a check of spec/frame.md; nothing from such a frame on is sent, recorded or replayed. A frame that a subscriber rejects is counted by its client, in client.rejected_frames (ADR 0232).
 pub const LOG_BUFFER_REJECTED_FRAME: CounterId = CounterId(8);
 
 /// `command_ring.unblocked`, a static counter: Padding records the driver wrote over a claim in the command ring that a client made and did not commit within the unblock timeout (spec/command-ring.md, Unblocking).
@@ -650,6 +650,9 @@ pub const CLUSTER_COMMITTED_BYTES_GIVEN_UP: CounterId = CounterId(223);
 /// `cluster.log_recordings_turned_away`, a client counter: Recordings that one cluster member turned away as it began to lead: its driver started each of the log publication of an earlier run of the member, whose process was killed less than the client liveness timeout before, in place of the member's own (spec/cluster.md, The log; ADR 0231); key: member id (i32), little-endian; label text: the member id in decimal.
 pub const CLUSTER_LOG_RECORDINGS_TURNED_AWAY: CounterId = CounterId(224);
 
+/// `client.rejected_frames`, a client counter: Reads of one client's subscriptions that failed, each of which ended its image with a fault to the program: a frame that a check of spec/frame.md rejected, or a log that was cleaned or written again while the handler ran (spec/log-buffer.md, A reader the driver no longer counts; ADR 0232). The client's conductor adds this counter at the first such read and not before, so most clients have none, and stores the count with a release store; key: client id (i64), little-endian. The driver frees the counter when the client closes or is timed out, and a client that was timed out can add none: client.timed_out is the count of those.
+pub const CLIENT_REJECTED_FRAMES: CounterId = CounterId(228);
+
 /// Every entry of `counters.toml`, in the file's order.
 pub const COUNTERS: &[CounterDef] = &[
     CounterDef {
@@ -721,7 +724,7 @@ pub const COUNTERS: &[CounterDef] = &[
         name: "log_buffer.rejected_frame",
         kind: Kind::Counter,
         scope: Scope::Static,
-        doc: "Frames a subscriber found outside spec/frame.md's bounds in a term and reported; nothing after such a frame is delivered on that image.",
+        doc: "Frames that a reader of the driver's own, the sender, a recording or a replay, found in a log or a recording and rejected by a check of spec/frame.md; nothing from such a frame on is sent, recorded or replayed. A frame that a subscriber rejects is counted by its client, in client.rejected_frames (ADR 0232).",
         doctor: "A publisher wrote a corrupt frame, or a term was overwritten: check publication.unblocked and the driver's log for the publication.",
     },
     CounterDef {
@@ -762,7 +765,14 @@ pub const COUNTERS: &[CounterDef] = &[
         kind: Kind::Counter,
         scope: Scope::Static,
         doc: "Clients the driver timed out because no command of theirs arrived within the client liveness timeout; their publications and subscriptions were removed and a client timeout event sent (spec/client-protocol.md, Liveness and timeouts).",
-        doctor: "A client stopped sending keepalives: it is stuck, paused under a debugger, or its conductor thread died. Its own driver timeout closes it. Find the process by the client id in the client timeout event and look at what stopped its conductor.",
+        doctor: concat!(
+            "A client stopped sending keepalives: it is stuck, paused under a debugger, or its conductor thread died. Its own driver timeout closes it. Find the process by the client id in the client timeout event and look at what stopped its conductor. A process that was only stopped, and is continued, has to connect again. A poll of its old client can still come first: where the log went on without it, the poll delivers nothing of the later messages and ends the image with the reason term, or with overwritten when it was stopped inside its handler, and then what that poll delivered is in doubt; see ",
+            cavalry_proto::doc_url!(
+                "reference/log-buffer",
+                "a-reader-the-driver-no-longer-counts"
+            ),
+            "."
+        ),
     },
     CounterDef {
         id: CLIENT_PROTOCOL_REJECTED_COMMAND,
@@ -2501,5 +2511,17 @@ pub const COUNTERS: &[CounterDef] = &[
         scope: Scope::Client,
         doc: "Recordings that one cluster member turned away as it began to lead: its driver started each of the log publication of an earlier run of the member, whose process was killed less than the client liveness timeout before, in place of the member's own (spec/cluster.md, The log; ADR 0231); key: member id (i32), little-endian; label text: the member id in decimal.",
         doctor: "This member's process was killed while it led and was started again within 10 s, beside a driver that ran on. The member asked again until it had the recording of its own log, so there is nothing to act on. If the count rises at each start, find what kills the member's process: each kill of a leader is an election. The count does not fall until the member starts again.",
+    },
+    CounterDef {
+        id: CLIENT_REJECTED_FRAMES,
+        name: "client.rejected_frames",
+        kind: Kind::Counter,
+        scope: Scope::Client,
+        doc: "Reads of one client's subscriptions that failed, each of which ended its image with a fault to the program: a frame that a check of spec/frame.md rejected, or a log that was cleaned or written again while the handler ran (spec/log-buffer.md, A reader the driver no longer counts; ADR 0232). The client's conductor adds this counter at the first such read and not before, so most clients have none, and stores the count with a release store; key: client id (i64), little-endian. The driver frees the counter when the client closes or is timed out, and a client that was timed out can add none: client.timed_out is the count of those.",
+        doctor: concat!(
+            "A subscriber of this client met a frame that it must not deliver, and ended that image with a fault, which names the session, the position and the reason: look for it in that client's program. Nothing from that position on was delivered, except with the reason overwritten, where what the same poll had delivered is in doubt. With version or type, the publisher runs another Cavalry release: start the driver and its clients from one release. With length, or with term from a client that was never stopped, a program wrote into the log what the page forbids, a faulty binding most likely: find the publisher by the session, and stop it. With term or overwritten from a client that was stopped for a while, the log went on without it: connect again; see ",
+            cavalry_proto::doc_url!("reference/log-buffer", "what-a-reader-rejects"),
+            "."
+        ),
     },
 ];

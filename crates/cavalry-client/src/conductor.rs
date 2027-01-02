@@ -13,15 +13,18 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI32, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicI64, AtomicU64, Ordering};
 use std::time::Duration;
 
 use cavalry_proto::client_protocol::{Command, Event};
 use cavalry_shm::broadcast::{BroadcastError, Receiver};
 use cavalry_shm::command_ring::layout::DRIVER_CLOSED;
 use cavalry_shm::command_ring::{CommandRing, CommandRingError, Producer};
+use cavalry_shm::counters::CounterId;
 use cavalry_shm::counters::CountersWriter;
-use cavalry_shm::counters::generated::{CLIENT_CONDUCTOR_PARKS_OVERDUE, SUBSCRIPTION_POSITION};
+use cavalry_shm::counters::generated::{
+    CLIENT_CONDUCTOR_PARKS_OVERDUE, CLIENT_REJECTED_FRAMES, SUBSCRIPTION_POSITION,
+};
 
 use crate::owned::Owned as Counter;
 use cavalry_shm::log::{LogBuffers, LogDirectory, LogError};
@@ -175,6 +178,9 @@ pub(crate) struct Shared {
     /// ([`Shared::write`]).
     heartbeat: AtomicI64,
     heartbeat_stood: AtomicI64,
+    /// The reads of this client's subscriptions that failed (ADR 0232), which the
+    /// conductor publishes in a counter of the client's own.
+    rejected_frames: AtomicU64,
     /// The client's lock, where it could take one. Everything of the client that can
     /// store into a counter holds this state, so the lock is let go when the last of
     /// them is dropped (`spec/client-protocol.md`, "The records a client writes").
@@ -205,6 +211,7 @@ impl Shared {
             pending: AtomicI64::new(NO_PENDING),
             heartbeat: AtomicI64::new(heartbeat),
             heartbeat_stood: AtomicI64::new(age.max(0)),
+            rejected_frames: AtomicU64::new(0),
             lock,
         }
     }
@@ -269,6 +276,12 @@ impl Shared {
             }
             written => written,
         }
+    }
+
+    /// Counts one read that failed, from the thread that polls: on the path of a fault
+    /// alone, and never on a message's.
+    pub(crate) fn count_rejected_frame(&self) {
+        self.rejected_frames.fetch_add(1, Ordering::Release);
     }
 
     /// The user's thread names the command it waits on before it sends it, and clears
@@ -427,11 +440,20 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-/// The count of overdue parks as the conductor has published it (ADR 0177): nothing
-/// until the first one, then a counter of the client's own that the conductor adds
-/// with `add counter`, as any client adds one (ADR 0062), and stores the count in.
-enum OverduePublished {
-    /// No park was overdue yet: the client has no counter for it.
+/// A count that the conductor publishes in a counter of the client's own, which it adds
+/// itself with `add counter`, as any client adds one (ADR 0062), the first time the
+/// count is above 0: the overdue parks (ADR 0177) and the reads that failed (ADR 0232).
+struct Own {
+    /// The counter, by its definition in `counters.toml`.
+    id: CounterId,
+    /// Its name there, which begins its label.
+    name: &'static str,
+    published: Published,
+}
+
+/// How far a count of [`Own`] is published.
+enum Published {
+    /// Nothing was counted yet: the client has no counter for it.
     None,
     /// `add counter` was sent with this correlation id, and its answer has not come.
     Asked(i64),
@@ -442,6 +464,16 @@ enum OverduePublished {
     /// conductor does not ask again. A record the driver gave and this client could
     /// not open stays the client's until its close, as every counter of a client does.
     Refused,
+}
+
+impl Own {
+    fn new(id: CounterId, name: &'static str) -> Self {
+        Self {
+            id,
+            name,
+            published: Published::None,
+        }
+    }
 }
 
 /// The conductor's state: its own producer on the ring, the one receiver on the
@@ -465,7 +497,9 @@ pub(crate) struct Conductor {
     /// What this conductor shares with the client's watch, where the client has one.
     pair: Option<Arc<Pair>>,
     /// The count of overdue parks as published.
-    overdue: OverduePublished,
+    overdue: Own,
+    /// The count of reads that failed as published.
+    rejected: Own,
     /// The client's nano clock at the last look at the consumer heartbeat.
     last_look: i64,
 }
@@ -475,13 +509,13 @@ pub(crate) struct Conductor {
 /// refusal, after which the count stays in the process. Every other event is left as
 /// it is, and is decoded here only while that answer is awaited.
 fn own_answer(
-    overdue: &mut OverduePublished,
+    own: &mut Own,
     counters: &CountersWriter,
     shared: &Arc<Shared>,
     type_id: i32,
     message: &[u8],
 ) {
-    let OverduePublished::Asked(asked) = *overdue else {
+    let Published::Asked(asked) = own.published else {
         return;
     };
     match Event::parse(type_id, message) {
@@ -489,21 +523,19 @@ fn own_answer(
             correlation_id,
             counter_id,
         }) if correlation_id == asked => {
-            *overdue = match u32::try_from(counter_id)
+            own.published = match u32::try_from(counter_id)
                 .ok()
                 .and_then(|id| counters.counter(id).ok())
             {
-                Some(counter) => {
-                    OverduePublished::Counter(Counter::new(counter, Arc::clone(shared)), 0)
-                }
-                None => OverduePublished::Refused,
+                Some(counter) => Published::Counter(Counter::new(counter, Arc::clone(shared)), 0),
+                None => Published::Refused,
             };
         }
         Ok(Event::Error {
             offending_correlation_id,
             ..
         }) if offending_correlation_id == asked => {
-            *overdue = OverduePublished::Refused;
+            own.published = Published::Refused;
         }
         _ => {}
     }
@@ -541,7 +573,11 @@ impl Conductor {
             client_id,
             scratch: vec![0u8; COMMAND_SCRATCH],
             pair: None,
-            overdue: OverduePublished::None,
+            overdue: Own::new(
+                CLIENT_CONDUCTOR_PARKS_OVERDUE,
+                "client.conductor_parks_overdue",
+            ),
+            rejected: Own::new(CLIENT_REJECTED_FRAMES, "client.rejected_frames"),
             last_look: nano_time(),
         }
     }
@@ -585,8 +621,11 @@ impl Conductor {
                 }
             };
             if let Some(pair) = &pair {
-                self.publish_overdue(pair);
+                let total = pair.parks_overdue.load(Ordering::Acquire);
+                self.publish(|conductor| &mut conductor.overdue, total);
             }
+            let total = self.shared.rejected_frames.load(Ordering::Acquire);
+            self.publish(|conductor| &mut conductor.rejected, total);
             if work == 0 {
                 if let Some(pair) = &pair {
                     pair.conductor_looks(now, &mut counted);
@@ -598,29 +637,34 @@ impl Conductor {
         }
     }
 
-    /// Publishes the count of overdue parks when it has moved: one load and one
-    /// compare on a pass where it has not. The first time, the conductor adds the
-    /// client's counter for it, and stores the count once the driver has answered.
-    fn publish_overdue(&mut self, pair: &Pair) {
-        let total = pair.parks_overdue.load(Ordering::Acquire);
-        match &mut self.overdue {
+    /// Publishes `total`, a count of the client's own, when it has moved: one compare on a
+    /// pass where it has not. The first time, the conductor adds the client's counter for
+    /// it, and stores the count once the driver has answered.
+    fn publish(&mut self, own: impl Fn(&mut Self) -> &mut Own, total: u64) {
+        let closed = self.shared.closed().is_some();
+        let Own {
+            id,
+            name,
+            ref mut published,
+        } = *own(self);
+        match published {
             // Not once the client is closed: a command after its `client close` would
             // read to the driver as a new client's first.
-            OverduePublished::None if total > 0 && self.shared.closed().is_none() => {
+            Published::None if total > 0 && !closed => {
                 let correlation_id = self.producer.next_correlation_id();
                 let key = self.client_id.to_le_bytes();
                 let mut label = [0u8; 64];
                 let label = {
                     use std::io::Write;
                     let mut rest = &mut label[..];
-                    let _ = write!(rest, "client.conductor_parks_overdue {}", self.client_id);
+                    let _ = write!(rest, "{name} {}", self.client_id);
                     let used = 64 - rest.len();
                     &label[..used]
                 };
                 let command = Command::AddCounter {
                     client_id: self.client_id,
                     correlation_id,
-                    type_id: CLIENT_CONDUCTOR_PARKS_OVERDUE.0,
+                    type_id: id.0,
                     key: &key,
                     label,
                 };
@@ -637,10 +681,10 @@ impl Conductor {
                     )
                     .is_ok()
                 {
-                    self.overdue = OverduePublished::Asked(correlation_id);
+                    own(self).published = Published::Asked(correlation_id);
                 }
             }
-            OverduePublished::Counter(counter, stored) if *stored != total => {
+            Published::Counter(counter, stored) if *stored != total => {
                 counter.store_release(i64::try_from(total).unwrap_or(i64::MAX));
                 *stored = total;
             }
@@ -760,13 +804,15 @@ impl Conductor {
             let recordings = &self.recordings;
             let registrations = &mut self.registrations;
             let registry = &mut self.registry;
-            let overdue = &mut self.overdue;
+            let mut own = [&mut self.overdue, &mut self.rejected];
             let counters = &self.counters;
             let mut outcome = Ok(Outcome::Nothing);
             let got = self.receiver.receive(|type_id, message| {
-                // The answer to the conductor's own `add counter`, which is nobody's
-                // pending command and which `event` passes over (ADR 0177).
-                own_answer(overdue, counters, shared, type_id, message);
+                // The answer to an `add counter` of the conductor's own, which is
+                // nobody's pending command and which `event` passes over (ADR 0177).
+                for own in &mut own {
+                    own_answer(own, counters, shared, type_id, message);
+                }
                 // The driver's answer to a `remove subscription`, which is nobody's
                 // pending command either: its registration can be forgotten, since
                 // the driver announces nothing more for it (ADR 0179).

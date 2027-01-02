@@ -158,9 +158,10 @@ def main():
 
     # A log whose own image faults (ADR 0080). The log's replay plays into a log buffer of
     # its own, the one file that appears under the member's `publications/` when the log is
-    # opened. Before any poll of the log, the round changes one byte of the entry the
-    # replay wrote there, its frame's version, to one no reader accepts (spec/frame.md,
-    # "What a reader rejects"). The poll that reads the frame returns -1 with the fault,
+    # opened. Before any poll of the log, the round changes the term id of the entry the
+    # replay wrote there to the one three terms on, which is what a partition holds when
+    # the log went on without its reader (spec/log-buffer.md, "A reader the driver no
+    # longer counts"; ADR 0232). The poll that reads the frame returns -1 with the fault,
     # once; `fault()` answers it until the next poll; and `faulted()` answers it from that
     # poll on, the same code, session and position, whatever is polled after.
     publications = os.path.join(member_dir, "publications")
@@ -177,7 +178,8 @@ def main():
             if time.monotonic() > until:
                 fail(f"the replay wrote no frame at position 0 of {replayed[0]} within {WAIT_SECONDS:.0f} s")
             time.sleep(IDLE_SECONDS)
-        os.pwrite(replay_log.fileno(), bytes([9]), 4)   # the frame's version byte
+        term_id = int.from_bytes(os.pread(replay_log.fileno(), 4, 20), "little")
+        os.pwrite(replay_log.fileno(), ((term_id + 3) & 0xFFFF_FFFF).to_bytes(4, "little"), 20)
     delivered = []
     until = time.monotonic() + WAIT_SECONDS
     while True:

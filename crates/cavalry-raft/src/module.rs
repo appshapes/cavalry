@@ -4411,7 +4411,7 @@ mod refusal_tests {
         }
         let before = reads;
         assert_eq!(passed_over(Ok(7usize), &mut reads), Ok(7));
-        assert!(passed_over::<usize>(Err(image("frame")), &mut reads).is_err());
+        assert!(passed_over::<usize>(Err(image("version")), &mut reads).is_err());
         assert_eq!(reads.passed_since(&before), 0);
     }
 
@@ -4439,7 +4439,7 @@ mod refusal_tests {
             Fault::Image {
                 session_id: 4,
                 position: 4096,
-                reason: "frame",
+                reason: "version",
             },
             Fault::Closed,
         ] {
