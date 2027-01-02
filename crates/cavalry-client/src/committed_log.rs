@@ -676,8 +676,18 @@ impl CommittedLog {
     /// An image the driver refused names no session, so it is never one of these at
     /// once: [`Ending::refused`] holds it until the replay's image joins or the log
     /// ends without it (ADR 0190).
+    ///
+    /// Nor is an image that went before it was read to its end, this log's own included
+    /// (ADR 0220). A log is read to the member's commit position, so its image can go in
+    /// the ordinary way with entries past that left unread. The polls see that the image
+    /// has gone, and [`withdrawn_at`](Self::withdrawn_at) says whether entries below the
+    /// log's end were not delivered, and from where.
     fn is_own(&self, fault: &Fault) -> bool {
         match fault {
+            Fault::Image {
+                reason: Fault::UNREAD | Fault::END_NOT_SEEN,
+                ..
+            } => false,
             Fault::Image { session_id, .. } | Fault::ImagesFull { session_id } => {
                 *session_id == self.session_id
             }
