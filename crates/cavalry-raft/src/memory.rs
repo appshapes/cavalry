@@ -2027,7 +2027,11 @@ impl Cluster {
         }
     }
 
-    /// Lets a halted member run again.
+    /// Lets a halted member run again. However long it was halted, it still has the image
+    /// it had of a leader that runs, and takes what it missed from it at once. A host that
+    /// stopped for longer than the image liveness timeout can lose that image, and its
+    /// member then joins the log again and catches up by a replay. So a search that resumes
+    /// a member can show an entry as kept that a real cluster would not have.
     pub fn resume(&mut self, member: i32) {
         if let Some(disk) = self.disk_mut(member) {
             disk.halted_since_ns = None;
