@@ -284,7 +284,10 @@ others were found on 2027-01-01 and 2027-01-02.
   too, since an election compares the ends of the logs, and the end is still there. No
   sign shows such a log reliably while the member runs, so one that nobody knows of can
   cost committed entries later, when another member is stopped. [Before you stop a
-  member](../how-to/run-a-cluster.md#before-you-stop-a-member) has what to ask first.
+  member](../how-to/run-a-cluster.md#before-you-stop-a-member) has what to ask first. It
+  is shown in memory with three voters: one such cut was enough when the leader was
+  stopped while the third member was behind. The two elected without the last committed
+  entry, in every case tried, no counter of theirs said so, and the cluster went on.
   Work item 856 is to have the member see it. Never do any of these to a member's log
   directory. `cavalry record` refuses the first two where it can see that the log is a
   member's. It does not see it on a driver that records into a member's log directory

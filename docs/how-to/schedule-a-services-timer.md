@@ -196,8 +196,10 @@ shape: see "A service's timers" in the README of `clients/python`, `node`, `go`,
 - **A program prints `ended at position 256: code 102` and ends**, with its own
   position. A poll failed, and the program ends on a poll that fails. Code 102 is
   `CAVALRY_ERR_CLOSED`: the service's client is closed, as it is when the member's
-  driver stops. Start the member again, then the program. Any other code is in
-  [the C ABI's error codes](../reference/c-abi.md#error-codes).
+  driver stops. Start the member again, then the program. Do not start a member whose log
+  was cut at its end, or may have been ([When a recording of a member's log was
+  deleted](run-a-cluster.md#when-a-recording-of-a-members-log-was-deleted)). Any other
+  code is in [the C ABI's error codes](../reference/c-abi.md#error-codes).
 - **A schedule answers `CAVALRY_CLUSTER_TIMER_REFUSED`.** The service holds 1,024
   pending timers and the id is none of them. Keep the deadlines in the program's
   state and schedule one timer for the earliest, as this program does.

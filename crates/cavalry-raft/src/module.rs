@@ -125,19 +125,26 @@ const DOC_COPY: &str =
 /// What an operator does with a member whose log directory is lost (`spec/cluster.md`,
 /// "A member that lost its log"; ADR 0145), the words of each refusal that leaves a
 /// member out of the cluster for want of the log directory it had.
-const ON_A_NEW_LOG_DIRECTORY: &str = "start the member on a new log directory: it replicates \
+const ON_A_NEW_LOG_DIRECTORY: &str = concat!(
+    "start the member on a new log directory: it replicates \
      the log, and it withholds its vote and seeks no leadership until it has caught up past \
      the floor cluster.vote_floor holds and past its leader's answer, and joined its leader's \
      live log, which clears it. It takes \
      that leader only once it has heard every other member, so while one is stopped it \
      waits, and cluster.leaders_withheld rises: start the stopped member on the log \
-     directory it kept. It catches up only from a leader whose log begins at position 0. \
+     directory it kept, unless its log was cut at its end, or may have been (",
+    cavalry_proto::doc_url!(
+        "how-to/run-a-cluster",
+        "when-a-recording-of-a-members-log-was-deleted"
+    ),
+    "). It catches up only from a leader whose log begins at position 0. \
      Where no other member's log does, leave the member stopped: the cluster goes on while a \
      quorum of the others runs. To have every member again then, stop every member and \
      start the cluster again as \
      a new cluster, every member on a new log directory: that gives up everything the \
      cluster has committed. Keep the old log directories, which hold the only copies, and \
-     start no member of the new cluster on one of them";
+     start no member of the new cluster on one of them"
+);
 
 /// A poll's answer with an image the driver refused (ADR 0190), and with one that went
 /// before its stream was known to be read to its end ([`Fault::UNREAD`],

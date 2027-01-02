@@ -1765,7 +1765,9 @@ what it had read, and elects a leader without the entry. A voter that holds the 
 and comes back then refuses the new leader's cut, counted in
 `cluster.truncations_refused`, or cuts the entry, if it was started again. Where this
 page says that what a member cuts or drops was never committed, it holds but for these
-cases.
+cases. It does not hold either where a voter's log was cut outside this protocol and the
+voter does not know it: by a client's `truncate recording`, or because an older copy of
+its log directory was put back (ADR 0213).
 
 No clock bounds how late a message is read. An image ends 10 s after its last activity
 by the reading driver's clock, but a member reads its streams before its timers, and the

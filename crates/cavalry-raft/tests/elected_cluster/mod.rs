@@ -457,6 +457,20 @@ impl Safety {
         }
     }
 
+    /// Cuts the log of `member`, which is halted, to `position`
+    /// ([`Cluster::truncate_log_unseen`]). The last it knew as committed is forgotten, and
+    /// what it had appended is kept, as at [`Safety::delete_recordings`]. Every check of
+    /// the other members goes on.
+    pub fn truncate_log_unseen(&mut self, cluster: &mut Cluster, member: i32, position: i64) {
+        let appended = cluster.append_position(member).unwrap_or(0);
+        cluster.truncate_log_unseen(member, position);
+        if let Some(index) = self.ids.iter().position(|&id| id == member) {
+            self.last_commit[index] = 0;
+            self.appended_before_wipe[index] = self.appended_before_wipe[index].max(appended);
+            self.forget_applied(index);
+        }
+    }
+
     /// Steps until `done`, for at most `limit_ms`, and returns how many steps it took.
     pub fn run_until(
         &mut self,

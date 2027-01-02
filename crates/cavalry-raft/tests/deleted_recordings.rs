@@ -575,3 +575,249 @@ fn the_whole_voter_leads_two_longer_ones_that_withhold_only_once_both_start_anew
         }
     }
 }
+
+/// An entry the leader and one follower committed last. The cut and the deletion take it
+/// where the voter that is whole lacks it.
+const LAST: &[u8] = b"committed last";
+
+/// What each of three voters holds after one log was cut and the last recordings of
+/// another were deleted. The cut one never has all it acknowledged, and does not know it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Left {
+    /// The whole one holds every entry, and the two others less.
+    WholeHasAll,
+    /// The whole one was behind. [`BY_TWO`] is on the cut one alone.
+    CutHasMore,
+    /// The whole one was behind. [`BY_TWO`] is on the two others.
+    BothHaveMore,
+}
+
+/// Three voters, `cut`, `withholds` and `whole`, all started again after a cut that the
+/// first does not see ([`Cluster::truncate_log_unseen`]) and a deletion that the second
+/// does. None has run yet. What was committed can be gone with both, so nothing here runs
+/// under the check of [`Safety`].
+fn one_cut_one_withholds(left: Left, seed: u64) -> (Cluster, [i32; 3]) {
+    let mut safety = Safety::new(&[0, 1, 2]);
+    let (mut cluster, [leader, with, behind], end) = committed_by_two(seed, true, &mut safety);
+    cluster.end_recording(with);
+    let by_two = cluster.append_position(leader).expect("a log");
+    let last = cluster.offer(LAST).expect("the leader appends");
+    safety.run_until(&mut cluster, 2_000, "two commit", |cluster| {
+        [leader, with]
+            .iter()
+            .all(|&id| cluster.commit_position(id) >= Some(last))
+    });
+    let (cut, whole) = match left {
+        Left::WholeHasAll => (behind, leader),
+        Left::CutHasMore | Left::BothHaveMore => (leader, behind),
+    };
+    let (cut_to, delete_from) = match left {
+        Left::WholeHasAll => (end - 1, end),
+        Left::CutHasMore => (by_two, end),
+        Left::BothHaveMore => (by_two, by_two),
+    };
+    for id in 0..3 {
+        cluster.halt(id);
+    }
+    cluster.truncate_log_unseen(cut, cut_to);
+    cluster.delete_recordings_from(with, delete_from);
+    for id in 0..3 {
+        cluster.restart(id);
+    }
+    assert!(cluster.append_position(cut) <= Some(cut_to), "it is cut");
+    (cluster, [cut, with, whole])
+}
+
+/// The member of `ids` that leads, its election closed.
+fn leads_closed(cluster: &Cluster, ids: &[i32]) -> Option<i32> {
+    ids.iter().copied().find(|&id| {
+        cluster.role(id) == Some(Role::Leader)
+            && cluster.election_state(id) == Some(ElectionState::Closed)
+    })
+}
+
+/// Three voters run: one whose log was cut and that does not know it, one that withholds
+/// its vote, and one that is whole. The first and the last are a quorum and both vote, so
+/// they elect at once, the one with the longer log of the two. So the steps for a cluster
+/// without a leader are not for this state (`docs/how-to/run-a-cluster.md`). An entry that
+/// one of these two still held is on all three then.
+#[test]
+fn a_cut_voter_and_a_whole_one_elect_beside_one_that_withholds() {
+    for left in [Left::WholeHasAll, Left::CutHasMore, Left::BothHaveMore] {
+        for seed in 1..=20 {
+            let (mut cluster, [cut, with, whole]) = one_cut_one_withholds(left, seed);
+            let leader = leads_within(&mut cluster, 1_000);
+            let longer = if left == Left::WholeHasAll {
+                whole
+            } else {
+                cut
+            };
+            assert_eq!(leader, Some(longer), "{left:?}, seed {seed}");
+            all_commit_next(&mut cluster, seed);
+            for id in [cut, with, whole] {
+                let log = cluster.log(id);
+                assert!(
+                    holds(&log, BY_ALL) && holds(&log, BY_TWO),
+                    "{left:?}, seed {seed}: member {id}"
+                );
+                assert_eq!(holds(&log, LAST), left == Left::WholeHasAll);
+            }
+        }
+    }
+}
+
+/// The same three, and the cut one ran for a moment, or not at all, and was then stopped
+/// for good: it can have reported its cut end, voted, and led. Where the two others elect
+/// nobody in five minutes, the page's steps follow in their order: the cut one starts on a
+/// new log directory, and after five more minutes without a leader the one that withholds
+/// does too. The one that is whole leads then. Every entry that it held is on all three in
+/// the end, and they commit what comes next. What it lacked is given up, as the page says,
+/// and that is all that is: [`BY_TWO`], where only the kept directories still hold it.
+#[test]
+fn the_steps_after_a_cut_one_was_stopped_give_up_only_what_the_whole_one_lacks() {
+    for left in [Left::WholeHasAll, Left::CutHasMore, Left::BothHaveMore] {
+        // Runs without a leader, those that needed the second step, and those that gave
+        // an entry up.
+        let (mut without, mut second, mut gave_up) = (0, 0, 0);
+        for ran in [0, 100, 400] {
+            for seed in 1..=4 {
+                let name = format!("{left:?}, ran {ran} ms, seed {seed}");
+                let (mut cluster, [cut, with, whole]) = one_cut_one_withholds(left, seed);
+                cluster.run_ms(ran);
+                cluster.halt(cut);
+                let elected = (0..300_000).any(|_| {
+                    cluster.step();
+                    leads_closed(&cluster, &[with, whole]).is_some()
+                });
+                let held = cluster.log(whole);
+                assert!(holds(&held, BY_ALL), "{name}");
+                if !elected {
+                    without += 1;
+                    cluster.wipe(cut);
+                    if leads_within(&mut cluster, 300_000).is_none() {
+                        second += 1;
+                        cluster.wipe(with);
+                        assert!(leads_within(&mut cluster, 300_000).is_some(), "{name}");
+                    }
+                    assert_eq!(cluster.leader(), Some(whole), "{name}");
+                    gave_up += i32::from(!holds(&held, BY_TWO));
+                    all_commit_next(&mut cluster, seed);
+                    for id in [cut, with, whole] {
+                        let log = cluster.log(id);
+                        for entry in [BY_ALL, BY_TWO, LAST] {
+                            assert_eq!(holds(&log, entry), holds(&held, entry), "{name}: {id}");
+                        }
+                    }
+                }
+            }
+        }
+        println!(
+            "{left:?}: {without} of 12 without a leader, {second} took the second step, {gave_up} gave up an entry"
+        );
+        assert!(without > 0, "{left:?}: the state is made");
+        assert_eq!(second > 0, left == Left::BothHaveMore, "{left:?}");
+        assert_eq!(gave_up > 0, left != Left::WholeHasAll, "{left:?}");
+    }
+}
+
+/// Five voters. An entry is on the leader, on one whose log is then cut, and on one more:
+/// a quorum, and no more than that. The cut one stays stopped, with its directory kept. The
+/// four others hold every committed entry between them, so the one they elect has them all.
+/// Then the cut one is started on a new log directory, catches up, and all five commit what
+/// comes next. That is the one step that the page has for five voters
+/// (`docs/how-to/run-a-cluster.md`). Every check of [`Safety`] runs to the end.
+#[test]
+fn four_of_five_go_on_without_the_cut_one_and_it_comes_back_on_a_new_directory() {
+    for seed in 1..=4 {
+        for the_cut_one_led in [false, true] {
+            let ids = [0, 1, 2, 3, 4];
+            let mut safety = Safety::new(&ids);
+            let mut cluster = Cluster::with_election(&ids, seed).expect("the members");
+            safety.run_until(&mut cluster, 90_000, "a leader", |cluster| {
+                settled(cluster, &ids)
+            });
+            let leader = cluster.leader().expect("a leader");
+            let end = cluster.offer(BY_ALL).expect("the leader appends");
+            safety.run_until(&mut cluster, 5_000, "all commit", |cluster| {
+                ids.iter()
+                    .all(|&id| cluster.commit_position(id) >= Some(end))
+            });
+            let other = |n: i32| (leader + n) % 5;
+            for behind in [other(3), other(4)] {
+                cluster.halt(behind);
+            }
+            let last = cluster.offer(BY_TWO).expect("the leader appends");
+            safety.run_until(&mut cluster, 5_000, "three commit", |cluster| {
+                [leader, other(1), other(2)]
+                    .iter()
+                    .all(|&id| cluster.commit_position(id) >= Some(last))
+            });
+            let cut = if the_cut_one_led { leader } else { other(1) };
+            cluster.halt(cut);
+            safety.truncate_log_unseen(&mut cluster, cut, end);
+            let four: Vec<i32> = ids.iter().copied().filter(|&id| id != cut).collect();
+            for &id in &four {
+                safety.restart(&mut cluster, id);
+            }
+            safety.run_until(&mut cluster, 300_000, "the four elect", |cluster| {
+                settled(cluster, &four)
+            });
+            safety.wipe(&mut cluster, cut);
+            safety.run_until(&mut cluster, 90_000, "it has caught up", |cluster| {
+                settled(cluster, &ids) && cluster.member(cut).expect("a member").vote_floor() == -1
+            });
+            let next = cluster.offer(b"next").expect("the leader appends");
+            safety.run_until(&mut cluster, 20_000, "all five commit", |cluster| {
+                ids.iter()
+                    .all(|&id| cluster.commit_position(id) >= Some(next))
+            });
+            for id in ids {
+                let log = cluster.log(id);
+                assert!(
+                    holds(&log, BY_ALL) && holds(&log, BY_TWO),
+                    "seed {seed}: member {id}"
+                );
+            }
+        }
+    }
+}
+
+/// One cut that its member does not see is enough. The leader and a follower committed an
+/// entry, the follower's log is cut before it, and the leader is stopped. The two others
+/// elect without the entry, and nothing that they count says so: what the page calls the
+/// known limit (`docs/how-to/run-a-cluster.md`; work item 856). The stopped leader's log is
+/// the only copy, and its start cuts the entry from it. So the page has it copied first.
+/// Work item 856 turns this test around.
+#[test]
+fn one_unseen_cut_loses_an_entry_that_the_stopped_leaders_log_keeps_until_its_start() {
+    for seed in 1..=20 {
+        let mut safety = Safety::new(&[0, 1, 2]);
+        let (mut cluster, [leader, cut, behind], end) = committed_by_two(seed, true, &mut safety);
+        cluster.halt(leader);
+        cluster.halt(cut);
+        cluster.truncate_log_unseen(cut, end);
+        cluster.restart(cut);
+        cluster.resume(behind);
+        assert!(leads_within(&mut cluster, 30_000).is_some(), "seed {seed}");
+        for id in [cut, behind] {
+            assert!(!holds(&cluster.log(id), BY_TWO), "seed {seed}: {id}");
+            let counts = cluster.counts(id).expect("its counts");
+            assert_eq!(
+                [
+                    counts.votes_withheld,
+                    counts.log_truncations,
+                    counts.truncations_refused,
+                    counts.committed_bytes_given_up,
+                ],
+                [0; 4],
+                "seed {seed}: {id}"
+            );
+        }
+        assert!(holds(&cluster.log(leader), BY_TWO), "seed {seed}");
+        cluster.restart(leader);
+        all_commit_next(&mut cluster, seed);
+        for id in [leader, cut, behind] {
+            assert!(!holds(&cluster.log(id), BY_TWO), "seed {seed}: {id}");
+        }
+    }
+}

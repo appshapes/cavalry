@@ -5,4 +5,5 @@
   and what is none. The steps of an upgrade, of a promotion and of the other pages that
   stop a member link to it.
 - Where a member has not heard every voter, `cavalry doctor` says to start those that do not
-  run, and to restart none that does.
+  run, but none whose log was cut at its end or may have been, and to restart none that runs.
+  The refusal that sends a member to a new log directory says the same of a stopped member.

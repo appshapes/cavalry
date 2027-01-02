@@ -84,8 +84,10 @@ it ends.
   the member ([Upgrade a cluster one member at a time](upgrade-a-cluster.md)), or
   wait for the snapshot it asks for each 256 MiB of log.
 - **`member 1 went while the command read its counters`.** The member's process
-  stopped. Run `cavalry doctor` on its host, start the member again, and ask the
-  member that leads then.
+  stopped. Run `cavalry doctor` on its host, and start the member again, unless its log
+  was cut at its end, or may have been ([When a recording of a member's log was
+  deleted](run-a-cluster.md#when-a-recording-of-a-members-log-was-deleted)). Then ask the
+  member that leads.
 - **`member 1 stopped leading while the request waited, and the request was
   removed`.** Another member leads now, or the cluster is holding an election: the
   message says which, and names the leader when there is one. Ask that member.

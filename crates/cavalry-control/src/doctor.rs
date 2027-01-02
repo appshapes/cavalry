@@ -2448,8 +2448,10 @@ fn no_leader_message(member: &MemberCounters, state: i64, cluster: Option<&Clust
              the other {who}s in this election: such a member neither stands nor votes \
              until it has heard every {who}. So a new cluster elects no leader until each \
              {who} has started, and one whose first leader stopped before the others held \
-             any of its log waits for that one. Start each {who} that does not run, and restart none that does: a \
-             {who} that runs and is not heard does not reach this member."
+             any of its log waits for that one. Start each {who} that does not run, on the log \
+             directory it has, but none whose log was cut at its end, or may have been: read \
+             {DOC_MEMBERS_RECORDING_GONE} first. Restart none that runs: a {who} that runs and \
+             is not heard does not reach this member."
         ),
         _ => String::new(),
     };
@@ -8967,10 +8969,12 @@ mod tests {
             "{message}"
         );
         assert!(
-            message.contains(
-                "Start each member that does not run, and restart none that does: a member \
-                 that runs and is not heard does not reach this member."
-            ),
+            message.contains(&format!(
+                "Start each member that does not run, on the log directory it has, but none \
+                 whose log was cut at its end, or may have been: read \
+                 {DOC_MEMBERS_RECORDING_GONE} first. Restart none that runs: a member that \
+                 runs and is not heard does not reach this member."
+            )),
             "{message}"
         );
         let (_, findings) =
@@ -8982,6 +8986,119 @@ mod tests {
         let (_, findings) = cluster_findings_in("standby-waits", 0, Some(&cluster), &standby);
         let message = &no_leader(findings);
         assert!(!message.contains("Its log is empty"), "{message}");
+    }
+
+    /// The sentences of `text` that tell an operator to start members that do not run.
+    fn starts_the_stopped(text: &str) -> Vec<&str> {
+        let stopped = [
+            "stopped voter",
+            "stopped member",
+            "that do not run",
+            "that does not run",
+        ];
+        text.split_inclusive(". ")
+            .filter(|sentence| {
+                let sentence = sentence.to_lowercase();
+                sentence.contains("start ") && stopped.iter().any(|who| sentence.contains(who))
+            })
+            .collect()
+    }
+
+    /// A text that says of entries that they were never committed names the cases in which
+    /// they can have been: a voter that lost its log directory, and one whose log was cut
+    /// at its end and that does not know it (work items 856 and 950; CLAUDE.md, invariant 1).
+    /// The second is a run in memory, in `cavalry-raft`'s `deleted_recordings.rs`.
+    #[test]
+    fn no_text_says_that_entries_were_never_committed_without_the_cases_where_they_were() {
+        let mut say_it = Vec::new();
+        let mut without = Vec::new();
+        for def in COUNTERS {
+            if def.doctor.contains("never committed") {
+                say_it.push(def.name);
+                if !(def.doctor.contains("lost its log directory")
+                    && def.doctor.contains("was cut at its end"))
+                {
+                    without.push((def.name, def.doctor));
+                }
+            }
+        }
+        assert!(without.is_empty(), "{without:#?}");
+        assert_eq!(say_it, ["cluster.log_truncations"]);
+    }
+
+    /// Wherever doctor says to start the members that do not run, it says in the same
+    /// sentence which of them never to start, one whose log was cut at its end, and names
+    /// the section that has its steps: such a member votes without entries that it has
+    /// acknowledged, and a committed entry can be lost by its start (work item 950;
+    /// CLAUDE.md, invariant 1).
+    #[test]
+    fn no_text_says_to_start_a_stopped_member_without_the_exception_for_a_cut_log() {
+        let cluster = Cluster::of(Some(THREE_MEMBERS)).expect("the members string parses");
+        let waits = [
+            (CLUSTER_ROLE, 0),
+            (CLUSTER_ELECTION_STATE, 1),
+            (CLUSTER_LEADER_MEMBER_ID, -1),
+            (CLUSTER_APPEND_POSITION, 0),
+            (CLUSTER_VOTERS_UNHEARD, 1),
+            (CLUSTER_VOTE_FLOOR, 0),
+            (CLUSTER_VOTES_WITHHELD, 1),
+            (CLUSTER_LEADERS_WITHHELD, 1),
+        ];
+        let (_, findings) = cluster_findings_in("unheard-exception", 0, Some(&cluster), &waits);
+        // A counter's text is printed whole, so that the exception is not what is cut off.
+        for counter in [
+            CLUSTER_VOTE_FLOOR,
+            CLUSTER_VOTES_WITHHELD,
+            CLUSTER_LEADERS_WITHHELD,
+        ] {
+            let def = COUNTERS
+                .iter()
+                .find(|def| def.id == counter)
+                .expect("a counter");
+            assert!(
+                findings
+                    .iter()
+                    .any(|finding| finding.check == def.name
+                        && finding.message.ends_with(def.doctor)),
+                "{}: {findings:#?}",
+                def.name
+            );
+        }
+        let mut texts: Vec<(&str, String)> = COUNTERS
+            .iter()
+            .map(|def| (def.name, def.doctor.to_string()))
+            .collect();
+        texts.extend(
+            findings
+                .into_iter()
+                .filter(|finding| finding.check == "cluster-no-leader")
+                .map(|finding| (finding.check, finding.message)),
+        );
+        let mut say_it = Vec::new();
+        let mut without = Vec::new();
+        for (name, text) in &texts {
+            for sentence in starts_the_stopped(text) {
+                say_it.push(*name);
+                if !sentence.contains("cut at its end, or may have been")
+                    || !(text.contains("When a recording of a member's log was deleted")
+                        || text.contains(DOC_MEMBERS_RECORDING_GONE))
+                {
+                    without.push((*name, sentence));
+                }
+            }
+        }
+        assert_eq!(
+            say_it,
+            [
+                "cluster.vote_floor",
+                "cluster.votes_withheld",
+                "cluster.leaders_withheld",
+                "cluster.voters_unheard",
+                "cluster-no-leader",
+            ],
+            "the texts that say it, so that a new one is read here too"
+        );
+        assert!(without.is_empty(), "{without:#?}");
     }
 
     /// A member that has no leader is told where its election stands, why it began,

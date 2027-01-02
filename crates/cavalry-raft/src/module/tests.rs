@@ -5557,3 +5557,20 @@ fn a_leader_takes_a_control_toggle_only_between_its_own_snapshots() {
     toggle.close();
     command.close().expect("the command's client closes");
 }
+
+/// The refusal that sends a member to a new log directory has the operator start a stopped
+/// member too, and says in the same sentence which one never to start: one whose log was
+/// cut at its end votes without entries that it has acknowledged (work item 950; CLAUDE.md,
+/// invariant 1).
+#[test]
+fn the_step_to_a_new_log_directory_starts_no_member_whose_log_was_cut() {
+    let sentence = ON_A_NEW_LOG_DIRECTORY
+        .split(". ")
+        .find(|sentence| sentence.contains("start the stopped member"))
+        .expect("the sentence that starts the stopped member");
+    assert!(
+        sentence.contains("cut at its end, or may have been")
+            && sentence.contains("when-a-recording-of-a-members-log-was-deleted"),
+        "{sentence}"
+    );
+}

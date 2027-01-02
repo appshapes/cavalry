@@ -2183,6 +2183,30 @@ impl Cluster {
         }
     }
 
+    /// Cuts the member's log to the entries that end at or below `position`, and leaves
+    /// nothing behind that names what is gone: call it while the member is halted, and
+    /// start it again with [`Cluster::restart`]. That start takes the log as it is,
+    /// reports the cut end and stores no vote floor.
+    ///
+    /// A log is shortened in three ways here, because a member learns of each in another
+    /// way. A truncation on a leader's word is its own, and it knows what it cut. After
+    /// [`Cluster::delete_recordings_from`] its start finds recordings missing that its
+    /// list names, and it withholds its vote. After this one it learns nothing. It stands
+    /// for `truncate recording` of the log's last recording by something other than the
+    /// member, and for the log's end when an older copy of the directory is put back. Such
+    /// a copy brings an older record of terms and candidate term back too, and here both
+    /// stay as they were. It does not stand for files removed by hand: a member whose
+    /// files went still counts them in the end that it reports.
+    pub fn truncate_log_unseen(&mut self, member: i32, position: i64) {
+        if let Some(disk) = self.disk_mut(member) {
+            disk.log.retain(|entry| entry.position_after <= position);
+            let end = disk.log.last().map_or(0, |entry| entry.position_after);
+            disk.recording_ends.retain(|&start| start < end);
+            disk.received = disk.received.min(end);
+            disk.synced = disk.synced.min(end);
+        }
+    }
+
     /// Makes the member's next `times` truncations of its log fault `at` the step it
     /// names, as a driver that refuses a command, or does not answer it in time,
     /// leaves one (ADR 0148). Each truncation that faults cuts the member's log and its

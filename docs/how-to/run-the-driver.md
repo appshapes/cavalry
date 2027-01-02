@@ -133,6 +133,11 @@ reports it running with a new pid.
   again, and the second look is right. A client that connects in that moment is refused
   with `driver-timeout` for the same reason, and its second try is right too. A client
   that is open already stays open. No counter shows such a step yet (work item 285).
+  A process or a container that was frozen for more than ten seconds together with its
+  driver, and runs on, looks the same to `cavalry doctor`, and the second look is right
+  there too. But then the driver can drop a client that is open, when it reads its
+  clients' last commands before the client has sent its next one. `client.timed_out`
+  counts it, and the program has to connect again (work item 946).
 - **A warning per counter.** Every static counter with a non-empty `doctor` text in
   `counters.toml` is reported when it is above 0, with that text, which says what the
   operator does next; [the counters reference](../reference/counters.md) lists them.
