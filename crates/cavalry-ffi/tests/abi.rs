@@ -824,6 +824,58 @@ fn a_closed_client_answers_closed_on_every_handle() {
     driver.close().expect("the driver closes");
 }
 
+/// An image that goes with a message unread is −1 with code 124 at the next poll, with
+/// the image's session, the reader's position and a message that names both; the poll
+/// after it goes on (`spec/c-abi.md`, "Error codes"; ADR 0220).
+#[test]
+fn an_image_that_goes_unread_has_its_code_its_position_and_its_message() {
+    let mut setup = Setup::new("image-went");
+    setup.publish(b"one");
+    setup.receive(1);
+    let position = setup.publish(b"two") - 64;
+    let session_id = setup.received[0].session_id;
+    // SAFETY: the handle is closed once, here: the close of NULL in the drop is refused.
+    unsafe { assert_eq!(cavalry_publication_close(setup.publication), 0) };
+    setup.publication = ptr::null_mut();
+    // The driver removes the log after it has withdrawn the image, the publication linger
+    // of 5 s after the close; the second more is for the client's conductor.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let logs = setup._dir.path().join("publications");
+    while std::fs::read_dir(&logs).map_or(0, Iterator::count) > 0 {
+        assert!(std::time::Instant::now() < deadline, "the log stays");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    assert_eq!(setup.poll(10), -1);
+    assert_eq!(cavalry_errcode(), CAVALRY_ERR_FAULT_IMAGE_UNREAD);
+    let message = errmsg();
+    for part in [
+        format!("session {session_id}"),
+        format!("from position {position} on"),
+        "an-image-that-goes".to_string(),
+    ] {
+        assert!(message.contains(&part), "{part:?} in {message:?}");
+    }
+    let mut fault = cavalry_fault_t {
+        code: 0,
+        session_id: 0,
+        position: 0,
+    };
+    // SAFETY: a live handle and a struct of this test's.
+    unsafe {
+        assert_eq!(
+            cavalry_subscription_fault(setup.subscription, &mut fault),
+            0
+        )
+    };
+    assert_eq!(
+        (fault.code, fault.session_id, fault.position),
+        (CAVALRY_ERR_FAULT_IMAGE_UNREAD, session_id, position)
+    );
+    assert_eq!(setup.received.len(), 1, "nothing unread was handed over");
+    assert_eq!(setup.poll(10), 0, "{}", errmsg());
+}
+
 #[test]
 fn a_recording_and_a_replay_cross_the_abi() {
     let mut setup = Setup::new("replay");

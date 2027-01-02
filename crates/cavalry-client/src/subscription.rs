@@ -6,6 +6,7 @@
 //! the start of each poll, and hands a mapping back through a second queue when its image
 //! goes, so that the poll never opens or unmaps a file.
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
@@ -22,6 +23,15 @@ use crate::error::ClientError;
 
 /// How many image events may wait for a subscription between two polls.
 pub(crate) const IMAGE_QUEUE: usize = 64;
+
+/// How many faults of images may wait for the polls that return them, one each: room
+/// for every image a subscription holds. At the bound a poll leaves the next event in
+/// its queue (ADR 0220).
+const FAULT_LIST: usize = MAX_IMAGES;
+
+/// How many terms a log has, so how many reads take a reader past the padding at its
+/// position, whichever term it stands in.
+const TERMS: usize = 3;
 
 /// How many retired mappings may wait for the conductor to drop them.
 pub(crate) const RETIRE_QUEUE: usize = 64;
@@ -154,13 +164,20 @@ pub enum Fault {
     /// (`spec/client-protocol.md`, "Events"; ADR 0078). Frames its publisher published
     /// after the join, if any, were not delivered to this subscription, and this fault
     /// is their report. The subscription and its client go on.
+    ///
+    /// With [`Fault::UNREAD`] or [`Fault::END_NOT_SEEN`] no check failed: the driver
+    /// withdrew the image before its stream was known to be read to its end (ADR 0220).
+    /// An image that went with no fault was read to its end once a poll has returned no
+    /// fault.
     Image {
         /// The image's session id.
         session_id: i32,
-        /// The reader's position when the check failed; `NULL_POSITION`, −1, for an
-        /// image that was [`Fault::GONE`], which had no reader.
+        /// The reader's position when the check failed or the image went;
+        /// `NULL_POSITION`, −1, for an image that was [`Fault::GONE`], which had no
+        /// reader.
         position: i64,
-        /// The check that failed, as the log page names it.
+        /// The check that failed, as the log page names it, or one of this type's three
+        /// constants.
         reason: &'static str,
     },
     /// The subscription holds [`MAX_IMAGES`] images and the driver announced another; it
@@ -208,9 +225,19 @@ impl Fault {
     /// delivered (ADR 0220).
     pub const END_NOT_SEEN: &'static str = "end-not-seen";
 
-    /// The fault's name: `image`, `images-full`, `image-refused` or `closed`.
-    pub const fn reason(&self) -> &'static str {
+    /// The fault's name: `image`, `images-full`, `image-refused` or `closed`, and for an
+    /// image that went before its stream was read to its end `image-unread` or
+    /// `image-end-not-seen`.
+    pub fn reason(&self) -> &'static str {
         match self {
+            Fault::Image {
+                reason: Fault::UNREAD,
+                ..
+            } => "image-unread",
+            Fault::Image {
+                reason: Fault::END_NOT_SEEN,
+                ..
+            } => "image-end-not-seen",
             Fault::Image { .. } => "image",
             Fault::ImagesFull { .. } => "images-full",
             Fault::ImageRefused { .. } => "image-refused",
@@ -228,6 +255,8 @@ impl fmt::Display for Fault {
             "reference/client-protocol",
             "an-image-the-driver-could-not-make"
         );
+        const DOC_GOES: &str =
+            cavalry_proto::doc_url!("reference/client-protocol", "an-image-that-goes");
         let reason = self.reason();
         match self {
             Fault::Image {
@@ -244,6 +273,32 @@ impl fmt::Display for Fault {
                  image, so this client's conductor read the announcement later than that: \
                  look for what stopped this process, and if the stream was a replay, start \
                  it again from the position you hold; see {DOC_LIVENESS}"
+            ),
+            Fault::Image {
+                session_id,
+                position,
+                reason: Fault::UNREAD,
+            } => write!(
+                f,
+                "poll stopped ({reason}): the image of session {session_id} went with \
+                 messages unread from position {position} on; neither they nor any sent \
+                 later are delivered: its publication closed or went silent while this \
+                 subscriber was behind; the subscription and the client go on. Read \
+                 faster, or close a publication once its subscribers have answered; a \
+                 recording, if there is one, has the rest; see {DOC_GOES}"
+            ),
+            Fault::Image {
+                session_id,
+                position,
+                reason: Fault::END_NOT_SEEN,
+            } => write!(
+                f,
+                "poll stopped ({reason}): the image of session {session_id} went before its \
+                 end of stream was seen; all was read up to position {position}, and the \
+                 publisher may have sent more; what came behind a gap is not delivered; the \
+                 subscription and the client go on. Its host or the network went away, it \
+                 removed this destination, or its end did not arrive: run `cavalry doctor` on \
+                 both hosts; see {DOC_GOES}"
             ),
             Fault::Image {
                 session_id,
@@ -344,6 +399,41 @@ impl Image {
         self.log.positions()
     }
 
+    /// Why this image, which the driver withdrew, is not known to be read to its end:
+    /// [`Fault::UNREAD`], [`Fault::END_NOT_SEEN`], or `None` for one that is (ADR 0220).
+    /// The mapping is as the driver left it: removing a log unlinks its file, and the
+    /// driver stores the end of stream position before it announces that the image goes.
+    ///
+    /// A message at the reader's position is looked for before the positions are
+    /// compared: for a log whose tail was damaged the driver stores the slowest
+    /// reader's position as the end. Padding holds no message and is passed, so that an
+    /// unread frame of it at the end is no report. Once for each image, when it goes:
+    /// no allocation, no lock, no system call.
+    fn went(&mut self) -> Option<&'static str> {
+        for _ in 0..TERMS {
+            let before = self.reader.position();
+            let mut message = false;
+            let read = self.reader.controlled_poll(i64::MAX, 1, |_, _| {
+                message = true;
+                Action::Abort
+            });
+            // A frame that fails its check was not read either.
+            if message || read.is_err() {
+                return Some(Fault::UNREAD);
+            }
+            if self.reader.position() == before {
+                break;
+            }
+        }
+        if self.reader.is_end_of_stream() {
+            None
+        } else if self.log.end_of_stream_position() == i64::MAX {
+            Some(Fault::END_NOT_SEEN)
+        } else {
+            Some(Fault::UNREAD)
+        }
+    }
+
     fn retire(self) -> Retired {
         // On the thread that polls, between two polls: the position's handle is
         // given up here, which stores its release word, and nothing stores this
@@ -386,6 +476,9 @@ pub struct Subscription {
     removal: Arc<AtomicI64>,
     /// Shared with the conductor's registration: the images the driver refused.
     refusals: Arc<Refusals>,
+    /// The faults of images that no poll has returned yet, oldest first, at most
+    /// [`FAULT_LIST`]: its room is made here, so that no poll allocates.
+    faults: VecDeque<Fault>,
     scratch: Vec<u8>,
 }
 
@@ -418,6 +511,7 @@ impl Subscription {
             released: false,
             removal,
             refusals,
+            faults: VecDeque::with_capacity(FAULT_LIST),
             scratch: vec![0u8; 64],
         }
     }
@@ -466,6 +560,14 @@ impl Subscription {
     /// before it already handed over and not counted in the result. A client that is
     /// closed is [`Fault::Closed`], one acquire load per poll. Nothing here allocates,
     /// locks, opens or unmaps, on the fault path either.
+    ///
+    /// An image that went with messages unread, or before its end was seen, is a
+    /// [`Fault::Image`] of a poll, with [`Fault::UNREAD`] or [`Fault::END_NOT_SEEN`] (ADR
+    /// 0220). It is a report and no end: poll on, and the other images deliver. When
+    /// several images went at once, each poll returns one fault, the oldest first, and the
+    /// images are out of [`images`](Self::images) from the first. Only a poll that returns
+    /// no fault says that no fault waits: an image that went with none was then read to
+    /// its end.
     pub fn poll<F>(&mut self, mut handler: F, fragment_limit: usize) -> Result<usize, Fault>
     where
         F: FnMut(&[u8], &DataFrameHeader),
@@ -768,64 +870,85 @@ impl Subscription {
     /// Applies what the conductor queued: new images join, withdrawn ones go. The
     /// images the driver refused since the last poll come first, as one fault; the
     /// queue's events are applied at the next poll (ADR 0190).
+    ///
+    /// Every event that waits is applied, and the oldest fault is returned: a poll that
+    /// stopped at each fault would take one event of a burst, and a full queue closes
+    /// the client (ADR 0220). The other faults wait in `faults`, and at its bound the
+    /// next event stays in the queue.
     fn apply_events(&mut self) -> Result<(), Fault> {
         if let Some((error_code, count)) = self.refusals.take() {
             return Err(Fault::ImageRefused { error_code, count });
         }
-        while let Some(event) = self.incoming.poll() {
-            match event {
-                ImageEvent::Available {
-                    correlation_id,
-                    session_id,
-                    log,
-                    position,
-                    source_identity,
-                } => {
-                    if self.images.len() >= MAX_IMAGES {
-                        self.retire_parts(log, position);
-                        return Err(Fault::ImagesFull { session_id });
-                    }
-                    let join = position.load_acquire();
-                    let reader = match log.reader(join) {
-                        Ok(reader) => reader,
-                        Err(error) => {
-                            self.retire_parts(log, position);
-                            return Err(Fault::Image {
-                                session_id,
-                                position: join,
-                                reason: error.reason(),
-                            });
-                        }
-                    };
-                    self.images.push(Image {
-                        correlation_id,
-                        session_id,
-                        source_identity,
-                        reader,
-                        position,
-                        log,
-                    });
-                }
-                ImageEvent::Unavailable { correlation_id } => {
-                    if let Some(index) = self
-                        .images
-                        .iter()
-                        .position(|image| image.correlation_id == correlation_id)
-                    {
-                        let image = self.images.swap_remove(index);
-                        self.retire(image);
-                    }
-                }
-                ImageEvent::Gone { session_id } => {
-                    return Err(Fault::Image {
-                        session_id,
-                        position: NULL_POSITION,
-                        reason: Fault::GONE,
-                    });
-                }
+        while self.faults.len() < FAULT_LIST {
+            let Some(event) = self.incoming.poll() else {
+                break;
+            };
+            if let Some(fault) = self.apply(event) {
+                self.faults.push_back(fault);
             }
         }
-        Ok(())
+        match self.faults.pop_front() {
+            Some(fault) => Err(fault),
+            None => Ok(()),
+        }
+    }
+
+    /// Applies one event, and says what it was a fault of, if it was one.
+    fn apply(&mut self, event: ImageEvent) -> Option<Fault> {
+        match event {
+            ImageEvent::Available {
+                correlation_id,
+                session_id,
+                log,
+                position,
+                source_identity,
+            } => {
+                if self.images.len() >= MAX_IMAGES {
+                    self.retire_parts(log, position);
+                    return Some(Fault::ImagesFull { session_id });
+                }
+                let join = position.load_acquire();
+                let reader = match log.reader(join) {
+                    Ok(reader) => reader,
+                    Err(error) => {
+                        self.retire_parts(log, position);
+                        return Some(Fault::Image {
+                            session_id,
+                            position: join,
+                            reason: error.reason(),
+                        });
+                    }
+                };
+                self.images.push(Image {
+                    correlation_id,
+                    session_id,
+                    source_identity,
+                    reader,
+                    position,
+                    log,
+                });
+                None
+            }
+            ImageEvent::Unavailable { correlation_id } => {
+                let index = self
+                    .images
+                    .iter()
+                    .position(|image| image.correlation_id == correlation_id)?;
+                let mut image = self.images.swap_remove(index);
+                let fault = image.went().map(|reason| Fault::Image {
+                    session_id: image.session_id,
+                    position: image.position(),
+                    reason,
+                });
+                self.retire(image);
+                fault
+            }
+            ImageEvent::Gone { session_id } => Some(Fault::Image {
+                session_id,
+                position: NULL_POSITION,
+                reason: Fault::GONE,
+            }),
+        }
     }
 
     /// Hands a mapping back to the conductor to drop. When the retire queue is full the
@@ -1005,6 +1128,33 @@ mod tests {
             ),
         ] {
             assert!(message.contains(part), "{part:?} in {message:?}");
+        }
+    }
+
+    /// The two reports of an image that went fit the C ABI's buffer whole, 511 bytes, with
+    /// the longest session and position, and say what happened and where (ADR 0220).
+    #[test]
+    fn the_faults_of_an_image_that_went_fit_the_abis_message_and_name_the_position() {
+        for (reason, name) in [
+            (Fault::UNREAD, "image-unread"),
+            (Fault::END_NOT_SEEN, "image-end-not-seen"),
+        ] {
+            let fault = Fault::Image {
+                session_id: i32::MIN,
+                position: i64::MAX,
+                reason,
+            };
+            assert_eq!(fault.reason(), name);
+            let message = fault.to_string();
+            assert!(message.len() <= 511, "{} bytes: {message}", message.len());
+            for part in [
+                name,
+                "the subscription and the client go on",
+                &i64::MAX.to_string(),
+                cavalry_proto::doc_url!("reference/client-protocol", "an-image-that-goes"),
+            ] {
+                assert!(message.contains(part), "{part:?} in {message:?}");
+            }
         }
     }
 }

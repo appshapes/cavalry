@@ -27,7 +27,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use cavalry::{Cavalry, ClusterSession, Offer};
+use cavalry::{Cavalry, ClusterSession, Fault, Offer, ReplyHeader};
 
 /// How long an offer the session does not take is made again.
 const OFFER_TIMEOUT: Duration = Duration::from_secs(10);
@@ -91,6 +91,29 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
     })
 }
 
+/// One duty cycle of the session. When a leader, or the service beside it, goes with
+/// replies that this program had not read, the poll reports it and the session stays open
+/// (ADR 0220). The program says so and polls on: the wait for an answer has its own bound.
+fn poll(
+    session: &mut ClusterSession,
+    handler: impl FnMut(&[u8], &ReplyHeader),
+    limit: usize,
+) -> Result<(), String> {
+    match session.poll(handler, limit) {
+        Ok(_) => Ok(()),
+        Err(
+            fault @ Fault::Image {
+                reason: Fault::UNREAD,
+                ..
+            },
+        ) => {
+            eprintln!("adder-client: {fault}");
+            Ok(())
+        }
+        Err(fault) => Err(format!("the session's poll stopped on a fault: {fault}")),
+    }
+}
+
 /// Sends one number and returns the cluster's reply to it.
 fn send(session: &mut ClusterSession, number: i64) -> Result<(String, i64, i64), String> {
     let message = number.to_string();
@@ -117,26 +140,23 @@ fn send(session: &mut ClusterSession, number: i64) -> Result<(String, i64, i64),
             }
         }
         // The duty cycle between two offers: the keepalive, and a new leader's event.
-        session
-            .poll(|_, _| {}, 10)
-            .map_err(|fault| format!("the session's poll stopped on a fault: {fault:?}"))?;
+        poll(session, |_, _| {}, 10)?;
         std::thread::sleep(IDLE);
     }
     let sent = Instant::now();
     let mut answer = None;
     while answer.is_none() {
-        session
-            .poll(
-                |reply, header| {
-                    answer = Some((
-                        String::from_utf8_lossy(reply).into_owned(),
-                        header.leadership_term_id,
-                        header.timestamp,
-                    ));
-                },
-                1,
-            )
-            .map_err(|fault| format!("the session's poll stopped on a fault: {fault:?}"))?;
+        poll(
+            session,
+            |reply, header| {
+                answer = Some((
+                    String::from_utf8_lossy(reply).into_owned(),
+                    header.leadership_term_id,
+                    header.timestamp,
+                ));
+            },
+            1,
+        )?;
         if answer.is_some() {
             break;
         }
@@ -150,8 +170,8 @@ fn send(session: &mut ClusterSession, number: i64) -> Result<(String, i64, i64),
         if sent.elapsed() > REPLY_TIMEOUT {
             return Err(format!(
                 "no reply to {number} in {} s: the leader was lost before a quorum held \
-                 the message, or before its service answered; run the program again \
-                 with 0 to read the total, which says whether {number} was added",
+                 the message, or before its service's answer was read; run the program \
+                 again with 0 to read the total, which says whether {number} was added",
                 REPLY_TIMEOUT.as_secs()
             ));
         }
