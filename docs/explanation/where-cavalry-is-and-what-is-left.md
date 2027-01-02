@@ -177,6 +177,7 @@ commit of ADR 0187 it does not yet name them.
 | A whole message handed to the subscriber | Absent: the handler is handed fragments | After the beta |
 | Channel parameters | Ten keys are read; any other is refused with error code 1; `cavalry:ipc` takes none, and its publication holds three terms of 64 MiB | After the beta |
 | Flow control | `max` and `min`; `tagged` is refused | Out |
+| A publisher that learns whether its closed stream was read | Absent: `close` succeeds whatever was left unsent or unread. Each subscriber is told by its next poll ([ADR 0220](../decisions/0220-tell-a-subscription-when-an-image-goes-before-its-stream-was-read-to-its-end.md)). No counter on either host counts what was left, and `cavalry doctor` names a close only as one possible cause of an image that timed out, over UDP. Until then, close only once each subscriber has answered that it has the last message | After the beta, work item 951 |
 | Loss recovered by the receiver | Works | Done |
 | A tool that prints every counter | Absent; `cavalry doctor` explains, and prints only what it finds | After the beta |
 | An embedded driver | Works in Rust; `cavalry run` elsewhere | Done |
