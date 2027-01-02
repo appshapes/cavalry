@@ -26,7 +26,7 @@ use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use cavalry_client::{Cavalry, Offer, Publication, Subscription};
+use cavalry_client::{Cavalry, Fault, Offer, Publication, Subscription};
 use cavalry_driver::{Driver, DriverThread, IdleStrategy, ThreadStart, spec};
 use cavalry_ffi::harness;
 use cavalry_log::catalog::CatalogWriter;
@@ -3605,7 +3605,10 @@ fn run_link(
 /// and echoed nowhere, so that nothing of it fills the other host's link subscription,
 /// which nothing polls then, or lands on its receiver beside the measured datagrams. The
 /// loop ends when the link stream's image ends with the stream's end, and fails when
-/// that image goes without one or no message comes for the link timeout (ADR 0044).
+/// that image goes without one or no message comes for the link timeout (ADR 0044). Of
+/// a poll's fault for an image that went before its stream was read to its end (ADR
+/// 0220), the other image's is passed over; the link stream's `end-not-seen` is that
+/// image going without its end, and its `unread` fails the run with the fault's text.
 /// Under `--pin` the echo runs on the publisher's CPU, with the sender and the receiver
 /// on theirs.
 fn run_echo(options: &Options, link: &Link) -> Result<(), String> {
@@ -3656,46 +3659,47 @@ fn echo(options: &Options, dir: &std::path::Path, link: &Link) -> Result<(), Str
     let mut last = tick();
     let mut ended = false;
     loop {
-        let delivered = subscription
-            .poll(
-                |body, header| {
-                    if header.session_id() != session {
-                        unechoed += 1;
-                        return;
-                    }
-                    let now = realtime_nanos();
-                    let t0 = tick();
-                    loop {
-                        match publication.try_claim(body.len()) {
-                            Ok(mut claim) => {
-                                let out = claim.body();
-                                out.copy_from_slice(body);
-                                if out.len() >= LINK_BODY_LEAST {
-                                    out[16..24].copy_from_slice(&now.to_le_bytes());
-                                }
-                                claim.commit();
-                                echoed += 1;
-                                break;
+        let polled = subscription.poll(
+            |body, header| {
+                if header.session_id() != session {
+                    unechoed += 1;
+                    return;
+                }
+                let now = realtime_nanos();
+                let t0 = tick();
+                loop {
+                    match publication.try_claim(body.len()) {
+                        Ok(mut claim) => {
+                            let out = claim.body();
+                            out.copy_from_slice(body);
+                            if out.len() >= LINK_BODY_LEAST {
+                                out[16..24].copy_from_slice(&now.to_le_bytes());
                             }
-                            Err(
-                                Offer::BackPressured | Offer::AdminAction | Offer::NotConnected,
-                            ) => {
-                                if span_ns(t0, tick()) > CLAIM_LIMIT_NS {
-                                    refused += 1;
-                                    break;
-                                }
-                                std::hint::spin_loop();
-                            }
-                            Err(_) => {
+                            claim.commit();
+                            echoed += 1;
+                            break;
+                        }
+                        Err(Offer::BackPressured | Offer::AdminAction | Offer::NotConnected) => {
+                            if span_ns(t0, tick()) > CLAIM_LIMIT_NS {
                                 refused += 1;
                                 break;
                             }
+                            std::hint::spin_loop();
+                        }
+                        Err(_) => {
+                            refused += 1;
+                            break;
                         }
                     }
-                },
-                1,
-            )
-            .map_err(|e| e.to_string())?;
+                }
+            },
+            1,
+        );
+        // The link stream's image went with its end not seen: leave the loop as for an
+        // image that is missing, below, so that the counters give the echo's own error.
+        let Some(delivered) = echo_polled(polled, session)? else {
+            break;
+        };
         if delivered > 0 {
             last = tick();
             continue;
@@ -3762,6 +3766,32 @@ fn echo(options: &Options, dir: &std::path::Path, link: &Link) -> Result<(), Str
         started.elapsed().as_secs_f64()
     );
     Ok(())
+}
+
+/// What the echo makes of one poll of its subscription, whose link stream's image is of
+/// session `session`: the messages it delivered, `None` when the link stream's image went
+/// with its end not seen, or the error that ends the run.
+///
+/// An image that went before its stream was read to its end is a fault of the poll (ADR
+/// 0220, "The readers inside Cavalry"). Of the multi-destination cast rows' image, which
+/// is read and echoed nowhere, either reason is passed over as a poll that read nothing.
+/// Of the link stream's image, `end-not-seen` is that image going without its end, which
+/// the echo tells from the counters `image.ended` and `image.timed_out`, as it does for an
+/// image that is missing. Its `unread` ends the run with the fault's text, as every other
+/// fault does: messages of the link stream were not echoed.
+fn echo_polled(polled: Result<usize, Fault>, session: i32) -> Result<Option<usize>, String> {
+    match polled {
+        Err(Fault::Image {
+            session_id,
+            reason: Fault::UNREAD | Fault::END_NOT_SEEN,
+            ..
+        }) if session_id != session => Ok(Some(0)),
+        Err(Fault::Image {
+            reason: Fault::END_NOT_SEEN,
+            ..
+        }) => Ok(None),
+        polled => polled.map(Some).map_err(|e| e.to_string()),
+    }
 }
 
 /// Thirty-two words, 256 bytes, so two of them can sit 0, 64 or 128 bytes apart.
@@ -5900,5 +5930,43 @@ mod tests {
         }
         let [alone] = free_ports::<1>().expect("one port");
         assert_ne!(alone, 0);
+    }
+
+    /// The echo passes over the other image going before its end, either reason; leaves
+    /// its loop for the counters when the link stream's image went with its end not seen;
+    /// and ends the run at the link stream's `unread` and at every other fault (ADR 0220,
+    /// "The readers inside Cavalry").
+    #[test]
+    fn the_echo_passes_over_the_other_image_going_and_not_its_own_unread() {
+        const LINK: i32 = 7;
+        const OTHER: i32 = 8;
+        let went = |session_id, reason| {
+            Err(Fault::Image {
+                session_id,
+                position: 4096,
+                reason,
+            })
+        };
+        assert_eq!(echo_polled(Ok(3), LINK), Ok(Some(3)));
+        for reason in [Fault::UNREAD, Fault::END_NOT_SEEN] {
+            assert_eq!(
+                echo_polled(went(OTHER, reason), LINK),
+                Ok(Some(0)),
+                "{reason}"
+            );
+        }
+        assert_eq!(echo_polled(went(LINK, Fault::END_NOT_SEEN), LINK), Ok(None));
+        for (session_id, reason) in [
+            (LINK, Fault::UNREAD),
+            (LINK, Fault::GONE),
+            (OTHER, Fault::GONE),
+            (OTHER, "frame"),
+        ] {
+            assert!(
+                echo_polled(went(session_id, reason), LINK).is_err(),
+                "{session_id}: {reason}"
+            );
+        }
+        assert!(echo_polled(Err(Fault::Closed), LINK).is_err());
     }
 }

@@ -2890,6 +2890,25 @@ of the host's clock moves no election. Measured on a wall clock, a timeout would
 a step of it start or suppress an election (ADR 0058). The cluster's time, a wall clock's
 milliseconds, is never used for a timeout.
 
+## An image that goes
+
+A poll of a subscription reports an image that went before its stream was read to its end
+(`spec/client-protocol.md`, "An image that goes"; ADR 0220). On the streams of this page
+that is a member, a client or a service that stopped or was cut off. What each reader does:
+
+| Reader | `unread` | `end-not-seen` |
+| --- | --- | --- |
+| a member, on every stream it reads while it runs | goes on | goes on |
+| a member or a service that loads a snapshot | goes on when the image was another replay's; when it was its own replay's, the load ends with nothing read | the same |
+| a member or a service that reads its committed log | the log is withdrawn there, and it opens the log again at that position | the same |
+| a client that connects a session | goes on, and the session connect timeout turns it to the next member | the same |
+| a client, on its session's response channel | tells its caller, and the session stays open | goes on, and waits for the next leader ("Sessions") |
+
+A member takes what it did not read as not sent. The timeouts of "Values" act on a peer
+that is silent, and a follower whose leader's log image went holds an election, as "Roles
+and the election" says. A session message is not committed by being sent, and a service
+tells its timers again.
+
 ## What a reader rejects
 
 A reader is given one message of a stream of this page and runs these checks in this
