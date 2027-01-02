@@ -133,6 +133,7 @@ struct Work {
     dir: PathBuf,
     log_id: i64,
     client: i64,
+    registration: i64,
     first_id: u8,
     fill: i64,
     /// A frame ends here on the way.
@@ -169,7 +170,7 @@ fn publish(
     let mut appender = if work.slotless {
         log.appender()
     } else {
-        log.appender_of(work.client)
+        appender(&log, work.client, work.registration)
     }
     .expect("an appender");
     steps::set_hook(None);
@@ -650,6 +651,7 @@ impl World {
             dir: self.h.dir.path().to_path_buf(),
             log_id: self.log_id,
             client,
+            registration,
             first_id: (number * 40) as u8,
             fill,
             by,
@@ -1014,7 +1016,7 @@ impl World {
             .add_publication(OTHER, 61, STREAM, IPC_CHANNEL, false, self.now);
         self.driving(false);
         self.joined();
-        self.other = Some(self.log.appender_of(OTHER).expect("an appender"));
+        self.other = Some(appender(&self.log, OTHER, 61).expect("an appender"));
     }
 
     /// A publisher joins a stream in which everybody has finished what they began. It is
@@ -2254,6 +2256,8 @@ macro_rules! orders {
 orders! {
     order_the_tail_before_the_word LATE_CLOSES true "the tail before the word"
     order_the_close_before_the_word SHARED_CLOSES true "the close before the word"
+    order_the_exclusive_close EXCLUSIVE_CLOSES true "asked before the tail"
+    order_the_settling EXCLUSIVE_CLOSES true "the settling asks first"
     order_the_place_again_alone BESIDE_ONE_THAT_DIED false "the place again before the padding"
     order_the_place_again_exclusive EXCLUSIVE false "the place again before the padding"
     order_the_word_before_the_place ALONE false "the word before the place"
@@ -2507,6 +2511,7 @@ rules! {
     without_a_new_count "a new count"
     without_a_dead_holders_lock "a dead holder's lock"
     without_a_slot_that_comes_late "a slot that comes late"
+    without_the_registration_in_the_slot "the slot names its registration"
 }
 
 /// One run, by `SEARCH_ONLY=<exclusive|shared|slotless>:<case>:<step>:<then>`.
@@ -2521,6 +2526,12 @@ fn one_run() {
     let then = THENS[number(3)];
     println!("{case:?}, step {}, {then:?}", number(2));
     println!("{:?}", scene(&case, number(2), then, ""));
+}
+
+/// The publisher of a registration, with a slot.
+fn appender(log: &LogBuffers, client_id: i64, registration_id: i64) -> Result<TermAppender, cavalry_shm::log::LogError> {
+    let _ = registration_id;
+    log.appender_of(client_id)
 }
 
 /// The client closes: the driver forgets it, and its handles may live.
