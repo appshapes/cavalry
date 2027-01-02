@@ -4,7 +4,9 @@
 //!
 //! Another thread writes a term of frames of one size. This thread then cleans it range by
 //! range, as the conductor does behind a reader, by turns without the look and with it, and
-//! times each range. Every figure is of one range, cleaned once.
+//! times each range. Every figure is of one range, cleaned once. The writing is timed as
+//! well, a term at a time and with nothing else running: what one publisher can write at
+//! the most, which is what the cleaning has to keep up with.
 
 use std::time::Instant;
 
@@ -24,6 +26,7 @@ fn the_cost_of_the_look_at_each_frame() {
     for frame in [32usize, 64, 1024] {
         for range in [4096i64, 65_536, 4 * 1024 * 1024] {
             let mut times = [Vec::new(), Vec::new()];
+            let mut written = Vec::new();
             for round in 0..ROUNDS {
                 let _ = std::fs::remove_dir_all(&dir);
                 let fields =
@@ -31,6 +34,7 @@ fn the_cost_of_the_look_at_each_frame() {
                         .expect("fields");
                 let log = LogBuffers::create(&dir, &fields).expect("a log");
                 let mut appender = log.appender().expect("an appender");
+                let begin = Instant::now();
                 std::thread::scope(|scope| {
                     scope.spawn(|| {
                         for _ in 0..TERM as usize / frame {
@@ -41,6 +45,7 @@ fn the_cost_of_the_look_at_each_frame() {
                         }
                     });
                 });
+                written.push(begin.elapsed().as_nanos());
                 let (mut clean, mut turn) = (0, round);
                 while clean < i64::from(TERM) {
                     let look = turn % 2;
@@ -58,6 +63,13 @@ fn the_cost_of_the_look_at_each_frame() {
                     turn += 1;
                 }
             }
+            written.sort_unstable();
+            println!(
+                "frames of {frame:>4}, a term written in {} / {} / {} µs, fastest / middle / slowest ({ROUNDS})",
+                written[0] / 1000,
+                written[ROUNDS / 2] / 1000,
+                written[ROUNDS - 1] / 1000
+            );
             for (name, times) in ["without", "with   "].iter().zip(&mut times) {
                 times.sort_unstable();
                 let at = |share: f64| times[((times.len() - 1) as f64 * share) as usize];
