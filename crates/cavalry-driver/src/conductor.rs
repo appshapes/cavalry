@@ -890,6 +890,9 @@ struct ClaimLooks {
     holders: u32,
     /// Whether the claim is counted in `publication.claims_held`.
     counted: bool,
+    /// Whether the driver tried the holders' locks at the last look, which then asks for
+    /// the second try in a row.
+    tried: bool,
 }
 
 impl ClaimLooks {
@@ -898,6 +901,7 @@ impl ClaimLooks {
             count: 0,
             holders: u32::MAX,
             counted: false,
+            tried: false,
         }
     }
 }
@@ -6457,7 +6461,9 @@ impl Conductor {
             publication.held_at = open_claim;
             self.statics.publication_cleaning_held.increment();
         }
-        match publication.look_at_claim(waiting, &mut self.without_slot) {
+        let verdict = publication.look_at_claim(waiting, &mut self.without_slot);
+        let again = std::mem::take(&mut publication.claim_looks.tried);
+        match verdict {
             Verdict::Wait => return moved,
             Verdict::Held => self.statics.publication_claims_held.increment(),
             Verdict::Padded(padded) => {
@@ -6465,11 +6471,15 @@ impl Conductor {
                     self.statics.publication_unblocked.increment();
                 }
             }
-            // Who held the claim is dead: the next look finds the place left.
-            Verdict::End if !self.give_up_dead_holders(index, now).is_empty() => {}
+            // Who may hold the claim shares the stream with others. The one that is dead is
+            // given up, and the next look finds the place left. A try that fails can have a
+            // cause that passes, so a stream is ended only at the second in a row.
             Verdict::End => {
-                self.statics.publication_closed_over_claim.increment();
-                self.close_damaged(index, now);
+                publication.claim_looks.tried = true;
+                if self.give_up_dead_holders(index, now).is_empty() && again {
+                    self.statics.publication_closed_over_claim.increment();
+                    self.close_damaged(index, now);
+                }
             }
             Verdict::Damaged => {
                 self.statics.log_buffer_rejected_frame.increment();
@@ -6484,6 +6494,10 @@ impl Conductor {
     /// on gets a new one (ADR 0233). Says what becomes of client `joins`, which wants to
     /// share it. That client may itself be a dead one that held the claim: its command
     /// is dropped then, as every other that it wrote before it ended.
+    ///
+    /// One try of the lock is enough here, where a look asks for two: what the joining
+    /// publisher sent into the held log until the next look would not be delivered, and a
+    /// wrong try costs the held stream its end alone.
     fn end_held(&mut self, index: usize, joins: i64, now: i64) -> Join {
         let publication = &mut self.publications[index];
         let held = publication.claim_looks.counted
@@ -6515,8 +6529,8 @@ impl Conductor {
     /// any handle of it exists, a publication's after the client's close too, so a lock
     /// that the driver takes is a client of which nothing can store. Such a client is
     /// given up as if its time had run out, and one that had gone already leaves its
-    /// slots. Returns those that are dead, and whether each had gone before. At most one try for each client, and only
-    /// here, so never for a message.
+    /// slots. Returns those that are dead, and whether each had gone before. Never for a
+    /// message.
     fn give_up_dead_holders(&mut self, index: usize, now: i64) -> Vec<(i64, bool)> {
         // At most the clients that the driver knows, those that have gone among them.
         let mut holders = Vec::with_capacity(self.gone.len() + self.clients.len());
@@ -15866,6 +15880,10 @@ mod replay {
         assert!(h.conductor.publications[0].closing.is_none(), "14 looks");
         h.conductor
             .keep_publications(now + hour + spec::nanos(spec::PUBLICATION_UNBLOCK_TIMEOUT));
+        assert!(h.conductor.publications[0].closing.is_none(), "one try");
+        h.conductor.keep_publications(
+            now + hour + spec::nanos(spec::PUBLICATION_UNBLOCK_TIMEOUT + spec::CLAIM_LOOK_INTERVAL),
+        );
         let publication = &h.conductor.publications[0];
         assert_eq!(publication.closing.map(|(end, _)| end), Some(NOT_ENDED));
         assert_eq!(publication.log.end_of_stream_position(), NOT_ENDED);
@@ -16086,6 +16104,31 @@ mod replay {
             assert_eq!(h.conductor.publications[0].closing.is_some(), !dies);
             let given_up = h.conductor.statics.client_timed_out.get();
             assert_eq!(given_up, i64::from(dies && !closed), "{name}");
+            drop(lock);
+        }
+    }
+
+    /// The driver cannot take the holder's lock at the look that is due, and the holder is
+    /// dead: something else has the file for a moment. It tries again a look later, takes
+    /// it, and the stream goes on. Where that fails as well, the stream is ended.
+    #[test]
+    fn one_failed_try_of_the_lock_ends_no_stream() {
+        for fails in [1, 2] {
+            let (mut h, _held, _other) =
+                joined_past_an_open_claim(&format!("open-claim-failed-tries-{fails}"));
+            let now = h.now;
+            let lock = living(&mut h, HELD);
+            looks(&mut h, now, 0);
+            let statics = &h.conductor.statics;
+            assert_eq!(statics.publication_closed_over_claim.get(), 0, "{fails}");
+            let lock = (fails == 2).then_some(lock);
+            let after = |look: u32| now + spec::nanos(spec::CLAIM_LOOK_INTERVAL * look);
+            h.conductor.keep_publications(after(spec::CLAIM_LOOKS + 1));
+            h.conductor.keep_publications(after(spec::CLAIM_LOOKS + 2));
+            let statics = &h.conductor.statics;
+            let ended = statics.publication_closed_over_claim.get();
+            assert_eq!(ended, i64::from(fails == 2), "{fails}");
+            assert_eq!(statics.publication_unblocked.get(), i64::from(fails == 1));
             drop(lock);
         }
     }
@@ -16440,6 +16483,9 @@ mod replay {
         let now = h.now;
         drop(other);
         looks(&mut h, now, 0);
+        assert_eq!(h.conductor.statics.publication_closed_over_claim.get(), 0);
+        let last = now + spec::nanos(spec::CLAIM_LOOK_INTERVAL * (spec::CLAIM_LOOKS + 1));
+        h.conductor.keep_publications(last);
         assert_eq!(h.conductor.statics.publication_closed_over_claim.get(), 1);
         assert!(h.conductor.publications[0].closing.is_some());
     }
