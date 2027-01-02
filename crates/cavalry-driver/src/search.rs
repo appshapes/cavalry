@@ -77,12 +77,12 @@ enum Event {
 
 /// A stream was ended over a claim. Nobody that lives stood there, and one that lives was
 /// registered and had taken no slot in all fifteen looks.
+const JOINING: &str = "ended over a claim: one that lives was joining, without its slot yet, \
+                       in all fifteen looks";
 /// It stands between the store that takes its name out of its slot and the one that empties
 /// the slot, and the driver had not seen the slot before.
 const LEAVING: &str = "ended over a claim: one that lives was leaving, its slot without its \
                        name and its remove not sent";
-const JOINING: &str = "ended over a claim: one that lives was joining, without its slot yet, \
-                       in all fifteen looks";
 /// The same, and one that lives has its slot, which says that it stands nowhere: its client
 /// went before it took that slot, and the driver counts it as one without.
 const LATE: &str = "ended over a claim: one that lives took its slot after its client had gone, \
@@ -2461,7 +2461,7 @@ fn killed_while_hung_and_a_try_of_the_lock_fails() {
 #[ignore = "for its trace"]
 fn traces() {
     TRACED.set(true);
-    for seed in [2_109, 10_158] {
+    for seed in [47_691, 20_434, 23_354, 24_064, 25_054] {
         println!("== seed {seed}");
         println!("{:?}", by_chance(seed, ""));
     }
