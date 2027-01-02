@@ -40,8 +40,9 @@ its diff. These terms hold for every such run:
 2. One run at a time. Whoever starts one first looks that none is in progress or
    waiting: `gh run list --workflow heavy.yml --limit 5`.
 3. None is started from 05:00 UTC until the night's run, due at 05:37 UTC, has ended, and
-   none before that hour that could still be going at 05:37. Every test takes about 13
-   minutes. A command run many times in a row may take up to the job's bound of 90.
+   none before that hour that could still be going at 05:37. Every test takes about 12
+   minutes at a night's run and about 13 at a branch's (Evidence). A command run many
+   times in a row may take up to the job's bound of 90.
 4. The soak on `kip` is read and never touched.
 5. A red run is read, and not run again to make it green. It shows on `master`'s head
    commit, so the work item says which branch and commit it was.
@@ -133,7 +134,8 @@ The workflow holds none of these terms by itself, and the alternatives below say
   2027-01-01, took 13 min 20 s on `kip`, from 23:14:05 to 23:27:25 UTC. 1,317 tests
   passed and none failed by the test harness's count. The run is red by two tests of
   that branch, not on `master` then, that need a user namespace, which `kip` did not
-  give the runner's user until later that day.
+  give the runner's user until later that day. Run 53219228322, of another session's
+  branch, passed in 13 min 40 s, from 23:54:18 to 00:07:58 UTC.
 - `scripts/heavy-workflow-test.py` holds what the terms lean on: no pull request and no
   push starts the workflow, its input is a branch's name that a hosted job resolves in
   this repository, no token is left on the host, and one run at a time holds it.
