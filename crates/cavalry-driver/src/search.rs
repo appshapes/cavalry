@@ -1,0 +1,958 @@
+//! A search of schedules over the real code (work item 918, way B of ADR 0233). Evidence
+//! only: it is built with `--cfg cavalry_steps` and no other build holds any of it.
+//!
+//! A publisher runs on a thread of its own and stops before each of its loads and stores
+//! in the log. At each stop it stands still, goes on or is dead, and the driver's own
+//! passes and a reader's own polls take their turns. Turns are one after another, so this
+//! plays every order of steps that it says and no weak memory order: the `loom` models of
+//! the cells play those.
+//!
+//! What it holds each run to:
+//!
+//! - a reader never goes past the place of a message for which its publisher was told a
+//!   position, or is told one later, unless it was handed that message whole and once, or
+//!   is told a fault whose position is before the message's end. Where the stream ended
+//!   with no end known, a reader is told so at the position where it stands;
+//! - no claim is padded while its publisher lives and has not left it, and no publisher
+//!   writes where something else stands;
+//! - a stream is ended over a claim only when a publisher that lives has stood still, and
+//!   a dead one's place is padded once fifteen looks have passed;
+//! - a stream with an end is read to its end.
+
+use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+use std::sync::atomic::AtomicI64;
+use std::sync::mpsc;
+use std::thread::JoinHandle;
+
+use cavalry_shm::log::{ClaimError, TermAppender, TermReader};
+use cavalry_shm::steps;
+
+use super::recording::Harness;
+use super::*;
+
+const STREAM: i32 = 1001;
+const READER: i64 = 50;
+const OTHER: i64 = 60;
+const TERM: i64 = log_layout::MIN_TERM_LENGTH as i64;
+const SECOND: i64 = 1_000_000_000;
+/// A body of the frames that only bring the stream to a place.
+const FILLER: u8 = 255;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum After {
+    Commit,
+    Abort,
+    Forget,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Op {
+    Offer(usize),
+    Claim(usize, After),
+}
+
+enum Event {
+    /// Stops before the step of this name. True when what stands there is not the
+    /// publisher's own.
+    At(&'static str, bool),
+    /// Refused for now: it asks again when it is let go.
+    Waits,
+    /// A message, where it begins and ends, and its body's length.
+    Told(u8, i64, i64, usize),
+    Forgot,
+    Filled,
+    Closed,
+    /// The handle is gone.
+    Gone,
+}
+
+struct Actor {
+    client: i64,
+    registration: i64,
+    go: Option<mpsc::Sender<()>>,
+    events: mpsc::Receiver<Event>,
+    thread: Option<JoinHandle<()>>,
+    lock: Option<File>,
+    limit: Arc<AtomicI64>,
+    /// The name of the step it stops at, or none when it asks again or is done.
+    at: Option<&'static str>,
+    gone: bool,
+    /// It has brought the stream to its place.
+    filled: bool,
+    died: Option<i64>,
+    client_removed: bool,
+    /// Since when it has stood at one step.
+    since: i64,
+    /// It takes no slot.
+    slotless: bool,
+}
+
+/// What a publisher is to do, and where.
+struct Work {
+    dir: PathBuf,
+    log_id: i64,
+    client: i64,
+    first_id: u8,
+    fill: i64,
+    ops: Vec<Op>,
+    slotless: bool,
+    broken: &'static str,
+}
+
+#[allow(clippy::needless_pass_by_value)]
+fn publish(
+    work: Work,
+    limit: Arc<AtomicI64>,
+    events: mpsc::Sender<Event>,
+    go: mpsc::Receiver<()>,
+) {
+    steps::set_broken(work.broken);
+    let released = Rc::new(Cell::new(false));
+    let ask = {
+        let (released, events) = (Rc::clone(&released), events.clone());
+        Rc::new(move |event: Event| {
+            if !released.get() {
+                let _ = events.send(event);
+                released.set(go.recv().is_err());
+            }
+        })
+    };
+    let hook = || {
+        let ask = Rc::clone(&ask);
+        steps::set_hook(Some(Box::new(move |name, wrong| ask(Event::At(name, wrong)))));
+    };
+    let log = LogBuffers::open(&work.dir, work.log_id, true).expect("the log");
+    hook();
+    let mut appender = if work.slotless {
+        log.appender()
+    } else {
+        log.appender_of(work.client)
+    }
+    .expect("an appender");
+    steps::set_hook(None);
+    let largest = appender.max_payload_length();
+    while work.fill > 0 && !released.get() {
+        let left = work.fill - appender.position().expect("a position");
+        if left <= 0 {
+            break;
+        }
+        let frame = left.min(largest as i64 + 32) as usize;
+        match appender.offer(&vec![FILLER; frame - 32], limit.load(Ordering::SeqCst), 0) {
+            Ok(_) | Err(ClaimError::AdminAction) => {}
+            Err(_) => ask(Event::Waits),
+        }
+    }
+    ask(Event::Filled);
+    hook();
+    let aligned = |length: usize| (length + 32).next_multiple_of(32) as i64;
+    'ops: for (index, op) in work.ops.iter().enumerate() {
+        let id = work.first_id + index as u8;
+        loop {
+            if released.get() {
+                break 'ops;
+            }
+            let limit = limit.load(Ordering::SeqCst);
+            let result = match *op {
+                Op::Offer(length) => {
+                    let framed = (length / largest) as i64 * aligned(largest)
+                        + if length % largest > 0 || length == 0 {
+                            aligned(length % largest)
+                        } else {
+                            0
+                        };
+                    appender.offer(&vec![id; length], limit, 0).map(|end| {
+                        let _ = events.send(Event::Told(id, end - framed, end, length));
+                    })
+                }
+                Op::Claim(length, after) => appender.try_claim(length, limit).map(|mut claim| {
+                    claim.body().fill(id);
+                    ask(Event::At("in the claim", false));
+                    match after {
+                        After::Commit => {
+                            let end = claim.commit();
+                            let begin = end - aligned(length);
+                            let _ = events.send(Event::Told(id, begin, end, length));
+                        }
+                        After::Abort => {
+                            claim.abort();
+                        }
+                        After::Forget => {
+                            std::mem::forget(claim);
+                            let _ = events.send(Event::Forgot);
+                        }
+                    }
+                }),
+            };
+            match result {
+                Ok(()) => break,
+                Err(ClaimError::AdminAction) => {}
+                Err(ClaimError::Closed) => {
+                    let _ = events.send(Event::Closed);
+                    break 'ops;
+                }
+                Err(ClaimError::BackPressured | ClaimError::NotConnected) => ask(Event::Waits),
+                Err(error) => panic!("{error:?}"),
+            }
+        }
+    }
+    ask(Event::At("rests", false));
+    drop(appender);
+    steps::set_hook(None);
+    let _ = events.send(Event::Gone);
+}
+
+struct Reader {
+    subscription: i64,
+    joined: i64,
+    reader: TermReader,
+    got: BTreeMap<u8, usize>,
+    /// Its image was withdrawn.
+    cut: bool,
+}
+
+struct World {
+    h: Harness,
+    now: i64,
+    log: LogBuffers,
+    log_id: i64,
+    actors: Vec<Actor>,
+    readers: Vec<Reader>,
+    told: Vec<(u8, i64, i64, usize)>,
+    forgot: i64,
+    died: bool,
+    /// The longest a publisher that lives has stood at one step of a message.
+    stood: i64,
+    /// The same with a handle that rests between its messages.
+    waited: i64,
+    slotless: bool,
+    /// A stream that has an end or none any more.
+    ended: bool,
+    next_id: i64,
+    unblocked: i64,
+    bad: BTreeSet<String>,
+    broken: &'static str,
+    other: Option<TermAppender>,
+    other_says: u8,
+    other_lock: Option<File>,
+}
+
+fn lock(h: &Harness, client_id: i64) -> File {
+    let file = File::options()
+        .write(true)
+        .create_new(true)
+        .open(h.conductor.client_lock_path(client_id))
+        .expect("the lock file");
+    file.try_lock().expect("the client's lock");
+    file
+}
+
+impl World {
+    fn new(name: &str, exclusive: bool, broken: &'static str) -> Self {
+        steps::set_broken(broken);
+        let mut h = Harness::new(name);
+        h.conductor.term_length = log_layout::MIN_TERM_LENGTH;
+        let now = h.now;
+        // The first publisher's registration makes the log.
+        let held = lock(&h, 1);
+        h.conductor.touch_client(1, now);
+        h.conductor
+            .add_publication(1, 2, STREAM, IPC_CHANNEL, exclusive, now);
+        let log = LogBuffers::open(h.dir.path(), 2, true).expect("the log");
+        let mut world = Self {
+            h,
+            now,
+            log,
+            log_id: 2,
+            actors: Vec::new(),
+            readers: Vec::new(),
+            told: Vec::new(),
+            forgot: 0,
+            died: false,
+            stood: 0,
+            waited: 0,
+            slotless: false,
+            ended: false,
+            next_id: 1_000,
+            unblocked: 0,
+            bad: BTreeSet::new(),
+            broken,
+            other: None,
+            other_says: 200,
+            other_lock: None,
+        };
+        world.join();
+        world.h.conductor.keep_publications(now);
+        drop(held);
+        // Made again below by the one that publishes.
+        std::fs::remove_file(world.h.conductor.client_lock_path(1)).expect("removed");
+        world
+    }
+
+    fn id(&mut self) -> i64 {
+        self.next_id += 1;
+        self.next_id
+    }
+
+    /// The publication's place in the driver, while it is there.
+    fn index(&self) -> Option<usize> {
+        self.h
+            .conductor
+            .publications
+            .iter()
+            .position(|publication| publication.registration_id == self.log_id)
+    }
+
+    fn open(&self) -> bool {
+        self.index()
+            .is_some_and(|index| self.h.conductor.publications[index].closing.is_none())
+    }
+
+    /// A subscriber joins.
+    fn join(&mut self) {
+        if !self.open() {
+            return;
+        }
+        let subscription = self.id();
+        self.h
+            .conductor
+            .add_subscription(READER, subscription, STREAM, IPC_CHANNEL, self.now);
+        let image = self
+            .h
+            .conductor
+            .images
+            .iter()
+            .find(|image| image.subscription_id == subscription)
+            .expect("an image");
+        let joined = image.joined;
+        self.readers.push(Reader {
+            subscription,
+            joined,
+            reader: self.log.reader(joined).expect("a reader"),
+            got: BTreeMap::new(),
+            cut: false,
+        });
+    }
+
+    /// A publisher with a registration; the first has that of the log.
+    fn add(&mut self, fill: i64, ops: Vec<Op>, slotless: bool) {
+        let client = self.actors.len() as i64 + 1;
+        let registration = if client == 1 { 2 } else { self.id() };
+        let held = lock(&self.h, client);
+        if client > 1 {
+            self.h.conductor.touch_client(client, self.now);
+            self.h.conductor.add_publication(
+                client,
+                registration,
+                STREAM,
+                IPC_CHANNEL,
+                false,
+                self.now,
+            );
+        }
+        let (go, granted) = mpsc::channel();
+        let (said, events) = mpsc::channel();
+        let limit = Arc::new(AtomicI64::new(0));
+        let work = Work {
+            dir: self.h.dir.path().to_path_buf(),
+            log_id: self.log_id,
+            client,
+            first_id: (client * 40) as u8,
+            fill,
+            ops,
+            slotless,
+            broken: self.broken,
+        };
+        let thread = {
+            let limit = Arc::clone(&limit);
+            std::thread::Builder::new()
+                .stack_size(512 * 1024)
+                .spawn(move || publish(work, limit, said, granted))
+                .expect("a thread")
+        };
+        self.slotless |= slotless;
+        self.actors.push(Actor {
+            client,
+            registration,
+            go: Some(go),
+            events,
+            thread: Some(thread),
+            lock: Some(held),
+            limit,
+            at: None,
+            gone: false,
+            filled: false,
+            died: None,
+            client_removed: false,
+            since: self.now,
+            slotless,
+        });
+        self.hear(client as usize - 1);
+        self.pass(0);
+    }
+
+    /// Hears what publisher `who` says until it stops.
+    fn hear(&mut self, who: usize) {
+        loop {
+            let event = self.actors[who]
+                .events
+                .recv_timeout(Duration::from_secs(30))
+                .unwrap_or_else(|error| panic!("publisher {who} says nothing: {error}"));
+            self.actors[who].since = self.now;
+            match event {
+                Event::At(name, wrong) => {
+                    self.actors[who].at = Some(name);
+                    if wrong {
+                        self.bad
+                            .insert(format!("a publisher that lives finds another's frame at its \"{name}\""));
+                    }
+                    return;
+                }
+                Event::Waits => {
+                    self.actors[who].at = None;
+                    return;
+                }
+                Event::Filled => {
+                    self.actors[who].at = None;
+                    self.actors[who].filled = true;
+                    return;
+                }
+                Event::Told(id, begin, end, length) => self.told.push((id, begin, end, length)),
+                Event::Forgot => self.forgot += 1,
+                Event::Closed => {}
+                Event::Gone => {
+                    let (client, registration) =
+                        (self.actors[who].client, self.actors[who].registration);
+                    self.actors[who].gone = true;
+                    if !self.actors[who].client_removed {
+                        let id = self.id();
+                        self.h
+                            .conductor
+                            .remove_publication(client, id, registration, self.now);
+                    }
+                    self.actors[who].lock = None;
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Lets publisher `who` take the step it stops at.
+    fn step(&mut self, who: usize) {
+        let actor = &self.actors[who];
+        if actor.gone || actor.died.is_some() {
+            return;
+        }
+        actor.go.as_ref().expect("it runs").send(()).expect("it hears");
+        self.hear(who);
+    }
+
+    fn kill(&mut self, who: usize) {
+        if self.actors[who].gone || self.actors[who].died.is_some() {
+            return;
+        }
+        self.died = true;
+        self.actors[who].died = Some(self.now);
+        // The process ended: the system lets its lock go.
+        self.actors[who].lock = None;
+    }
+
+    /// Its client is closed or given up, and its process goes on.
+    fn close_client(&mut self, who: usize) {
+        if self.actors[who].gone || self.actors[who].client_removed {
+            return;
+        }
+        self.actors[who].client_removed = true;
+        let client = self.actors[who].client;
+        remove_client(&mut self.h, client, self.now);
+    }
+
+    /// One pass of the driver after `time`, and every reader reads what there is.
+    fn pass(&mut self, time: i64) {
+        self.now += time;
+        self.h.now = self.now;
+        for who in 0..self.actors.len() {
+            let actor = &self.actors[who];
+            if actor.died.is_none() && !actor.gone {
+                self.waited = self.waited.max(self.now - actor.since);
+                if actor.at != Some("rests") {
+                    self.stood = self.stood.max(self.now - actor.since);
+                }
+            }
+            // The driver gives a client up that has said nothing for ten seconds.
+            if actor.died.is_some_and(|at| self.now - at >= 10 * SECOND) && !actor.client_removed {
+                self.close_client(who);
+            }
+        }
+        self.h.conductor.try_locks(self.now);
+        self.h.conductor.keep_publications(self.now);
+        if let Some(index) = self.index() {
+            let limit = self.h.conductor.publications[index].limit.get();
+            for actor in &self.actors {
+                actor.limit.store(limit, Ordering::SeqCst);
+            }
+        }
+        self.ended |= !self.open();
+        let unblocked = self.h.conductor.statics.publication_unblocked.get();
+        if unblocked > self.unblocked && !self.died && unblocked > self.forgot {
+            self.bad
+                .insert("a claim was padded and nobody is dead or has forgotten one".into());
+        }
+        self.unblocked = unblocked;
+        for reader in &mut self.readers {
+            let image = self.h.conductor.images.iter().find(|image| {
+                image.subscription_id == reader.subscription && image.publication_id == self.log_id
+            });
+            let Some(image) = image else {
+                reader.cut = true;
+                continue;
+            };
+            if reader.cut {
+                continue;
+            }
+            loop {
+                let before = reader.reader.position();
+                let got = &mut reader.got;
+                let polled = reader.reader.poll(64, |body, _| {
+                    if let Some(&id) = body.first() {
+                        *got.entry(id).or_default() += body.len();
+                        if body.iter().any(|&byte| byte != id) {
+                            *got.entry(0).or_default() += 1;
+                        }
+                    }
+                });
+                if let Err(error) = polled {
+                    self.bad.insert(format!("a reader was given an error: {error}"));
+                    break;
+                }
+                if reader.reader.position() == before {
+                    break;
+                }
+            }
+            image.position.store_release(reader.reader.position());
+        }
+    }
+
+    /// Someone who shares the stream, never late: it has a registration and a slot, and
+    /// with `talks` a message each second.
+    fn share(&mut self) {
+        self.other_lock = Some(lock(&self.h, OTHER));
+        self.h.conductor.touch_client(OTHER, self.now);
+        self.h
+            .conductor
+            .add_publication(OTHER, 61, STREAM, IPC_CHANNEL, false, self.now);
+        self.other = Some(self.log.appender_of(OTHER).expect("an appender"));
+    }
+
+    fn talk(&mut self) {
+        let Some(index) = self.index() else { return };
+        let limit = self.h.conductor.publications[index].limit.get();
+        if self.other_says == FILLER - 1 {
+            return;
+        }
+        if let Some(other) = &mut self.other {
+            let id = self.other_says;
+            for _ in 0..3 {
+                match other.offer(&[id; 60], limit, 0) {
+                    Ok(end) => {
+                        self.told.push((id, end - 96, end, 60));
+                        self.other_says += 1;
+                        break;
+                    }
+                    Err(ClaimError::AdminAction) => {}
+                    Err(_) => break,
+                }
+            }
+        }
+    }
+
+    /// Everybody that lives finishes, the time of every rule passes, and what was told is
+    /// held against what was read. Returns whether the stream had an end that all know.
+    fn judge(&mut self) -> bool {
+        for turn in 0..4_000 {
+            let busy: Vec<usize> = (0..self.actors.len())
+                .filter(|&who| !self.actors[who].gone && self.actors[who].died.is_none())
+                .collect();
+            if busy.is_empty() {
+                break;
+            }
+            self.step(busy[turn % busy.len()]);
+            self.pass(SECOND / 500);
+        }
+        for _ in 0..30 {
+            self.pass(SECOND);
+            self.talk();
+        }
+        if self.open() {
+            let stands = self.log.producer_position().expect("a position");
+            if self.readers.iter().any(|reader| reader.reader.position() != stands) {
+                self.bad
+                    .insert("nobody that lives stands there, and the readers do not go on".into());
+            }
+        }
+        if self.other.take().is_some() {
+            self.pass(0);
+            let id = self.id();
+            self.h.conductor.remove_publication(OTHER, id, 61, self.now);
+        }
+        for _ in 0..25 {
+            self.pass(SECOND);
+        }
+        let end = self.log.end_of_stream_position();
+        let known = end != NOT_ENDED;
+        if !self.ended {
+            self.bad.insert("the stream did not end".into());
+        }
+        if !known && !self.died && !self.slotless && self.waited < 4 * SECOND {
+            self.bad.insert("no end, and nobody stood still or died".into());
+        }
+        let over_claim = self.h.conductor.statics.publication_closed_over_claim.get();
+        if over_claim > 0 && self.stood < 13 * SECOND && !self.slotless && self.forgot == 0 {
+            self.bad
+                .insert("a stream was ended over a claim, and nobody that lives stood still".into());
+        }
+        for reader in &self.readers {
+            if known && reader.reader.position() != end {
+                self.bad.insert("a reader did not come to the end that was stored".into());
+            }
+            if reader.got.contains_key(&0) {
+                self.bad.insert("a body of two messages".into());
+            }
+            for &(id, begin, end_of, length) in &self.told {
+                let got = reader.got.get(&id).copied().unwrap_or(0);
+                let passed = known || reader.reader.position() >= end_of;
+                if begin >= reader.joined && got != length && (passed || got > length) {
+                    self.bad.insert(
+                        "a publisher was told a position, and a reader that was told no fault \
+                         did not get the message whole"
+                            .into(),
+                    );
+                }
+            }
+        }
+        for actor in &mut self.actors {
+            actor.go = None;
+            if let Some(thread) = actor.thread.take() {
+                let _ = thread.join();
+            }
+        }
+        known
+    }
+}
+
+/// What happens at the step at which a publisher is stopped.
+#[derive(Clone, Copy, Debug)]
+enum Then {
+    /// It stands for so many seconds and goes on.
+    Stands(i64),
+    Dies,
+    /// Its client is closed or given up, and it goes on after so many seconds.
+    ClientGoes(i64),
+}
+
+const THENS: [Then; 8] = [
+    Then::Stands(3),
+    Then::Stands(16),
+    Then::Stands(40),
+    Then::Dies,
+    Then::ClientGoes(0),
+    Then::ClientGoes(3),
+    Then::ClientGoes(7),
+    Then::ClientGoes(20),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    Inside,
+    /// The first message ends with its term.
+    Exact,
+    /// The first message has no room in its term.
+    Trips,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Beside {
+    Nobody,
+    /// Another publisher, which says something each second.
+    Another,
+}
+
+#[derive(Clone, Debug)]
+struct Case {
+    exclusive: bool,
+    ops: Vec<Op>,
+    place: Place,
+    beside: Beside,
+    slotless: bool,
+}
+
+const LARGEST: usize = 1_376;
+
+fn programs() -> Vec<Vec<Op>> {
+    let small = Op::Offer(50);
+    vec![
+        vec![Op::Offer(100), small],
+        vec![Op::Offer(2 * LARGEST + 100), small],
+        vec![Op::Claim(100, After::Commit), small],
+        vec![Op::Claim(100, After::Abort), small],
+        vec![Op::Claim(100, After::Forget), small],
+        vec![Op::Claim(100, After::Forget)],
+        vec![small, Op::Offer(2 * LARGEST + 100)],
+    ]
+}
+
+fn cases(exclusive: bool) -> Vec<Case> {
+    let mut cases = Vec::new();
+    for ops in programs() {
+        for place in [Place::Inside, Place::Exact, Place::Trips] {
+            for beside in [Beside::Nobody, Beside::Another] {
+                if exclusive && beside == Beside::Another {
+                    continue;
+                }
+                cases.push(Case {
+                    exclusive,
+                    ops: ops.clone(),
+                    place,
+                    beside,
+                    slotless: false,
+                });
+            }
+        }
+    }
+    cases
+}
+
+/// One run: the publisher of `case` is stopped at its step `stop`. Returns the step's name,
+/// or none when it has no such step, whether there was an end, and what was wrong.
+fn scene(
+    case: &Case,
+    stop: usize,
+    then: Then,
+    broken: &'static str,
+) -> (Option<&'static str>, bool, BTreeSet<String>) {
+    let name = format!("search-{:?}", std::thread::current().id());
+    let mut world = World::new(&name, case.exclusive, broken);
+    let first = match case.ops[0] {
+        Op::Offer(length) | Op::Claim(length, _) => {
+            (length / LARGEST * (LARGEST + 32) + (length % LARGEST + 32).next_multiple_of(32))
+                as i64
+        }
+    };
+    let fill = match case.place {
+        Place::Inside => 192,
+        Place::Exact => TERM - first,
+        Place::Trips => TERM - 32,
+    };
+    let mut stopped = None;
+    let mut steps = 0;
+    world.add(fill, case.ops.clone(), case.slotless);
+    if case.beside == Beside::Another {
+        world.share();
+    }
+    while !world.actors[0].gone && world.actors[0].died.is_none() {
+        if let Some(at) = world.actors[0].at {
+            if steps == stop {
+                stopped = Some(at);
+                match then {
+                    Then::Stands(seconds) | Then::ClientGoes(seconds) => {
+                        if matches!(then, Then::ClientGoes(_)) {
+                            world.close_client(0);
+                        }
+                        for second in 0..seconds {
+                            world.pass(SECOND);
+                            world.talk();
+                            if second == 8 {
+                                world.join();
+                            }
+                        }
+                    }
+                    Then::Dies => {
+                        world.kill(0);
+                        break;
+                    }
+                }
+            }
+            steps += 1;
+        }
+        world.step(0);
+        world.pass(SECOND / 500);
+    }
+    let known = world.judge();
+    (stopped, known, std::mem::take(&mut world.bad))
+}
+
+/// Every case, every step and everything that happens there. Prints what was found, and
+/// stops at the first fault when `first`. Returns how many runs had one.
+fn every_step(what: &str, cases: &[Case], broken: &'static str, first: bool) -> usize {
+    let mut found: BTreeMap<String, (usize, String)> = BTreeMap::new();
+    let (mut runs, mut ends, mut red) = (0, 0, 0);
+    'all: for case in cases {
+        for then in THENS {
+            for stop in 0.. {
+                let (at, known, bad) = scene(case, stop, then, broken);
+                let Some(at) = at else { break };
+                runs += 1;
+                ends += usize::from(known);
+                red += usize::from(!bad.is_empty());
+                for fault in bad {
+                    found
+                        .entry(fault)
+                        .or_insert_with(|| {
+                            (0, format!("{case:?}, step {stop} \"{at}\", {then:?}"))
+                        })
+                        .0 += 1;
+                }
+                if first && red > 0 {
+                    break 'all;
+                }
+            }
+        }
+    }
+    println!("{what}: {runs} runs, {ends} with an end, {red} red");
+    for (fault, (times, example)) in found {
+        println!("{what}:   {times} x {fault}; first: {example}");
+    }
+    red
+}
+
+#[test]
+fn every_step_of_an_exclusive_publisher() {
+    assert_eq!(every_step("exclusive", &cases(true), "", false), 0);
+}
+
+#[test]
+fn every_step_of_a_shared_publisher() {
+    assert_eq!(every_step("shared", &cases(false), "", false), 0);
+}
+
+#[test]
+fn every_step_of_a_publisher_without_a_slot() {
+    let cases: Vec<Case> = cases(false)
+        .into_iter()
+        .map(|case| Case {
+            slotless: true,
+            ..case
+        })
+        .collect();
+    assert_eq!(every_step("no slot", &cases, "", false), 0);
+}
+
+/// xorshift64*: the same seed, the same schedule.
+struct Chance(u64);
+
+impl Chance {
+    fn below(&mut self, bound: u64) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        (self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 32) % bound
+    }
+}
+
+/// Up to three publishers of one stream, several stops, deaths, closes and joins.
+fn by_chance(seed: u64, broken: &'static str) -> (bool, BTreeSet<String>) {
+    let mut chance = Chance(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    let exclusive = chance.below(5) == 0;
+    let name = format!("chance-{:?}", std::thread::current().id());
+    let mut world = World::new(&name, exclusive, broken);
+    let publishers = if exclusive { 1 } else { 2 + chance.below(2) };
+    for who in 0..publishers {
+        let ops = (0..1 + chance.below(4))
+            .map(|_| match chance.below(8) {
+                0..=2 => Op::Offer(chance.below(200) as usize + 1),
+                3 | 4 => Op::Offer(LARGEST + 1 + chance.below(2_000) as usize),
+                5 => Op::Claim(100, After::Commit),
+                6 => Op::Claim(100, After::Abort),
+                _ => Op::Claim(100, After::Forget),
+            })
+            .collect();
+        let fill = if who > 0 {
+            0
+        } else if chance.below(3) == 0 {
+            192
+        } else {
+            TERM - 32 * (1 + chance.below(60) as i64)
+        };
+        let slotless = !exclusive && chance.below(12) == 0;
+        world.add(fill, ops, slotless);
+        // The first brings the stream to its place before another is there.
+        while who == 0 && !world.actors[0].filled {
+            world.step(0);
+            world.pass(SECOND / 500);
+        }
+    }
+    for _ in 0..60 + chance.below(200) {
+        let who = chance.below(publishers) as usize;
+        match chance.below(100) {
+            0..=69 => {
+                world.step(who);
+            }
+            70..=79 => world.pass(SECOND / 500),
+            80..=88 => world.pass(SECOND),
+            89..=93 => {
+                // One stands still, and the others go on beside it.
+                for _ in 0..3 + chance.below(20) {
+                    for other in 0..publishers as usize {
+                        for _ in 0..chance.below(6) {
+                            if other != who {
+                                world.step(other);
+                            }
+                        }
+                    }
+                    world.pass(SECOND);
+                }
+            }
+            94 | 95 => world.kill(who),
+            96 | 97 => world.close_client(who),
+            _ => {
+                if world.readers.len() < 6 {
+                    world.join();
+                }
+            }
+        }
+    }
+    let known = world.judge();
+    (known, std::mem::take(&mut world.bad))
+}
+
+/// Seeds from `SEARCH_SEED` on, `SEARCH_RUNS` of them.
+fn seeds(what: &str, broken: &'static str, runs: u64, first: bool) -> usize {
+    let number = |name: &str, or: u64| {
+        std::env::var(name)
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(or)
+    };
+    let begin = number("SEARCH_SEED", 1);
+    let runs = number("SEARCH_RUNS", runs);
+    let mut found: BTreeMap<String, (usize, u64)> = BTreeMap::new();
+    let (mut done, mut ends, mut red) = (0, 0, 0);
+    for seed in begin..begin + runs {
+        let (known, bad) = by_chance(seed, broken);
+        done += 1;
+        ends += usize::from(known);
+        red += usize::from(!bad.is_empty());
+        for fault in bad {
+            found.entry(fault).or_insert((0, seed)).0 += 1;
+        }
+        if first && red > 0 {
+            break;
+        }
+    }
+    println!("{what}: {done} runs from seed {begin}, {ends} with an end, {red} red");
+    for (fault, (times, seed)) in found {
+        println!("{what}:   {times} x {fault}; first: seed {seed}");
+    }
+    red
+}
+
+#[test]
+fn several_publishers_by_chance() {
+    assert_eq!(seeds("chance", "", 4_000, false), 0);
+}
+
+/// The client closes: the driver forgets it, and its handles may live.
+fn remove_client(h: &mut Harness, client_id: i64, now: i64) {
+    h.conductor.remove_client(client_id, now);
+}
