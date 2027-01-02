@@ -6,7 +6,7 @@
 - **Supersedes:** ADR 0174 on one point: its narrowing of the wait to a member that stores no
   candidate term. Its point 2 on late reports is corrected under "What it does not close".
   ADR 0134 on one point: its rule that no member is started with an older string gets one
-  exception. Their other rules stand
+  exception. Their other rules stand.
 
 ## Context
 

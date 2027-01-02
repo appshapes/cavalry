@@ -256,10 +256,9 @@ meanwhile, and make no second change.
    directory. If it was started already with the other string, by a service manager for
    example, stop it, and start it again with this one on the log directory it has now.
 3. Wait until `cavalry doctor` on it says `election closed` and `it follows member`, and
-   prints no `WARN cluster.vote_floor`. While it runs with the older string, `doctor` prints
-   `WARN cluster-voters` for it when it is given the new one, and says to start it again with
-   the newest. That is expected here. Do it only once the three lines of this step are as it
-   says.
+   prints no `WARN cluster.vote_floor`. While it runs with the older string and its host is
+   given the new one, `doctor` prints `WARN cluster-voters` for it, with what to wait for
+   before you start it with the new one.
 4. If you chose the older string, set the variable on this host to the new one now, and
    start the voter again with it, on the same log directory. Then go on with the steps
    above.
@@ -310,6 +309,10 @@ It was not made on running drivers.
   have not started again yet. After step 6 it is a member that was started with an
   older string, or a host whose variable is not the cluster's string: correct the
   variable, and start the member again.
+- `WARN cluster-leader-standby`: this member lost its log directory during the change, and
+  was started with the string that does not give its leader a vote. Do not stop that
+  leader. Start this member again with the other string, as "If a voter loses its log
+  directory during the change" above says, before any other step.
 - A `note cluster-member` line that names other voters than the other members'
   lines, with no `WARN cluster-voters`: that member's host holds an older string,
   and the member was started with it. Set the variable on that host to the
