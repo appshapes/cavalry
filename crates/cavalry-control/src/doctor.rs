@@ -82,7 +82,7 @@ use crate::config::generated::{
     CLUSTER_MEMBER_ID as MEMBER_ID_KEY, CLUSTER_MEMBERS as MEMBERS_KEY,
     CONDUCTOR_IDLE_STRATEGY as IDLE_STRATEGY_KEY, DIR as DIR_KEY, LOG_DIR as LOG_DIR_KEY,
 };
-use crate::driver_log::DriverLog;
+use crate::driver_log::{DOC_START_AGAIN, DriverLog, run_again};
 
 /// The driver timeout of `spec/client-protocol.md`: a heartbeat older than this is a
 /// stopped driver.
@@ -106,8 +106,6 @@ const DOC_BEFORE_A_STOP: &str =
 const LOST_IN_A_CHANGE: &str = "\"If a voter loses its log directory during the change\"";
 const DOC_RING_FULL: &str =
     cavalry_proto::doc_url!("reference/command-ring", "when-the-ring-is-full");
-const DOC_RING_REJECTS: &str =
-    cavalry_proto::doc_url!("reference/command-ring", "what-a-reader-rejects");
 const DOC_COUNTERS_FULL: &str =
     cavalry_proto::doc_url!("reference/counters-file", "when-the-file-is-full");
 /// Where a driver directory with no room for a log, and a memory limit below one, are
@@ -386,11 +384,12 @@ fn examine_in(dir: &Path, log_dir: Option<&Path>, cluster: Option<&Cluster>) -> 
             check: "driver-directory",
             level: Level::Fail,
             message: format!(
-                "no driver directory at {}; start a driver with `cavalry run`, or point doctor \
-                 at the directory the driver uses",
-                dir.display()
+                "no driver directory at {}; point doctor at the directory the driver uses, or \
+                 start a driver with {}",
+                dir.display(),
+                run_again(dir, None)
             ),
-            doc: DOC_DIRECTORY,
+            doc: DOC_START_AGAIN,
         });
         // Where the driver will create it is already there, and its room is what a
         // driver started now would meet (ADR 0185).
@@ -411,6 +410,7 @@ fn examine_in(dir: &Path, log_dir: Option<&Path>, cluster: Option<&Cluster>) -> 
     }
 
     checks += 1;
+    let start = || run_again(dir, CountersReader::open(dir).ok().as_ref());
     let running = match CommandRing::open(dir, false) {
         Ok(ring) => {
             let heartbeat = ring.consumer_heartbeat();
@@ -422,10 +422,11 @@ fn examine_in(dir: &Path, log_dir: Option<&Path>, cluster: Option<&Cluster>) -> 
                     level: Level::Fail,
                     message: format!(
                         "the driver that made {} (pid {pid}) closed; its counters below are the \
-                         last it wrote; start a driver with `cavalry run`",
-                        dir.display()
+                         last it wrote; start it again with {}",
+                        dir.display(),
+                        start()
                     ),
-                    doc: DOC_DIRECTORY,
+                    doc: DOC_START_AGAIN,
                 });
                 false
             } else if age > i64::try_from(DRIVER_TIMEOUT.as_nanos()).unwrap_or(i64::MAX) {
@@ -435,11 +436,12 @@ fn examine_in(dir: &Path, log_dir: Option<&Path>, cluster: Option<&Cluster>) -> 
                     message: format!(
                         "the driver at {} (pid {pid}) stopped without closing: its heartbeat is \
                          {:.1} s old; the process died or is stalled; check whether pid {pid} is \
-                         alive, then start a driver with `cavalry run`",
+                         alive, then start it again with {}",
                         dir.display(),
-                        seconds(age)
+                        seconds(age),
+                        start()
                     ),
-                    doc: DOC_DIRECTORY,
+                    doc: DOC_START_AGAIN,
                 });
                 false
             } else {
@@ -494,12 +496,13 @@ fn examine_in(dir: &Path, log_dir: Option<&Path>, cluster: Option<&Cluster>) -> 
                 level: Level::Fail,
                 message: format!(
                     "the command ring at {} cannot be read: {error}; the directory is not a \
-                     driver's, or a driver died while creating it; `cavalry run` remakes it in \
-                     a driver's directory, and refuses any other with `not-driver-directory`, \
-                     naming what is in it",
-                    dir.display()
+                     driver's, or a driver died while creating it. A start remakes the ring in a \
+                     driver's directory, and is refused in any other with \
+                     `not-driver-directory`, naming what is in it. Start the driver with {}",
+                    dir.display(),
+                    start()
                 ),
-                doc: DOC_RING_REJECTS,
+                doc: DOC_START_AGAIN,
             });
             false
         }
@@ -6067,8 +6070,11 @@ mod tests {
         assert_eq!(report.exit_code(), 1);
         let found = finding(&report, "driver-directory");
         assert_eq!(found.level, Level::Fail);
-        assert!(found.message.contains("cavalry run"));
-        assert_eq!(found.doc, DOC_DIRECTORY);
+        assert!(found.message.contains(&format!(
+            "`cavalry run --dir {} --log-dir <its log directory>`",
+            dir.display()
+        )));
+        assert_eq!(found.doc, DOC_START_AGAIN);
     }
 
     #[test]
@@ -7536,7 +7542,14 @@ mod tests {
         let report = examine(&dir.0);
         let found = finding(&report, "driver-heartbeat");
         assert_eq!(found.level, Level::Fail);
-        assert_eq!(found.doc, DOC_RING_REJECTS);
+        // The ring's own error names the page on what a reader rejects.
+        assert_eq!(found.doc, DOC_START_AGAIN);
+        for said in [
+            cavalry_proto::doc_url!("reference/command-ring", "what-a-reader-rejects").to_string(),
+            format!("`cavalry run --dir {} --log-dir ", dir.0.display()),
+        ] {
+            assert!(found.message.contains(&said), "{}", found.message);
+        }
         assert!(
             found.message.contains("cannot be read"),
             "{}",

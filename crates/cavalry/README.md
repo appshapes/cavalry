@@ -131,7 +131,7 @@ warnings after the failure:
 
 ```text
 cavalry doctor: /tmp/cavalry-readme-4242, checks run: 14
-  FAIL driver-heartbeat       the driver that made /tmp/cavalry-readme-4242 (pid 4242) closed; its counters below are the last it wrote; start a driver with `cavalry run`; see https://appshapes.github.io/cavalry/0.1.0/reference/client-protocol.html#the-driver-directory
+  FAIL driver-heartbeat       the driver that made /tmp/cavalry-readme-4242 (pid 4242) closed; its counters below are the last it wrote; start it again with `cavalry run --dir /tmp/cavalry-readme-4242 --log-dir /tmp/cavalry-readme-4242-log`; see https://appshapes.github.io/cavalry/0.1.0/how-to/run-the-driver.html#start-a-driver-again
   note driver-directory-backing whether /tmp/cavalry-readme-4242 is in memory cannot be read on this host: on macOS the directory is on disk, the best the default can do there; on Linux the default is a tmpfs, /dev/shm; see https://appshapes.github.io/cavalry/0.1.0/reference/config.html#dir
   1 failed, 0 warnings
 ```
