@@ -54,7 +54,7 @@ public static class Quickstart
     const int REPLAY_STREAM = 2001;
     const long WAIT_TICKS_PER_SECOND_FACTOR = 10;
 
-    /// <summary>The four faults a poll stops on, as spec/vectors/c-abi.json gives their codes:
+    /// <summary>The faults a poll stops on, as spec/vectors/c-abi.json gives their codes:
     /// the package maps each, 123, an image the driver could not make, among them (ADR 0190).
     /// run.sh runs this from the repository's root.</summary>
     static void FaultCodes()
@@ -67,6 +67,8 @@ public static class Quickstart
             ("CAVALRY_ERR_FAULT_IMAGES_FULL", Abi.ERR_FAULT_IMAGES_FULL),
             ("CAVALRY_ERR_FAULT_CLOSED", Abi.ERR_FAULT_CLOSED),
             ("CAVALRY_ERR_FAULT_IMAGE_REFUSED", Abi.ERR_FAULT_IMAGE_REFUSED),
+            ("CAVALRY_ERR_FAULT_IMAGE_UNREAD", Abi.ERR_FAULT_IMAGE_UNREAD),
+            ("CAVALRY_ERR_FAULT_IMAGE_END_NOT_SEEN", Abi.ERR_FAULT_IMAGE_END_NOT_SEEN),
         };
         var given = new List<string>();
         foreach (var (name, code) in codes)

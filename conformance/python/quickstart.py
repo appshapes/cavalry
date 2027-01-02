@@ -55,9 +55,10 @@ CODE_NAMES = {
 }
 
 
-# The codes of the four faults a poll stops on (spec/c-abi.md, "Error codes").
+# The codes of the faults a poll stops on (spec/c-abi.md, "Error codes").
 FAULT_CODES = ("CAVALRY_ERR_FAULT_IMAGE", "CAVALRY_ERR_FAULT_IMAGES_FULL", "CAVALRY_ERR_FAULT_CLOSED",
-               "CAVALRY_ERR_FAULT_IMAGE_REFUSED")
+               "CAVALRY_ERR_FAULT_IMAGE_REFUSED", "CAVALRY_ERR_FAULT_IMAGE_UNREAD",
+               "CAVALRY_ERR_FAULT_IMAGE_END_NOT_SEEN")
 
 
 def fail(what):
@@ -607,7 +608,7 @@ def main():
              f"naming both versions")
     print(f"conformance/python: ABI version: a package of version {package + 1} was refused in load: {refusal}")
 
-    # The four faults a poll stops on, as spec/vectors/c-abi.json gives their codes: the
+    # The faults a poll stops on, as spec/vectors/c-abi.json gives their codes: the
     # package maps each, 123, an image the driver could not make, among them (ADR 0190).
     with open(os.path.join("spec", "vectors", "c-abi.json"), encoding="utf-8") as vectors:
         defines = json.load(vectors)["defines"]
