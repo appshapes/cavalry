@@ -465,7 +465,8 @@ impl RaftError {
     /// `terms-lost`, `log-forgotten`, `listed-recording`, `log-short`,
     /// `log-directory-held`, `log-directory-lock`, `terms`, `catalog`, `client`,
     /// `poll`, `unsupported`, `payload-too-long`, `ingress-endpoints`, `offer`,
-    /// `append`, `stop-timeout`, `start-stop-timeout` or `log-recordings`.
+    /// `append`, `earlier-publications`, `stop-timeout`, `start-stop-timeout` or
+    /// `log-recordings`.
     pub const fn reason(&self) -> &'static str {
         match self {
             RaftError::Members(_) => "members",
@@ -1303,7 +1304,8 @@ fn write_list(
 }
 
 /// The module's counts of its record of the log's recordings (`spec/cluster.md`,
-/// "Counters"; ADR 0108), each stored in its counter at the end of a duty cycle.
+/// "Counters"; ADR 0108), and of the recordings it turned away as it began to lead
+/// (ADR 0231), each stored in its counter at the end of a duty cycle.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct ListCounts {
     /// `cluster.log_recordings_listed`: lists written and synced, the one a
@@ -3021,8 +3023,10 @@ struct Counters {
     log_recordings_unwritten: Stored,
     /// `cluster.images_beyond_bound` and `cluster.images_gone` (ADR 0223).
     reads: [Stored; 2],
-    /// The four counts of the record of the log's recordings in the log directory,
-    /// in the order of [`ListCounts`]'s fields (ADR 0108).
+    /// The four counts of the record of the log's recordings in the log directory
+    /// (ADR 0108), then `cluster.log_recordings_turned_away`, the recordings of an
+    /// earlier run's log publication that the member turned away (ADR 0231): the five
+    /// in the order of [`ListCounts`]'s fields.
     lists: [Stored; 5],
     /// `cluster.sessions`, and the sessions' counts, one counter each, in the order
     /// of [`SessionCounts::by_counter`] (ADR 0115).

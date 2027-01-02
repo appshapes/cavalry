@@ -156,7 +156,9 @@ commit path runs per message.
   holds no peer's version (ADR 0137),
   `cluster.append_position`, `cluster.commit_position`, `cluster.messages_rejected`,
   `cluster.log_recording_id`, the recording that holds its log, which its service
-  replays, the four counts of its list of its log's recordings (ADR 0108), and the
+  replays, the four counts of its list of its log's recordings (ADR 0108),
+  `cluster.log_recordings_turned_away`, the recordings of an earlier run's log
+  publication that it turned away as it began to lead (ADR 0231), and the
   twenty-two counts of `Counts::by_counter`. The
   counters of sessions in `spec/cluster.md`, "Counters", are `Sessions`'s, eight
   with the gauge, stored each cycle with the others (ADR 0116), and the counter of
