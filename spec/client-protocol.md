@@ -648,7 +648,8 @@ What the driver does with each, after the checks of "What the driver rejects":
   (ADR 0059). A recording of a `cavalry:udp` publication whose own channel names
   `ssc=true` connects that publication while it is live, from `recording ready` until
   its stop is asked (`spec/udp.md`, "The sender"; ADR 0098). The driver finds the live publications whose stream id and channel
-  match, those whose end of stream position is not stored, and takes the one with the
+  match, those that it has not closed, whether an end of stream position is stored for the
+  closed ones or not (`spec/log-buffer.md`, "Checks"; ADR 0235), and takes the one with the
   lowest registration id that is not yet being recorded, so that a second command records
   the next one. None live: error code 20. Every one being recorded, or its recording
   starting: error code 22, and the message names the recording id once the recorder has
@@ -1148,7 +1149,7 @@ position and one of two reasons (ADR 0220):
 | Reason | What happened | What the program does |
 | --- | --- | --- |
 | `unread` | messages from the position on were in the image, or its publisher is known to have written them, and they were not read. The publisher may have sent more than arrived | the publication closed, or its publisher went silent, while the subscriber was behind: read faster, or close a publication once its subscribers have answered; a recording of the stream, if there is one, has the rest from the position |
-| `end-not-seen` | everything up to the position was read, no message stands there, and no end of the stream was seen, so the publisher may have sent more. Over UDP a message that arrived behind a gap is not delivered | the publisher's host, its driver or the network went away; the publisher removed this host from its destinations; the publication closed with messages unsent; or it closed whole and its end did not arrive in time, and then nothing is missing. `cavalry doctor` on both hosts |
+| `end-not-seen` | everything up to the position was read, no message stands there, and no end of the stream was seen, so the publisher may have sent more. Over UDP a message that arrived behind a gap is not delivered | the publisher's host, its driver or the network went away; the publisher removed this host from its destinations; the publication closed with messages unsent; a client damaged the publication's log, and its driver closed it, on this host too; or it closed whole and its end did not arrive in time, and then nothing is missing. `cavalry doctor` on both hosts |
 
 Each image is reported once. The subscription, its other images and its client go on,
 and the program polls on. A subscription's own close reports nothing of its images. Once
