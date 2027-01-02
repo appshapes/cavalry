@@ -2593,7 +2593,9 @@ fn voters_message(member: &MemberCounters, runs: i64, cluster: &Cluster) -> Stri
     format!(
         "{differ} A member takes its members string when it \
          starts, and no member may be started with an older string than the \
-         cluster's newest: if {members} here is the newest, {}; if this member runs the \
+         cluster's newest, but for a voter that loses its log directory during a change, \
+         which {LOST_IN_A_CHANGE} in {DOC_STANDBY} is about: if {members} here is the \
+         newest, {}; if this member runs the \
          newest, set {members} here to it and start \
          nothing. While a standby's mark is changed, start each \
          member again with the new string, one at a time and the leader last; the \
@@ -11504,8 +11506,10 @@ mod tests {
                 "member 0 runs with a members string that gives a vote to members 0, 1 and 3, \
              and CAVALRY_CLUSTER_MEMBERS on this host gives one to members 0, 1 and 2. A \
              member takes its members string when it starts, and no member may be started \
-             with an older string than the cluster's newest: if CAVALRY_CLUSTER_MEMBERS \
-             here is the newest, read {DOC_BEFORE_A_STOP}, then start this member again with \
+             with an older string than the cluster's newest, but for a voter that loses its \
+             log directory during a change, which {LOST_IN_A_CHANGE} in \
+             {DOC_STANDBY} is about: if CAVALRY_CLUSTER_MEMBERS here is the newest, read \
+             {DOC_BEFORE_A_STOP}, then start this member again with \
              it; if this member runs the \
              newest, set CAVALRY_CLUSTER_MEMBERS here to it and start nothing. While a \
              standby's mark is changed, start each member again \
