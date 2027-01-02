@@ -2149,9 +2149,11 @@ pub const COUNTERS: &[CounterDef] = &[
         scope: Scope::Client,
         doc: "The members to which one cluster member's own members string gives a vote: one bit for each member of the string in the rising order of their ids, the lowest id's bit the lowest, set for a voter and clear for a standby; 7 for a string of four members whose highest id is a standby. It does not change while the member runs: a member takes its string when it starts (spec/cluster.md, Standbys; ADR 0134). key and label as cluster.elections.",
         doctor: concat!(
-            "Every member of a cluster holds the same value while the members run with one members string. Two values on two members are a change of a standby's mark that is not complete, or a member that was started with an older string: read ",
+            "Every member of a cluster holds the same value while the members run with one members string. Two values on two members are a change of a standby's mark that is not complete, or a member that was started with an older string. If a voter lost its log directory during the change, do first what ",
+            cavalry_proto::doc_url!("how-to/promote-a-standby"),
+            ", If a voter loses its log directory during the change, says: that voter can have to run with the older string until it has caught up, and with the cluster's string too early it can cost a committed entry. Else read ",
             cavalry_proto::doc_url!("how-to/run-a-cluster"),
-            ", Before you stop a member, and start that member again with the cluster's string (",
+            ", Before you stop a member, and start the member that has the older string again with the cluster's string (",
             cavalry_proto::doc_url!("how-to/promote-a-standby"),
             ")."
         ),
