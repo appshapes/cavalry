@@ -17,13 +17,14 @@ const BATCH: usize = 50;
 const ROUNDS: usize = 100_000;
 const WARM: usize = 5_000;
 
-const WAYS: [&str; 6] = [
+const WAYS: [&str; 7] = [
     "today: two stores",
     "A, the commit alone",
     "A in full: two swaps",
     "C: two swaps and a load",
     "B: two stores more",
     "D: B, and A's commit",
+    "E: C, if the tail says",
 ];
 
 #[repr(C, align(64))]
@@ -68,10 +69,14 @@ fn publish<const WAY: usize>(shared: &Shared, mine: &Line, tag: u64, n: usize) -
     if WAY == 4 || WAY == 5 {
         mine.0.store(shared.tail.0.load(Acquire), Relaxed);
     }
-    let at = shared.tail.0.fetch_add(FRAME, AcqRel) / FRAME;
+    let before = shared.tail.0.fetch_add(FRAME, AcqRel);
+    // E: a bit of the tail says whether the log has more than one publisher; here it is
+    // the sign, which the test sets for the scenes with two.
+    let swaps = WAY == 2 || WAY == 3 || WAY == 6 && before < 0;
+    let at = (before & i64::MAX) / FRAME;
     let frame = &shared.frames[at as usize % SLOTS];
     let claimed = tag << 32 | u64::from((-FRAME as i32) as u32);
-    if WAY == 2 || WAY == 3 {
+    if swaps {
         // What the round before left stands for the 0 of a cleaned place.
         let clean = committed(at - SLOTS as i64);
         if frame
@@ -90,7 +95,7 @@ fn publish<const WAY: usize>(shared: &Shared, mine: &Line, tag: u64, n: usize) -
     for (i, cell) in frame.rest.iter().enumerate() {
         cell.store((n + i) as u64, Relaxed);
     }
-    let done = if WAY == 0 || WAY == 4 {
+    let done = if WAY == 0 || WAY == 4 || WAY == 6 && !swaps {
         frame.word.store(committed(at), Release);
         true
     } else {
@@ -107,7 +112,9 @@ fn publish<const WAY: usize>(shared: &Shared, mine: &Line, tag: u64, n: usize) -
 
 fn batch<const WAY: usize>(shared: &Shared, mine: &Line, tag: u64, paced: bool) -> f64 {
     if paced {
-        while shared.tail.0.load(Relaxed) / FRAME - shared.read.0.load(Acquire) > SLOTS as i64 / 4 {
+        while (shared.tail.0.load(Relaxed) & i64::MAX) / FRAME - shared.read.0.load(Acquire)
+            > SLOTS as i64 / 4
+        {
             spin_loop();
         }
     }
@@ -118,9 +125,9 @@ fn batch<const WAY: usize>(shared: &Shared, mine: &Line, tag: u64, paced: bool) 
     begin.elapsed().as_nanos() as f64 / BATCH as f64
 }
 
-fn publisher(shared: &Shared, gate: &Gate, tag: u64, paced: bool) -> [Vec<f64>; 6] {
+fn publisher(shared: &Shared, gate: &Gate, tag: u64, paced: bool) -> [Vec<f64>; 7] {
     let mine = Line(AtomicI64::new(i64::MAX));
-    let mut times: [Vec<f64>; 6] = Default::default();
+    let mut times: [Vec<f64>; 7] = Default::default();
     for round in 0..WARM + ROUNDS {
         for step in 0..WAYS.len() {
             let way = (round + step) % WAYS.len();
@@ -131,7 +138,8 @@ fn publisher(shared: &Shared, gate: &Gate, tag: u64, paced: bool) -> [Vec<f64>; 
                 2 => batch::<2>(shared, &mine, tag, paced),
                 3 => batch::<3>(shared, &mine, tag, paced),
                 4 => batch::<4>(shared, &mine, tag, paced),
-                _ => batch::<5>(shared, &mine, tag, paced),
+                5 => batch::<5>(shared, &mine, tag, paced),
+                _ => batch::<6>(shared, &mine, tag, paced),
             };
             if round >= WARM {
                 times[way].push(ns);
@@ -163,7 +171,7 @@ fn measure(publishers: usize, reader: bool) {
                 rest: Default::default(),
             })
             .collect(),
-        tail: Line(AtomicI64::new(0)),
+        tail: Line(AtomicI64::new(if publishers > 1 { i64::MIN } else { 0 })),
         active: Line(AtomicI64::new(0)),
         read: Line(AtomicI64::new(0)),
         stop: AtomicBool::new(false),
@@ -173,7 +181,7 @@ fn measure(publishers: usize, reader: bool) {
         arrived: Line(AtomicI64::new(0)),
     };
     let (shared, gate) = (&shared, &gate);
-    let times: Vec<[Vec<f64>; 6]> = std::thread::scope(|scope| {
+    let times: Vec<[Vec<f64>; 7]> = std::thread::scope(|scope| {
         if reader {
             scope.spawn(move || read_all(shared));
         }
