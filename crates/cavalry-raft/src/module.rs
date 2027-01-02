@@ -51,13 +51,13 @@ use cavalry_proto::udp::UDP_TERM_LENGTH;
 use cavalry_shm::counters::CounterId;
 use cavalry_shm::counters::generated::{
     CLUSTER_APPEND_POSITION, CLUSTER_COMMIT_POSITION, CLUSTER_ELECTION_CAUSE,
-    CLUSTER_ELECTION_STATE, CLUSTER_FLOOR_ANSWER, CLUSTER_LEADER_MEMBER_ID,
-    CLUSTER_LEADERSHIP_TERM_ID, CLUSTER_LOG_RECORDING_ID, CLUSTER_LOG_RECORDINGS_FORGOTTEN,
-    CLUSTER_LOG_RECORDINGS_LISTED, CLUSTER_LOG_RECORDINGS_UNSYNCED,
-    CLUSTER_LOG_RECORDINGS_UNWRITTEN, CLUSTER_MESSAGES_REJECTED, CLUSTER_PROTOCOL_VERSION,
-    CLUSTER_ROLE, CLUSTER_SESSIONS, CLUSTER_STANDBY, CLUSTER_TRUNCATION_OWED,
-    CLUSTER_TRUNCATIONS_FINISHED, CLUSTER_VOTE_FLOOR, CLUSTER_VOTERS, CLUSTER_VOTERS_UNHEARD,
-    COUNTERS,
+    CLUSTER_ELECTION_STATE, CLUSTER_FLOOR_ANSWER, CLUSTER_IMAGES_BEYOND_BOUND, CLUSTER_IMAGES_GONE,
+    CLUSTER_LEADER_MEMBER_ID, CLUSTER_LEADERSHIP_TERM_ID, CLUSTER_LOG_RECORDING_ID,
+    CLUSTER_LOG_RECORDINGS_FORGOTTEN, CLUSTER_LOG_RECORDINGS_LISTED,
+    CLUSTER_LOG_RECORDINGS_UNSYNCED, CLUSTER_LOG_RECORDINGS_UNWRITTEN, CLUSTER_MESSAGES_REJECTED,
+    CLUSTER_PROTOCOL_VERSION, CLUSTER_ROLE, CLUSTER_SESSIONS, CLUSTER_STANDBY,
+    CLUSTER_TRUNCATION_OWED, CLUSTER_TRUNCATIONS_FINISHED, CLUSTER_VOTE_FLOOR, CLUSTER_VOTERS,
+    CLUSTER_VOTERS_UNHEARD, COUNTERS,
 };
 
 use crate::consensus::{
@@ -162,16 +162,61 @@ const ON_A_NEW_LOG_DIRECTORY: &str = "start the member on a new log directory: i
 /// that plays nothing to it: at the replay's end, if the driver ends it first for want
 /// of a subscriber, or else at the load's deadline, 5 s from its start, which stops
 /// the replay.
-pub(crate) fn passed_over<T: Default>(polled: Result<T, Fault>) -> Result<T, Fault> {
-    match polled {
+///
+/// Two more are passed over and counted, in `reads` (ADR 0223). An image beyond the 256
+/// that a subscription holds ([`Fault::ImagesFull`]) is a publication nobody reads: the
+/// ones that were there first are read on, and a member that faulted instead would pause
+/// for each while its client's queue of images fills, and a full one closes the client.
+/// And an image that was gone before this client read its announcement
+/// ([`Fault::GONE`]) is a peer or a client that left while the member was held up. What
+/// still fails the duty cycle is an image whose frame fails a check, and a client that
+/// is closed.
+pub(crate) fn passed_over<T: Default>(
+    polled: Result<T, Fault>,
+    reads: &mut ReadCounts,
+) -> Result<T, Fault> {
+    let passed = match polled {
+        Err(Fault::ImagesFull { .. }) => {
+            reads.beyond_bound = reads.beyond_bound.saturating_add(1);
+            T::default()
+        }
+        Err(Fault::Image {
+            reason: Fault::GONE,
+            ..
+        }) => {
+            reads.gone = reads.gone.saturating_add(1);
+            T::default()
+        }
         Err(
             Fault::ImageRefused { .. }
             | Fault::Image {
                 reason: Fault::UNREAD | Fault::END_NOT_SEEN,
                 ..
             },
-        ) => Ok(T::default()),
-        other => other,
+        ) => T::default(),
+        other => return other,
+    };
+    reads.passed = reads.passed.saturating_add(1);
+    Ok(passed)
+}
+
+/// What a member's polls passed over (ADR 0223).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ReadCounts {
+    /// `cluster.images_beyond_bound`.
+    pub(crate) beyond_bound: u64,
+    /// `cluster.images_gone`.
+    pub(crate) gone: u64,
+    /// Every fault that [`passed_over`] passed over, the two above among them. Each was a
+    /// poll that took one fault and read no message, so a duty cycle counts it as work:
+    /// what waits behind it is then read at once, and not after the caller has idled.
+    passed: u64,
+}
+
+impl ReadCounts {
+    /// How many faults were passed over since `before` was read.
+    fn passed_since(&self, before: &Self) -> usize {
+        usize::try_from(self.passed.saturating_sub(before.passed)).unwrap_or(usize::MAX)
     }
 }
 
@@ -296,9 +341,10 @@ pub enum RaftError {
     /// The driver refused a command, or the client is closed.
     Client(ClientError),
     /// A poll of the consensus stream or of the log stopped: an image that failed a
-    /// check, or a client that is closed. An image the driver refused,
-    /// [`Fault::ImageRefused`], is not one: the module passes it over and goes on
-    /// (ADR 0190).
+    /// check, or a client that is closed. What says only that one
+    /// image is not read, or went, is not one, and the module goes on: an image the
+    /// driver refused (ADR 0190), one that went before its end (ADR 0220), one beyond
+    /// the 256 and one that was gone (ADR 0223).
     Poll(Fault),
     /// A step this version does not take.
     Unsupported {
@@ -990,6 +1036,8 @@ struct ClientIo {
     /// The counts of that record's writes, of the recordings the table forgot and of
     /// the truncation the start finished, which the duty cycle stores (ADR 0108).
     list_counts: ListCounts,
+    /// What this member's polls passed over (ADR 0223).
+    read_counts: ReadCounts,
     /// Whether that record names `log_recording`, as [`Held::listed`].
     log_listed: bool,
     /// The replay this member started for each peer and has not yet said the end of,
@@ -1618,14 +1666,18 @@ impl ClientIo {
         let Some(subscription) = self.catchup_subscription.as_mut() else {
             return Ok(());
         };
-        passed_over(subscription.poll(|_, _| {}, 0)).map_err(RaftError::Poll)?;
+        passed_over(subscription.poll(|_, _| {}, 0), &mut self.read_counts)
+            .map_err(RaftError::Poll)?;
         if let Some(held) = self.catchup_held.as_ref() {
-            passed_over(subscription.bounded_poll(
-                held.recording.session_id(),
-                |_, _| {},
-                i64::MAX,
-                LOG_POLL_LIMIT,
-            ))
+            passed_over(
+                subscription.bounded_poll(
+                    held.recording.session_id(),
+                    |_, _| {},
+                    i64::MAX,
+                    LOG_POLL_LIMIT,
+                ),
+                &mut self.read_counts,
+            )
             .map_err(RaftError::Poll)?;
         }
         let floor = self.stopped_at;
@@ -1795,7 +1847,8 @@ impl ClientIo {
         let Some(subscription) = self.log_subscription.as_mut() else {
             return Ok(());
         };
-        passed_over(subscription.poll(|_, _| {}, 0)).map_err(RaftError::Poll)?;
+        passed_over(subscription.poll(|_, _| {}, 0), &mut self.read_counts)
+            .map_err(RaftError::Poll)?;
         self.image = match self.image {
             LogImage::Awaited => subscription
                 .images()
@@ -1817,8 +1870,11 @@ impl ClientIo {
         let LogImage::Joined { session_id, .. } = self.image else {
             return Ok(());
         };
-        passed_over(subscription.bounded_poll(session_id, |_, _| {}, i64::MAX, LOG_POLL_LIMIT))
-            .map_err(RaftError::Poll)?;
+        passed_over(
+            subscription.bounded_poll(session_id, |_, _| {}, i64::MAX, LOG_POLL_LIMIT),
+            &mut self.read_counts,
+        )
+        .map_err(RaftError::Poll)?;
         if let Some(held) = take_started(
             &mut self.armed,
             &mut self.starting,
@@ -2710,7 +2766,7 @@ fn work_sessions(
         if ended && let Some(reader) = log.take() {
             reader.close(&mut io.client)?;
         }
-        work += passed_over(polled).map_err(RaftError::Poll)?;
+        work += passed_over(polled, &mut io.read_counts).map_err(RaftError::Poll)?;
     }
     // The member serves sessions once it leads, its election has closed, and it has
     // read its log to its term's base: every session the terms before opened, and
@@ -2732,13 +2788,14 @@ fn work_sessions(
         stopped: false,
         fault: None,
     };
-    let taken = passed_over(ingress.controlled_poll(
+    let polled = ingress.controlled_poll(
         |body, header| read.fragment(header.session_id(), header.flags(), body),
         INGRESS_POLL_LIMIT,
-    ))
-    .map_err(RaftError::Poll)?;
+    );
+    let read_fault = read.fault;
+    let taken = passed_over(polled, &mut io.read_counts).map_err(RaftError::Poll)?;
     if fault.is_none() {
-        fault = read.fault;
+        fault = read_fault;
     }
     work += taken;
     // An image that went while its message was held holds nothing any more.
@@ -2892,6 +2949,8 @@ struct Counters {
     /// `cluster.log_recordings_unwritten`: the duty cycles in which the file of the
     /// log's recordings could not be written (ADR 0103).
     log_recordings_unwritten: Stored,
+    /// `cluster.images_beyond_bound` and `cluster.images_gone` (ADR 0223).
+    reads: [Stored; 2],
     /// The four counts of the record of the log's recordings in the log directory,
     /// in the order of [`ListCounts`]'s fields (ADR 0108).
     lists: [Stored; 4],
@@ -3001,6 +3060,14 @@ impl Counters {
                 "cluster.log_recordings_unwritten",
                 0,
             )?,
+            reads: [
+                add(
+                    CLUSTER_IMAGES_BEYOND_BOUND,
+                    "cluster.images_beyond_bound",
+                    0,
+                )?,
+                add(CLUSTER_IMAGES_GONE, "cluster.images_gone", 0)?,
+            ],
             lists: [
                 add(
                     CLUSTER_LOG_RECORDINGS_LISTED,
@@ -3052,12 +3119,14 @@ impl Counters {
     /// Returns the recording id the counter holds after it. `module` is the module's
     /// own two counts: the consensus messages it rejected, and the duty cycles in
     /// which it could not write the file of its log's recordings. `lists` is its
-    /// counts of the record of those recordings in its log directory.
+    /// counts of the record of those recordings in its log directory. `reads` is what its
+    /// polls passed over.
     fn store(
         &mut self,
         core: &Consensus,
         module: [u64; 2],
         lists: ListCounts,
+        reads: ReadCounts,
         log_recording_id: i64,
         sessions: &Sessions,
     ) -> i64 {
@@ -3084,6 +3153,9 @@ impl Counters {
         self.messages_rejected.store(count_value(messages_rejected));
         self.log_recordings_unwritten
             .store(count_value(log_recordings_unwritten));
+        for (stored, value) in self.reads.iter_mut().zip([reads.beyond_bound, reads.gone]) {
+            stored.store(count_value(value));
+        }
         let values = [
             lists.listed,
             lists.unsynced,
@@ -3520,6 +3592,7 @@ impl ConsensusModule {
                 kept,
                 recordings,
                 list_counts,
+                read_counts: ReadCounts::default(),
                 log_listed: false,
                 replays,
                 log_subscription: None,
@@ -3550,6 +3623,8 @@ impl ConsensusModule {
     /// One duty cycle: the consensus messages that have arrived, at most 16, what a
     /// follower's log subscription holds, the core's own cycle, and the counters that
     /// moved. Returns how much it did, 0 for nothing, for the caller's idle strategy.
+    /// An image that a poll passed over is work too, though no message was read: while
+    /// more of them wait, the caller is not to idle between them (ADR 0223).
     /// An error is a step the member cannot go on without; the member stays in the
     /// state it was in, and a later call tries the step again. A consensus message
     /// whose step faults does not take the rest of its batch with it: every message
@@ -3574,6 +3649,7 @@ impl ConsensusModule {
         if let Some(held) = self.held_poll_fault.take() {
             return Err(RaftError::Poll(held));
         }
+        let reads_before = self.io.read_counts;
         let Self {
             core,
             consensus,
@@ -3638,7 +3714,7 @@ impl ConsensusModule {
                 CONSENSUS_POLL_LIMIT,
             )
         };
-        let polled = passed_over(polled);
+        let polled = passed_over(polled, &mut io.read_counts);
         // The core's fault before the read's own. A read can fail after it handed a
         // message over, on a later frame of the same image or on another image, and
         // that message's fault happened first: returning the read's error alone would
@@ -3731,6 +3807,7 @@ impl ConsensusModule {
             &self.core,
             [self.messages_rejected, self.log_recordings_unwritten],
             self.io.list_counts,
+            self.io.read_counts,
             log_recording_id,
             &self.sessions,
         );
@@ -3741,7 +3818,8 @@ impl ConsensusModule {
         written?;
         asked?;
         toggled?;
-        Ok(work + session_work? + snapshot_work? + acks_work? + timers_work?)
+        let passed = self.io.read_counts.passed_since(&reads_before);
+        Ok(work + passed + session_work? + snapshot_work? + acks_work? + timers_work?)
     }
 
     /// Reads the consensus module stream, at most [`SERVICE_ACK_LIMIT`] messages a
@@ -3763,7 +3841,8 @@ impl ConsensusModule {
         let mut acks = [None; SERVICE_ACK_LIMIT];
         let timers = &mut self.timers;
         let read_acks = self.snapshot.read_acks(&mut acks, |word| timers.take(word));
-        let (read, told, rejected) = passed_over(read_acks).map_err(RaftError::Poll)?;
+        let (read, told, rejected) =
+            passed_over(read_acks, &mut self.io.read_counts).map_err(RaftError::Poll)?;
         self.messages_rejected = self.messages_rejected.saturating_add(rejected);
         let commit_position = self.core.commit_position();
         for ack in acks.iter().flatten() {
@@ -4178,12 +4257,80 @@ mod refusal_tests {
                 position: 4096,
                 reason,
             };
-            assert!(matches!(passed_over::<usize>(Err(went)), Ok(0)), "{reason}");
             assert!(
-                matches!(passed_over::<(usize, usize, u64)>(Err(went)), Ok((0, 0, 0))),
+                matches!(
+                    passed_over::<usize>(Err(went), &mut ReadCounts::default()),
+                    Ok(0)
+                ),
+                "{reason}"
+            );
+            assert!(
+                matches!(
+                    passed_over::<(usize, usize, u64)>(Err(went), &mut ReadCounts::default()),
+                    Ok((0, 0, 0))
+                ),
                 "{reason}"
             );
         }
+    }
+
+    /// An image beyond the 256 that a subscription holds, and one that was gone before it
+    /// could be read, are passed over and counted, each apart (ADR 0223).
+    #[test]
+    fn an_image_beyond_the_bound_and_one_that_was_gone_are_passed_over_and_counted() {
+        let mut reads = ReadCounts::default();
+        let full = Fault::ImagesFull { session_id: 4 };
+        let gone = Fault::Image {
+            session_id: 4,
+            position: cavalry_client::NULL_POSITION,
+            reason: Fault::GONE,
+        };
+        for fault in [full, gone, full] {
+            assert!(
+                matches!(passed_over::<usize>(Err(fault), &mut reads), Ok(0)),
+                "{fault}"
+            );
+        }
+        assert_eq!(
+            reads,
+            ReadCounts {
+                beyond_bound: 2,
+                gone: 1,
+                passed: 3,
+            }
+        );
+    }
+
+    /// Each fault that is passed over counts once as work of the duty cycle, whatever its
+    /// kind, so that a member that meets many of them does not idle between two (ADR
+    /// 0223). A poll that read, and a fault that fails the cycle, add nothing to it.
+    #[test]
+    fn every_fault_that_is_passed_over_is_work() {
+        let image = |reason| Fault::Image {
+            session_id: 4,
+            position: 4096,
+            reason,
+        };
+        let refused = Fault::ImageRefused {
+            error_code: 10,
+            count: 3,
+        };
+        let mut reads = ReadCounts::default();
+        for fault in [
+            Fault::ImagesFull { session_id: 4 },
+            image(Fault::GONE),
+            refused,
+            image(Fault::UNREAD),
+            image(Fault::END_NOT_SEEN),
+        ] {
+            let before = reads;
+            assert_eq!(passed_over::<usize>(Err(fault), &mut reads), Ok(0));
+            assert_eq!(reads.passed_since(&before), 1, "{fault}");
+        }
+        let before = reads;
+        assert_eq!(passed_over(Ok(7usize), &mut reads), Ok(7));
+        assert!(passed_over::<usize>(Err(image("frame")), &mut reads).is_err());
+        assert_eq!(reads.passed_since(&before), 0);
     }
 
     /// An image the driver refused is passed over as a poll that read nothing, and every
@@ -4194,27 +4341,30 @@ mod refusal_tests {
             error_code: 10,
             count: 3,
         };
-        assert!(matches!(passed_over::<usize>(Err(refused)), Ok(0)));
         assert!(matches!(
-            passed_over::<(usize, usize, u64)>(Err(refused)),
+            passed_over::<usize>(Err(refused), &mut ReadCounts::default()),
+            Ok(0)
+        ));
+        assert!(matches!(
+            passed_over::<(usize, usize, u64)>(Err(refused), &mut ReadCounts::default()),
             Ok((0, 0, 0))
         ));
-        assert!(matches!(passed_over(Ok(7usize)), Ok(7)));
+        assert!(matches!(
+            passed_over(Ok(7usize), &mut ReadCounts::default()),
+            Ok(7)
+        ));
         for fault in [
-            Fault::Image {
-                session_id: 4,
-                position: 0,
-                reason: Fault::GONE,
-            },
             Fault::Image {
                 session_id: 4,
                 position: 4096,
                 reason: "frame",
             },
-            Fault::ImagesFull { session_id: 4 },
             Fault::Closed,
         ] {
-            assert_eq!(passed_over::<usize>(Err(fault)), Err(fault));
+            assert_eq!(
+                passed_over::<usize>(Err(fault), &mut ReadCounts::default()),
+                Err(fault)
+            );
         }
     }
 }
