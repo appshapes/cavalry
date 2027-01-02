@@ -25,8 +25,8 @@ use cavalry_proto::cluster::{
     LEADER_HEARTBEAT_TIMEOUT_NS, LIVE_ADD_MAX_WINDOW, LogReport, MAX_MEMBERS, MemberPosition,
     Message, PROTOCOL_VERSION, STARTUP_CANVASS_TIMEOUT_NS, TermAction, TermFields, TermSpan,
     TimeUnit, Vote, VoteRequest, ballot, candidacy_term, candidate, canvass_position_action,
-    clears_vote_floor, commit_position, log_at_least, new_leadership_term_action, next_fields,
-    quorum, request_vote, takes_leader, votes_in_term, withheld_vote, withholds,
+    clears_vote_floor, commit_position, new_leadership_term_action, next_fields, quorum,
+    request_vote, takes_leader, votes_in_term, withheld_vote, withholds,
 };
 use cavalry_shm::counters::CounterId;
 use cavalry_shm::counters::generated::{
@@ -1095,10 +1095,6 @@ pub struct Consensus {
     voted_for: Option<(i32, i64)>,
     /// When nominate's delay ends.
     nomination_deadline_ns: u64,
-    /// When a voter whose log is ahead of this member's voted against its candidacy, in
-    /// this election: the member does not stand again until an election timeout after it,
-    /// so that the voters that wait for it canvass and that voter hears them (ADR 0238).
-    outvoted_at_ns: Option<u64>,
     role: Role,
     state: ElectionState,
     state_since_ns: u64,
@@ -1274,7 +1270,6 @@ impl Consensus {
             terms_named: [None; MAX_MEMBERS],
             voted_for: None,
             nomination_deadline_ns: 0,
-            outvoted_at_ns: None,
             role: Role::Follower,
             state: ElectionState::Init,
             state_since_ns: 0,
@@ -1557,11 +1552,10 @@ impl Consensus {
             ),
             Message::Vote {
                 candidate_term_id,
-                log_leadership_term_id,
-                log_position,
                 candidate_member_id,
                 follower_member_id,
                 vote,
+                ..
             } => {
                 // A vote for this member's ballot, kept with the term it answers: the
                 // ballot counts the votes for the candidate's current term alone.
@@ -1577,15 +1571,6 @@ impl Consensus {
                         vote,
                         term: candidate_term_id,
                     });
-                    let ahead = !log_at_least(
-                        self.log_term,
-                        self.append_position,
-                        log_leadership_term_id,
-                        log_position,
-                    );
-                    if !vote && candidate_term_id == self.candidate_term && ahead {
-                        self.outvoted_at_ns = Some(clock.now_ns);
-                    }
                 }
                 Ok(())
             }
@@ -2701,7 +2686,6 @@ impl Consensus {
         self.requested = [false; MAX_MEMBERS];
         self.terms_named = [None; MAX_MEMBERS];
         self.voted_for = None;
-        self.outvoted_at_ns = None;
         self.leader_id = -1;
         // A cluster of one member leads from init, with nobody to canvass, and so
         // does the only voter of a string, whose standbys follow it. A standby beside
@@ -3039,17 +3023,6 @@ impl Consensus {
         // Nor one that owes a truncation: the end it reports is one its recordings
         // may no longer hold, and a log it led would begin there (ADR 0148).
         if self.truncation_owed >= 0 {
-            return 0;
-        }
-        // Nor one that a voter with a log ahead of its own voted against, until the voters
-        // that voted for it have stopped waiting for it. They send no canvass position
-        // while they wait, and a request vote begins their wait again: a member that
-        // stood again at once would keep them from the one voter that can win, for good
-        // (ADR 0238).
-        if self
-            .outvoted_at_ns
-            .is_some_and(|at| clock.now_ns.saturating_sub(at) < ELECTION_TIMEOUT_NS)
-        {
             return 0;
         }
         let deadline_passed = if self.startup {
