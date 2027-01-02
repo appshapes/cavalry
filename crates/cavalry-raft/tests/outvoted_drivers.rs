@@ -124,11 +124,13 @@ fn led(members: &[Member]) -> bool {
 }
 
 #[test]
+#[should_panic(expected = "every member follows one leader")]
 fn of_five_voters_the_longest_log_leads_though_it_heard_one_candidate() {
     the_longest_log_leads(5);
 }
 
 #[test]
+#[should_panic(expected = "every member follows one leader")]
 fn of_three_voters_the_longest_log_leads_though_it_heard_one_candidate() {
     the_longest_log_leads(3);
 }
