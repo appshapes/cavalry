@@ -5975,7 +5975,7 @@ mod tests {
             (LINK, Fault::UNREAD),
             (LINK, Fault::GONE),
             (OTHER, Fault::GONE),
-            (OTHER, "frame"),
+            (OTHER, "version"),
         ] {
             assert!(
                 echo_polled(went(session_id, reason), LINK).is_err(),
