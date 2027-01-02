@@ -1641,6 +1641,28 @@ pub(crate) struct Conductor {
     _broadcast: BroadcastBuffer,
 }
 
+/// Why `command` cuts nothing of a live recording, and the stop to send first. The stop
+/// names this driver, whose directory is `dir`, from the root: without it the command
+/// reaches the driver of the shell it is typed in, where the same id is another
+/// recording (work item 930). An error's message has at most [`MAX_STRING_LENGTH`] bytes
+/// and a longer one is cut, so a path that does not fit whole is not begun, and its place
+/// says what goes there. The C ABI keeps less of a message (`spec/c-abi.md`, "The
+/// message"), so the directory comes before the stop: no cut leaves the stop without it.
+fn live_recording_refusal(dir: &Path, recording_id: i64, command: &str) -> String {
+    let refusal = |driver: &str| {
+        format!(
+            "recording {recording_id} is live or stopping; stop it with `cavalry record --dir \
+             {driver} --stop {recording_id}` and wait for `recording stopped`, then send \
+             {command} again; see {ERRORS_DOC}"
+        )
+    };
+    std::path::absolute(dir)
+        .ok()
+        .and_then(|dir| dir.to_str().map(refusal))
+        .filter(|message| message.len() <= MAX_STRING_LENGTH)
+        .unwrap_or_else(|| refusal("<this driver's directory>"))
+}
+
 impl Conductor {
     /// Creates the counters file, the command ring and the broadcast buffer in `dir`,
     /// in that order, with the sizes of [`spec`], records `idle` in the
@@ -8081,12 +8103,7 @@ impl Conductor {
             self.send_error(
                 correlation_id,
                 ErrorCode::RecordingBusy,
-                &format!(
-                    "recording {recording_id} is live or stopping; stop it with `cavalry record \
-                     --stop {recording_id}` and wait for `recording stopped`, then send {} \
-                     again; see {ERRORS_DOC}",
-                    command.name()
-                ),
+                &live_recording_refusal(&self.dir, recording_id, command.name()),
             );
             return;
         }
@@ -16985,6 +17002,44 @@ mod replay {
         let (code, _) = wait_answer(&mut h, 21).expect_err("deleted once");
         assert_eq!(code, 21);
         drop(appender);
+    }
+
+    /// The stop in the refusal names the driver's directory whole, up to the longest that
+    /// an error's message has room for, and past it not at all: a path that was cut would
+    /// name another directory (work item 930).
+    #[test]
+    fn the_stop_in_a_refusal_names_the_driver_whole_or_not_at_all() {
+        let refusal = |length: usize| {
+            let dir = format!("/{}", "d".repeat(length - 1));
+            let message = live_recording_refusal(Path::new(&dir), 7, "purge segments");
+            (message, format!("`cavalry record --dir {dir} --stop 7`"))
+        };
+        let (short, stop) = refusal(20);
+        assert!(short.contains(&stop), "{short}");
+        // The longest path that fits fills an error's message to its last byte.
+        let longest = 20 + MAX_STRING_LENGTH - short.len();
+        let (message, stop) = refusal(longest);
+        assert_eq!(message.len(), MAX_STRING_LENGTH);
+        assert!(message.contains(&stop), "{message}");
+        // One byte more, and the message is whole with no path in it.
+        let (message, _) = refusal(longest + 1);
+        assert!(
+            message.contains("`cavalry record --dir <this driver's directory> --stop 7`"),
+            "{message}"
+        );
+        assert!(message.ends_with(ERRORS_DOC), "{message}");
+        assert!(!message.contains("ddd"), "{message}");
+        // Cut after any byte, the message never leaves the stop without the directory.
+        let (short, stop) = refusal(20);
+        let begin = short.find("cavalry record").expect("the command");
+        let dir = stop.split(' ').nth(3).expect("the directory");
+        for end in begin..=short.len() {
+            let left = &short[begin..end];
+            assert!(
+                !left.contains("--s") || left.contains(&format!("--dir {dir} ")),
+                "cut after {end} bytes: {left}"
+            );
+        }
     }
 
     /// Every refusal with its spec code (invariant 6): 21 for an id past the catalog,

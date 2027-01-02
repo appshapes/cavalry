@@ -44,12 +44,12 @@ delete it. What the files hold is
    ```
 
    You will see `recording 0 started: stream 1001 session <session> on cavalry:ipc,
-   position <p>, synced <q>; cavalry record --stop 0 stops it, and doctor lists it`, and
-   the command exits: the recording is the driver's, not the command's. The recording id
-   is the slot in the catalog, never reused. When several publications are live on the
-   stream, one concurrent and some exclusive, each `record` records the next one, the
-   lowest registration id first; when every one is recorded the command is refused with
-   error code 22, naming the recording.
+   position <p>, synced <q>; cavalry record --dir <the driver's directory> --stop 0
+   stops it, and doctor lists it`, and the command exits: the recording is the driver's,
+   not the command's. The recording id is the slot in the catalog, never reused. When
+   several publications are live on the stream, one concurrent and some exclusive, each
+   `record` records the next one, the lowest registration id first; when every one is
+   recorded the command is refused with error code 22, naming the recording.
 
 2. Watch it:
 
@@ -275,6 +275,10 @@ a program that polls `synced_position()` in a loop of its own
   not be read, cut or removed; the message names it, and the driver has repaired the
   recording's catalog slot from what its files hold. Fix the directory's permissions
   or disk, and send the command again.
+- **The commands that `cavalry doctor` prints to stop, purge or delete a recording name
+  the driver that it read, with `--dir`,** so you can type them as printed from any shell.
+  Keep that `--dir` when you change one: without it the command goes to your shell's own
+  driver, where the same id is another recording.
 - `log-directory-space` in `doctor --log-dir`: the log directory's filesystem has under
   a tenth free. The finding names the stopped recording whose segment files a purge
   frees the most of, and the `cavalry record --purge` and `--delete` commands that
