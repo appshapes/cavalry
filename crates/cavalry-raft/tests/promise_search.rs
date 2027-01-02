@@ -816,6 +816,7 @@ impl Hunt {
 fn hunt(seed: u64, late: bool) -> Ran {
     let mut hunt = Hunt::new(seed, late);
     let still = hunt.hunt();
+    let why = hunt.why();
     let members = still.map_or_else(Vec::new, |_| hunt.members());
     let mut allowed = BTreeMap::new();
     for finding in hunt.p.findings().iter().filter(|it| !it.broken()) {
@@ -832,7 +833,7 @@ fn hunt(seed: u64, late: bool) -> Ran {
         late: hunt.late,
         losses: hunt.losses,
         planned: hunt.planned,
-        why: hunt.why(),
+        why,
         members,
         still,
     }
