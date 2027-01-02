@@ -9,7 +9,7 @@
   there are any. It also says [how to free room on a member's
   disk](docs/how-to/run-a-cluster.md#free-room-on-a-members-disk): never cut a member's
   log. `cavalry record` refuses it where it can see that the log is a member's, and the
-  page names the four ways that nothing refuses. Nothing in this version makes a member's
+  page names the two ways that nothing refuses. Nothing in this version makes a member's
   log shorter, and it grows until the disk is full: plan the disk for it, and move a member
   to a larger one in time.
 - The clients' pages and [the tutorial on a cluster](docs/tutorials/run-a-cluster.md) say

@@ -648,7 +648,8 @@ What the driver does with each, after the checks of "What the driver rejects":
   (ADR 0059). A recording of a `cavalry:udp` publication whose own channel names
   `ssc=true` connects that publication while it is live, from `recording ready` until
   its stop is asked (`spec/udp.md`, "The sender"; ADR 0098). The driver finds the live publications whose stream id and channel
-  match, those whose end of stream position is not stored, and takes the one with the
+  match, those that it has not closed, whether an end of stream position is stored for the
+  closed ones or not (`spec/log-buffer.md`, "Checks"; ADR 0235), and takes the one with the
   lowest registration id that is not yet being recorded, so that a second command records
   the next one. None live: error code 20. Every one being recorded, or its recording
   starting: error code 22, and the message names the recording id once the recorder has
@@ -845,7 +846,15 @@ What the driver does with each, after the checks of "What the driver rejects":
   `cavalry:ipc`, and past the sender position over `cavalry:udp` while the publication
   is connected (`spec/udp.md`, "The sender"), and the replay goes no faster; with no
   subscriber, or the publication not connected, the limit is the position reached, and
-  the replay does not move. A start adds one to `replay.started`.
+  the replay does not move. Over `cavalry:udp` nothing tells the receiving program which
+  image is the replay's or where the replay began: `replay ready` has both, the session id
+  and the start position, and answers the client that asked, which passes them on. Two
+  replays to one endpoint and stream id are two images there. An image begins at the
+  sender position that its setup frame names, as any publication's does. So a
+  receiver that comes late, or starts again while the replay runs, gets an image that
+  begins after the start position. What lies before it is not sent to that image, and no
+  event or counter says so: the receiving program sees it by its image's first position
+  (ADR 0230). A start adds one to `replay.started`.
 - **stop replay.** A replay session id a live replay holds: the driver stops the replay
   at the position reached, answers `operation success` once the replayer has written
   its last frame, and sends `replay stopped` with reason 1 to every client; a second
@@ -1148,7 +1157,7 @@ position and one of two reasons (ADR 0220):
 | Reason | What happened | What the program does |
 | --- | --- | --- |
 | `unread` | messages from the position on were in the image, or its publisher is known to have written them, and they were not read. The publisher may have sent more than arrived | the publication closed, or its publisher went silent, while the subscriber was behind: read faster, or close a publication once its subscribers have answered; a recording of the stream, if there is one, has the rest from the position |
-| `end-not-seen` | everything up to the position was read, no message stands there, and no end of the stream was seen, so the publisher may have sent more. Over UDP a message that arrived behind a gap is not delivered | the publisher's host, its driver or the network went away; the publisher removed this host from its destinations; the publication closed with messages unsent; or it closed whole and its end did not arrive in time, and then nothing is missing. `cavalry doctor` on both hosts |
+| `end-not-seen` | everything up to the position was read, no message stands there, and no end of the stream was seen, so the publisher may have sent more. Over UDP a message that arrived behind a gap is not delivered | the publisher's host, its driver or the network went away; the publisher removed this host from its destinations; the publication closed with messages unsent; a client damaged the publication's log, and its driver closed it, on this host too; or it closed whole and its end did not arrive in time, and then nothing is missing. `cavalry doctor` on both hosts |
 
 Each image is reported once. The subscription, its other images and its client go on,
 and the program polls on. A subscription's own close reports nothing of its images. Once
@@ -1389,16 +1398,28 @@ set that owner's word.
   removed subscription, a client keeps the subscription's registration id until it
   has read the driver's answer to its `remove subscription`, `operation success` or
   an error: the driver announces nothing for the subscription after that answer. An
-  `add subscription` whose answer the client never read leaves the driver with a
-  subscription that the client does not know, and the records of its images are held
-  until the client has gone.
+  `add subscription` that the client stopped waiting for, at the response timeout, may
+  still be registered by the driver. The client keeps its registration id until it reads
+  the driver's answer to the add. An error ends it there. After `subscription ready` the
+  client sends `remove subscription`, and from then on the subscription is a removed one
+  (ADR 0236).
 
 A client sends `remove subscription` and `remove counter` after the handles they
 concern are given up. A client that is closed sends neither, nor `remove publication`:
 the driver removed everything of it when it closed or was timed out, and drops a
 command that names a client that has gone ("The driver directory"). A client that
 finds itself closed between the look and the command sends a command that the driver
-drops. It stores nothing into a record and lets no record go. A handle on a record belongs to one thread at a time, and is not
+drops. It stores nothing into a record and lets no record go.
+
+A `remove subscription` or a `remove publication` that finds no room on the command ring is
+sent when there is room. An `add publication` or an `add exclusive publication` that the
+client stopped waiting for, or whose log it could not open, is removed once the driver has
+answered that it is ready (ADR 0236). Until the driver has read such a remove, the
+publication does not end for its subscribers, and the subscription holds its publishers back
+as one that reads nothing. A `remove counter` that finds no room is not sent again: the
+counter stays until the client closes.
+
+A handle on a record belongs to one thread at a time, and is not
 copied. A caller of the C ABI that uses a handle from a second thread while the first
 closes it has broken that, and the fault is the caller's (`spec/c-abi.md`). So has a
 process that the client's process forked and that closes, drops or polls what it

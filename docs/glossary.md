@@ -40,7 +40,7 @@ an error message. `just lint-docs` checks that every such term has a row.
 | rotation | Moving a stream to the next partition when a term is full: the next tail and the active term count are compare-and-swapped, and the caller retries with `admin action`. | `docs/reference/log-buffer.md` |
 | publication window | How far a publisher may run ahead of the slowest subscriber; at most half a term. | `docs/reference/log-buffer.md` |
 | publisher limit | The position a publisher may write up to: the slowest subscriber's position plus the publication window, a counter the driver maintains. | `docs/reference/log-buffer.md` |
-| end of stream position | The metadata field the driver sets to the final position when a publication closes; a subscriber at or past it has seen everything. | `docs/reference/log-buffer.md` |
+| end of stream position | The metadata field the driver sets to the final position when a publication closes; a subscriber at or past it has seen everything. It stays unset when a client damaged the log and nobody knows the end. | `docs/reference/log-buffer.md` |
 | unblock | The driver turning a claim that was never committed into a padding frame or padding record after a timeout, so the stream or the ring moves on. | `docs/reference/log-buffer.md`, `docs/reference/command-ring.md` |
 | unblocked | The result a producer gets when its claim word is gone before it writes or its commit's compare-and-swap fails: the driver unblocked the claim, the command was not delivered, and the producer may claim again. | [Command ring](reference/command-ring.md) |
 | admin action | The claim result that says a rotation happened and the caller retries. | `docs/reference/log-buffer.md` |

@@ -2401,7 +2401,7 @@ fn publication_logs(dir: &Path) -> Vec<PathBuf> {
 /// when the log is opened. The service reads five of eleven committed entries, and the
 /// test then changes one byte of the sixth as the replay wrote it, its frame's version,
 /// to one no reader accepts (`spec/frame.md`, "What a reader rejects"), which a log's
-/// reader reports under the reason `frame`. The frame is below the service's bound, so
+/// reader reports under the reason `version`. The frame is below the service's bound, so
 /// the next poll reads it, fails the check and retires the image. The member's
 /// recording is as it was, so a log opened again where the handle ended reads on.
 ///
@@ -2503,7 +2503,7 @@ fn a_service_whose_image_faulted_reads_the_fault_for_the_life_of_its_handle() {
         Fault::Image {
             session_id,
             position: stopped,
-            reason: "frame",
+            reason: "version",
         }
     );
     // And the handle says so for as long as it is held, whatever is polled after.

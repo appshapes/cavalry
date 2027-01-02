@@ -98,7 +98,7 @@ impl Followed {
     ) -> Option<Self> {
         if let Ok(value) = counters.value(id) {
             let live = value.load_acquire();
-            if is_recordings(counters, id, type_id, recording_id) {
+            if is_keyed_by(counters, id, type_id, recording_id) {
                 return Some(Self {
                     value: Some(value),
                     type_id,
@@ -195,7 +195,7 @@ impl Recording {
         }
         if let Some(value) = &followed.value {
             let live = value.load_acquire();
-            if is_recordings(
+            if is_keyed_by(
                 &self.counters,
                 value.id(),
                 followed.type_id,
@@ -550,21 +550,23 @@ impl std::fmt::Debug for ArmedRecording {
     }
 }
 
-/// Whether record `id` of `counters` is, now, the counter of type `type_id` of recording
-/// `recording_id`: allocated, of that type, and keyed by that id, the first eight bytes
-/// of a recording counter's key (`counters.toml`, `recording.position`). A record that
-/// cannot be read is not.
-fn is_recordings(
+/// Whether record `id` of `counters` is, now, the counter of type `type_id` whose key
+/// begins with `key_id`: a recording's, keyed by its recording id, or a replay's, keyed
+/// by its replay session id (`counters.toml`, `recording.position` and
+/// `replay.position`). Neither id is ever used again, so a record that is the counter
+/// after a load of its value was the counter at the load. A record that cannot be read
+/// is not.
+pub(crate) fn is_keyed_by(
     counters: &CountersReader,
     id: u32,
     type_id: CounterId,
-    recording_id: i64,
+    key_id: i64,
 ) -> bool {
     matches!(
         counters.record(id),
         Ok(Some(record))
             if record.type_id() == type_id.0
-                && record.key().starts_with(&recording_id.to_le_bytes())
+                && record.key().starts_with(&key_id.to_le_bytes())
     )
 }
 

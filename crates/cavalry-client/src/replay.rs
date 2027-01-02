@@ -3,14 +3,19 @@
 //! client that started it: any client may stop it, and dropping a [`Replay`] stops
 //! nothing. The handle reads the replay's position from the counters file, as `cavalry
 //! doctor` does, and learns how the replay ended from the `replay stopped` event the
-//! client's conductor keeps for it.
+//! client's conductor keeps for it. The driver frees an ended replay's counter, and the
+//! record is another counter's a second later. Until the conductor has read the event,
+//! the handle tells that the record is no longer its replay's from the record's key,
+//! which holds the replay session id, and returns what it last read from its own.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering};
 
 use cavalry_proto::client_protocol::ReplayStopReason;
-use cavalry_shm::counters::CounterValue;
+use cavalry_shm::counters::generated::REPLAY_POSITION;
+use cavalry_shm::counters::{CounterValue, CountersReader};
 
+use crate::recording::is_keyed_by;
 use crate::{Cavalry, ClientError};
 
 /// How a replay ended, as `replay stopped` said it: shared between the conductor, which
@@ -82,7 +87,15 @@ pub struct Replay {
     session_id: i32,
     stream_id: i32,
     channel: String,
+    counters: Arc<CountersReader>,
+    /// The value slot of the replay's `replay.position` record; `None` for a handle made
+    /// after the replay ended and its record was freed, which reads no counter.
     position: Option<CounterValue>,
+    /// The highest value read from the record while its key named this replay, and the
+    /// start position before the first: what a read returns when the record is no longer
+    /// the replay's and the end has not arrived. Written by any thread that reads, with
+    /// `fetch_max`, since two readers may finish out of order.
+    last: AtomicI64,
     end: Arc<ReplayEnd>,
 }
 
@@ -95,6 +108,7 @@ impl Replay {
         session_id: i32,
         stream_id: i32,
         channel: String,
+        counters: &Arc<CountersReader>,
         position: Option<CounterValue>,
         end: Arc<ReplayEnd>,
     ) -> Self {
@@ -105,7 +119,9 @@ impl Replay {
             session_id,
             stream_id,
             channel,
+            counters: Arc::clone(counters),
             position,
+            last: AtomicI64::new(start_position),
             end,
         }
     }
@@ -145,19 +161,38 @@ impl Replay {
     }
 
     /// How far the replayer has written the recording into the replay's log: the
-    /// `replay.position` counter, read with an acquire load, while the replay lives; the
-    /// end position once [`ended`](Replay::ended) says it ended, since the driver frees
-    /// the counter then; and the start position between the two, for a replay that
-    /// ended before its client found the counter and whose `replay stopped` is still on
-    /// its way. It moves no faster than the slowest subscriber's position plus the
-    /// publication window, and not at all with no subscriber.
+    /// `replay.position` counter, read with an acquire load, while the replay lives, and
+    /// the end position once [`ended`](Replay::ended) says it ended.
+    ///
+    /// Between the two, when the replay has ended and its `replay stopped` is still on its
+    /// way, it is the highest position this handle has returned, or the start position
+    /// when it has read none: at or below the end, and never the value of another counter.
+    /// The driver frees the counter when the replay ends and may give its record to
+    /// another, so each read checks after the load that the record is still this replay's.
+    /// A client whose conductor is held up can be told this older position for as long as
+    /// that lasts.
+    ///
+    /// It moves no faster than the slowest subscriber's position plus the publication
+    /// window, and not at all with no subscriber. The check reads the counter's record,
+    /// so ask once in a while and not for each message.
     pub fn position(&self) -> i64 {
         if let Some((end, _)) = self.ended() {
             return end;
         }
-        self.position
-            .as_ref()
-            .map_or(self.start_position, CounterValue::load_acquire)
+        if let Some(value) = &self.position {
+            let live = value.load_acquire();
+            if is_keyed_by(
+                &self.counters,
+                value.id(),
+                REPLAY_POSITION,
+                self.replay_session_id,
+            ) {
+                return self.last.fetch_max(live, Ordering::Relaxed).max(live);
+            }
+        }
+        // The end may have arrived since it was first looked at.
+        self.ended()
+            .map_or_else(|| self.last.load(Ordering::Relaxed), |(end, _)| end)
     }
 
     /// How the replay ended, once `replay stopped` has arrived: the position after the
@@ -208,5 +243,79 @@ impl std::fmt::Debug for Replay {
             .field("position", &self.position())
             .field("ended", &self.ended())
             .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cavalry_shm::counters::CountersFile;
+    use cavalry_shm::counters::generated::PUBLICATION_POSITION;
+
+    /// The driver frees `replay.position` when the replay ends, and gives the record to
+    /// another counter after the counter reuse timeout (`spec/counters-file.md`, "Metadata
+    /// record"). The handle learns of the end from `replay stopped`, which its client's
+    /// conductor reads: one that is held up for longer than that timeout has not read it
+    /// yet. The position asked for in between is never another counter's value (work item
+    /// 920). The record is given away here as the driver does it, with no time between, so
+    /// that nothing hangs on a thread that is late.
+    #[test]
+    fn a_position_is_never_that_of_a_counter_the_replays_record_was_given_to() {
+        let dir = std::env::temp_dir().join(format!("cavalry-replay-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a directory");
+        let mut driver = CountersFile::create(&dir, 1024).expect("the counters file");
+        let counters = Arc::new(CountersReader::open(&dir).expect("opens"));
+
+        let position = driver
+            .allocate(REPLAY_POSITION, &7i64.to_le_bytes(), "replay.position 7 0")
+            .expect("the replay's counter");
+        let record = position.id();
+        position.set(640);
+        let end = Arc::new(ReplayEnd::new());
+        let replay = Replay::new(
+            7,
+            0,
+            0,
+            1,
+            2,
+            "cavalry:ipc".to_string(),
+            &counters,
+            Some(counters.value(record).expect("the value")),
+            Arc::clone(&end),
+        );
+        // The control: the replay lives, and its handle follows it.
+        assert_eq!((replay.position(), replay.ended()), (640, None));
+
+        // The replay ends at 1,280. The driver frees its record, a reuse deadline that has
+        // passed stands for the second a held-up conductor lets go by, and the next counter
+        // allocated takes the record.
+        position.set(1280);
+        driver.free(record, i64::MIN).expect("freed");
+        assert_eq!(
+            replay.position(),
+            640,
+            "a freed record says nothing, so the handle says what it last read"
+        );
+        let other = driver
+            .allocate(PUBLICATION_POSITION, &[1; 16], "publication.position 9 9 9")
+            .expect("another counter");
+        assert_eq!(
+            other.id(),
+            record,
+            "the record was given to the next counter"
+        );
+        other.set(999_936);
+
+        let between = replay.position();
+        // `replay stopped` is read at last, and says the end.
+        end.set(1280, 0);
+        assert_eq!(replay.position(), 1280);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            between, 640,
+            "the position last read from the replay's own record, and not {between}, the \
+             position of the counter that has the record now"
+        );
     }
 }

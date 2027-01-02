@@ -83,6 +83,9 @@ fn a_member_whose_last_recordings_were_deleted_elects_nobody_without_a_committed
                         );
                     }
                 }
+                for id in [with, behind] {
+                    assert!(!holds(&cluster.log(id), BY_TWO), "member {id}");
+                }
                 let member = cluster.member(with).expect("a member");
                 assert!(member.vote_floor() >= 0, "it withholds");
 
@@ -574,6 +577,66 @@ fn the_whole_voter_leads_two_longer_ones_that_withhold_only_once_both_start_anew
             all_commit_next(&mut cluster, seed);
         }
     }
+}
+
+/// A leader that is halted sends nothing, also to a follower that was halted before it
+/// and runs again: an entry that this follower never received does not reach it.
+#[test]
+fn a_halted_leaders_log_reaches_no_member_that_runs_again() {
+    for seed in 1..=5 {
+        let mut safety = Safety::new(&[0, 1, 2]);
+        let (mut cluster, [leader, with, behind], end) = committed_by_two(seed, true, &mut safety);
+        cluster.halt(leader);
+        cluster.halt(with);
+        cluster.resume(behind);
+        safety.run(&mut cluster, 5_000);
+        assert_eq!(cluster.append_position(behind), Some(end), "seed {seed}");
+        assert!(!holds(&cluster.log(behind), BY_TWO), "seed {seed}");
+    }
+}
+
+/// A leader is halted while a follower waits for its log, the new term heard and the log
+/// not joined yet. No image comes from a stopped host, so the follower does not get past
+/// its wait behind this leader.
+#[test]
+fn no_image_of_a_halted_leaders_log_comes() {
+    let mut waited = 0;
+    for seed in 1..=10 {
+        let mut cluster = Cluster::with_election(&[0, 1, 2], seed).expect("the members");
+        let waits = |cluster: &Cluster| {
+            (0..3).find(|&id| cluster.election_state(id) == Some(ElectionState::FollowerLogAwait))
+        };
+        for _ in 0..90_000 {
+            if waits(&cluster).is_some() {
+                break;
+            }
+            cluster.step();
+        }
+        let Some(follower) = waits(&cluster) else {
+            continue;
+        };
+        let leader = (0..3)
+            .find(|&id| cluster.role(id) == Some(Role::Leader))
+            .expect("the follower waits for a leader's log");
+        cluster.halt(leader);
+        waited += 1;
+        for _ in 0..5_000 {
+            cluster.step();
+            let state = cluster.election_state(follower);
+            assert!(
+                !matches!(
+                    state,
+                    Some(ElectionState::FollowerReady | ElectionState::Closed)
+                ) || cluster
+                    .member(follower)
+                    .expect("a member")
+                    .leader_member_id()
+                    != leader,
+                "seed {seed}: member {follower} is in {state:?} behind a halted leader"
+            );
+        }
+    }
+    assert!(waited > 0, "no follower was seen to wait");
 }
 
 /// An entry the leader and one follower committed last. The cut and the deletion take it

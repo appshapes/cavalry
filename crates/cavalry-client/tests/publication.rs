@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use cavalry_client::{Cavalry, ClientError, Offer};
+use cavalry_client::{Cavalry, ClientError, Offer, Subscription};
 use cavalry_driver::{Driver, spec};
 use cavalry_proto::client_protocol::{Command, ErrorCode, Event, IPC_CHANNEL};
 use cavalry_shm::broadcast::BroadcastBuffer;
@@ -259,6 +259,98 @@ fn shared_publications_share_a_session_and_exclusive_ones_do_not() {
     drop(second);
     drop(exclusive);
     client.close().expect("closes");
+    driver.close().expect("the driver closes");
+}
+
+/// Polls `subscription` until it has `count` images, without a fault: `what` is waited for.
+fn wait_for_images(subscription: &mut Subscription, count: usize, what: &str) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while subscription.image_count() != count {
+        assert!(Instant::now() < deadline, "timed out: {what}");
+        subscription.poll(|_, _| {}, 8).expect("polls");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Two publishers share one publication and its registration id, which is the first
+/// one's. Each closes its own registration: the other publishes on, and when both have
+/// closed, the subscriber reaches the end of the stream while their clients stay open
+/// (`spec/client-protocol.md`, "Commands", remove publication; work item 926). First
+/// with the two in two clients, and then in one.
+#[test]
+fn a_shared_publication_ends_when_each_of_its_publishers_has_closed() {
+    let dir = TestDir::new("shared-end");
+    let driver = Driver::start(dir.path(), dir.path().join("log")).expect("the driver starts");
+    let mut one = Cavalry::connect_to(dir.path()).expect("connects");
+    let mut other = Cavalry::connect_to(dir.path()).expect("connects");
+    let mut reader = Cavalry::connect_to(dir.path()).expect("connects");
+    for (stream, two_clients) in [(1020, true), (1021, false)] {
+        let first = one
+            .add_publication("cavalry:ipc", stream)
+            .expect("a publication");
+        let second = if two_clients { &mut other } else { &mut one }
+            .add_publication("cavalry:ipc", stream)
+            .expect("a publication");
+        assert_eq!(first.registration_id(), second.registration_id(), "shared");
+        let mut subscription = reader
+            .add_subscription("cavalry:ipc", stream)
+            .expect("a subscription");
+        wait_for_images(&mut subscription, 1, "the image");
+
+        // The one that joined closes, and the first publishes on.
+        let mut first = first;
+        second.close().expect("closes");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while first.offer(b"on").is_err() {
+            assert!(Instant::now() < deadline, "the first publishes on");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let mut read = 0;
+        while read == 0 {
+            assert!(Instant::now() < deadline, "the message arrives");
+            read = subscription.poll(|_, _| {}, 8).expect("polls");
+        }
+        assert_eq!(subscription.image_count(), 1, "the stream goes on");
+
+        first.close().expect("closes");
+        wait_for_images(
+            &mut subscription,
+            0,
+            if two_clients {
+                "the end, both clients open"
+            } else {
+                "the end, the one client open"
+            },
+        );
+        subscription.close().expect("closes");
+    }
+    reader.close().expect("closes");
+    other.close().expect("closes");
+    one.close().expect("closes");
+    driver.close().expect("the driver closes");
+}
+
+/// A program that opens and closes a second publisher for as long as it runs leaves no
+/// registration behind: more times than the driver has registrations (work item 926).
+#[test]
+fn a_second_publisher_added_and_closed_again_and_again_leaves_nothing_behind() {
+    let dir = TestDir::new("shared-again");
+    let driver = Driver::start(dir.path(), dir.path().join("log")).expect("the driver starts");
+    let mut one = Cavalry::connect_to(dir.path()).expect("connects");
+    let mut other = Cavalry::connect_to(dir.path()).expect("connects");
+    let first = one
+        .add_publication("cavalry:ipc", 1022)
+        .expect("a publication");
+    for round in 0..spec::MAX_PUBLICATIONS + 10 {
+        other
+            .add_publication("cavalry:ipc", 1022)
+            .unwrap_or_else(|error| panic!("round {round}: {error}"))
+            .close()
+            .expect("closes");
+    }
+    drop(first);
+    other.close().expect("closes");
+    one.close().expect("closes");
     driver.close().expect("the driver closes");
 }
 

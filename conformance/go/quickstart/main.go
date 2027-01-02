@@ -16,7 +16,9 @@
 // slot in the table is freed (stateFreed); checks that eight goroutines may share the
 // Client, on streams 1101 to 1108 (sharedClient); does the same 1,000 over cavalry:udp on the
 // loopback; and replays the recording onto stream 2001, each frame at the position the
-// recording holds it at, with the end reported. Every wait is bounded at 10 s, and a wait
+// recording holds it at, with the end reported; and checks what a subscriber is told when its
+// stream goes without an end, on stream 1010 (imagesThatGo). Every wait is bounded, at 10 s
+// but for an image's going, and a wait
 // that runs out says how far it got. It exits 1 with the function, the code and
 // cavalry_errmsg when a call failed, or with the code's name when a result code did.
 //
@@ -40,6 +42,7 @@ import (
 	"math"
 	"net"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -58,6 +61,8 @@ const (
 	stream             = 1001
 	replayStream       = 2001
 	wait               = 10 * time.Second
+	// An image goes a linger of 5 s after its stream ended (spec/client-protocol.md).
+	going = 30 * time.Second
 )
 
 var codeNames = map[int64]string{
@@ -1048,6 +1053,148 @@ func sharedClient(client *cavalry.Client) {
 		goroutines, goroutines*rounds, goroutines*rounds, goroutines*rounds)
 }
 
+// damageTheTail writes an impossible tail into the log of a publication that is open and
+// still: a term id that fits no term (spec/log-buffer.md, "Tail counters"). The metadata
+// page is the file's last 4,096 bytes; tail counter 0 is the active one while the first
+// term is.
+func damageTheTail(path string) {
+	log := must(os.OpenFile(path, os.O_RDWR, 0))
+	page := must(log.Stat()).Size() - 4096
+	magic, termCount, tail := make([]byte, 8), make([]byte, 4), make([]byte, 8)
+	must(log.ReadAt(magic, page))
+	must(log.ReadAt(termCount, page+512))
+	must(log.ReadAt(tail, page+128))
+	if string(magic) != "CVLYLOGB" || binary.LittleEndian.Uint32(termCount) != 0 {
+		fail("images that go: %s has the magic %q and the active term count %d; expected a log in its first term", path,
+			magic, binary.LittleEndian.Uint32(termCount))
+	}
+	binary.LittleEndian.PutUint64(tail, binary.LittleEndian.Uint64(tail)+7<<32)
+	must(log.WriteAt(tail, page+128))
+	mustOK(log.Close())
+}
+
+// told polls with limit until a poll stops on a fault, and returns what the subscriber was
+// told, in the words a program acts on. An image that is gone after a poll with no fault
+// was read to its end (spec/client-protocol.md, "An image that goes"): here it was not.
+func told(who string, subscription *cavalry.Subscription, limit int) string {
+	unexpected := func(body []byte, header *cavalry.Header) {
+		fail("images that go: %s was handed a message of %d bytes; expected none", who, len(body))
+	}
+	until := time.Now().Add(going)
+	for must(subscription.Poll(unexpected, limit)) >= 0 {
+		if subscription.ImageCount() == 0 {
+			fail("images that go: %s was told nothing when its image went, as of a stream that was read to its end", who)
+		}
+		if time.Now().After(until) {
+			fail("images that go: %s's image did not go in %v", who, going)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	code, sessionID, position := must3(subscription.Fault())
+	reason := fmt.Sprintf("fault %d", code)
+	switch code {
+	case cavalry.ErrFaultImageEndNotSeen:
+		reason = "all read, no end seen"
+	case cavalry.ErrFaultImageUnread:
+		reason = "messages left unread"
+	}
+	// Once: the next poll stops on nothing, and the image is out of the subscription.
+	again := must(subscription.Poll(unexpected, limit))
+	after, _, _ := must3(subscription.Fault())
+	if again != 0 || after != 0 || subscription.ImageCount() != 0 {
+		fail("images that go: %s's poll after the fault returned %d with fault %d and %d image(s); expected 0, no fault "+
+			"and no image", who, again, after, subscription.ImageCount())
+	}
+	return fmt.Sprintf("%s, session %d, position %d", reason, sessionID, position)
+}
+
+// logsOf is the names of the logs in a driver's publications directory.
+func logsOf(publications string) map[string]bool {
+	names := map[string]bool{}
+	for _, file := range must(os.ReadDir(publications)) {
+		names[file.Name()] = true
+	}
+	return names
+}
+
+// imagesThatGo checks what a subscriber is told when its image goes and its stream did not
+// end whole (spec/client-protocol.md, "An image that goes"; work item 929): 125 when it had
+// read every message and no end was seen, 124 when messages were left unread. The round
+// makes both with one damaged tail, since the driver tells no end of such a stream: one
+// subscriber has read all three messages and the other the first alone.
+func imagesThatGo(client *cavalry.Client) {
+	const name = "images that go"
+	publications := filepath.Join(client.Dir(), "publications")
+	reader := must(client.AddSubscription("cavalry:ipc", stream+9))
+	behind := must(client.AddSubscription("cavalry:ipc", stream+9))
+	otherSub := must(client.AddSubscription("cavalry:ipc", stream+10))
+	otherPub := must(client.AddPublication("cavalry:ipc", stream+10))
+	before := logsOf(publications)
+	publication := must(client.AddPublication("cavalry:ipc", stream+9))
+	var logs []string
+	for file := range logsOf(publications) {
+		if !before[file] {
+			logs = append(logs, file)
+		}
+	}
+	if len(logs) != 1 {
+		fail("%s: adding a publication made %v; expected one log", name, logs)
+	}
+	var ends [3]int64
+	for i := range ends {
+		ends[i] = offerOrFail(name, publication, message(i), i)
+	}
+	var sessionID int32
+	read := func(who string, subscription *cavalry.Subscription, expected []int) {
+		var got []int
+		until := deadline()
+		for len(got) < len(expected) {
+			count := must(subscription.Poll(func(body []byte, header *cavalry.Header) {
+				got = append(got, indexOf(body))
+				if frame, ok := header.Values(); ok {
+					sessionID = frame.SessionID
+				}
+			}, len(expected)-len(got)))
+			if count < 0 {
+				fail("%s: %s's poll stopped: %v", name, who, subscription.Err())
+			}
+			if time.Now().After(until) {
+				fail("%s: %s read %d of %d in %v", name, who, len(got), len(expected), wait)
+			}
+		}
+		if !slices.Equal(got, expected) {
+			fail("%s: %s read %v; expected %v", name, who, got, expected)
+		}
+	}
+	read("the one behind", behind, []int{0})
+	read("the reader", reader, []int{0, 1, 2})
+	session := sessionID
+
+	damageTheTail(filepath.Join(publications, logs[0]))
+	// The one behind is asked second and with a limit of 0, which applies what the driver
+	// said and reads nothing: a poll that read on would read the two messages it has left.
+	if was, expected := told("the reader", reader, 16),
+		fmt.Sprintf("all read, no end seen, session %d, position %d", session, ends[2]); was != expected {
+		fail("%s: the reader was told: %s; expected: %s", name, was, expected)
+	}
+	if was, expected := told("the one behind", behind, 0),
+		fmt.Sprintf("messages left unread, session %d, position %d", session, ends[0]); was != expected {
+		fail("%s: the one behind was told: %s; expected: %s", name, was, expected)
+	}
+
+	// The client and its other streams go on.
+	offerOrFail(name, otherPub, message(9), 0)
+	read("another stream's subscriber", otherSub, []int{9})
+	mustOK(publication.Close())
+	mustOK(reader.Close())
+	mustOK(behind.Close())
+	mustOK(otherPub.Close())
+	mustOK(otherSub.Close())
+	say("%s: after a damaged tail the subscriber that had read all three messages was told ErrFaultImageEndNotSeen at "+
+		"position %d, and the one that had read one of them ErrFaultImageUnread at position %d, each once; another "+
+		"stream of the client went on", name, ends[2], ends[0])
+}
+
 func main() {
 	linked.Check() // linked with the library run.sh has just built, or it stops here
 	// The load-time check (spec/c-abi.md, "Versions and what a reader rejects"): the check
@@ -1191,6 +1338,8 @@ func main() {
 		fail("a driver that hosts no cluster member gave a committed log, or an error: %v", err)
 	}
 	say("no committed log on a driver that hosts no cluster member")
+
+	imagesThatGo(client)
 	mustOK(client.Close())
 
 	// The report, never gated: the laptop's or the runner's cost of this side of the

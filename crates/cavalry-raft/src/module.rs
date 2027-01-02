@@ -45,7 +45,8 @@ use cavalry_proto::cluster::{
     INGRESS_STREAM_ID, LOG_RECORDINGS_FILE_PREFIX, LOG_RECORDINGS_TMP_SUFFIX, LOG_REPLAY_STREAM_ID,
     LOG_STREAM_ID, LogRecording, LogRecordingsError, MAX_LOG_RECORDINGS_LENGTH, MAX_MEMBERS,
     MAX_TIMER_EVENTS_PER_DUTY_CYCLE, MembersError, Message, PROTOCOL_VERSION,
-    SERVICE_SNAPSHOT_STREAM_ID, SNAPSHOT_STREAM_ID, Stream, parse_members, write_log_recordings,
+    SERVICE_SNAPSHOT_STREAM_ID, SNAPSHOT_STREAM_ID, Stream, TURNED_AWAY_RECORDINGS, parse_members,
+    write_log_recordings,
 };
 use cavalry_proto::udp::UDP_TERM_LENGTH;
 use cavalry_shm::counters::CounterId;
@@ -54,10 +55,11 @@ use cavalry_shm::counters::generated::{
     CLUSTER_ELECTION_STATE, CLUSTER_FLOOR_ANSWER, CLUSTER_IMAGES_BEYOND_BOUND, CLUSTER_IMAGES_GONE,
     CLUSTER_LEADER_MEMBER_ID, CLUSTER_LEADERSHIP_TERM_ID, CLUSTER_LOG_RECORDING_ID,
     CLUSTER_LOG_RECORDINGS_FORGOTTEN, CLUSTER_LOG_RECORDINGS_LISTED,
-    CLUSTER_LOG_RECORDINGS_UNSYNCED, CLUSTER_LOG_RECORDINGS_UNWRITTEN, CLUSTER_MESSAGES_REJECTED,
-    CLUSTER_PROTOCOL_VERSION, CLUSTER_ROLE, CLUSTER_SESSIONS, CLUSTER_STANDBY,
-    CLUSTER_TRUNCATION_OWED, CLUSTER_TRUNCATIONS_FINISHED, CLUSTER_VOTE_FLOOR, CLUSTER_VOTERS,
-    CLUSTER_VOTERS_UNHEARD, COUNTERS,
+    CLUSTER_LOG_RECORDINGS_TURNED_AWAY, CLUSTER_LOG_RECORDINGS_UNSYNCED,
+    CLUSTER_LOG_RECORDINGS_UNWRITTEN, CLUSTER_MESSAGES_REJECTED, CLUSTER_PROTOCOL_VERSION,
+    CLUSTER_ROLE, CLUSTER_SESSIONS, CLUSTER_STANDBY, CLUSTER_TRUNCATION_OWED,
+    CLUSTER_TRUNCATIONS_FINISHED, CLUSTER_VOTE_FLOOR, CLUSTER_VOTERS, CLUSTER_VOTERS_UNHEARD,
+    COUNTERS,
 };
 
 use crate::consensus::{
@@ -358,6 +360,14 @@ pub enum RaftError {
         /// What was asked.
         what: &'static str,
     },
+    /// The member leads, and its driver still holds the log publications of earlier runs
+    /// of it, 16 or more. The member holds the recordings of 16 of them, and asks for no
+    /// other until one of those has ended, so it does not reach the recording of its own
+    /// (ADR 0231). Nothing is appended.
+    EarlierPublications {
+        /// How many recordings of them it holds.
+        held: usize,
+    },
     /// The payload offered is longer than [`MAX_PAYLOAD_LENGTH`].
     PayloadTooLong {
         /// Its length.
@@ -459,7 +469,8 @@ impl RaftError {
     /// `terms-lost`, `log-forgotten`, `listed-recording`, `log-short`,
     /// `log-directory-held`, `log-directory-lock`, `terms`, `catalog`, `client`,
     /// `poll`, `unsupported`, `payload-too-long`, `ingress-endpoints`, `offer`,
-    /// `append`, `stop-timeout`, `start-stop-timeout` or `log-recordings`.
+    /// `append`, `earlier-publications`, `stop-timeout`, `start-stop-timeout` or
+    /// `log-recordings`.
     pub const fn reason(&self) -> &'static str {
         match self {
             RaftError::Members(_) => "members",
@@ -481,6 +492,7 @@ impl RaftError {
             RaftError::IngressEndpoints { .. } => "ingress-endpoints",
             RaftError::Offer(_) => "offer",
             RaftError::Append { .. } => "append",
+            RaftError::EarlierPublications { .. } => "earlier-publications",
             RaftError::StopTimeout { .. } => "stop-timeout",
             RaftError::StartStopTimeout { .. } => "start-stop-timeout",
             RaftError::LogRecordings { .. } => "log-recordings",
@@ -759,6 +771,15 @@ impl core::fmt::Display for RaftError {
                  --log-dir {dir}` says what the directory is on; see {DOC_HOLD}",
                 dir = log_dir.display()
             ),
+            RaftError::EarlierPublications { held } => write!(
+                f,
+                "member stopped ({reason}): this member leads, and its driver holds the log \
+                 publications of {held} or more earlier runs of it, each of a process that \
+                 was killed less than 10 s ago, so the member does not reach the recording of \
+                 its own and appends nothing. Call do_work again, which tries it again: the \
+                 driver removes each 10 s after its process ended. If this repeats, find what \
+                 kills the member's process again and again; see {DOC_LOG}"
+            ),
             RaftError::StopTimeout { recording_id } => write!(
                 f,
                 "member stopped ({reason}): the member stopped recording {recording_id} as \
@@ -1032,6 +1053,10 @@ struct ClientIo {
     log_term: Option<i64>,
     destinations_added: usize,
     log_recording: Option<Recording>,
+    /// The recordings the driver started of an earlier run's log publication in place of
+    /// this member's own, at most [`TURNED_AWAY_RECORDINGS`]: stopped once the member
+    /// holds its own recording, or leaves the log (ADR 0231).
+    turned_away: Vec<Recording>,
     /// The base `log_publication` was created at, where `log_recording` begins.
     log_base: i64,
     /// The recordings of the log this member stopped, in position order: the last
@@ -1169,6 +1194,24 @@ fn stop_recording(
     }
 }
 
+/// Stops the recordings in `turned_away`, each forgotten once the driver has answered; a
+/// stop that fails leaves it and the rest for the next call. One that has ended already,
+/// by its publication's end or by another client, is forgotten with no command: it can
+/// have been deleted since, and the driver refuses to stop a recording that it no longer
+/// holds, at every call.
+fn stop_turned_away(
+    client: &mut Cavalry,
+    turned_away: &mut Vec<Recording>,
+) -> Result<(), RaftError> {
+    while let Some(recording) = turned_away.last() {
+        if recording.stop_position().is_none() {
+            client.stop_recording(recording.recording_id())?;
+        }
+        turned_away.pop();
+    }
+    Ok(())
+}
+
 /// The first recording of the cluster's log stream that `catalog` holds, `None` when
 /// it holds none. A member records its log, and the replays it replicates and catches
 /// up by, on that stream alone, and records a term before it records an entry: so a
@@ -1265,7 +1308,8 @@ fn write_list(
 }
 
 /// The module's counts of its record of the log's recordings (`spec/cluster.md`,
-/// "Counters"; ADR 0108), each stored in its counter at the end of a duty cycle.
+/// "Counters"; ADR 0108), and of the recordings that were not of its log (ADR 0231), each
+/// stored in its counter at the end of a duty cycle.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct ListCounts {
     /// `cluster.log_recordings_listed`: lists written and synced, the one a
@@ -1278,6 +1322,9 @@ struct ListCounts {
     /// `cluster.truncations_finished`: 1 when the member's start finished a
     /// truncation that its stop had cut short.
     truncations_finished: u64,
+    /// `cluster.log_recordings_turned_away`: recordings of an earlier run's log
+    /// publication that the member was given in place of its own's (ADR 0231).
+    turned_away: u64,
 }
 
 impl ListCounts {
@@ -1998,13 +2045,34 @@ impl Io for ClientIo {
             self.destinations_added += 1;
         }
         if self.log_recording.is_none() {
-            self.log_recording = Some(
-                self.client
-                    .start_recording(&self.log_control_channel, LOG_STREAM_ID)?,
-            );
+            // A driver keeps the publication of a process that was killed until the client
+            // liveness timeout, and starts a recording of the oldest publication of the
+            // stream that none records. So the recording can be of an earlier run of this
+            // member, whose log it is no part of: the leader appends on its own publication, and would
+            // take the other's synced position for what is recorded of it. It is held while
+            // the member asks again, since a recording stopped first would be the one the
+            // driver starts next (ADR 0231). One that has stopped is let go: its
+            // publication ended, so the driver starts no recording of it again.
+            self.turned_away
+                .retain(|recording| recording.stop_position().is_none());
+            if self.turned_away.len() >= TURNED_AWAY_RECORDINGS {
+                return Err(RaftError::EarlierPublications {
+                    held: self.turned_away.len(),
+                });
+            }
+            let recording = self
+                .client
+                .start_recording(&self.log_control_channel, LOG_STREAM_ID)?;
+            if recording.session_id() != publication.session_id() {
+                self.turned_away.push(recording);
+                self.list_counts.turned_away = self.list_counts.turned_away.saturating_add(1);
+                return Ok(None);
+            }
+            self.log_recording = Some(recording);
             self.sync_asked_at = NO_SYNC_ASKED;
             self.log_listed = false;
         }
+        stop_turned_away(&mut self.client, &mut self.turned_away)?;
         // The recording is part of the member's log once the record of the log's
         // recordings names it, and the leader appends nothing before (ADR 0108). A
         // record that could not be written returns here, and the step is tried again.
@@ -2149,6 +2217,7 @@ impl Io for ClientIo {
     /// that led and holds an election, in init, and not again once it returned
     /// `Ok(true)`.
     fn remove_log(&mut self) -> Result<bool, Self::Fault> {
+        stop_turned_away(&mut self.client, &mut self.turned_away)?;
         if let Some(recording) = self.log_recording.as_ref() {
             let Some(stop) = stop_recording(&mut self.client, recording, &mut self.stop_asked)?
             else {
@@ -2958,9 +3027,10 @@ struct Counters {
     log_recordings_unwritten: Stored,
     /// `cluster.images_beyond_bound` and `cluster.images_gone` (ADR 0223).
     reads: [Stored; 2],
-    /// The four counts of the record of the log's recordings in the log directory,
-    /// in the order of [`ListCounts`]'s fields (ADR 0108).
-    lists: [Stored; 4],
+    /// The four counts of the record of the log's recordings in the log directory (ADR
+    /// 0108), and after them the recordings turned away, which that record never named
+    /// (ADR 0231): in the order of [`ListCounts`]'s fields.
+    lists: [Stored; 5],
     /// `cluster.sessions`, and the sessions' counts, one counter each, in the order
     /// of [`SessionCounts::by_counter`] (ADR 0115).
     sessions: Stored,
@@ -3096,6 +3166,11 @@ impl Counters {
                     "cluster.truncations_finished",
                     count_value(lists.truncations_finished),
                 )?,
+                add(
+                    CLUSTER_LOG_RECORDINGS_TURNED_AWAY,
+                    "cluster.log_recordings_turned_away",
+                    count_value(lists.turned_away),
+                )?,
             ],
             sessions: add(CLUSTER_SESSIONS, "cluster.sessions", 0)?,
             session_counts: {
@@ -3168,6 +3243,7 @@ impl Counters {
             lists.unsynced,
             lists.forgotten,
             lists.truncations_finished,
+            lists.turned_away,
         ];
         for (stored, value) in self.lists.iter_mut().zip(values) {
             stored.store(count_value(value));
@@ -3595,6 +3671,7 @@ impl ConsensusModule {
                 log_term: None,
                 destinations_added: 0,
                 log_recording: None,
+                turned_away: Vec::with_capacity(TURNED_AWAY_RECORDINGS),
                 log_base: 0,
                 kept,
                 recordings,
@@ -4337,7 +4414,7 @@ mod refusal_tests {
         }
         let before = reads;
         assert_eq!(passed_over(Ok(7usize), &mut reads), Ok(7));
-        assert!(passed_over::<usize>(Err(image("frame")), &mut reads).is_err());
+        assert!(passed_over::<usize>(Err(image("version")), &mut reads).is_err());
         assert_eq!(reads.passed_since(&before), 0);
     }
 
@@ -4365,7 +4442,7 @@ mod refusal_tests {
             Fault::Image {
                 session_id: 4,
                 position: 4096,
-                reason: "frame",
+                reason: "version",
             },
             Fault::Closed,
         ] {

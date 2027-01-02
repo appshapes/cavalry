@@ -4,6 +4,7 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::thread::JoinHandle;
 
 use std::time::{Duration, Instant};
@@ -21,20 +22,21 @@ use cavalry_shm::spsc;
 use crate::cluster::{ClusterError, ClusterSession};
 use crate::committed_log::CommittedLog;
 use crate::conductor::{
-    COMMAND_SCRATCH, Conductor, DRIVER_TIMEOUT, MAX_REPLAYS, MAX_SUBSCRIPTIONS, NO_PENDING,
-    RECORDING_QUEUE, RECORDING_REGISTRY, REGISTRATION_QUEUE, REPLAY_QUEUE, RESPONSE_QUEUE,
-    RESPONSE_TIMEOUT, RecordingRegistration, ReplayRegistration, Shared, epoch_time, nano_time,
-    nanos,
+    COMMAND_SCRATCH, Conductor, DRIVER_TIMEOUT, MAX_PUBLICATIONS, MAX_REPLAYS, MAX_SUBSCRIPTIONS,
+    NO_PENDING, RECORDING_QUEUE, RECORDING_REGISTRY, REGISTRATION_QUEUE, REPLAY_QUEUE,
+    RESPONSE_QUEUE, RESPONSE_TIMEOUT, RecordingRegistration, ReplayRegistration, Shared,
+    epoch_time, nano_time, nanos,
 };
 use crate::counter::Counter;
 use crate::error::{ClientError, Closed};
-use crate::publication::Publication;
+use crate::publication::{NOTHING_TO_REMOVE, Publication, PublicationRegistration};
 use crate::recording::{ArmedRecording, Recording, RecordingAnswer, RecordingStop};
 use crate::replay::{Replay, ReplayEnd};
 use crate::response::Response;
 use crate::service::ClusterService;
 use crate::subscription::{
-    IMAGE_QUEUE, ImageEvent, RETIRE_QUEUE, Registration, Retired, Subscription,
+    ADD_GAVE_UP, IMAGE_QUEUE, ImageEvent, NOT_REMOVED, REMOVAL_NOT_SENT, RETIRE_QUEUE,
+    Registration, Retired, Subscription,
 };
 
 /// The environment variable that names the driver directory (`config.toml`, `dir`;
@@ -311,10 +313,57 @@ pub struct Cavalry {
     registrations: spsc::Producer<Registration>,
     replay_registrations: spsc::Producer<ReplayRegistration>,
     recording_registrations: spsc::Producer<RecordingRegistration>,
+    publication_registrations: spsc::Producer<PublicationRegistration>,
+    /// This client's registrations of publications, for the commands that name one.
+    /// At most [`MAX_PUBLICATIONS`], which says what bounds them and what a full list does.
+    publications: Vec<PublisherRegistration>,
     conductor: Option<JoinHandle<()>>,
     /// The client's watch, where it has one (ADR 0177).
     watch: Option<JoinHandle<()>>,
     scratch: Vec<u8>,
+}
+
+/// One registration of a publication by this client.
+struct PublisherRegistration {
+    /// The publication's: what its handles give, and its log's name.
+    registration_id: i64,
+    /// This registration's own: the correlation id of its add command.
+    own_registration_id: i64,
+    /// [`NOT_REMOVED`] while the handle lives.
+    removal: Arc<AtomicI64>,
+}
+
+impl PublisherRegistration {
+    fn lives(&self) -> bool {
+        self.removal.load(Ordering::Acquire) == NOT_REMOVED
+    }
+}
+
+/// Queues what an add command registers with the conductor, before the command goes, so
+/// that the answer finds it. The conductor drains the queue every cycle; a queue still
+/// full after the response timeout is the error of the add, which is then not sent.
+fn register<T>(
+    queue: &mut spsc::Producer<T>,
+    shared: &Shared,
+    mut registration: T,
+    command: &'static str,
+) -> Result<(), ClientError> {
+    let deadline = Instant::now() + RESPONSE_TIMEOUT;
+    loop {
+        match queue.offer(registration) {
+            Ok(()) => return Ok(()),
+            Err(back) => {
+                registration = back;
+                if let Some(reason) = shared.closed() {
+                    return Err(ClientError::Closed(reason));
+                }
+                if Instant::now() >= deadline {
+                    return Err(ClientError::ResponseTimeout { command });
+                }
+                std::thread::sleep(Duration::from_micros(50));
+            }
+        }
+    }
 }
 
 impl Cavalry {
@@ -519,6 +568,8 @@ impl Cavalry {
         let (response_producer, responses) = spsc::queue::<Response>(RESPONSE_QUEUE);
         let (registrations, registration_consumer) =
             spsc::queue::<Registration>(REGISTRATION_QUEUE);
+        let (publication_registrations, publication_registration_consumer) =
+            spsc::queue::<PublicationRegistration>(REGISTRATION_QUEUE);
         let (replay_registrations, replay_registration_consumer) =
             spsc::queue::<ReplayRegistration>(REPLAY_QUEUE);
         let (recording_registrations, recording_registration_consumer) =
@@ -532,6 +583,7 @@ impl Cavalry {
             Arc::clone(&shared),
             response_producer,
             registration_consumer,
+            publication_registration_consumer,
             replay_registration_consumer,
             recording_registration_consumer,
             client_id,
@@ -628,6 +680,8 @@ impl Cavalry {
             registrations,
             replay_registrations,
             recording_registrations,
+            publication_registrations,
+            publications: Vec::with_capacity(MAX_PUBLICATIONS),
             conductor: Some(handle),
             watch,
             scratch,
@@ -656,11 +710,9 @@ impl Cavalry {
         let (retired, retired_consumer) = spsc::queue::<Retired>(RETIRE_QUEUE);
         // Registered before the command goes, so that the first image, which follows the
         // answer, finds its subscription; the conductor drains this queue every cycle.
-        let removal = Arc::new(std::sync::atomic::AtomicI64::new(
-            crate::subscription::NOT_REMOVED,
-        ));
+        let removal = Arc::new(AtomicI64::new(NOT_REMOVED));
         let refusals = Arc::new(crate::subscription::Refusals::new());
-        let mut registration = Registration {
+        let registration = Registration {
             registration_id: correlation_id,
             images,
             retired: retired_consumer,
@@ -668,45 +720,50 @@ impl Cavalry {
             refusals: Arc::clone(&refusals),
             answered: false,
         };
-        let deadline = Instant::now() + RESPONSE_TIMEOUT;
-        loop {
-            match self.registrations.offer(registration) {
-                Ok(()) => break,
-                Err(back) => {
-                    registration = back;
-                    if let Some(reason) = self.shared.closed() {
-                        return Err(ClientError::Closed(reason));
-                    }
-                    if Instant::now() >= deadline {
-                        return Err(ClientError::ResponseTimeout {
-                            command: "add subscription",
-                        });
-                    }
-                    std::thread::sleep(Duration::from_micros(50));
-                }
-            }
-        }
+        register(
+            &mut self.registrations,
+            &self.shared,
+            registration,
+            "add subscription",
+        )?;
         let command = Command::AddSubscription {
             client_id: self.client_id,
             correlation_id,
             stream_id,
             channel: channel.as_bytes(),
         };
-        // On a refusal the queue halves drop with `incoming` and `retired`, and the
-        // conductor sweeps the registration on its next cycle.
-        match self.request(&command, correlation_id, "add subscription")? {
+        // On a refusal the conductor has forgotten the registration. An add that gave up
+        // waiting may be registered yet: the conductor is told before the queue halves
+        // drop with `incoming` and `retired`, and removes it when it is.
+        let response = match self.request(&command, correlation_id, "add subscription") {
+            Ok(response) => response,
+            Err(error) => {
+                if matches!(error, ClientError::ResponseTimeout { .. }) {
+                    removal.store(ADD_GAVE_UP, Ordering::Release);
+                }
+                return Err(error);
+            }
+        };
+        match response {
             Response::SubscriptionReady { .. } => {
                 // The conductor admits or refuses every queued registration before it
                 // hands over an answer, and a refused one is dropped there: its halves
                 // here see their peer gone (`Registry::admit`).
                 let refused = incoming.peer_dropped();
+                let producer = match self.ring.producer(DRIVER_TIMEOUT) {
+                    Ok(producer) => producer,
+                    Err(error) => {
+                        removal.store(REMOVAL_NOT_SENT, Ordering::Release);
+                        return Err(error.into());
+                    }
+                };
                 let subscription = Subscription::new(
                     correlation_id,
                     stream_id,
                     channel.to_string(),
                     self.client_id,
                     Arc::clone(&self.shared),
-                    self.ring.producer(DRIVER_TIMEOUT)?,
+                    producer,
                     incoming,
                     retired,
                     removal,
@@ -738,6 +795,10 @@ impl Cavalry {
     /// `cavalry:udp` channel the driver's sender puts on the wire (`spec/udp.md`, "The
     /// sender"; ADR 0041); any other string is [`ClientError::Refused`] with error code
     /// 1.
+    ///
+    /// The driver holds 1,024 registrations of publications, of every client together, and
+    /// each handle counts as one, also where several share a publication. One more is
+    /// [`ClientError::Refused`] with error code 10, and closing a handle makes room.
     pub fn add_publication(
         &mut self,
         channel: &str,
@@ -784,8 +845,47 @@ impl Cavalry {
         } else {
             "add publication"
         };
-        match self.request(&command, correlation_id, name)? {
+        // Registered before the command goes, as a subscription is: the conductor
+        // removes a publication that no handle can.
+        let removal = Arc::new(AtomicI64::new(NOT_REMOVED));
+        register(
+            &mut self.publication_registrations,
+            &self.shared,
+            PublicationRegistration {
+                registration_id: correlation_id,
+                removal: Arc::clone(&removal),
+                answered: false,
+            },
+            name,
+        )?;
+        let (added, otherwise) = match self.request(&command, correlation_id, name) {
+            // The driver has registered it, so an add that fails from here on leaves
+            // the conductor its removal to send.
+            Ok(response) => (
+                self.opened(response, &removal, (channel, stream_id, exclusive), name),
+                REMOVAL_NOT_SENT,
+            ),
+            Err(error @ ClientError::ResponseTimeout { .. }) => (Err(error), ADD_GAVE_UP),
+            Err(error) => (Err(error), NOTHING_TO_REMOVE),
+        };
+        if added.is_err() {
+            removal.store(otherwise, Ordering::Release);
+        }
+        added
+    }
+
+    /// The handle on the publication that `response` says the driver has added: its log
+    /// opened and its limit counter found.
+    fn opened(
+        &mut self,
+        response: Response,
+        removal: &Arc<AtomicI64>,
+        (channel, stream_id, exclusive): (&str, i32, bool),
+        name: &'static str,
+    ) -> Result<Publication, ClientError> {
+        match response {
             Response::PublicationReady {
+                correlation_id: own_registration_id,
                 registration_id,
                 session_id,
                 stream_id: ready_stream,
@@ -817,6 +917,11 @@ impl Cavalry {
                             what: format!("limit counter id {limit_counter_id}"),
                         })?,
                     )?;
+                self.keep(PublisherRegistration {
+                    registration_id,
+                    own_registration_id,
+                    removal: Arc::clone(removal),
+                });
                 Publication::new(
                     log,
                     limit,
@@ -824,6 +929,8 @@ impl Cavalry {
                     self.ring.producer(DRIVER_TIMEOUT)?,
                     self.client_id,
                     registration_id,
+                    own_registration_id,
+                    Arc::clone(removal),
                     session_id,
                     stream_id,
                     channel.to_string(),
@@ -834,6 +941,16 @@ impl Cavalry {
                 what: format!("{other:?} in answer to {name}"),
             }),
         }
+    }
+
+    /// Keeps `registration` for the commands that name one, and forgets those whose handle
+    /// has gone. The list never grows past its capacity ([`MAX_PUBLICATIONS`]).
+    fn keep(&mut self, registration: PublisherRegistration) {
+        self.publications.retain(PublisherRegistration::lives);
+        if self.publications.len() >= MAX_PUBLICATIONS {
+            self.publications.remove(0);
+        }
+        self.publications.push(registration);
     }
 
     /// Asks the driver to record the live publication on `channel` and `stream_id` to
@@ -986,8 +1103,9 @@ impl Cavalry {
     }
 
     /// Adds the destination `channel`, `cavalry:udp?endpoint=<host>:<port>`, to the
-    /// control channel of the publication this client registered as `registration_id`,
-    /// [`Publication::registration_id`](crate::Publication::registration_id): the
+    /// control channel of the publication `registration_id`, which is what
+    /// [`Publication::registration_id`](crate::Publication::registration_id) gives for
+    /// every handle on it, also one that joined a publication that was there. The
     /// driver resolves the endpoint once, to the first address of the control address's
     /// family, and the sender sends every datagram of the channel's publications to it
     /// from then on (`spec/client-protocol.md`, "Commands"; `spec/udp.md`, "The
@@ -1003,8 +1121,9 @@ impl Cavalry {
     /// close, so a program that closes a publication and adds the next on the same
     /// control channel before the linger ends finds its destinations still there, and
     /// may add them again without a check. Refused with
-    /// [`ClientError::Refused`]: code 3 for a
-    /// registration this client does not hold; code 1 for a publication whose channel
+    /// [`ClientError::Refused`]: code 3 when this client holds no open handle of that
+    /// publication, or holds 1,024 newer ones, which takes handles of publications that
+    /// the driver has ended; code 1 for a publication whose channel
     /// names no control address, with the reason `control`; code 1 with the reason
     /// `destination` for a destination that is `cavalry:ipc` or a control channel, one
     /// that names `interface` or `fc`, or one with no address the control address can
@@ -1029,7 +1148,7 @@ impl Cavalry {
     /// the cycle that takes the change, which is the next cycle only when nothing waits
     /// ahead of it (ADR 0057). One not there is removed by nothing and is success.
     /// Refused with
-    /// [`ClientError::Refused`]: code 3 for a registration this client does not hold;
+    /// [`ClientError::Refused`]: code 3 as [`Cavalry::add_destination`] says it;
     /// code 1 for a publication whose channel names no control address, with the reason
     /// `control`; code 1 with the reason `destination` for a destination that is
     /// `cavalry:ipc` or a control channel, or one that names `interface` or `fc`; code
@@ -1050,6 +1169,19 @@ impl Cavalry {
         channel: &str,
         add: bool,
     ) -> Result<(), ClientError> {
+        // The caller names the publication, and the command names a registration of this
+        // client's on it: another id when its handle joined (`spec/client-protocol.md`,
+        // "Commands"). With no handle there, the id goes as it is, and the driver
+        // refuses it.
+        let registration_id = self
+            .publications
+            .iter()
+            .find(|registration| {
+                registration.registration_id == registration_id && registration.lives()
+            })
+            .map_or(registration_id, |registration| {
+                registration.own_registration_id
+            });
         let correlation_id = self.producer.next_correlation_id();
         let (command, name) = if add {
             (
@@ -1463,6 +1595,7 @@ impl Cavalry {
                     session_id,
                     stream_id,
                     channel.to_string(),
+                    &self.counters,
                     position,
                     end,
                 ))
@@ -1888,6 +2021,11 @@ impl Cavalry {
     /// `response_channel`, `cavalry:udp?endpoint=<host:port>`, a host and port of this
     /// client's host that every member can reach.
     ///
+    /// Give each open session a response channel of its own. What a cluster sends names
+    /// the session and not the cluster, and the session ids of two clusters can be equal,
+    /// so two sessions with two clusters on one channel take each other's replies. Nothing
+    /// refuses the second one (ADR 0230).
+    ///
     /// The call subscribes to the response channel, adds a publication to every
     /// member's `ingress` endpoint, and sends a session connect to one member after
     /// another, the first in the string first. A member that is not the leader
@@ -2055,7 +2193,7 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use cavalry_driver::Driver;
+    use cavalry_driver::{Driver, spec};
     use cavalry_shm::counters::generated::{CLIENT_WITHOUT_LOCK, CLUSTER_COMMIT_POSITION};
 
     use super::*;
@@ -2157,6 +2295,143 @@ mod tests {
             next.close().expect("the next driver closes");
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    /// A driver in a directory of its own for the test `name`, and one client.
+    fn driver_and_client(name: &str) -> (PathBuf, Driver, Cavalry) {
+        let dir = std::env::temp_dir().join(format!("cavalry-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let driver = Driver::start(&dir, dir.join("log")).expect("the driver starts");
+        let client = Cavalry::connect_to(&dir).expect("a client");
+        (dir, driver, client)
+    }
+
+    /// As many handles as the driver has registrations, on one publication. The next add
+    /// is refused and leaves nothing. Once one handle has gone there is room for another,
+    /// and the list names each handle that lives and no other.
+    #[test]
+    fn the_list_of_publications_is_full_when_the_driver_is() {
+        assert_eq!(MAX_PUBLICATIONS, spec::MAX_PUBLICATIONS, "the driver's");
+        let (dir, driver, mut client) = driver_and_client("publications-full");
+        let capacity = client.publications.capacity();
+        let mut held: Vec<Publication> = (0..MAX_PUBLICATIONS)
+            .map(|_| client.add_publication("cavalry:ipc", 1).expect("added"))
+            .collect();
+        assert_eq!(client.publications.len(), MAX_PUBLICATIONS);
+        let refused = client.add_publication("cavalry:ipc", 1).map(|_| ());
+        assert!(
+            matches!(refused, Err(ClientError::Refused { raw_code: 10, .. })),
+            "{refused:?}"
+        );
+        assert_eq!(
+            client.publications.len(),
+            MAX_PUBLICATIONS,
+            "of the refused"
+        );
+
+        // Not the oldest: the one that has gone is forgotten, and not any.
+        drop(held.remove(MAX_PUBLICATIONS / 2));
+        held.push(
+            client
+                .add_publication("cavalry:ipc", 1)
+                .expect("room again"),
+        );
+        assert_eq!(client.publications.len(), MAX_PUBLICATIONS);
+        assert!(
+            client.publications.iter().all(PublisherRegistration::lives),
+            "one that has gone is kept, in the place of one that lives"
+        );
+        assert_eq!(client.publications.capacity(), capacity, "it never grows");
+        drop(held);
+        client.close().expect("closes");
+        driver.close().expect("closes");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A program that opens and closes a second publisher for as long as it runs: the
+    /// list holds the first one and the last, after more adds than it has room for.
+    #[test]
+    fn a_publisher_added_and_closed_again_and_again_leaves_nothing_in_the_list() {
+        let (dir, driver, mut client) = driver_and_client("publications-again");
+        let first = client.add_publication("cavalry:ipc", 1).expect("added");
+        for round in 0..MAX_PUBLICATIONS + 10 {
+            client
+                .add_publication("cavalry:ipc", 1)
+                .unwrap_or_else(|error| panic!("round {round}: {error}"))
+                .close()
+                .expect("closes");
+            let kept = client.publications.len();
+            assert!(kept <= 2, "round {round}: {kept} are kept");
+        }
+        drop(first);
+        client.close().expect("closes");
+        driver.close().expect("closes");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Handles that live of publications that the driver has ended, as many as the list
+    /// holds: the driver counts none of them, so it refuses no add. The list forgets the
+    /// oldest, keeps the new one and does not grow.
+    #[test]
+    fn a_full_list_of_publications_forgets_the_oldest() {
+        let (dir, driver, mut client) = driver_and_client("publications-ended");
+        let capacity = client.publications.capacity();
+        let handle = Arc::new(AtomicI64::new(NOT_REMOVED));
+        for id in 0..MAX_PUBLICATIONS as i64 {
+            client.keep(PublisherRegistration {
+                registration_id: -1 - id,
+                own_registration_id: -1 - id,
+                removal: Arc::clone(&handle),
+            });
+        }
+        let added = client.add_publication("cavalry:ipc", 1).expect("added");
+        assert_eq!(client.publications.len(), MAX_PUBLICATIONS);
+        assert_eq!(client.publications.capacity(), capacity, "it never grows");
+        let ids = |at: usize| client.publications[at].registration_id;
+        assert_eq!(ids(0), -2, "the oldest is forgotten");
+        assert_eq!(ids(MAX_PUBLICATIONS - 1), added.registration_id());
+        drop(added);
+        client.close().expect("closes");
+        driver.close().expect("closes");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An add that fails after the driver's answer, here because the log cannot be
+    /// opened, leaves no registration behind: the driver ends the publication and
+    /// removes its log while the client stays open (`spec/client-protocol.md`,
+    /// "Commands"; work item 927).
+    #[test]
+    fn an_add_whose_log_does_not_open_leaves_nothing_with_the_driver() {
+        let dir =
+            std::env::temp_dir().join(format!("cavalry-client-owed-open-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let driver = Driver::start(&dir, dir.join("log")).expect("the driver starts");
+        let mut client = Cavalry::connect_to(&dir).expect("connects");
+        let logs = dir.join("publications");
+        let (from, aside) = (logs.clone(), dir.join("aside"));
+        let moved = Rc::new(RefCell::new(None));
+        let name = Rc::clone(&moved);
+        BEFORE_LOG_OPEN.with(|test| {
+            *test.borrow_mut() = Some(Box::new(move |registration_id| {
+                let log = from.join(format!("{registration_id}.logbuffer"));
+                std::fs::rename(&log, &aside).expect("the log is moved aside");
+                *name.borrow_mut() = Some((aside, log));
+            }));
+        });
+        let added = client.add_publication("cavalry:ipc", 1);
+        BEFORE_LOG_OPEN.with(|test| *test.borrow_mut() = None);
+        assert!(added.is_err(), "the log is not there");
+        assert_eq!(client.closed(), None, "the client stays open");
+        let (aside, log) = moved.borrow_mut().take().expect("the log was moved");
+        std::fs::rename(aside, log).expect("the log is back");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while std::fs::read_dir(&logs).map_or(0, Iterator::count) > 0 {
+            assert!(Instant::now() < deadline, "the log stays");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        client.close().expect("closes");
+        driver.close().expect("closes");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The variable that names the directory of the driver the child runs.

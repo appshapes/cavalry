@@ -177,6 +177,7 @@ commit of ADR 0187 it does not yet name them.
 | A whole message handed to the subscriber | Absent: the handler is handed fragments | After the beta |
 | Channel parameters | Ten keys are read; any other is refused with error code 1; `cavalry:ipc` takes none, and its publication holds three terms of 64 MiB | After the beta |
 | Flow control | `max` and `min`; `tagged` is refused | Out |
+| A publisher that learns whether its closed stream was read | Absent: `close` succeeds whatever was left unsent or unread. Each subscriber is told by its next poll ([ADR 0220](../decisions/0220-tell-a-subscription-when-an-image-goes-before-its-stream-was-read-to-its-end.md)). No counter on either host counts what was left, and `cavalry doctor` names a close only as one possible cause of an image that timed out, over UDP. Until then, close only once each subscriber has answered that it has the last message | After the beta, work item 951 |
 | Loss recovered by the receiver | Works | Done |
 | A tool that prints every counter | Absent; `cavalry doctor` explains, and prints only what it finds | After the beta |
 | An embedded driver | Works in Rust; `cavalry run` elsewhere | Done |
@@ -289,11 +290,10 @@ others were found on 2027-01-01 and 2027-01-02.
   stopped while the third member was behind. The two elected without the last committed
   entry, in every case tried, no counter of theirs said so, and the cluster went on.
   Work item 856 is to have the member see it. Never do any of these to a member's log
-  directory. `cavalry record` refuses the first two where it can see that the log is a
-  member's. It does not see it on a driver that records into a member's log directory
-  without running as that member, when the command reads another directory. Seldom, it
-  can take an older log directory of the member for the one it runs on. And nothing
-  refuses a program that calls the client's functions itself. [Free room on a member's
+  directory. `cavalry record` refuses the first two, and the delete, in the log directory
+  that its driver records into. Nothing refuses a program that calls the client's
+  functions itself, and the command has no part in files that somebody removes by hand
+  or in an older copy that is put back. [Free room on a member's
   disk](../how-to/run-a-cluster.md#free-room-on-a-members-disk) has what to do instead.
 - **After a follower stops, a cluster can commit nothing for up to 5 s.** The leader
   waits 5 s from the last sign of life of a follower or a standby, whether it was

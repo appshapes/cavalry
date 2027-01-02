@@ -206,6 +206,11 @@ pub const LEADER_HEARTBEAT_INTERVAL_NS: u64 = 200_000_000;
 /// The leader heartbeat timeout, in nanoseconds: 10 s.
 pub const LEADER_HEARTBEAT_TIMEOUT_NS: u64 = 10_000_000_000;
 
+/// How many recordings of earlier runs' log publications a member that leads holds while it
+/// asks for the recording of its own (`spec/cluster.md`, "The log"; ADR 0231). With this
+/// many it asks for none, and waits until one has ended.
+pub const TURNED_AWAY_RECORDINGS: usize = 16;
+
 /// The election timeout, in nanoseconds: 1 s.
 pub const ELECTION_TIMEOUT_NS: u64 = 1_000_000_000;
 

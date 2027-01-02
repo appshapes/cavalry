@@ -1277,6 +1277,9 @@ int cavalry_cluster_service(cavalry_cluster_service_t **service,
  when it met the close (ADR 0155): a program's loop ends on that code, and
  `cavalry_closed` gives the reason.
 
+ Give every call the `client` that made the service: nothing compares it with the one
+ before (ADR 0230).
+
  # Safety
 
  `service` is null or a live handle not in use by another call; `client` is null or
@@ -1538,6 +1541,10 @@ int cavalry_cluster_service_close(cavalry_cluster_service_t *service,
  handle; −1 with `*session` null and the error: `CAVALRY_ERR_CLUSTER_MEMBERS`,
  `_REFUSED`, `_VERSION` or `_CONNECT_TIMEOUT`, a fault's code, or the client's or
  the driver's code (`spec/c-abi.md`; ADR 0122).
+
+ Give each open session a `response_channel` of its own: two sessions with two
+ clusters on one channel take each other's replies, and nothing refuses the second
+ one (ADR 0230).
 
  # Safety
 
@@ -2092,7 +2099,10 @@ int cavalry_replay_constants(const cavalry_replay_t *replay,
                              cavalry_replay_constants_t *constants);
 
 /*
- How far the replayer has written the replay.
+ How far the replayer has written the replay: its end position once
+ `cavalry_replay_ended` says it ended. Between the end and the client's reading of it, the
+ highest position this handle has returned, or the replay's start position when it has
+ read none.
 
  # Safety
 

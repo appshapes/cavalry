@@ -8,18 +8,27 @@ becomes a position is [`spec/durable-log.md`](../reference/durable-log.md), "Tim
 ## Prerequisites
 
 - A driver running on this host ([Run a driver and read doctor](run-the-driver.md)),
-  on the log directory that holds the recording; `--log-dir <path>` or
-  `CAVALRY_LOG_DIR` names another than the default.
+  on the log directory that holds the recording. The command reads the directory that
+  the driver records into, which the driver names, so it needs no `--log-dir`.
 - A recording, live or stopped ([Record a stream to the durable log](record-a-stream.md)).
-  `just doctor` lists the live ones by id; the catalog holds every one, and the id of a
-  stopped recording is the one `cavalry record` printed when it started.
+  `cavalry doctor --dir <driver directory>` lists the live ones by id; the catalog holds
+  every one, and the id of a stopped recording is the one `cavalry record` printed when it
+  started.
 
 ## Steps
+
+Each command below names the driver with `--dir <driver directory>` and the recording with
+`<id>`. The driver's directory is the path after `driver started on` in the line that
+`cavalry run` printed when it started. The id is the number that `cavalry record` printed
+after `recording`; the output below is that of recording 0. **Keep `--dir` in every
+command.** Without it a command goes to the driver of `CAVALRY_DIR`, or of the default
+directory when that variable is not set. If that is another driver, the same id names
+another recording there, and step 4 sends that one to the other host.
 
 1. Play the whole recording back, from its start to its extent:
 
    ```sh
-   cargo run --release -p cavalry -- replay --recording 0 --from 0
+   cargo run --release -p cavalry -- replay --dir <driver directory> --recording <id> --from start
    ```
 
    You will see one line per message, the message's position in the recording and its
@@ -46,7 +55,7 @@ becomes a position is [`spec/durable-log.md`](../reference/durable-log.md), "Tim
 2. Play a part, from an instant to an instant:
 
    ```sh
-   cargo run --release -p cavalry -- replay --recording 0 \
+   cargo run --release -p cavalry -- replay --dir <driver directory> --recording <id> \
        --from 2026-10-29T09:36:00Z --to 2026-10-29T09:37:00Z
    ```
 
@@ -62,7 +71,8 @@ becomes a position is [`spec/durable-log.md`](../reference/durable-log.md), "Tim
 3. Follow a live recording:
 
    ```sh
-   cargo run --release -p cavalry -- replay --recording 0 --from 0 --follow
+   cargo run --release -p cavalry -- replay --dir <driver directory> --recording <id> \
+       --from start --follow
    ```
 
    The command prints what the recorder has synced, waits for more, and ends when the
@@ -73,8 +83,8 @@ becomes a position is [`spec/durable-log.md`](../reference/durable-log.md), "Tim
 4. Play a recording to a subscriber on another host:
 
    ```sh
-   cargo run --release -p cavalry -- replay --recording 0 --from start \
-       --channel cavalry:udp?endpoint=192.0.2.10:40123 --stream 7
+   cargo run --release -p cavalry -- replay --dir <driver directory> --recording <id> \
+       --from start --channel "cavalry:udp?endpoint=192.0.2.10:40123" --stream 7
    ```
 
    The subscriber goes first, on the other host, on its own address and that port, on
@@ -134,7 +144,17 @@ The driver's sender puts the replay's publication on the wire as it puts a clien
 `cavalry:udp` publication, with the recording's term length and MTU, so the
 subscriber's image carries the recording's positions as over `cavalry:ipc`; the
 subscriber's driver creates the image from the sender's setup frame, and a
-`cavalry:ipc` subscription on the replay stream sees nothing of it. Subscribe on the
+`cavalry:ipc` subscription on the replay stream sees nothing of it. The program on the
+other host is not told which image is the replay's. Give the replay a stream id that
+nothing else uses on that endpoint, or pass `replay.session_id()` to that program, which
+compares it with `image.session_id()`. Pass it `replay.start_position()` too. After
+`subscription.poll(|_, _| {}, 0)?` has joined the image, and before the first message is
+read, `image.position()` is where the image begins. A subscription that was there first
+begins at the start position. One that came late, or a program that started again while
+the replay ran, begins further on: the messages before that are not sent to it, and
+nothing else says so. Start the replay again, from the position the program has read to
+([ADR 0230](../decisions/0230-give-each-cluster-session-a-response-channel-of-its-own.md)).
+Subscribe on the
 other host first: a replay no receiver answers ends after the replay connect timeout,
 5 s, with `ended for want of a subscriber`, and `cavalry doctor` on the replaying host
 names `replay.not_connected`. The replay ends and lingers as over `cavalry:ipc`, and
@@ -147,8 +167,8 @@ its send endpoint stays open for the publication linger after it
   message's aligned length, its body and 32-byte header rounded up to a multiple of
   32, and by more over a padding frame, which prints nothing; the last line says
   `ended`, with no `read to position` after the count.
-- `just doctor` after the replay reports no `replay-*` finding; the `replay.ended`
-  counter grew by one.
+- `cavalry doctor --dir <driver directory>` after the replay reports no `replay-*`
+  finding; the `replay.ended` counter grew by one.
 - Over a `cavalry:udp` channel, the summary line's byte count is the end position less
   the start, and on the receiving host `image.created` grew by one and the
   subscription's image reached that end position.
@@ -247,8 +267,11 @@ its send endpoint stays open for the publication linger after it
   bound is the client's, not one of the driver's registries. Wait for a start to be
   answered, then start the next.
 - `time index refused (io)` or `rejected (empty)` on `--from <instant>`: the recording's
-  index is missing, unreadable or has no entry yet; pass a position, or `--log-dir` the
-  directory the driver uses.
+  index is missing, unreadable or has no entry yet; pass a position.
+- `is not the log directory the driver records into`, or another refusal that names the
+  driver's log directory, on an instant: nothing was played.
+  [Record a stream](record-a-stream.md#when-it-does-not-work) says what to do for each. A
+  position in the place of the instant reads no directory.
 - `replay --channel with a channel other than cavalry:ipc needs --stream <id>`, exit
   2, before anything is sent: the subscriber on that channel's endpoint reads the
   stream it chose, and the command cannot pick one of its own. Pass `--stream` with the

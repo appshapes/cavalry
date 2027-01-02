@@ -33,7 +33,7 @@ use cavalry_log::{recordings, snapshots};
 use cavalry_proto::client_protocol::{CLIENT_GONE_SUFFIX, CLIENT_LOCK_DIRECTORY};
 use cavalry_proto::cluster::{
     CONTROL_TOGGLE_SNAPSHOT, EMPTY_MEMBER, Endpoint, LEADER_HEARTBEAT_TIMEOUT_NS, MAX_MEMBERS,
-    STARTUP_CANVASS_TIMEOUT_NS, control_toggle_id, parse_members, quorum,
+    STARTUP_CANVASS_TIMEOUT_NS, TURNED_AWAY_RECORDINGS, control_toggle_id, parse_members, quorum,
 };
 #[cfg(target_os = "linux")]
 use cavalry_proto::udp::DATAGRAMS_PER_BURST;
@@ -41,7 +41,7 @@ use cavalry_proto::udp::{LINGER, MTU_LENGTH_DEFAULT, SOCKET_RCVBUF_LENGTH, UDP_T
 use cavalry_shm::command_ring::{CommandRing, CommandRingError, layout::DRIVER_CLOSED};
 use cavalry_shm::counters::generated::{
     CHANNEL_DESTINATIONS, CHANNEL_IMAGES, CHANNEL_PUBLICATIONS, CHANNEL_SOCKET_RCVBUF,
-    CHANNEL_SOCKET_SNDBUF, CHANNEL_STATUS, CLIENT_CONDUCTOR_PARKS_OVERDUE,
+    CHANNEL_SOCKET_SNDBUF, CHANNEL_STATUS, CLIENT_CONDUCTOR_PARKS_OVERDUE, CLIENT_REJECTED_FRAMES,
     CONDUCTOR_IDLE_STRATEGY as IDLE_STRATEGY_COUNTER, COUNTERS, COUNTERS_ALLOCATED,
     COUNTERS_ALLOCATION_FAILED, COUNTERS_HELD, IMAGE_CREATED, IMAGE_ENDED, IMAGE_HWM_POSITION,
     IMAGE_REBUILD_POSITION, PUBLICATION_LIMIT, PUBLICATION_POSITION, RECORDING_ARMED,
@@ -58,10 +58,10 @@ use cavalry_shm::counters::generated::{
     CLUSTER_IMAGES_BEYOND_BOUND, CLUSTER_IMAGES_GONE, CLUSTER_JOIN_POSITION_MISMATCHES,
     CLUSTER_LEADER_HEARTBEAT_TIMEOUTS, CLUSTER_LEADER_MEMBER_ID, CLUSTER_LEADER_QUORUM_LOSSES,
     CLUSTER_LEADERS_WITHHELD, CLUSTER_LEADERSHIP_TERM_ID, CLUSTER_LOG_IMAGES_LOST,
-    CLUSTER_LOG_RECORDINGS_FORGOTTEN, CLUSTER_LOG_RECORDINGS_UNSYNCED,
-    CLUSTER_LOG_RECORDINGS_UNWRITTEN, CLUSTER_LOG_REPLICATIONS_UNAVAILABLE,
-    CLUSTER_MESSAGES_REJECTED, CLUSTER_PROTOCOL_VERSION, CLUSTER_REPLIES_DROPPED,
-    CLUSTER_REPLIES_STALE, CLUSTER_ROLE, CLUSTER_SERVICE_ACKS_REJECTED,
+    CLUSTER_LOG_RECORDING_ID, CLUSTER_LOG_RECORDINGS_FORGOTTEN, CLUSTER_LOG_RECORDINGS_TURNED_AWAY,
+    CLUSTER_LOG_RECORDINGS_UNSYNCED, CLUSTER_LOG_RECORDINGS_UNWRITTEN,
+    CLUSTER_LOG_REPLICATIONS_UNAVAILABLE, CLUSTER_MESSAGES_REJECTED, CLUSTER_PROTOCOL_VERSION,
+    CLUSTER_REPLIES_DROPPED, CLUSTER_REPLIES_STALE, CLUSTER_ROLE, CLUSTER_SERVICE_ACKS_REJECTED,
     CLUSTER_SERVICE_SNAPSHOT_START_POSITION, CLUSTER_SERVICE_SNAPSHOTS_FAILED,
     CLUSTER_SERVICE_SNAPSHOTS_PASSED_OVER, CLUSTER_SERVICE_SNAPSHOTS_TAKEN,
     CLUSTER_SERVICE_TIMER_CANCELS_DROPPED, CLUSTER_SERVICE_TIMER_EVENTS_PASSED_OVER,
@@ -82,6 +82,7 @@ use crate::config::generated::{
     CLUSTER_MEMBER_ID as MEMBER_ID_KEY, CLUSTER_MEMBERS as MEMBERS_KEY,
     CONDUCTOR_IDLE_STRATEGY as IDLE_STRATEGY_KEY, DIR as DIR_KEY, LOG_DIR as LOG_DIR_KEY,
 };
+use crate::driver_log::{DOC_START_AGAIN, DriverLog, run_again};
 
 /// The driver timeout of `spec/client-protocol.md`: a heartbeat older than this is a
 /// stopped driver.
@@ -105,8 +106,6 @@ const DOC_BEFORE_A_STOP: &str =
 const LOST_IN_A_CHANGE: &str = "\"If a voter loses its log directory during the change\"";
 const DOC_RING_FULL: &str =
     cavalry_proto::doc_url!("reference/command-ring", "when-the-ring-is-full");
-const DOC_RING_REJECTS: &str =
-    cavalry_proto::doc_url!("reference/command-ring", "what-a-reader-rejects");
 const DOC_COUNTERS_FULL: &str =
     cavalry_proto::doc_url!("reference/counters-file", "when-the-file-is-full");
 /// Where a driver directory with no room for a log, and a memory limit below one, are
@@ -120,6 +119,9 @@ const DOC_HELD_ADDS: &str =
 const DOC_COUNTERS: &str = cavalry_proto::doc_url!("reference/counters");
 const DOC_RECORDS: &str =
     cavalry_proto::doc_url!("reference/client-protocol", "the-records-a-client-writes");
+/// Why a subscriber's read ends an image (ADR 0232).
+const DOC_LOG_REJECTS: &str =
+    cavalry_proto::doc_url!("reference/log-buffer", "what-a-reader-rejects");
 /// How long a client that has gone may hold its lock before doctor names it: every
 /// client that closes holds it for a moment, until its objects are dropped.
 const GONE_CLIENT_SECONDS: i64 = 2;
@@ -373,7 +375,7 @@ fn examine_in(dir: &Path, log_dir: Option<&Path>, cluster: Option<&Cluster>) -> 
     let mut findings = Vec::new();
     let mut checks = 0;
     if let Some(log_dir) = log_dir {
-        checks += log_directory_checks(log_dir, hosts_a_member_at(dir), &mut findings);
+        checks += log_directory_checks(dir, log_dir, hosts_a_member_at(dir), &mut findings);
     }
 
     checks += 1;
@@ -382,11 +384,12 @@ fn examine_in(dir: &Path, log_dir: Option<&Path>, cluster: Option<&Cluster>) -> 
             check: "driver-directory",
             level: Level::Fail,
             message: format!(
-                "no driver directory at {}; start a driver with `cavalry run`, or point doctor \
-                 at the directory the driver uses",
-                dir.display()
+                "no driver directory at {}; point doctor at the directory the driver uses, or \
+                 start a driver with {}",
+                dir.display(),
+                run_again(dir, None)
             ),
-            doc: DOC_DIRECTORY,
+            doc: DOC_START_AGAIN,
         });
         // Where the driver will create it is already there, and its room is what a
         // driver started now would meet (ADR 0185).
@@ -407,6 +410,7 @@ fn examine_in(dir: &Path, log_dir: Option<&Path>, cluster: Option<&Cluster>) -> 
     }
 
     checks += 1;
+    let start = || run_again(dir, CountersReader::open(dir).ok().as_ref());
     let running = match CommandRing::open(dir, false) {
         Ok(ring) => {
             let heartbeat = ring.consumer_heartbeat();
@@ -418,10 +422,11 @@ fn examine_in(dir: &Path, log_dir: Option<&Path>, cluster: Option<&Cluster>) -> 
                     level: Level::Fail,
                     message: format!(
                         "the driver that made {} (pid {pid}) closed; its counters below are the \
-                         last it wrote; start a driver with `cavalry run`",
-                        dir.display()
+                         last it wrote; start it again with {}",
+                        dir.display(),
+                        start()
                     ),
-                    doc: DOC_DIRECTORY,
+                    doc: DOC_START_AGAIN,
                 });
                 false
             } else if age > i64::try_from(DRIVER_TIMEOUT.as_nanos()).unwrap_or(i64::MAX) {
@@ -431,11 +436,12 @@ fn examine_in(dir: &Path, log_dir: Option<&Path>, cluster: Option<&Cluster>) -> 
                     message: format!(
                         "the driver at {} (pid {pid}) stopped without closing: its heartbeat is \
                          {:.1} s old; the process died or is stalled; check whether pid {pid} is \
-                         alive, then start a driver with `cavalry run`",
+                         alive, then start it again with {}",
                         dir.display(),
-                        seconds(age)
+                        seconds(age),
+                        start()
                     ),
-                    doc: DOC_DIRECTORY,
+                    doc: DOC_START_AGAIN,
                 });
                 false
             } else {
@@ -490,12 +496,13 @@ fn examine_in(dir: &Path, log_dir: Option<&Path>, cluster: Option<&Cluster>) -> 
                 level: Level::Fail,
                 message: format!(
                     "the command ring at {} cannot be read: {error}; the directory is not a \
-                     driver's, or a driver died while creating it; `cavalry run` remakes it in \
-                     a driver's directory, and refuses any other with `not-driver-directory`, \
-                     naming what is in it",
-                    dir.display()
+                     driver's, or a driver died while creating it. A start remakes the ring in a \
+                     driver's directory, and is refused in any other with \
+                     `not-driver-directory`, naming what is in it. Start the driver with {}",
+                    dir.display(),
+                    start()
                 ),
-                doc: DOC_RING_REJECTS,
+                doc: DOC_START_AGAIN,
             });
             false
         }
@@ -510,11 +517,17 @@ fn examine_in(dir: &Path, log_dir: Option<&Path>, cluster: Option<&Cluster>) -> 
 /// on an overlay or a network filesystem a sync and a lock mean little; a directory the
 /// driver's user cannot write, or with less than eight segment files of room, stops the
 /// next recording. A directory that does not exist yet is a note: the driver creates it.
-fn log_directory_checks(log_dir: &Path, hosted: bool, findings: &mut Vec<Finding>) -> usize {
+fn log_directory_checks(
+    dir: &Path,
+    log_dir: &Path,
+    hosted: bool,
+    findings: &mut Vec<Finding>,
+) -> usize {
     let canonical = log_dir
         .canonicalize()
         .unwrap_or_else(|_| log_dir.to_path_buf());
     log_directory_checks_on(
+        dir,
         log_dir,
         hosted,
         backing(&canonical),
@@ -528,6 +541,7 @@ fn log_directory_checks(log_dir: &Path, hosted: bool, findings: &mut Vec<Finding
 /// directory with no list of the member's is then not the member's, as the default one that
 /// `doctor` reads without `--log-dir`, and what it says of it must not move the member.
 fn log_directory_checks_on(
+    dir: &Path,
     log_dir: &Path,
     hosted: bool,
     backing: Backing,
@@ -726,8 +740,8 @@ fn log_directory_checks_on(
             doc,
         });
     }
-    checks += low_space_check(log_dir, hosted, filesystem, findings);
-    checks += older_snapshots_check(log_dir, findings);
+    checks += low_space_check(dir, log_dir, hosted, filesystem, findings);
+    checks += older_snapshots_check(dir, log_dir, findings);
     checks
 }
 
@@ -1057,8 +1071,27 @@ fn hosts_a_member(reader: &CountersReader) -> bool {
     })
 }
 
-/// The purge that frees a stopped recording's segment files, for a finding.
-fn purge_advice(recording: &StoppedRecording) -> String {
+/// `cavalry record` on the driver whose directory is `dir`, as a finding prints it before
+/// what the command is to do. The directory is from the root, so that the command can be
+/// typed as printed in any shell, wherever that stands and whatever driver its
+/// environment names. And it comes first: a text that is cut short anywhere then leaves
+/// no command that stops or removes a recording of the shell's own driver.
+fn record_on(dir: &Path) -> String {
+    format!("cavalry record --dir {}", from_root(dir).display())
+}
+
+/// `directory` from the root, or as it is where the working directory cannot be read.
+fn from_root(directory: &Path) -> PathBuf {
+    std::path::absolute(directory).unwrap_or_else(|_| directory.to_path_buf())
+}
+
+/// The purge that frees a stopped recording's segment files, for a finding. The commands
+/// name `dir`, the driver that doctor read, as every printed command that stops, cuts or
+/// deletes a recording does: without it they reach the driver of the shell they are
+/// typed in, where a recording of the same id is another one. And they name `log_dir`,
+/// whose catalog the recording is in: doctor can be given another directory than the
+/// driver's, and `cavalry record` then refuses them (ADR 0234).
+fn purge_advice(dir: &Path, log_dir: &Path, recording: &StoppedRecording) -> String {
     let several = if recording.purgeable > SEGMENTS_PER_PURGE {
         format!(
             ", sent as several purges of at most {SEGMENTS_PER_PURGE} segments each, one \
@@ -1067,15 +1100,20 @@ fn purge_advice(recording: &StoppedRecording) -> String {
     } else {
         String::new()
     };
+    let record = format!(
+        "{} --log-dir {}",
+        record_on(dir),
+        from_root(log_dir).display()
+    );
     format!(
-        "`cavalry record --purge {} --before {}` removes the {} segment files before that \
-         position, the highest segment base at or below its stop, {} MiB{several}, and \
-         `cavalry record --delete {}` removes every file of it",
+        "`{record} --purge {} --before {}` removes the {} segment files \
+         before that position, the highest segment base at or below its stop, {} \
+         MiB{several}, and `{record} --delete {}` removes every file of it",
         recording.recording_id,
         recording.purge_position,
         recording.purgeable,
         recording.mib(recording.purgeable),
-        recording.recording_id
+        recording.recording_id,
     )
 }
 
@@ -1084,6 +1122,7 @@ fn purge_advice(recording: &StoppedRecording) -> String {
 /// the `purge segments` command that removes them. Apart from
 /// [`log_directory_checks`] so a test can give it a filesystem.
 fn low_space_check(
+    dir: &Path,
     log_dir: &Path,
     hosted: bool,
     filesystem: Option<Filesystem>,
@@ -1112,7 +1151,7 @@ fn low_space_check(
             recording.recording_id,
             recording.purgeable,
             recording.mib(1),
-            purge_advice(&recording)
+            purge_advice(dir, log_dir, &recording)
         ),
         (None, Some(recording)) => {
             doc = DOC_MEMBERS_DISK;
@@ -1158,7 +1197,7 @@ fn low_space_check(
 /// service's: nothing removes one by itself, nothing else says which recordings they are,
 /// and with the log kept whole they are what a member can spare (ADR 0215). The newest of
 /// each is not named, and `cavalry record` refuses it.
-fn older_snapshots_check(log_dir: &Path, findings: &mut Vec<Finding>) -> usize {
+fn older_snapshots_check(dir: &Path, log_dir: &Path, findings: &mut Vec<Finding>) -> usize {
     let Ok(Some(listing)) = snapshots::Listing::read(log_dir) else {
         return 1;
     };
@@ -1177,12 +1216,13 @@ fn older_snapshots_check(log_dir: &Path, findings: &mut Vec<Finding>) -> usize {
         level: Level::Note,
         message: format!(
             "these recordings hold older snapshots of cluster member {} or its service, and \
-             nothing removes them by itself: {}. While the member runs, `cavalry record \
-             --delete {first} --dir <its driver directory> --log-dir {}` removes the first; the \
+             nothing removes them by itself: {}. While the member runs, `{} --log-dir {} \
+             --delete {first}` removes the first; the \
              page says when to delete none",
             listing.member_id,
             older.join(", "),
-            log_dir.display()
+            record_on(dir),
+            from_root(log_dir).display()
         ),
         doc: DOC_MEMBERS_DISK,
     });
@@ -1194,6 +1234,7 @@ fn older_snapshots_check(log_dir: &Path, findings: &mut Vec<Finding>) -> usize {
 /// descriptor once stopped, is the one to purge before the filesystem fills. Apart from
 /// [`recording_checks`] so a test can give it a filesystem.
 fn over_half_checks(
+    dir: &Path,
     log_dir: &Path,
     filesystem: Option<Filesystem>,
     live: &[(i64, i64)],
@@ -1222,15 +1263,15 @@ fn over_half_checks(
                 });
                 continue;
             }
+            let record = record_on(dir);
             findings.push(Finding {
                 check: "recording-over-half",
                 level: Level::Warn,
                 message: format!(
                     "live recording {recording_id} takes {} MiB, over half of the {total_mib} \
-                     MiB filesystem under {}: stop it with `cavalry record --stop \
-                     {recording_id}` before the filesystem fills, then `cavalry record --purge \
-                     {recording_id} --before <position or instant>` removes its segment files \
-                     before that point",
+                     MiB filesystem under {}: stop it with `{record} --stop {recording_id}` \
+                     before the filesystem fills, then `{record} --purge {recording_id} --before \
+                     <position or instant>` removes its segment files before that point",
                     bytes / (1024 * 1024),
                     log_dir.display()
                 ),
@@ -1246,7 +1287,10 @@ fn over_half_checks(
                     DOC_MEMBERS_DISK,
                 )
             } else {
-                (purge_advice(&recording), DOC_RECORDING_COMMANDS)
+                (
+                    purge_advice(dir, log_dir, &recording),
+                    DOC_RECORDING_COMMANDS,
+                )
             };
             findings.push(Finding {
                 check: "recording-over-half",
@@ -1363,6 +1407,7 @@ fn counters_checks(
             });
         }
     }
+    checks += driver_log_check(&reader, log_dir, running, findings);
     // The counters with a check of their own below are reported there, never a second
     // time here.
     let member_log = member_log_of(&reader, log_dir);
@@ -1427,14 +1472,18 @@ fn counters_checks(
             }
         }
     }
-    // A client's conductor that its watch woke (ADR 0177): a counter each such client
-    // adds for itself, at its first overdue park, so most clients have none. One
-    // finding for each client that has one above 0, named by the client id in its key.
-    checks += 1;
-    if let Some(def) = COUNTERS
-        .iter()
-        .find(|def| def.id == CLIENT_CONDUCTOR_PARKS_OVERDUE)
-    {
+    // What a client counts of itself: the parks of its conductor that its watch ended
+    // (ADR 0177) and the reads that failed (ADR 0232). Each such client adds the counter
+    // at its first, so most clients have none. One finding for each client that has one
+    // above 0, named by the client id in its key.
+    for (counter, doc) in [
+        (CLIENT_CONDUCTOR_PARKS_OVERDUE, DOC_COUNTERS),
+        (CLIENT_REJECTED_FRAMES, DOC_LOG_REJECTS),
+    ] {
+        checks += 1;
+        let Some(def) = COUNTERS.iter().find(|def| def.id == counter) else {
+            continue;
+        };
         for id in 0..reader.capacity() {
             let Some(fields) = reader.record(id).ok().flatten() else {
                 continue;
@@ -1456,7 +1505,7 @@ fn counters_checks(
                     check: def.name,
                     level: Level::Warn,
                     message: format!("client {client}'s {} is {value}: {}", def.name, def.doctor),
-                    doc: DOC_COUNTERS,
+                    doc,
                 });
             }
         }
@@ -1575,7 +1624,7 @@ fn counters_checks(
             idle_strategy_check(value, findings);
         }
     }
-    checks += recording_checks(&reader, log_dir, findings);
+    checks += recording_checks(&reader, dir, log_dir, findings);
     checks += udp_checks(&reader, running, findings);
     checks += cluster_checks(&reader, running, cluster, findings);
     checks
@@ -1718,6 +1767,20 @@ struct MemberCounters {
     /// counters file holds no such record, as for a member of a build older than the
     /// counter.
     vote_floor: Option<i64>,
+    /// `cluster.log_recording_id`: the recording of the live log that the member holds, −1
+    /// for none; `None` while the counters file holds no such record.
+    log_recording: Option<i64>,
+    /// What tells a member that waits for earlier runs' publications (ADR 0231), over every
+    /// record keyed by the member and not the last alone. The driver keeps the counters of
+    /// a run whose process was killed for as long as its publications, so such a member
+    /// has the counters of killed runs beside its own, in any order. Whether an election
+    /// state is leader log replication, whether a `cluster.log_recording_id` is −1, whether
+    /// one names a recording that the driver is making, and the highest
+    /// `cluster.log_recordings_turned_away`.
+    begins_to_lead: bool,
+    names_no_recording: bool,
+    names_live_recording: bool,
+    turned_away: i64,
     /// `cluster.voters_unheard`: the voters the member has not heard report in its
     /// present election (work item 476); `None` while the counters file holds no such
     /// record, as for a member of a build older than the counter.
@@ -2031,6 +2094,10 @@ const ELECTION_STATES: [&str; 18] = [
     "closed",
 ];
 
+/// The state in which a leader asks its driver for the recording of its log, by its place
+/// in [`ELECTION_STATES`].
+const LEADER_LOG_REPLICATION: i64 = 5;
+
 /// The name of an election state's code, as `spec/cluster.md` names it, or the code
 /// itself for one the table does not hold.
 fn election_state_name(code: i64) -> String {
@@ -2053,10 +2120,13 @@ fn election_state_name(code: i64) -> String {
 /// taken its leader and joins its log, with what its election's state waits for and
 /// the path that needs, a note (`cluster-joining`); a leader that lost its quorum
 /// (`cluster-quorum-lost`); a commit position behind the leader's own append position
-/// (`cluster-commit-waits`); a member that runs with other voters than the members
-/// string doctor was given names (`cluster-voters`; ADR 0134); a voter that lost its log
-/// and follows a leader that its own string marks a standby (`cluster-leader-standby`; ADR
-/// 0229); a voter that holds a vote
+/// (`cluster-commit-waits`); a leader whose recording of its log has ended
+/// (`cluster-leader-not-recorded`; ADR 0231); a member elected to lead that waits for its
+/// driver to remove the log publications of earlier runs of it
+/// (`cluster-earlier-publications`; ADR 0231); a member that runs with other voters than
+/// the members string doctor was given names (`cluster-voters`; ADR 0134); a voter that
+/// lost its log and follows a leader that its own string marks a standby
+/// (`cluster-leader-standby`; ADR 0229); a voter that holds a vote
 /// floor, which withholds its vote until it has joined a leader's live log at or past
 /// the floor and, from version 3, past its leader's answer, with where
 /// its log is (`cluster.vote_floor`; ADR 0145, ADR 0161), or, for a member of a build
@@ -2097,6 +2167,7 @@ fn cluster_checks(
         .map(|entry| entry.id.0)
         .collect();
     let mut members: Vec<MemberCounters> = Vec::new();
+    let recordings = live_recordings(reader);
     // The control toggles that ask for a snapshot, each with the member it asks: a
     // command's counters, and no member's, so one beside no member is no member.
     let mut toggles: Vec<(i32, i64)> = Vec::new();
@@ -2162,6 +2233,7 @@ fn cluster_checks(
             member.role = Some(value);
         } else if type_id == CLUSTER_ELECTION_STATE.0 {
             member.election_state = Some(value);
+            member.begins_to_lead |= value == LEADER_LOG_REPLICATION;
         } else if type_id == CLUSTER_LEADERSHIP_TERM_ID.0 {
             member.term = Some(value);
         } else if type_id == CLUSTER_APPEND_POSITION.0 {
@@ -2190,6 +2262,12 @@ fn cluster_checks(
             member.protocol_version = Some(value);
         } else if type_id == CLUSTER_VOTE_FLOOR.0 {
             member.vote_floor = Some(value);
+        } else if type_id == CLUSTER_LOG_RECORDING_ID.0 {
+            member.log_recording = Some(value);
+            member.names_no_recording |= value < 0;
+            member.names_live_recording |= recordings.contains(&value);
+        } else if type_id == CLUSTER_LOG_RECORDINGS_TURNED_AWAY.0 {
+            member.turned_away = member.turned_away.max(value);
         } else if type_id == CLUSTER_VOTERS_UNHEARD.0 {
             member.voters_unheard = Some(value);
         } else if type_id == CLUSTER_TRUNCATION_OWED.0 {
@@ -2224,13 +2302,13 @@ fn cluster_checks(
     if !members.is_empty() {
         members.sort_by_key(|member| member.id);
         for member in &members {
-            member_findings(member, cluster, findings);
+            member_findings(member, cluster, &recordings, findings);
         }
-        // The twelve of `member_findings`, the vote floor's (ADR 0145), the control
+        // The fourteen of `member_findings`, the vote floor's (ADR 0145), the control
         // toggle's (ADR 0147), the owed truncation's (ADR 0148), the leader's
         // timers' (ADR 0151) and the leader's service's (ADR 0167) among them, and
         // one for each of the member's counts.
-        checks += 12 + MEMBER_COUNTS.len();
+        checks += 14 + MEMBER_COUNTS.len();
     }
     if sessions {
         stale.sort_by_key(|(session, counter, _)| (*session, counter.0));
@@ -2581,7 +2659,9 @@ fn voters_message(member: &MemberCounters, runs: i64, cluster: &Cluster) -> Stri
     format!(
         "{differ} A member takes its members string when it \
          starts, and no member may be started with an older string than the \
-         cluster's newest: if {members} here is the newest, {}; if this member runs the \
+         cluster's newest, but for a voter that loses its log directory during a change, \
+         which {LOST_IN_A_CHANGE} in {DOC_STANDBY} is about: if {members} here is the \
+         newest, {}; if this member runs the \
          newest, set {members} here to it and start \
          nothing. While a standby's mark is changed, start each \
          member again with the new string, one at a time and the leader last; the \
@@ -2732,10 +2812,21 @@ fn joining_message(member: &MemberCounters, state: i64, cluster: Option<&Cluster
     )
 }
 
-/// The findings of one cluster member's counters.
+/// The ids of the recordings that the driver is making: each has its `recording.position`,
+/// which the driver frees when the recording stops.
+fn live_recordings(reader: &CountersReader) -> Vec<i64> {
+    (0..reader.capacity())
+        .filter_map(|id| reader.record(id).ok().flatten())
+        .filter(|fields| fields.type_id() == RECORDING_POSITION.0)
+        .filter_map(|fields| Some(i64::from_le_bytes(fields.key().get(..8)?.try_into().ok()?)))
+        .collect()
+}
+
+/// The findings of one cluster member's counters, `live_recordings` beside them.
 fn member_findings(
     member: &MemberCounters,
     cluster: Option<&Cluster>,
+    live_recordings: &[i64],
     findings: &mut Vec<Finding>,
 ) {
     let id = member.id;
@@ -2857,6 +2948,60 @@ fn member_findings(
                  endpoint; a member the string marks `standby` has no vote and is none \
                  of them",
                 member.leader_quorum_losses, MEMBERS_KEY.env
+            ),
+            doc: DOC_CLUSTER,
+        });
+    }
+    // A leader whose recording has ended records nothing of what it appends: its append
+    // position stands still and equals its commit position, as an idle leader's do, so
+    // nothing above tells it (ADR 0231).
+    if leads
+        && closed
+        && let Some(recording) = member.log_recording
+        && recording >= 0
+        && !live_recordings.contains(&recording)
+    {
+        findings.push(Finding {
+            check: "cluster-leader-not-recorded",
+            level: Level::Warn,
+            message: format!(
+                "the leader, member {id}, holds recording {recording} as that of its log, and its \
+                 driver is not making that recording: nothing that this leader appends is \
+                 recorded on this host, and its append position {append} stands still. Run \
+                 doctor once more, since a leader that is just leaving can show this for a \
+                 moment. If it stays, look at recording.write_failed and at the disk of the log \
+                 directory first, then read {DOC_BEFORE_A_STOP}, and start this member again on \
+                 its log directory"
+            ),
+            doc: DOC_CLUSTER,
+        });
+    }
+    // A member elected to lead that holds as many recordings of earlier runs as it may asks
+    // for no other, and its step fails until one has ended (ADR 0231). The count alone does
+    // not tell it: it only rises, so it is as high in a member that turned them away in
+    // several elections and leads. Nor do a waiting run's counters and recordings: where that
+    // run was killed too, the driver keeps both for up to 10 s, beside the next run, which
+    // can lead by then. A run that leads or follows names a recording that the driver is
+    // making. A killed run's is stopped as the next run starts, so it does not count.
+    if member.begins_to_lead
+        && member.names_no_recording
+        && !member.names_live_recording
+        && usize::try_from(member.turned_away).is_ok_and(|held| held >= TURNED_AWAY_RECORDINGS)
+        && live_recordings.len() >= TURNED_AWAY_RECORDINGS
+    {
+        findings.push(Finding {
+            check: "cluster-earlier-publications",
+            level: Level::Warn,
+            message: format!(
+                "member {id} was elected to lead and appends nothing yet: its process was killed \
+                 {TURNED_AWAY_RECORDINGS} times or more within 10 s while it led or began to lead, and \
+                 its driver still holds the log publications of those runs. The member holds recordings of \
+                 {TURNED_AWAY_RECORDINGS} of them and asks for no more until one has ended \
+                 (cluster.log_recordings_turned_away is {}). The driver removes each publication \
+                 10 s after its process ended, and the member leads once its program calls \
+                 do_work again after that. Find what kills this member's process, in the log of \
+                 what starts it. Run doctor once more: the finding goes once the member leads",
+                member.turned_away
             ),
             doc: DOC_CLUSTER,
         });
@@ -3981,6 +4126,7 @@ struct RecordingCounters {
 /// further behind than the recorder: that reader holds the publisher then.
 fn recording_checks(
     reader: &CountersReader,
+    dir: &Path,
     log_dir: Option<&Path>,
     findings: &mut Vec<Finding>,
 ) -> usize {
@@ -4237,6 +4383,7 @@ fn recording_checks(
     }
     if let Some(log_dir) = log_dir {
         checks += over_half_checks(
+            dir,
             log_dir,
             filesystem_bytes(log_dir),
             &live_bytes,
@@ -4828,6 +4975,52 @@ pub fn examine_config(config: &Config) -> Report {
             &mut findings,
         );
     finish(&config.dir, findings, checks)
+}
+
+/// Where the driver records, from its own word (ADR 0234), and whether `log_dir`, which
+/// doctor was told to read, is that directory: a command that is given another reads the
+/// wrong recordings. A driver that closed says where it recorded, and nothing of where the
+/// next one will, so only a running one's directory is compared. Returns how many checks
+/// ran.
+fn driver_log_check(
+    reader: &CountersReader,
+    log_dir: Option<&Path>,
+    running: bool,
+    findings: &mut Vec<Finding>,
+) -> usize {
+    let Some(driver) = DriverLog::read(reader) else {
+        return 0;
+    };
+    let place = match &driver.path {
+        Some(path) => path.display().to_string(),
+        None => "a log directory whose path is too long for it to say, or not UTF-8".to_string(),
+    };
+    let (level, message) = match log_dir {
+        Some(log_dir) if running && !driver.is(log_dir) => (
+            Level::Warn,
+            format!(
+                "the driver records into {place}, and doctor was given {} by --log-dir, {} or \
+                 the default: what this report says of a log directory is of that one, and \
+                 `cavalry record` and `cavalry replay` refuse it. Unset {}, or name the \
+                 driver's directory",
+                log_dir.display(),
+                LOG_DIR_KEY.env,
+                LOG_DIR_KEY.env
+            ),
+        ),
+        _ if running => (Level::Note, format!("the driver records into {place}")),
+        _ => (
+            Level::Note,
+            format!("the last driver here recorded into {place}"),
+        ),
+    };
+    findings.push(Finding {
+        check: "log-directory-of-driver",
+        level,
+        message,
+        doc: crate::driver_log::DOC,
+    });
+    1
 }
 
 /// The checks of the `cluster.members` and `cluster.member.id` keys: what `cavalry run`
@@ -5931,8 +6124,11 @@ mod tests {
         assert_eq!(report.exit_code(), 1);
         let found = finding(&report, "driver-directory");
         assert_eq!(found.level, Level::Fail);
-        assert!(found.message.contains("cavalry run"));
-        assert_eq!(found.doc, DOC_DIRECTORY);
+        assert!(found.message.contains(&format!(
+            "`cavalry run --dir {} --log-dir <its log directory>`",
+            dir.display()
+        )));
+        assert_eq!(found.doc, DOC_START_AGAIN);
     }
 
     #[test]
@@ -6930,6 +7126,51 @@ mod tests {
         assert_eq!(held(&report), 0, "a driver that closed: {report}");
     }
 
+    /// A subscriber that met a frame it must not deliver (ADR 0232): doctor names the
+    /// client from the counter the client added, says where the fault is to be found and
+    /// what each reason means, and a client whose counter reads 0 is not named.
+    #[test]
+    fn a_frame_that_a_subscriber_rejected_is_explained_from_its_clients_counter() {
+        let dir = TestDir::new("client-rejected-frames");
+        let mut counters = CountersFile::create(&dir.0, 256).expect("counters");
+        let ring = CommandRing::create(&dir.0, 4096).expect("ring");
+        let _consumer = ring.consumer(Duration::from_secs(10)).expect("consumer");
+        for (client, value) in [(41i64, 2), (42i64, 0)] {
+            counters
+                .allocate(
+                    CLIENT_REJECTED_FRAMES,
+                    &client.to_le_bytes(),
+                    &format!("client.rejected_frames {client}"),
+                )
+                .expect("room")
+                .store_release(value);
+        }
+        let report = examine(&dir.0);
+        let found: Vec<&Finding> = report
+            .findings
+            .iter()
+            .filter(|finding| finding.check == "client.rejected_frames")
+            .collect();
+        assert_eq!(found.len(), 1, "one client above 0: {report}");
+        assert_eq!(
+            (found[0].level, found[0].doc),
+            (Level::Warn, DOC_LOG_REJECTS)
+        );
+        for words in [
+            "client 41's client.rejected_frames is 2: A subscriber of this client met a frame",
+            "look for it in that client's program",
+            "the reason overwritten, where what the same poll had delivered is in doubt",
+            "With term or overwritten from a client that was stopped for a while",
+            DOC_LOG_REJECTS,
+        ] {
+            assert!(
+                found[0].message.contains(words),
+                "{words}: {}",
+                found[0].message
+            );
+        }
+    }
+
     /// A client's conductor that did not come back from a timed wait, and that the
     /// client's watch woke (ADR 0177): doctor says from the client's own counter which
     /// client, what happened, what it cost, and the page that says how to probe the
@@ -7355,7 +7596,14 @@ mod tests {
         let report = examine(&dir.0);
         let found = finding(&report, "driver-heartbeat");
         assert_eq!(found.level, Level::Fail);
-        assert_eq!(found.doc, DOC_RING_REJECTS);
+        // The ring's own error names the page on what a reader rejects.
+        assert_eq!(found.doc, DOC_START_AGAIN);
+        for said in [
+            cavalry_proto::doc_url!("reference/command-ring", "what-a-reader-rejects").to_string(),
+            format!("`cavalry run --dir {} --log-dir ", dir.0.display()),
+        ] {
+            assert!(found.message.contains(&said), "{}", found.message);
+        }
         assert!(
             found.message.contains("cannot be read"),
             "{}",
@@ -8050,6 +8298,78 @@ mod tests {
         drop(lock);
     }
 
+    /// The driver directory that the checks below are given as the one doctor read.
+    const DRIVER: &str = "/dev/shm/cavalry-of-another-shell";
+
+    /// Every command that a finding prints and that stops, cuts or deletes a recording
+    /// names the driver that doctor read, so that, typed in a shell whose own driver is
+    /// another, it does not reach that one's recording of the same id (work item 930).
+    #[test]
+    fn every_printed_command_that_stops_cuts_or_deletes_names_the_driver_it_read() {
+        let dir = TestDir::new("printed-commands");
+        let log_dir = catalog_with_three(&dir);
+        let small = Some(Filesystem {
+            total: 300 * MIB,
+            free: 10 * MIB,
+        });
+        // A path from where doctor ran is printed from the root.
+        let from_here = Path::new("a-driver-of-this-folder");
+        let from_root = std::env::current_dir()
+            .expect("a working directory")
+            .join(from_here);
+        for (read, printed) in [
+            (Path::new(DRIVER), PathBuf::from(DRIVER)),
+            (from_here, from_root),
+        ] {
+            let mut findings = Vec::new();
+            low_space_check(read, &log_dir, false, small, &mut findings);
+            let live = [(7, 400 * MIB as i64)];
+            over_half_checks(
+                read,
+                &log_dir,
+                small,
+                &live,
+                &MemberLog::None,
+                &mut findings,
+            );
+            // Recording 1 holds an older snapshot of a member's, which may be deleted.
+            let members = TestDir::new("printed-commands-member");
+            let members_log = with_a_members_log(&members);
+            list_snapshots(&members_log, [(1, 640), (9, 1280)]);
+            older_snapshots_check(read, &members_log, &mut findings);
+
+            let commands: Vec<&str> = findings
+                .iter()
+                .flat_map(|finding| finding.message.split('`').skip(1).step_by(2))
+                .filter(|code| {
+                    ["--stop", "--truncate", "--purge", "--delete"]
+                        .iter()
+                        .any(|cut| code.contains(cut))
+                })
+                .collect();
+            for cut in [
+                "--stop 7",
+                "--purge 7",
+                "--purge 0",
+                "--delete 0",
+                "--delete 1",
+            ] {
+                assert!(
+                    commands.iter().any(|command| command.contains(cut)),
+                    "no finding printed {cut}: {commands:#?}"
+                );
+            }
+            // Before what it does, so that no cut of the text leaves that without it.
+            let named = format!("cavalry record --dir {} ", printed.display());
+            for command in commands {
+                assert!(
+                    command.starts_with(&named),
+                    "a shell's own driver can take `{command}`, which does not begin `{named}`"
+                );
+            }
+        }
+    }
+
     #[test]
     fn low_free_space_names_the_stopped_recording_a_purge_frees_the_most_of() {
         let dir = TestDir::new("low-space");
@@ -8059,7 +8379,10 @@ mod tests {
             total: 100 * 1024 * MIB,
             free: 5 * 1024 * MIB,
         });
-        assert_eq!(low_space_check(&log_dir, false, low, &mut findings), 1);
+        assert_eq!(
+            low_space_check(Path::new(DRIVER), &log_dir, false, low, &mut findings),
+            1
+        );
         let found = messages(&findings, "log-directory-space");
         assert_eq!(found.len(), 1, "{findings:?}");
         assert_eq!(
@@ -8067,11 +8390,14 @@ mod tests {
             format!(
                 "the filesystem under {} has 5120 MiB free of 102400 MiB, under a tenth: \
                  recording 0 holds the most segment files a purge frees, 3 of 128 MiB; \
-                 `cavalry record --purge 0 --before {}` removes the 3 segment files before \
-                 that position, the highest segment base at or below its stop, 384 MiB, and \
-                 `cavalry record --delete 0` removes every file of it",
+                 `cavalry record --dir {DRIVER} --log-dir {} --purge 0 --before {}` removes the 3 \
+                 segment files before that position, the highest segment base at or below its stop, \
+                 384 MiB, and `cavalry record --dir {DRIVER} --log-dir {} --delete 0` removes every \
+                 file of it",
                 log_dir.display(),
-                3 * SEGMENT
+                log_dir.display(),
+                3 * SEGMENT,
+                log_dir.display()
             )
         );
         assert_eq!(findings[0].level, Level::Warn);
@@ -8083,14 +8409,20 @@ mod tests {
             total: 100 * 1024 * MIB,
             free: 10 * 1024 * MIB,
         });
-        assert_eq!(low_space_check(&log_dir, false, enough, &mut findings), 1);
-        assert_eq!(low_space_check(&log_dir, false, None, &mut findings), 1);
+        assert_eq!(
+            low_space_check(Path::new(DRIVER), &log_dir, false, enough, &mut findings),
+            1
+        );
+        assert_eq!(
+            low_space_check(Path::new(DRIVER), &log_dir, false, None, &mut findings),
+            1
+        );
         assert!(findings.is_empty(), "{findings:?}");
 
         // With nothing to purge, the finding says so and names the key.
         let empty = TestDir::new("low-space-empty");
         let mut findings = Vec::new();
-        low_space_check(&empty.0, false, low, &mut findings);
+        low_space_check(Path::new(DRIVER), &empty.0, false, low, &mut findings);
         let found = messages(&findings, "log-directory-space");
         assert_eq!(found.len(), 1, "{findings:?}");
         assert!(
@@ -8138,7 +8470,14 @@ mod tests {
         let live = [(0, 400 * MIB as i64), (7, 400 * MIB as i64)];
         let mut findings = Vec::new();
         let member_log = MemberLog::read(&log_dir, true);
-        over_half_checks(&log_dir, small, &live, &member_log, &mut findings);
+        over_half_checks(
+            Path::new(DRIVER),
+            &log_dir,
+            small,
+            &live,
+            &member_log,
+            &mut findings,
+        );
         let found: Vec<_> = findings
             .iter()
             .filter(|finding| finding.check == "recording-over-half")
@@ -8158,20 +8497,18 @@ mod tests {
             assert_eq!(finding.doc, DOC_MEMBERS_DISK);
         }
         assert!(
-            found[1].message.contains("`cavalry record --stop 7`"),
+            found[1]
+                .message
+                .contains(&format!("`cavalry record --dir {DRIVER} --stop 7`")),
             "{}",
             found[1].message
         );
 
         // Low space: another program's recording is named before the member's larger one.
         let mut findings = Vec::new();
-        low_space_check(&log_dir, false, small, &mut findings);
+        low_space_check(Path::new(DRIVER), &log_dir, false, small, &mut findings);
         let found = messages(&findings, "log-directory-space");
-        assert!(
-            found[0].contains("`cavalry record --purge 1"),
-            "{}",
-            found[0]
-        );
+        assert!(found[0].contains("--purge 1 --before"), "{}", found[0]);
         assert!(!found[0].contains("--delete 0"), "{}", found[0]);
         // Recording 1 holds a snapshot of the member's: then it is the member's too.
         snapshots::SnapshotsFile::open(&log_dir, 1)
@@ -8187,7 +8524,7 @@ mod tests {
             .expect("listed");
         assert!(MemberLog::read(&log_dir, true).holds(1));
         let mut findings = Vec::new();
-        low_space_check(&log_dir, false, small, &mut findings);
+        low_space_check(Path::new(DRIVER), &log_dir, false, small, &mut findings);
         let found = messages(&findings, "log-directory-space");
         for cut in CUTS {
             assert!(!found[0].contains(cut), "{}", found[0]);
@@ -8198,7 +8535,7 @@ mod tests {
             .delete(1)
             .expect("deleted");
         let mut findings = Vec::new();
-        low_space_check(&log_dir, false, small, &mut findings);
+        low_space_check(Path::new(DRIVER), &log_dir, false, small, &mut findings);
         let found = messages(&findings, "log-directory-space");
         assert!(
             found[0].contains("stopped recording 0 holds 3"),
@@ -8227,7 +8564,7 @@ mod tests {
             free: 10 * MIB,
         });
         let mut findings = Vec::new();
-        low_space_check(&log_dir, false, low, &mut findings);
+        low_space_check(Path::new(DRIVER), &log_dir, false, low, &mut findings);
         let found = messages(&findings, "log-directory-space");
         assert_eq!(found.len(), 1, "{findings:?}");
         assert!(!found[0].contains(LOG_DIR_KEY.env), "{}", found[0]);
@@ -8251,9 +8588,16 @@ mod tests {
             free: 10 * MIB,
         });
         let mut findings = Vec::new();
-        low_space_check(&log_dir, false, small, &mut findings);
+        low_space_check(Path::new(DRIVER), &log_dir, false, small, &mut findings);
         let member_log = MemberLog::read(&log_dir, true);
-        over_half_checks(&log_dir, small, &[], &member_log, &mut findings);
+        over_half_checks(
+            Path::new(DRIVER),
+            &log_dir,
+            small,
+            &[],
+            &member_log,
+            &mut findings,
+        );
         for check in ["log-directory-space", "recording-over-half"] {
             let found = messages(&findings, check);
             assert_eq!(found.len(), 1, "{check}: {findings:?}");
@@ -8348,18 +8692,39 @@ mod tests {
                     .expect("the mode");
             };
             mode(0o500);
-            log_directory_checks_on(&log_dir, hosted, Backing::Memory, small(), &mut findings);
-            log_directory_checks_on(&log_dir, hosted, overlay, None, &mut findings);
+            log_directory_checks_on(
+                Path::new(DRIVER),
+                &log_dir,
+                hosted,
+                Backing::Memory,
+                small(),
+                &mut findings,
+            );
+            log_directory_checks_on(
+                Path::new(DRIVER),
+                &log_dir,
+                hosted,
+                overlay,
+                None,
+                &mut findings,
+            );
             mode(0o700);
             let member_log = MemberLog::read(&log_dir, hosted);
             let live = [(0, 400 * MIB as i64)];
-            over_half_checks(&log_dir, small(), &live, &member_log, &mut findings);
+            over_half_checks(
+                Path::new(DRIVER),
+                &log_dir,
+                small(),
+                &live,
+                &member_log,
+                &mut findings,
+            );
             // No stopped recording at all, as under a member's one live recording.
             let mut catalog = CatalogWriter::open(&log_dir, now_nanos()).expect("the catalog");
             catalog.delete(0).expect("deleted");
             catalog.delete(1).expect("deleted");
             drop(catalog);
-            low_space_check(&log_dir, hosted, small(), &mut findings);
+            low_space_check(Path::new(DRIVER), &log_dir, hosted, small(), &mut findings);
             // Every static counter that has a text.
             std::fs::create_dir_all(&place.0).expect("the driver directory");
             let mut counters = CountersFile::create(&place.0, 256).expect("counters");
@@ -8467,7 +8832,10 @@ mod tests {
         };
         let found = || {
             let mut findings = Vec::new();
-            assert_eq!(older_snapshots_check(&log_dir, &mut findings), 1);
+            assert_eq!(
+                older_snapshots_check(Path::new(DRIVER), &log_dir, &mut findings),
+                1
+            );
             messages(&findings, "log-directory-snapshots")
                 .iter()
                 .map(ToString::to_string)
@@ -8484,7 +8852,7 @@ mod tests {
         assert!(named[0].contains("by itself: 1. While"), "{}", named[0]);
         assert!(
             named[0].contains(&format!(
-                "`cavalry record --delete 1 --dir <its driver directory> --log-dir {}`",
+                "`cavalry record --dir {DRIVER} --log-dir {} --delete 1`",
                 log_dir.display()
             )),
             "{}",
@@ -8526,7 +8894,14 @@ mod tests {
         });
         let live = [(7, 400 * MIB as i64), (8, 100 * MIB as i64)];
         assert_eq!(
-            over_half_checks(&log_dir, filesystem, &live, &MemberLog::None, &mut findings),
+            over_half_checks(
+                Path::new(DRIVER),
+                &log_dir,
+                filesystem,
+                &live,
+                &MemberLog::None,
+                &mut findings
+            ),
             1
         );
         let found = messages(&findings, "recording-over-half");
@@ -8537,7 +8912,7 @@ mod tests {
             found[0]
         );
         assert!(
-            found[0].contains("`cavalry record --stop 7`"),
+            found[0].contains(&format!("`cavalry record --dir {DRIVER} --stop 7`")),
             "{}",
             found[0]
         );
@@ -8549,14 +8924,17 @@ mod tests {
             "{}",
             found[1]
         );
-        assert!(
-            found[1].contains("`cavalry record --purge 0 --before"),
-            "{}",
-            found[1]
-        );
+        assert!(found[1].contains("--purge 0 --before"), "{}", found[1]);
         // Recording 1's two segments left, 256 MiB, are under half; so is the unknown.
         let mut findings = Vec::new();
-        over_half_checks(&log_dir, None, &live, &MemberLog::None, &mut findings);
+        over_half_checks(
+            Path::new(DRIVER),
+            &log_dir,
+            None,
+            &live,
+            &MemberLog::None,
+            &mut findings,
+        );
         assert!(findings.is_empty(), "{findings:?}");
     }
 
@@ -10993,6 +11371,153 @@ mod tests {
                                  |2,127.0.0.1:9020,127.0.0.1:9021,127.0.0.1:9022,127.0.0.1:9023,127.0.0.1:9024\
                                  |3,127.0.0.1:9030,127.0.0.1:9031,127.0.0.1:9032,127.0.0.1:9033,127.0.0.1:9034,standby";
 
+    /// A leader that names a recording its driver does not make records nothing, and its
+    /// append and commit positions are equal as an idle leader's are (ADR 0231). A leader
+    /// whose recording is made, one that names none yet, a follower and a member in an
+    /// election have no such finding.
+    #[test]
+    fn a_leader_whose_recording_has_ended_is_told_that_it_records_nothing() {
+        let found = |test: &str, role: i64, state: i64, recording: i64, made: &[i64]| {
+            let dir = TestDir::new(test);
+            let mut file = CountersFile::create(&dir.0, 1024).expect("the counters file");
+            for (type_id, value) in [
+                (CLUSTER_ROLE, role),
+                (CLUSTER_ELECTION_STATE, state),
+                (CLUSTER_LEADERSHIP_TERM_ID, 1),
+                (CLUSTER_LEADER_MEMBER_ID, 1),
+                (CLUSTER_APPEND_POSITION, 1120),
+                (CLUSTER_COMMIT_POSITION, 1120),
+                (CLUSTER_LOG_RECORDING_ID, recording),
+            ] {
+                let counter = file
+                    .allocate(type_id, &1i32.to_le_bytes(), "cluster 1")
+                    .expect("a counter");
+                counter.set(value);
+            }
+            for recording in made {
+                file.allocate(
+                    RECORDING_POSITION,
+                    &recording.to_le_bytes(),
+                    &format!("recording.position {recording} 77 100"),
+                )
+                .expect("the recording's position");
+            }
+            let reader = CountersReader::open(&dir.0).expect("opens");
+            let mut findings = Vec::new();
+            cluster_checks(&reader, true, None, &mut findings);
+            findings
+                .into_iter()
+                .find(|finding| finding.check == "cluster-leader-not-recorded")
+        };
+        let ended = found("leader-not-recorded", 2, 17, 1, &[0]).expect("the finding");
+        assert_eq!((ended.level, ended.doc), (Level::Warn, DOC_CLUSTER));
+        assert!(
+            ended.message.starts_with(
+                "the leader, member 1, holds recording 1 as that of its log, and its driver is \
+                 not making that recording"
+            ) && ended.message.contains(DOC_BEFORE_A_STOP),
+            "{}",
+            ended.message
+        );
+        for (test, role, state, recording, made) in [
+            ("leader-recorded", 2, 17, 1, &[0i64, 1][..]),
+            ("leader-names-none", 2, 17, -1, &[]),
+            ("leader-in-its-election", 2, 5, 1, &[]),
+            ("follower-not-recorded", 0, 17, 1, &[]),
+        ] {
+            assert!(
+                found(test, role, state, recording, made).is_none(),
+                "{test}"
+            );
+        }
+    }
+
+    /// A member that holds sixteen recordings of earlier runs, elected to lead, is told what
+    /// it waits for, wherever a killed run's counters stand beside its own (ADR 0231). One
+    /// that turned as many away and leads is told nothing of it, nor is one that leads a
+    /// later term, one below the bound, or one that leads beside what is left of a run that
+    /// was killed while it waited: its counters, and its sixteen recordings still made.
+    #[test]
+    fn a_member_that_waits_for_its_earlier_runs_publications_is_told_what_it_waits_for() {
+        // Each run: its election state, its recording and what it turned away.
+        let found = |test: &str, runs: &[(i64, i64, i64)], made: i64| {
+            let dir = TestDir::new(test);
+            let mut file = CountersFile::create(&dir.0, 1024).expect("the counters file");
+            for &(state, recording, turned_away) in runs {
+                for (type_id, value) in [
+                    (CLUSTER_ROLE, 2),
+                    (CLUSTER_ELECTION_STATE, state),
+                    (CLUSTER_LEADERSHIP_TERM_ID, 1),
+                    (CLUSTER_LEADER_MEMBER_ID, 1),
+                    (CLUSTER_APPEND_POSITION, 1120),
+                    (CLUSTER_COMMIT_POSITION, 0),
+                    (CLUSTER_LOG_RECORDING_ID, recording),
+                    (CLUSTER_LOG_RECORDINGS_TURNED_AWAY, turned_away),
+                ] {
+                    file.allocate(type_id, &1i32.to_le_bytes(), "cluster 1")
+                        .expect("a counter")
+                        .set(value);
+                }
+            }
+            for recording in 1..=made {
+                file.allocate(
+                    RECORDING_POSITION,
+                    &recording.to_le_bytes(),
+                    &format!("recording.position {recording} 77 100"),
+                )
+                .expect("the recording's position");
+            }
+            let reader = CountersReader::open(&dir.0).expect("opens");
+            let mut findings = Vec::new();
+            cluster_checks(&reader, true, None, &mut findings);
+            findings
+                .into_iter()
+                .find(|finding| finding.check == "cluster-earlier-publications")
+        };
+        let (killed, waits) = ((17, 0, 0), (5, -1, 16));
+        for (test, runs) in [
+            ("earlier-alone", &[waits][..]),
+            ("earlier-after-the-killed-run", &[killed, waits]),
+            ("earlier-before-the-killed-run", &[waits, killed]),
+        ] {
+            let told = found(test, runs, 16).unwrap_or_else(|| panic!("{test}: no finding"));
+            assert_eq!((told.level, told.doc), (Level::Warn, DOC_CLUSTER));
+            assert!(
+                told.message.starts_with(
+                    "member 1 was elected to lead and appends nothing yet: its process was killed \
+                     16 times or more within 10 s"
+                ) && told
+                    .message
+                    .contains("(cluster.log_recordings_turned_away is 16)"),
+                "{}",
+                told.message
+            );
+        }
+        for (test, runs, made) in [
+            ("earlier-and-leads", &[(17, 17, 16)][..], 1),
+            ("earlier-and-leads-a-later-term", &[(5, -1, 16)], 0),
+            ("earlier-below-the-bound", &[(5, -1, 15)], 15),
+            ("earlier-beside-many-recordings", &[(17, 17, 16)], 40),
+            ("earlier-killed-while-it-waited", &[waits, (17, 17, 3)], 17),
+            (
+                "earlier-killed-while-it-waited-after",
+                &[(17, 17, 3), waits],
+                17,
+            ),
+            (
+                "earlier-killed-while-it-waited-and-gone",
+                &[waits, (17, 17, 3)],
+                1,
+            ),
+        ] {
+            assert!(found(test, runs, made).is_none(), "{test}");
+        }
+        assert_eq!(
+            usize::try_from(LEADER_LOG_REPLICATION).map(|state| ELECTION_STATES[state]),
+            Ok("leader log replication")
+        );
+    }
+
     /// A standby is said to be one, from its own gauge and with no members string: it
     /// follows the log and has no vote. A standby with no leader is told that it
     /// nominates nothing, and the quorum it waits for is of the voters, by their
@@ -11466,8 +11991,10 @@ mod tests {
                 "member 0 runs with a members string that gives a vote to members 0, 1 and 3, \
              and CAVALRY_CLUSTER_MEMBERS on this host gives one to members 0, 1 and 2. A \
              member takes its members string when it starts, and no member may be started \
-             with an older string than the cluster's newest: if CAVALRY_CLUSTER_MEMBERS \
-             here is the newest, read {DOC_BEFORE_A_STOP}, then start this member again with \
+             with an older string than the cluster's newest, but for a voter that loses its \
+             log directory during a change, which {LOST_IN_A_CHANGE} in \
+             {DOC_STANDBY} is about: if CAVALRY_CLUSTER_MEMBERS here is the newest, read \
+             {DOC_BEFORE_A_STOP}, then start this member again with \
              it; if this member runs the \
              newest, set CAVALRY_CLUSTER_MEMBERS here to it and start nothing. While a \
              standby's mark is changed, start each member again \
@@ -11662,7 +12189,7 @@ mod tests {
 
         // A follower that follows: the note alone, with who it is and what it knows.
         let (checks, findings) = cluster_findings("cluster-follower", 1, &follower);
-        assert_eq!(checks, 32);
+        assert_eq!(checks, 34);
         assert_eq!(findings.len(), 1, "{findings:?}");
         assert_eq!(findings[0].check, "cluster-member");
         assert_eq!(findings[0].level, Level::Note);
@@ -11842,7 +12369,7 @@ mod tests {
         let dir = TestDir::new("cluster-session-member");
         let reader = session_file(&dir, 7, 2, Some((1, &follower)));
         let mut findings = Vec::new();
-        assert_eq!(cluster_checks(&reader, true, None, &mut findings), 33);
+        assert_eq!(cluster_checks(&reader, true, None, &mut findings), 35);
         let found: Vec<&str> = findings.iter().map(|finding| finding.check).collect();
         assert_eq!(
             found,

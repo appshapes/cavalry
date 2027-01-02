@@ -223,6 +223,11 @@ struct Cut {
     one_way: bool,
 }
 
+/// A member's log directory at one moment, which [`Cluster::log_directory`] copies and
+/// [`Cluster::start_on`] gives back.
+#[derive(Clone)]
+pub struct LogDirectory(Disk);
+
 /// What the world holds for one member: what its `terms` file and its recording would.
 #[derive(Clone)]
 struct Disk {
@@ -261,7 +266,8 @@ struct Disk {
     cut_since_ns: Option<u64>,
     /// Its image of the log is gone, until it leaves the log and joins again.
     image_lost: bool,
-    halted: bool,
+    /// When it was halted, for the image liveness timeout of the others.
+    halted_since_ns: Option<u64>,
     /// Its consensus module stands still while its driver runs ([`Cluster::stall`]).
     stalled: bool,
     /// Subscribed on its catch-up endpoint.
@@ -289,6 +295,11 @@ struct Disk {
 }
 
 impl Disk {
+    /// Whether its host stands still ([`Cluster::halt`]).
+    fn halted(&self) -> bool {
+        self.halted_since_ns.is_some()
+    }
+
     /// A new log directory: no term, no vote, no recording.
     fn empty(id: i32) -> Self {
         Self::empty_as(id, id, None)
@@ -313,7 +324,7 @@ impl Disk {
             recording_ends: Vec::new(),
             cut_since_ns: None,
             image_lost: false,
-            halted: false,
+            halted_since_ns: None,
             stalled: false,
             catchup: false,
             catchup_armed: false,
@@ -465,15 +476,17 @@ impl World {
 
 /// Since when nothing the member at `from` sends reaches the one at `to`: the
 /// earliest of the cuts set now that stop it, a cut of either from everyone, a
-/// partition between the two, or one that cuts one way from `from` to `to`. `None`
-/// while `to` hears `from`.
+/// partition between the two, or one that cuts one way from `from` to `to`; or since
+/// `from` is halted, a stopped host, which sends nothing. `None` while `to` hears
+/// `from`. Whether `to` is halted, and reads nothing, is for the caller to ask.
 fn unheard_since(disks: &[Disk], cuts: &[Cut], from: usize, to: usize) -> Option<u64> {
     // A run whose member id's address is another run's hears nobody, and is still
     // heard: what it sends leaves from an address of its own host.
     let own = [from, to]
         .into_iter()
         .filter_map(|index| disks.get(index).and_then(|disk| disk.cut_since_ns))
-        .chain(disks.get(to).and_then(|disk| disk.unaddressed_since_ns));
+        .chain(disks.get(to).and_then(|disk| disk.unaddressed_since_ns))
+        .chain(disks.get(from).and_then(|disk| disk.halted_since_ns));
     let between = cuts
         .iter()
         .filter(|cut| {
@@ -595,7 +608,7 @@ impl Io for MemberIo<'_> {
         // and the ones the delivery setting loses.
         let halted = [self.own, to]
             .into_iter()
-            .any(|index| self.world.disks.get(index).is_none_or(|disk| disk.halted));
+            .any(|index| self.world.disks.get(index).is_none_or(|disk| disk.halted()));
         let cut =
             halted || unheard_since(&self.world.disks, &self.world.cuts, self.own, to).is_some();
         let lost = self.world.loss_one_in > 0
@@ -1249,7 +1262,7 @@ impl Cluster {
             let image = self.world.disks.get(index).and_then(|disk| {
                 disk.image.filter(|image| {
                     disk.joined
-                        && !disk.halted
+                        && !disk.halted()
                         && !disk.image_lost
                         && image.join_position <= disk.received
                 })
@@ -1296,7 +1309,7 @@ impl Cluster {
             }
             if let Some(disk) = self.world.disks.get_mut(index)
                 && !disk.sync_paused
-                && !disk.halted
+                && !disk.halted()
             {
                 disk.synced = disk.received;
             }
@@ -1337,7 +1350,7 @@ impl Cluster {
                 .world
                 .disks
                 .get(flight.to)
-                .is_none_or(|disk| disk.halted);
+                .is_none_or(|disk| disk.halted());
             if halted {
                 continue;
             }
@@ -1368,7 +1381,7 @@ impl Cluster {
                 .world
                 .disks
                 .get(own)
-                .is_none_or(|disk| disk.halted || disk.stalled)
+                .is_none_or(|disk| disk.halted() || disk.stalled)
                 || faulted.get(own).copied().unwrap_or(false)
             {
                 continue;
@@ -1408,14 +1421,14 @@ impl Cluster {
         } = &mut self.world;
         let rate = *replay_rate;
         for replay in replays.iter_mut() {
-            if replay.stopped.is_some() || disks.get(replay.from).is_none_or(|disk| disk.halted) {
+            if replay.stopped.is_some() || disks.get(replay.from).is_none_or(|disk| disk.halted()) {
                 continue;
             }
             let heard = unheard_since(disks, cuts, replay.from, replay.to).is_none();
             let subscribed = heard
                 && disks
                     .get(replay.to)
-                    .is_some_and(|disk| disk.catchup && !disk.halted);
+                    .is_some_and(|disk| disk.catchup && !disk.halted());
             let mut ended = None;
             if replay.stopping {
                 ended = Some(false);
@@ -1595,7 +1608,7 @@ impl Cluster {
         self.cores
             .iter()
             .zip(&self.world.disks)
-            .filter(|(core, disk)| core.role() == Role::Leader && !disk.halted && !disk.stalled)
+            .filter(|(core, disk)| core.role() == Role::Leader && !disk.halted() && !disk.stalled)
             .max_by_key(|(core, _)| core.leadership_term_id())
             .map(|(_, disk)| disk.id)
     }
@@ -1666,7 +1679,7 @@ impl Cluster {
             .world
             .disks
             .get(own)
-            .is_none_or(|disk| disk.halted || disk.stalled)
+            .is_none_or(|disk| disk.halted() || disk.stalled)
         {
             return Err(Refused::NotLeader);
         }
@@ -1883,6 +1896,32 @@ impl Cluster {
         let _ = self.restart_with(member, &standbys);
     }
 
+    /// A copy of the member's log directory as it is now, for a test that loses it with
+    /// [`Cluster::wipe`] and finds it again. `None` for an id no member has.
+    pub fn log_directory(&self, member: i32) -> Option<LogDirectory> {
+        let index = self.index(member)?;
+        self.world.disks.get(index).cloned().map(LogDirectory)
+    }
+
+    /// Starts the member on `found`, a log directory it had before, as an operator does
+    /// who finds a lost one again: its log up to the position that was synced, its record
+    /// of terms, its candidate term and its vote floor are the ones in `found`, and what
+    /// its present directory held is gone. Everything else is as at [`Cluster::restart`].
+    pub fn start_on(&mut self, member: i32, found: &LogDirectory) {
+        self.wipe(member);
+        if let Some(disk) = self.disk_mut(member) {
+            disk.candidate_term = found.0.candidate_term;
+            disk.vote_floor = found.0.vote_floor;
+            disk.terms.clone_from(&found.0.terms);
+            disk.log.clone_from(&found.0.log);
+            disk.received = found.0.received;
+            disk.synced = found.0.synced;
+            disk.recording_ends.clone_from(&found.0.recording_ends);
+            disk.recordings_missing = found.0.recordings_missing;
+        }
+        self.restart(member);
+    }
+
     /// Starts the member again on the log directory it kept, as [`Cluster::restart`]
     /// does, with a members string that marks the members with `standby_ids` its
     /// standbys: how a standby is promoted and how a voter is made a standby
@@ -1940,7 +1979,7 @@ impl Cluster {
             disk.image = None;
             disk.image_lost = false;
             disk.sync_paused = false;
-            disk.halted = false;
+            disk.halted_since_ns = None;
             disk.stalled = false;
             disk.catchup = false;
             disk.catchup_armed = false;
@@ -1978,19 +2017,24 @@ impl Cluster {
         }
     }
 
-    /// Stops the member as a stopped process is: no duty cycle, no message read, no
-    /// log received and nothing synced, until [`Cluster::resume`]. A member halted
+    /// Stops the member as a stopped host is: no duty cycle, no message read, no log
+    /// received or sent and nothing synced, until [`Cluster::resume`]. A member halted
     /// before the first step and resumed later is a member that starts late.
     pub fn halt(&mut self, member: i32) {
+        let now_ns = self.world.clock.now_ns;
         if let Some(disk) = self.disk_mut(member) {
-            disk.halted = true;
+            disk.halted_since_ns.get_or_insert(now_ns);
         }
     }
 
-    /// Lets a halted member run again.
+    /// Lets a halted member run again. However long it was halted, it still has the image
+    /// it had of a leader that runs, and takes what it missed from it at once. A host that
+    /// stopped for longer than the image liveness timeout can lose that image, and its
+    /// member then joins the log again and catches up by a replay. So a search that resumes
+    /// a member can show an entry as kept that a real cluster would not have.
     pub fn resume(&mut self, member: i32) {
         if let Some(disk) = self.disk_mut(member) {
-            disk.halted = false;
+            disk.halted_since_ns = None;
         }
     }
 

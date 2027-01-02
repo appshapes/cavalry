@@ -75,9 +75,11 @@ pub(crate) struct Registration {
     pub(crate) retired: spsc::Consumer<Retired>,
     /// The correlation id of the subscription's `remove subscription`, which the
     /// subscription stores before it sends the command: [`NOT_REMOVED`] until then,
-    /// and [`REMOVAL_NOT_SENT`] when the command could not be written. The conductor
-    /// keeps the registration until it reads the driver's answer to that command, and
-    /// releases every record the driver announces for it meanwhile (ADR 0179).
+    /// [`REMOVAL_NOT_SENT`] when the command could not be written, and [`ADD_GAVE_UP`]
+    /// when there never was a handle. The conductor sends what was not sent
+    /// ([`crate::conductor::Conductor`], `send_owed`), keeps the registration until it
+    /// reads the driver's answer to that command, and releases every record the driver
+    /// announces for it meanwhile (ADR 0179).
     pub(crate) removal: Arc<AtomicI64>,
     /// Shared with the subscription: the images the driver refused it, which its next
     /// poll reports (ADR 0190).
@@ -142,10 +144,13 @@ impl Refusals {
 
 /// [`Registration::removal`] while the subscription has sent no `remove subscription`.
 pub(crate) const NOT_REMOVED: i64 = -1;
-/// [`Registration::removal`] when the subscription is gone and its `remove
-/// subscription` could not be written: the driver keeps the subscription until the
-/// client closes, and the conductor keeps the registration as long.
+/// [`Registration::removal`] when the handle is gone and its remove command could not
+/// be written, as when the ring was full: the conductor sends it when it can.
 pub(crate) const REMOVAL_NOT_SENT: i64 = -2;
+/// [`Registration::removal`] when the add waited past the response timeout, so that no
+/// handle was made: the driver may still register it, and the conductor sends the
+/// remove once it has read that the driver did.
+pub(crate) const ADD_GAVE_UP: i64 = -3;
 
 /// Why a poll could not go on. A fault names the image it retired; the subscription
 /// keeps its other images and the next poll continues with them. A poll that faults
@@ -169,6 +174,9 @@ pub enum Fault {
     /// withdrew the image before its stream was known to be read to its end (ADR 0220).
     /// An image that went with no fault was read to its end once a poll has returned no
     /// fault.
+    ///
+    /// With [`Fault::TERM`] or [`Fault::OVERWRITTEN`] the log had gone on without this
+    /// reader, and with the second one what this poll delivered is in doubt (ADR 0232).
     Image {
         /// The image's session id.
         session_id: i32,
@@ -176,7 +184,7 @@ pub enum Fault {
         /// `NULL_POSITION`, −1, for an image that was [`Fault::GONE`], which had no
         /// reader.
         position: i64,
-        /// The check that failed, as the log page names it, or one of this type's three
+        /// The check that failed, as the log page names it, or one of this type's
         /// constants.
         reason: &'static str,
     },
@@ -225,6 +233,21 @@ impl Fault {
     /// delivered (ADR 0220).
     pub const END_NOT_SEEN: &'static str = "end-not-seen";
 
+    /// The reason of a [`Fault::Image`] for an image whose log had gone on without this
+    /// reader: a message of a later term stood at the reader's position, and was not
+    /// delivered, nor was anything after it. The driver no longer counted the reader,
+    /// most likely because this process was stopped for longer than the client liveness
+    /// timeout, and the client closes next (`spec/log-buffer.md`, "A reader the driver
+    /// no longer counts"; ADR 0232).
+    pub const TERM: &'static str = "term";
+
+    /// The reason of a [`Fault::Image`] for an image whose log was cleaned or written
+    /// again while the handler of this very poll ran, for the same cause as
+    /// [`Fault::TERM`]. The messages that the poll delivered of this image, from the
+    /// fault's position on, may not be what was published, and cannot be taken back: a
+    /// program that acted on them has to check what it did (ADR 0232).
+    pub const OVERWRITTEN: &'static str = "overwritten";
+
     /// The fault's name: `image`, `images-full`, `image-refused` or `closed`, and for an
     /// image that went before its stream was read to its end `image-unread` or
     /// `image-end-not-seen`.
@@ -249,6 +272,10 @@ impl Fault {
 impl fmt::Display for Fault {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         const DOC: &str = cavalry_proto::doc_url!("reference/log-buffer", "reading");
+        const DOC_UNCOUNTED: &str = cavalry_proto::doc_url!(
+            "reference/log-buffer",
+            "a-reader-the-driver-no-longer-counts"
+        );
         const DOC_LIVENESS: &str =
             cavalry_proto::doc_url!("reference/client-protocol", "liveness-and-timeouts");
         const DOC_REFUSED: &str = cavalry_proto::doc_url!(
@@ -299,6 +326,30 @@ impl fmt::Display for Fault {
                  subscription and the client go on. Its host or the network went away, it \
                  removed this destination, or its end did not arrive: run `cavalry doctor` on \
                  both hosts; see {DOC_GOES}"
+            ),
+            Fault::Image {
+                session_id,
+                position,
+                reason: check @ Fault::TERM,
+            } => write!(
+                f,
+                "poll stopped ({reason}): the image of session {session_id} failed the `{check}` \
+                 check at position {position}: its log went on without this reader; nothing \
+                 from it on is delivered. This process was most likely stopped for longer than \
+                 the client liveness timeout, and its client closes: connect a new one; a \
+                 recording, if there is one, has the rest; see {DOC_UNCOUNTED}"
+            ),
+            Fault::Image {
+                session_id,
+                position,
+                reason: check @ Fault::OVERWRITTEN,
+            } => write!(
+                f,
+                "poll stopped ({reason}): the image of session {session_id} was `{check}` while \
+                 its handler ran: what this poll delivered of it from position {position} on may \
+                 not be what was published, so check what was done with it. This process was \
+                 most likely stopped for longer than the client liveness timeout, and its \
+                 client closes: connect a new one; see {DOC_UNCOUNTED}"
             ),
             Fault::Image {
                 session_id,
@@ -405,8 +456,8 @@ impl Image {
     /// driver stores the end of stream position before it announces that the image goes.
     ///
     /// A message at the reader's position is looked for before the positions are
-    /// compared: for a log whose tail was damaged the driver stores the slowest
-    /// reader's position as the end. Padding holds no message and is passed, so that an
+    /// compared, so that one that was there and not read is told as `unread`, also where
+    /// the driver stored no end. Padding holds no message and is passed, so that an
     /// unread frame of it at the end is no report. Once for each image, when it goes:
     /// no allocation, no lock, no system call.
     fn went(&mut self) -> Option<&'static str> {
@@ -602,14 +653,7 @@ impl Subscription {
             }
         }
         if let Some((index, error)) = faulted {
-            let image = self.images.swap_remove(index);
-            let fault = Fault::Image {
-                session_id: image.session_id,
-                position: image.position(),
-                reason: error.reason(),
-            };
-            self.retire(image);
-            return Err(fault);
+            return Err(self.failed(index, &error));
         }
         Ok(delivered)
     }
@@ -722,14 +766,7 @@ impl Subscription {
             }
         }
         if let Some((index, error)) = faulted {
-            let image = self.images.swap_remove(index);
-            let fault = Fault::Image {
-                session_id: image.session_id,
-                position: image.position(),
-                reason: error.reason(),
-            };
-            self.retire(image);
-            return Err(fault);
+            return Err(self.failed(index, &error));
         }
         Ok(taken)
     }
@@ -781,16 +818,7 @@ impl Subscription {
                 image.position.store_release(poll.position);
                 Ok(poll.fragments)
             }
-            Err(error) => {
-                let image = self.images.swap_remove(index);
-                let fault = Fault::Image {
-                    session_id: image.session_id,
-                    position: image.position(),
-                    reason: error.reason(),
-                };
-                self.retire(image);
-                Err(fault)
-            }
+            Err(error) => Err(self.failed(index, &error)),
         }
     }
 
@@ -831,6 +859,26 @@ impl Subscription {
         Ok(dropped)
     }
 
+    /// Takes out the image at `index`, whose read failed with `error`, counts it (ADR
+    /// 0232) and says what the poll returns: for a frame, the check of `spec/frame.md`
+    /// that it failed. Its position is not stored again: what the driver reads of it
+    /// stays where the read began.
+    #[cold]
+    fn failed(&mut self, index: usize, error: &LogError) -> Fault {
+        self.shared.count_rejected_frame();
+        let image = self.images.swap_remove(index);
+        let fault = Fault::Image {
+            session_id: image.session_id,
+            position: image.position(),
+            reason: match error {
+                LogError::Frame(frame) => frame.reason(),
+                other => other.reason(),
+            },
+        };
+        self.retire(image);
+        fault
+    }
+
     /// The bounded read of the image at `index`, its position stored after it; a frame
     /// that fails a check removes the image, as in [`poll`](Self::poll).
     fn bounded_poll_at<F>(
@@ -854,16 +902,7 @@ impl Subscription {
                 image.position.store_release(poll.position);
                 Ok(poll.fragments)
             }
-            Err(error) => {
-                let image = self.images.swap_remove(index);
-                let fault = Fault::Image {
-                    session_id: image.session_id,
-                    position: image.position(),
-                    reason: error.reason(),
-                };
-                self.retire(image);
-                Err(fault)
-            }
+            Err(error) => Err(self.failed(index, &error)),
         }
     }
 
