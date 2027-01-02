@@ -188,6 +188,63 @@ pub struct Log {
     pub recording_id: i64,
 }
 
+/// PROTOTYPE of work item 908. What every consensus message carries beside its fields.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Head {
+    /// The sender's own number, which it raises when it asks anew.
+    pub number: i64,
+    /// The session of the newest frame that the sender read from the reader, and the
+    /// highest number it read in it.
+    pub echo_session: i32,
+    /// The highest number that the sender read in it.
+    pub echo: i64,
+}
+
+std::thread_local! {
+    /// PROTOTYPE: which parts of the mechanism are in on this thread, a bit for each.
+    pub static PARTS: core::cell::Cell<u32> = const { core::cell::Cell::new(0) };
+}
+/// A message is acted on only when it echoes the reader's present run.
+pub const PART_ADDRESS: u32 = 1;
+/// And only when it echoes what the reader asks now: its election, its ballot.
+pub const PART_FRESH: u32 = 2;
+/// A new run of a member is taken only once it has answered a number raised for it.
+pub const PART_RUNS: u32 = 4;
+/// An emptied voter counts only answers to its second question.
+pub const PART_ROUNDS: u32 = 8;
+/// A replay is named by the request that it answers.
+pub const PART_REPLAY: u32 = 16;
+
+/// PROTOTYPE: whether a part is in.
+pub fn part(bit: u32) -> bool {
+    PARTS.with(|parts| parts.get() & bit != 0)
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct PeerHead {
+    learned_session: i32,
+    learned: i64,
+    /// The session of the run that this member takes as the peer's present one.
+    run: Option<i32>,
+    /// A run heard beside it, and the number it has to echo before it is taken.
+    challenged: Option<(i32, i64)>,
+    /// The highest number of this member's that the run's messages echoed.
+    answered: i64,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Heads {
+    number: i64,
+    /// The number of this member's present election, and of its log in it.
+    canvass: i64,
+    /// The number of its ballot, and of the leadership that came of it.
+    ballot: i64,
+    /// The emptied voter's first question, and its second.
+    first: i64,
+    second: Option<i64>,
+    peers: [PeerHead; MAX_MEMBERS],
+}
+
 /// How a replay the leader started ended: what [`Io::replay_stopped`] returns, the
 /// driver's `replay stopped` event (`spec/client-protocol.md`, "Events").
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -209,6 +266,9 @@ pub struct ReplayStopped {
 pub trait Io {
     /// What a failed step reports.
     type Fault;
+
+    /// PROTOTYPE: the head that the next message sent carries.
+    fn head(&mut self, _head: Head) {}
 
     /// Sends `message` on the consensus stream to the member with id `member`. `false`
     /// when it was not sent, the publication back-pressured or not connected: every
@@ -1067,6 +1127,7 @@ pub struct Consensus {
     /// The member this member leads as or follows: −1 from init until the member
     /// leads a term or takes a leader's new leadership term.
     leader_id: i32,
+    heads: Heads,
     /// The state of the generator the member draws its nomination delays from, never
     /// 0.
     election: u64,
@@ -1275,6 +1336,14 @@ impl Consensus {
             voted_for: None,
             nomination_deadline_ns: 0,
             outvoted_at_ns: None,
+            heads: Heads {
+                number: 1,
+                canvass: 1,
+                ballot: 1,
+                first: 1,
+                second: None,
+                peers: [PeerHead::default(); MAX_MEMBERS],
+            },
             role: Role::Follower,
             state: ElectionState::Init,
             state_since_ns: 0,
@@ -1503,6 +1572,176 @@ impl Consensus {
         read
     }
 
+    /// PROTOTYPE: the head of a message to the member with `id`.
+    fn head_to(&self, id: i32) -> Head {
+        let peer = self
+            .other(id)
+            .and_then(|index| self.heads.peers.get(index))
+            .copied()
+            .unwrap_or_default();
+        Head {
+            number: self.heads.number,
+            echo_session: peer.learned_session,
+            echo: peer.learned,
+        }
+    }
+
+    fn tell<I: Io>(&self, io: &mut I, member: i32, message: &Message<'_>) -> bool {
+        io.head(self.head_to(member));
+        io.send(member, message)
+    }
+
+    fn ask_anew(&mut self) -> i64 {
+        self.heads.number += 1;
+        self.heads.number
+    }
+
+    /// Whether an emptied voter has the answer of every other voter but `candidate`,
+    /// whose request is its own, to its second question.
+    fn rounds_done(&self, candidate: Option<usize>) -> bool {
+        if !part(PART_ROUNDS) {
+            return true;
+        }
+        let Some(second) = self.heads.second else {
+            return false;
+        };
+        (0..self.count).all(|index| {
+            index == self.own
+                || Some(index) == candidate
+                || self
+                    .heads
+                    .peers
+                    .get(index)
+                    .is_some_and(|peer| peer.answered >= second)
+        })
+    }
+
+    /// PROTOTYPE: a message with its head, in a frame of `session_id`.
+    pub fn on_message_headed<I: Io>(
+        &mut self,
+        clock: Clock,
+        message: &Message<'_>,
+        session_id: i32,
+        head: Head,
+        io: &mut I,
+    ) -> Result<(), I::Fault> {
+        if self.state == ElectionState::Init {
+            return Ok(());
+        }
+        let from = match *message {
+            Message::StopCatchup { .. } => Some(self.leader_id),
+            _ => sender(message),
+        };
+        let Some((id, index)) = from.and_then(|id| Some((id, self.other(id)?))) else {
+            return self.on_message_in(clock, message, session_id, io);
+        };
+        let own_session = io.consensus_session(id).unwrap_or(0);
+        let Some(peer) = self.heads.peers.get_mut(index) else {
+            return Ok(());
+        };
+        let mut overtaken = false;
+        if peer.learned_session == session_id {
+            overtaken = head.number < peer.learned;
+            peer.learned = peer.learned.max(head.number);
+        } else {
+            peer.learned_session = session_id;
+            peer.learned = head.number;
+        }
+        if part(PART_ADDRESS) && head.echo_session != own_session {
+            return self.on_message_unaddressed(clock, message, io);
+        }
+        if part(PART_RUNS) && peer.run != Some(session_id) {
+            match (peer.run, peer.challenged) {
+                (None, _) => {}
+                (Some(_), Some((run, number))) if run == session_id => {
+                    if head.echo < number {
+                        return self.on_message_unaddressed(clock, message, io);
+                    }
+                    // What was taken of the run before goes with it.
+                    if self.role != Role::Leader
+                        && let Some(report) = self.peers.get_mut(index)
+                    {
+                        report.reported = false;
+                    }
+                }
+                _ => {
+                    self.heads.number += 1;
+                    peer.challenged = Some((session_id, self.heads.number));
+                    return self.on_message_unaddressed(clock, message, io);
+                }
+            }
+            peer.run = Some(session_id);
+            peer.challenged = None;
+            peer.answered = 0;
+            // A new run starts the questions of an emptied voter anew.
+            self.heads.number += 1;
+            self.heads.first = self.heads.number;
+            self.heads.second = None;
+        }
+        if part(PART_FRESH) {
+            let asked = match *message {
+                Message::RequestVote { .. } => 0,
+                Message::Vote { .. } => self.heads.ballot,
+                _ if self.role == Role::Leader => self.heads.ballot,
+                _ => self.heads.canvass,
+            };
+            if head.echo < asked || overtaken {
+                return self.on_message_unaddressed(clock, message, io);
+            }
+        }
+        if let Some(peer) = self.heads.peers.get_mut(index) {
+            peer.answered = peer.answered.max(head.echo);
+        }
+        if self.heads.second.is_none() {
+            let first = self.heads.first;
+            let all = (0..self.count).all(|index| {
+                let peer = self.heads.peers.get(index);
+                index == self.own || peer.is_some_and(|peer| peer.answered >= first)
+            });
+            if all {
+                let second = self.ask_anew();
+                self.heads.second = Some(second);
+            }
+        }
+        self.on_message_in(clock, message, session_id, io)
+    }
+
+    /// A message that does not answer this run or what it asks now: it can end a
+    /// leadership by its higher term, and have a member say its log, and nothing else.
+    fn on_message_unaddressed<I: Io>(
+        &mut self,
+        clock: Clock,
+        message: &Message<'_>,
+        io: &mut I,
+    ) -> Result<(), I::Fault> {
+        let closed = self.state == ElectionState::Closed;
+        match *message {
+            Message::RequestVote {
+                candidate_term_id: term,
+                ..
+            }
+            | Message::CommitPosition {
+                leadership_term_id: term,
+                ..
+            } if closed && term > self.term => self.hold_election_on_higher_term(clock),
+            Message::CanvassPosition {
+                log_leadership_term_id,
+                log_position,
+                follower_member_id,
+                ..
+            } => {
+                let canvasses =
+                    matches!(self.state, ElectionState::Canvass | ElectionState::Nominate);
+                let empty = log_leadership_term_id < 0 && log_position == 0;
+                if self.role != Role::Leader && empty && !canvasses && !self.log_empty() {
+                    self.tell(io, follower_member_id, &self.canvass_message());
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     /// One message of the consensus stream, read at `clock`. A member in init reads
     /// nothing. In every other state it notes the sender of whatever it reads as
     /// heard, for its ballot (ADR 0077), and answers a request vote, for or against
@@ -1612,7 +1851,7 @@ impl Consensus {
                         matches!(self.state, ElectionState::Canvass | ElectionState::Nominate);
                     let empty = log_leadership_term_id < 0 && log_position == 0;
                     if empty && !canvasses && !self.log_empty() {
-                        io.send(follower_member_id, &self.canvass_message());
+                        self.tell(io, follower_member_id, &self.canvass_message());
                     }
                     return Ok(());
                 }
@@ -2263,6 +2502,7 @@ impl Consensus {
         self.append_position = position;
         self.log_term = log_term;
         count(&mut self.counts.log_truncations);
+        self.ask_anew();
         Ok(true)
     }
 
@@ -2383,7 +2623,8 @@ impl Consensus {
                     request.candidate_term_id,
                 )
             });
-            if !withheld_vote(self.count, &reports, candidate_log) || !fresh {
+            let asked = self.rounds_done(self.other(candidate_member_id));
+            if !asked || !withheld_vote(self.count, &reports, candidate_log) || !fresh {
                 // A member whose log is empty and that waits for a voter it has not heard,
                 // with no log heard and no floor held, answers with nothing and counts
                 // nothing: `cluster.voters_unheard` shows that wait, and
@@ -2420,7 +2661,8 @@ impl Consensus {
         let Some(vote) = answer.vote else {
             return Ok(());
         };
-        let sent = io.send(
+        let sent = self.tell(
+            io,
             candidate_member_id,
             &Message::Vote {
                 candidate_term_id: request.candidate_term_id,
@@ -2531,7 +2773,8 @@ impl Consensus {
     fn stop_catchup<I: Io>(&mut self, index: usize, io: &mut I) -> Result<(), I::Fault> {
         self.end_serving(index, io)?;
         let member = self.peer(index).id;
-        io.send(
+        self.tell(
+            io,
             member,
             &Message::StopCatchup {
                 leadership_term_id: self.term,
@@ -2725,6 +2968,9 @@ impl Consensus {
         // election status interval.
         count(&mut self.counts.elections);
         self.role = Role::Follower;
+        self.heads.canvass = self.ask_anew();
+        self.heads.first = self.heads.canvass;
+        self.heads.second = None;
         Ok(self.enter(ElectionState::Canvass, clock))
     }
 
@@ -2749,7 +2995,7 @@ impl Consensus {
         let message = self.canvass_message();
         for index in 0..self.members {
             if index != self.own {
-                io.send(self.peer(index).id, &message);
+                self.tell(io, self.peer(index).id, &message);
             }
         }
         1
@@ -2800,6 +3046,9 @@ impl Consensus {
             return true;
         }
         let voted = self.voted_for == Some((leader_id, term));
+        if !voted && !self.rounds_done(self.other(leader_id)) {
+            return false;
+        }
         takes_leader(self.count, self.own, &self.terms_named, term, voted)
     }
 
@@ -2879,7 +3128,8 @@ impl Consensus {
         // run, the position is at or past every entry any replay had read before it
         // (`spec/cluster.md`, "A member that lost its log"; ADR 0163).
         let log_position = self.append_position.max(io.append_position());
-        let sent = io.send(
+        let sent = self.tell(
+            io,
             member,
             &Message::FloorAnswer {
                 leadership_term_id: self.term,
@@ -3041,7 +3291,7 @@ impl Consensus {
         // Nor does a member that withholds its vote: its log may lack an entry a
         // quorum committed with its acknowledgement before it lost it (ADR 0145). It
         // canvasses until a leader answers it, or until it no longer withholds.
-        if self.withholds(None) {
+        if self.withholds(None) || (self.log_empty() && !self.rounds_done(None)) {
             return 0;
         }
         // Nor one that owes a truncation: the end it reports is one its recordings
@@ -3109,6 +3359,7 @@ impl Consensus {
         }
         count(&mut self.counts.candidacies);
         self.role = Role::Candidate;
+        self.heads.ballot = self.ask_anew();
         Ok(self.enter(ElectionState::CandidateBallot, clock))
     }
 
@@ -3153,7 +3404,11 @@ impl Consensus {
         };
         for index in 0..self.count {
             let unsent = self.requested.get(index).is_some_and(|sent| !sent);
-            if can_win && index != self.own && unsent && io.send(self.peer(index).id, &request) {
+            if can_win
+                && index != self.own
+                && unsent
+                && self.tell(io, self.peer(index).id, &request)
+            {
                 if let Some(sent) = self.requested.get_mut(index) {
                     *sent = true;
                 }
@@ -3311,7 +3566,8 @@ impl Consensus {
         // recorded a term this record lacks, one that fewer than a quorum recorded,
         // reads a term below its own and drops what lies above it (ADR 0096).
         let answered = io.term_at_or_below(peer.term);
-        io.send(
+        self.tell(
+            io,
             peer.id,
             &Message::NewLeadershipTerm {
                 log_leadership_term_id: answered,
@@ -3342,7 +3598,7 @@ impl Consensus {
         };
         for index in 0..self.members {
             if index != self.own {
-                io.send(self.peer(index).id, &message);
+                self.tell(io, self.peer(index).id, &message);
             }
         }
         self.last_commit_sent = self.commit_position;
@@ -3551,6 +3807,7 @@ impl Consensus {
                     io.add_catchup()?;
                     self.catchup = true;
                 }
+                io.head(self.head_to(self.leader_id));
                 if io.send_catchup_position(self.leader_id, self.term, self.append_position) {
                     replication.asked = true;
                     replication.asked_from = Some(self.append_position);
@@ -3681,6 +3938,7 @@ impl Consensus {
             io.add_catchup()?;
             self.catchup = true;
         }
+        io.head(self.head_to(self.leader_id));
         if io.send_catchup_position(self.leader_id, self.term, self.append_position) {
             count(&mut self.counts.catchups);
             self.catching = Some(Catchup {
@@ -3872,7 +4130,8 @@ impl Consensus {
         } else {
             flags
         };
-        let sent = io.send(
+        let sent = self.tell(
+            io,
             self.leader_id,
             &Message::AppendPosition {
                 leadership_term_id: self.log_term,

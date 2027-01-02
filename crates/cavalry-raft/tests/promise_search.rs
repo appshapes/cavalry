@@ -117,6 +117,7 @@ struct Faults {
 }
 
 struct Ran {
+    voters: usize,
     /// The untrue words that were acted on: which, and when.
     untrue: Vec<(Word, i64, String)>,
     /// How many runs led a term.
@@ -765,7 +766,12 @@ impl Hunt {
         if self.does() {
             self.c.cut(h);
         }
-        self.lose_directory(l);
+        // Where no log is lost, the leader that committed is only stopped for a while.
+        if self.faults.losses {
+            self.lose_directory(l);
+        } else {
+            self.c.restart(l);
+        }
         for &id in &behind {
             self.c.heal(id);
         }
@@ -778,6 +784,66 @@ impl Hunt {
             if !self.run(1) {
                 return false;
             }
+        }
+        self.goes_on()
+    }
+
+    /// Two of five voters are lost. An emptied one, `c`, has the answers of everybody, and
+    /// the leader of the entry, which showed it, answers again once the end of its log is
+    /// gone, which it knows (the researcher's third attack on work item 908).
+    fn a_cut_leader_answers_again(&mut self) -> bool {
+        let Some((a, rest)) = self.cast().filter(|it| it.1.len() == 4) else {
+            return true;
+        };
+        self.planned += 1;
+        let (b, c, behind) = (rest[0], rest[1], rest[2..].to_vec());
+        self.note(format!(
+            "a cut leader answers again: leads {a}, holds {b}, emptied {c}"
+        ));
+        for &id in &behind {
+            if self.does() {
+                self.c.cut(id);
+            }
+        }
+        if self.does() {
+            self.c.cut_one_way(a, b);
+        }
+        let before = self.c.append_position(a).unwrap_or(0);
+        self.burst();
+        let after = 50 + self.draw.below(300);
+        if !self.run(after) {
+            return false;
+        }
+        self.lose_directory(c);
+        let heard = self.draw.pick(&[30, 100, 400, 1_000]);
+        if !self.run(heard) {
+            return false;
+        }
+        if self.does() {
+            self.c.cut_one_way(b, c);
+        }
+        self.c.heal_between(a, b);
+        if !self.wait(When::Committed, 8_000) {
+            return false;
+        }
+        let after = self.draw.pick(&[0, 1, 5, 50]);
+        if !self.run(after) {
+            return false;
+        }
+        if self.does() {
+            self.c.cut(b);
+        }
+        self.losses += 1;
+        self.p.delete_recordings(&mut self.c, a, before);
+        self.note(format!(
+            "{a} loses the end of its log from {before}, and knows it"
+        ));
+        let after = self.draw.pick(&[1, 20, 200, 1_000]);
+        if !self.run(after) {
+            return false;
+        }
+        for &id in &behind {
+            self.c.heal(id);
         }
         self.goes_on()
     }
@@ -972,6 +1038,7 @@ impl Hunt {
                 let mut episodes: Vec<fn(&mut Self) -> bool> = Vec::new();
                 if self.faults.losses {
                     episodes.push(Self::an_aged_report);
+                    episodes.push(Self::a_cut_leader_answers_again);
                 }
                 if self.faults.late {
                     episodes.push(Self::a_late_report);
@@ -1048,6 +1115,7 @@ fn hunt(seed: u64, faults: Faults) -> Ran {
     }
     let untrue = hunt.p.untrue().iter();
     Ran {
+        voters: hunt.voters.len(),
         untrue: untrue
             .map(|it| (it.word, it.at_ms, it.text.clone()))
             .collect(),
@@ -1129,8 +1197,16 @@ fn no_promise_is_broken_where_a_replay_outlives_the_run_that_asked() {
 }
 
 fn search(name: &str, faults: Faults) {
+    search_with(name, faults, 0);
+}
+
+fn search_with(name: &str, faults: Faults, parts: u32) {
+    search_of(name, faults, parts, 3_000);
+}
+
+fn search_of(name: &str, faults: Faults, parts: u32, seeds: u64) {
     let from = setting("PROMISE_SEARCH_FROM", 1);
-    let count = setting("PROMISE_SEARCH_COUNT", 3_000);
+    let count = setting("PROMISE_SEARCH_COUNT", seeds);
     let show = setting("PROMISE_SEARCH_SHOW", 6);
     let threads = setting("PROMISE_SEARCH_THREADS", 3).max(1);
     let started = std::time::Instant::now();
@@ -1138,6 +1214,7 @@ fn search(name: &str, faults: Faults) {
         let all: Vec<_> = (0..threads)
             .map(|thread| {
                 scope.spawn(move || {
+                    cavalry_raft::PARTS.with(|it| it.set(parts));
                     let seeds = (from..from + count).filter(|seed| seed % threads == thread);
                     seeds
                         .map(|seed| (seed, hunt(seed, faults)))
@@ -1170,7 +1247,15 @@ fn search(name: &str, faults: Faults) {
         match (it.broken.is_some(), it.untrue.first()) {
             (true, None) => no_word.push(*seed),
             (true, Some(first)) => sooner.push(it.broke_at - first.1),
-            (false, Some(_)) => word_alone += 1,
+            (false, Some(first)) => {
+                word_alone += 1;
+                if word_alone <= show {
+                    println!("seed {seed}, a word alone at {}: {}", first.1, first.2);
+                    for what in &it.moves {
+                        println!("    {what}");
+                    }
+                }
+            }
             (false, None) => {}
         }
         planned += it.planned;
@@ -1220,6 +1305,46 @@ fn search(name: &str, faults: Faults) {
         ran.iter().map(|it| it.1.led).max().unwrap_or(0),
         ran.iter().map(|it| it.1.committed).sum::<usize>(),
     );
+    for size in [3, 5] {
+        let of = || ran.iter().map(|it| &it.1).filter(|it| it.voters == size);
+        let has = |word| {
+            of().filter(|it| it.untrue.iter().any(|it| it.0 == word))
+                .count()
+        };
+        println!(
+            "  {size} voters: {} seeds, {} broken, {} with an untrue word (report {}, vote {}, taken \
+             {}), {} stood still unexplained",
+            of().count(),
+            of().filter(|it| it.broken.is_some()).count(),
+            of().filter(|it| !it.untrue.is_empty()).count(),
+            has(Word::Report),
+            has(Word::Vote),
+            has(Word::Taken),
+            of().filter(|it| it.still.is_some_and(|why| !why.explained()))
+                .count(),
+        );
+    }
+    for what in [
+        "an aged report",
+        "a cut leader answers again",
+        "a late report",
+        "a cut:",
+        "a deposed leader's replay",
+    ] {
+        let of = || {
+            ran.iter().map(|it| &it.1).filter(|it| {
+                it.moves
+                    .iter()
+                    .any(|it| it.contains(&format!("planned: {what}")))
+            })
+        };
+        println!(
+            "  seeds with {what:?}: {}, {} broken, {} with an untrue word",
+            of().count(),
+            of().filter(|it| it.broken.is_some()).count(),
+            of().filter(|it| !it.untrue.is_empty()).count(),
+        );
+    }
     sooner.sort_unstable();
     let counts = |all: &BTreeMap<Word, Vec<u64>>| -> Vec<String> {
         all.iter()
@@ -1267,6 +1392,497 @@ fn search(name: &str, faults: Faults) {
     );
     still.retain(|why, _| !why.explained());
     assert!(still.is_empty(), "a cluster stands still: {still:?}");
+}
+
+/// The mechanism of work item 908 against each row, with one part taken out at a time.
+#[test]
+fn head_0_nothing_none() {
+    search_of("parts 0_nothing, none", NONE, 0, 1_000);
+}
+
+#[test]
+fn head_0_nothing_late() {
+    search_of(
+        "parts 0_nothing, late",
+        Faults { late: true, ..NONE },
+        0,
+        1_000,
+    );
+}
+
+#[test]
+fn head_0_nothing_lost() {
+    search_of(
+        "parts 0_nothing, lost",
+        Faults {
+            losses: true,
+            ..NONE
+        },
+        0,
+        1_000,
+    );
+}
+
+#[test]
+fn head_0_nothing_lost_late() {
+    search_of(
+        "parts 0_nothing, lost_late",
+        Faults {
+            losses: true,
+            late: true,
+            ..NONE
+        },
+        0,
+        1_000,
+    );
+}
+
+#[test]
+fn head_0_nothing_replays() {
+    search_of(
+        "parts 0_nothing, replays",
+        Faults {
+            replays: true,
+            ..NONE
+        },
+        0,
+        1_000,
+    );
+}
+
+#[test]
+fn head_0_nothing_all() {
+    search_of(
+        "parts 0_nothing, all",
+        Faults {
+            losses: true,
+            late: true,
+            replays: true,
+            ..NONE
+        },
+        0,
+        1_000,
+    );
+}
+
+#[test]
+fn head_1_all_none() {
+    search_of("parts 1_all, none", NONE, 31, 1_000);
+}
+
+#[test]
+fn head_1_all_late() {
+    search_of(
+        "parts 1_all, late",
+        Faults { late: true, ..NONE },
+        31,
+        1_000,
+    );
+}
+
+#[test]
+fn head_1_all_lost() {
+    search_of(
+        "parts 1_all, lost",
+        Faults {
+            losses: true,
+            ..NONE
+        },
+        31,
+        1_000,
+    );
+}
+
+#[test]
+fn head_1_all_lost_late() {
+    search_of(
+        "parts 1_all, lost_late",
+        Faults {
+            losses: true,
+            late: true,
+            ..NONE
+        },
+        31,
+        1_000,
+    );
+}
+
+#[test]
+fn head_1_all_replays() {
+    search_of(
+        "parts 1_all, replays",
+        Faults {
+            replays: true,
+            ..NONE
+        },
+        31,
+        1_000,
+    );
+}
+
+#[test]
+fn head_1_all_all() {
+    search_of(
+        "parts 1_all, all",
+        Faults {
+            losses: true,
+            late: true,
+            replays: true,
+            ..NONE
+        },
+        31,
+        1_000,
+    );
+}
+
+#[test]
+fn head_2_address_alone_none() {
+    search_of("parts 2_address_alone, none", NONE, 1, 1_000);
+}
+
+#[test]
+fn head_2_address_alone_late() {
+    search_of(
+        "parts 2_address_alone, late",
+        Faults { late: true, ..NONE },
+        1,
+        1_000,
+    );
+}
+
+#[test]
+fn head_2_address_alone_lost() {
+    search_of(
+        "parts 2_address_alone, lost",
+        Faults {
+            losses: true,
+            ..NONE
+        },
+        1,
+        1_000,
+    );
+}
+
+#[test]
+fn head_2_address_alone_lost_late() {
+    search_of(
+        "parts 2_address_alone, lost_late",
+        Faults {
+            losses: true,
+            late: true,
+            ..NONE
+        },
+        1,
+        1_000,
+    );
+}
+
+#[test]
+fn head_2_address_alone_replays() {
+    search_of(
+        "parts 2_address_alone, replays",
+        Faults {
+            replays: true,
+            ..NONE
+        },
+        1,
+        1_000,
+    );
+}
+
+#[test]
+fn head_2_address_alone_all() {
+    search_of(
+        "parts 2_address_alone, all",
+        Faults {
+            losses: true,
+            late: true,
+            replays: true,
+            ..NONE
+        },
+        1,
+        1_000,
+    );
+}
+
+#[test]
+fn head_3_no_fresh_none() {
+    search_of("parts 3_no_fresh, none", NONE, 29, 1_000);
+}
+
+#[test]
+fn head_3_no_fresh_late() {
+    search_of(
+        "parts 3_no_fresh, late",
+        Faults { late: true, ..NONE },
+        29,
+        1_000,
+    );
+}
+
+#[test]
+fn head_3_no_fresh_lost() {
+    search_of(
+        "parts 3_no_fresh, lost",
+        Faults {
+            losses: true,
+            ..NONE
+        },
+        29,
+        1_000,
+    );
+}
+
+#[test]
+fn head_3_no_fresh_lost_late() {
+    search_of(
+        "parts 3_no_fresh, lost_late",
+        Faults {
+            losses: true,
+            late: true,
+            ..NONE
+        },
+        29,
+        1_000,
+    );
+}
+
+#[test]
+fn head_3_no_fresh_replays() {
+    search_of(
+        "parts 3_no_fresh, replays",
+        Faults {
+            replays: true,
+            ..NONE
+        },
+        29,
+        1_000,
+    );
+}
+
+#[test]
+fn head_3_no_fresh_all() {
+    search_of(
+        "parts 3_no_fresh, all",
+        Faults {
+            losses: true,
+            late: true,
+            replays: true,
+            ..NONE
+        },
+        29,
+        1_000,
+    );
+}
+
+#[test]
+fn head_4_no_runs_none() {
+    search_of("parts 4_no_runs, none", NONE, 27, 1_000);
+}
+
+#[test]
+fn head_4_no_runs_late() {
+    search_of(
+        "parts 4_no_runs, late",
+        Faults { late: true, ..NONE },
+        27,
+        1_000,
+    );
+}
+
+#[test]
+fn head_4_no_runs_lost() {
+    search_of(
+        "parts 4_no_runs, lost",
+        Faults {
+            losses: true,
+            ..NONE
+        },
+        27,
+        1_000,
+    );
+}
+
+#[test]
+fn head_4_no_runs_lost_late() {
+    search_of(
+        "parts 4_no_runs, lost_late",
+        Faults {
+            losses: true,
+            late: true,
+            ..NONE
+        },
+        27,
+        1_000,
+    );
+}
+
+#[test]
+fn head_4_no_runs_replays() {
+    search_of(
+        "parts 4_no_runs, replays",
+        Faults {
+            replays: true,
+            ..NONE
+        },
+        27,
+        1_000,
+    );
+}
+
+#[test]
+fn head_4_no_runs_all() {
+    search_of(
+        "parts 4_no_runs, all",
+        Faults {
+            losses: true,
+            late: true,
+            replays: true,
+            ..NONE
+        },
+        27,
+        1_000,
+    );
+}
+
+#[test]
+fn head_5_no_rounds_none() {
+    search_of("parts 5_no_rounds, none", NONE, 23, 1_000);
+}
+
+#[test]
+fn head_5_no_rounds_late() {
+    search_of(
+        "parts 5_no_rounds, late",
+        Faults { late: true, ..NONE },
+        23,
+        1_000,
+    );
+}
+
+#[test]
+fn head_5_no_rounds_lost() {
+    search_of(
+        "parts 5_no_rounds, lost",
+        Faults {
+            losses: true,
+            ..NONE
+        },
+        23,
+        1_000,
+    );
+}
+
+#[test]
+fn head_5_no_rounds_lost_late() {
+    search_of(
+        "parts 5_no_rounds, lost_late",
+        Faults {
+            losses: true,
+            late: true,
+            ..NONE
+        },
+        23,
+        1_000,
+    );
+}
+
+#[test]
+fn head_5_no_rounds_replays() {
+    search_of(
+        "parts 5_no_rounds, replays",
+        Faults {
+            replays: true,
+            ..NONE
+        },
+        23,
+        1_000,
+    );
+}
+
+#[test]
+fn head_5_no_rounds_all() {
+    search_of(
+        "parts 5_no_rounds, all",
+        Faults {
+            losses: true,
+            late: true,
+            replays: true,
+            ..NONE
+        },
+        23,
+        1_000,
+    );
+}
+
+#[test]
+fn head_6_no_replay_none() {
+    search_of("parts 6_no_replay, none", NONE, 15, 1_000);
+}
+
+#[test]
+fn head_6_no_replay_late() {
+    search_of(
+        "parts 6_no_replay, late",
+        Faults { late: true, ..NONE },
+        15,
+        1_000,
+    );
+}
+
+#[test]
+fn head_6_no_replay_lost() {
+    search_of(
+        "parts 6_no_replay, lost",
+        Faults {
+            losses: true,
+            ..NONE
+        },
+        15,
+        1_000,
+    );
+}
+
+#[test]
+fn head_6_no_replay_lost_late() {
+    search_of(
+        "parts 6_no_replay, lost_late",
+        Faults {
+            losses: true,
+            late: true,
+            ..NONE
+        },
+        15,
+        1_000,
+    );
+}
+
+#[test]
+fn head_6_no_replay_replays() {
+    search_of(
+        "parts 6_no_replay, replays",
+        Faults {
+            replays: true,
+            ..NONE
+        },
+        15,
+        1_000,
+    );
+}
+
+#[test]
+fn head_6_no_replay_all() {
+    search_of(
+        "parts 6_no_replay, all",
+        Faults {
+            losses: true,
+            late: true,
+            replays: true,
+            ..NONE
+        },
+        15,
+        1_000,
+    );
 }
 
 /// Diagnosis, not for the tree.

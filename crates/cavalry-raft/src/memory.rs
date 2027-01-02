@@ -139,6 +139,9 @@ struct Flight {
     /// to its receiver in the run that sent it, one of that run's own, as an exclusive
     /// publication on a new driver gives (ADR 0163).
     session: i32,
+    /// PROTOTYPE: its head, and the catch-up subscription that a request names.
+    head: crate::consensus::Head,
+    request: i64,
 }
 
 /// Which message a held pair holds back.
@@ -202,6 +205,8 @@ struct Image {
 /// A replay of a member's own log to another member's catch-up subscription: what
 /// [`Io::start_replay`] makes. One at most from one member to another.
 struct Replay {
+    /// PROTOTYPE: the subscription that asked for it.
+    request: i64,
     /// The member that replays and the one it replays to, by their places.
     from: usize,
     to: usize,
@@ -251,6 +256,8 @@ pub struct LogDirectory(Disk);
 /// What the world holds for one member: what its `terms` file and its recording would.
 #[derive(Clone)]
 struct Disk {
+    /// PROTOTYPE: the number of its present catch-up subscription.
+    request: i64,
     /// The name a test gives it: the member id, or what [`Cluster::start_twin`]
     /// returns for a second run of one.
     id: i32,
@@ -348,6 +355,7 @@ impl Disk {
             stalled: false,
             catchup: false,
             catchup_armed: false,
+            request: 0,
             catchup_image: None,
             truncation_fault: None,
             cut_short: false,
@@ -383,6 +391,11 @@ pub struct Faulted;
 
 /// Everything outside the cores.
 struct World {
+    /// PROTOTYPE: the head of the next message, the last subscription's number, and
+    /// the request that each member reads now.
+    head: crate::consensus::Head,
+    requests: i64,
+    reading: i64,
     clock: Clock,
     disks: Vec<Disk>,
     /// Every consensus message in flight, at most [`IN_FLIGHT_CAPACITY`], in the order
@@ -556,6 +569,10 @@ impl Io for MemberIo<'_> {
         Some(session_of(self.own, to, run))
     }
 
+    fn head(&mut self, head: crate::consensus::Head) {
+        self.world.head = head;
+    }
+
     fn send(&mut self, member: i32, message: &Message<'_>) -> bool {
         let Some(to) = self.world.to(member) else {
             return false;
@@ -592,6 +609,12 @@ impl Io for MemberIo<'_> {
                     bytes: buffer.get(..length).unwrap_or(&[]).to_vec(),
                     run,
                     session,
+                    head: self.world.head,
+                    request: self
+                        .world
+                        .disks
+                        .get(self.own)
+                        .map_or(0, |disk| disk.request),
                 });
             } else {
                 self.world.stream_losses = self.world.stream_losses.saturating_add(1);
@@ -622,6 +645,12 @@ impl Io for MemberIo<'_> {
                 bytes: buffer.get(..length).unwrap_or(&[]).to_vec(),
                 run,
                 session,
+                head: self.world.head,
+                request: self
+                    .world
+                    .disks
+                    .get(self.own)
+                    .map_or(0, |disk| disk.request),
             });
             return true;
         }
@@ -671,6 +700,12 @@ impl Io for MemberIo<'_> {
             bytes: buffer.get(..length).unwrap_or(&[]).to_vec(),
             run,
             session,
+            head: self.world.head,
+            request: self
+                .world
+                .disks
+                .get(self.own)
+                .map_or(0, |disk| disk.request),
         });
         true
     }
@@ -996,7 +1031,9 @@ impl Io for MemberIo<'_> {
                     .get(replay.to)
                     .is_none_or(|disk| disk.member != member)
         });
+        let request = self.world.reading;
         self.world.replays.push(Replay {
+            request,
             from,
             to,
             start: position,
@@ -1044,7 +1081,10 @@ impl Io for MemberIo<'_> {
                 replay.recorded = None;
             }
         }
+        self.world.requests += 1;
+        let request = self.world.requests;
         if let Some(disk) = self.world.disks.get_mut(self.own) {
+            disk.request = request;
             disk.took_a_log_cut_short |= disk.cut_short;
             disk.catchup = true;
             disk.catchup_armed = true;
@@ -1210,6 +1250,9 @@ impl Cluster {
             seed,
             standbys: vec![standby_ids.to_vec(); member_ids.len()],
             world: World {
+                head: crate::consensus::Head::default(),
+                requests: 0,
+                reading: 0,
                 clock: Clock {
                     now_ns: 0,
                     time_ms: 1_700_000_000_000,
@@ -1397,6 +1440,7 @@ impl Cluster {
                 Message::parse(Stream::Consensus, &flight.bytes),
             ) {
                 let clock = self.world.clock;
+                self.world.reading = flight.request;
                 let mut io = MemberIo {
                     world: &mut self.world,
                     own: flight.to,
@@ -1406,7 +1450,7 @@ impl Cluster {
                 // of a poll's batch is, and the member's own work waits for the next
                 // step, as `cavalry run` runs its next cycle.
                 if core
-                    .on_message_in(clock, &message, flight.session, &mut io)
+                    .on_message_headed(clock, &message, flight.session, flight.head, &mut io)
                     .is_err()
                     && let Some(slot) = faulted.get_mut(flight.to)
                 {
@@ -1468,9 +1512,12 @@ impl Cluster {
             }
             let heard = unheard_since(disks, cuts, replay.from, replay.to).is_none();
             let subscribed = heard
-                && disks
-                    .get(replay.to)
-                    .is_some_and(|disk| disk.catchup && !disk.halted());
+                && disks.get(replay.to).is_some_and(|disk| {
+                    disk.catchup
+                        && !disk.halted()
+                        && (!crate::consensus::part(crate::consensus::PART_REPLAY)
+                            || disk.request == replay.request)
+                });
             let mut ended = None;
             if replay.stopping {
                 ended = Some(false);
