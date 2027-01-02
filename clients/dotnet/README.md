@@ -490,6 +490,13 @@ program that runs every call above beside three members.
   struct too, so `Commit`, `Abort` and `SetReservedValue` after it answer -1 with
   `Abi.ERR_NO_CLAIM` and the ABI reads no freed handle through the struct's
   `publication` (`spec/c-abi.md`, "Which claim a struct names").
+- Never read an image that a program kept too long. An `Image` is good until its
+  subscription's next `Poll` or its `Close()`, since the library may free what the image
+  reads once its subscription lists other images (`spec/c-abi.md`, "Lifetimes"). After
+  that `image.Position()` and `image.IsEndOfStream()` throw `CavalryException` with
+  `Abi.ERR_NULL`, before the ABI is called. Take the image again from
+  `subscription.Images()` after the `Poll`. Its session id, its source and its other
+  constants are the object's own copy and stay readable.
 - Never read a refusal as an answer. A `Poll` from inside a handler of the same
   subscription returns −1 with `Abi.ERR_POLLING`, and the poll in progress goes on.
   `subscription.ImageCount()` returns −1 there, and `subscription.Images()` and

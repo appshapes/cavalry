@@ -237,6 +237,9 @@ export class Header {
   readonly reservedValue: bigint | undefined;
 }
 
+/** One of a subscription's images, good until the subscription's next poll or close. After that
+ * `position` and `isEndOfStream` throw `CavalryError` with CAVALRY_ERR_NULL: take the image again
+ * after the poll. The constants stay readable (README, "What it must never do"). */
 export class Image {
   readonly sourceIdentity: string;
   readonly correlationId: number;
@@ -263,7 +266,7 @@ export class Subscription {
    * own `close()`, it throws `CavalryError` with the ABI's code, CAVALRY_ERR_POLLING or
    * CAVALRY_ERR_NULL, as `images` does: null is never a refusal. */
   imageAtIndex(index: number | bigint): Image | null;
-  /** Every image, valid until the next poll or close. Where the ABI refuses the count, from
+  /** Every image, good until the next poll or close. Where the ABI refuses the count, from
    * inside a handler of this subscription's own poll or after this subscription's own
    * `close()`, it throws `CavalryError` with the ABI's code, CAVALRY_ERR_POLLING or
    * CAVALRY_ERR_NULL: a refusal is no empty array (README, "What it must never do"). */

@@ -475,6 +475,8 @@ function edges(client) {
     fail(`${name}: after the poll the subscription lists ${subscription.images().length} images and counts ` +
          `${subscription.imageCount()}, with an image at index 0 and none past the count expected`);
   }
+  const keptImage = subscription.imageAtIndex(0);
+  goodImage(name, "an image just taken", keptImage);
 
   until = deadline();
   for (;;) {
@@ -567,8 +569,14 @@ function edges(client) {
     }
   }
   pollOrFail(name, subscription, unexpected, 21, 21); // the close aborted the claim: padding, never a fragment
+  // An image is good until its subscription's next poll or close (spec/c-abi.md, "Lifetimes";
+  // work item 922): the polls since ended the one kept above, and the close ends the last.
+  const lastImage = subscription.imageAtIndex(0);
+  goodImage(name, "an image taken after the polls", lastImage);
+  refusedImage(name, "after the polls and a new list", keptImage);
   subscription.close();
   if (subscription.handle !== null) fail(`${name}: the close after the poll left the handle ${subscription.handle}`);
+  refusedImage(name, "after the subscription's close", lastImage);
   // After its own close the wrapper hands the ABI a null handle, the other place where the
   // ABI refuses a subscription's images: the count is -1, and the list and the image at an
   // index each throw that refusal, CAVALRY_ERR_NULL, with no empty array and no null (work
@@ -595,7 +603,34 @@ function edges(client) {
       `handler of its own subscription was refused with CAVALRY_ERR_POLLING, poll threw HandlerError with that ` +
       `CavalryError as its cause, the subscription stayed open, message 20 still arrived and the close after the poll ` +
       `closed it; a close with a claim outstanding released its Buffer; after the subscription's close its image ` +
-      `count was -1 and the list of images and the image at an index each threw CavalryError with CAVALRY_ERR_NULL`);
+      `count was -1 and the list of images and the image at an index each threw CavalryError with CAVALRY_ERR_NULL; an ` +
+      `image kept past a poll and a new list, and one kept past the close, threw CavalryError with CAVALRY_ERR_NULL ` +
+      `and the client's own words for both of its reads`);
+}
+
+/** Both reads of an image that is good: each answers. */
+function goodImage(name, what, image) {
+  const [position, ended] = [image.position(), image.isEndOfStream];
+  if (!(position >= 0) || typeof ended !== "boolean") {
+    fail(`${name}: ${what} is at ${position} and isEndOfStream is ${ended}; expected a position and a boolean`);
+  }
+}
+
+/** Both reads of an image that was kept too long: each throws the client's own CavalryError,
+ * whose words are not the library's, so the library was not called. */
+function refusedImage(name, when, image) {
+  for (const [fn, read] of [["cavalry_image_position", () => image.position()],
+                            ["cavalry_image_is_end_of_stream", () => image.isEndOfStream]]) {
+    let gave;
+    try {
+      gave = `answered ${read()}`;
+    } catch (refusal) {
+      if (refusal instanceof cavalry.CavalryError && refusal.fn === fn && refusal.code === constants.CAVALRY_ERR_NULL &&
+          refusal.abiMessage.startsWith("the image was taken before ")) continue;
+      gave = `threw ${refusal}`;
+    }
+    fail(`${name}: ${fn} of a kept image, ${when}, ${gave}; expected the client's CavalryError with CAVALRY_ERR_NULL`);
+  }
 }
 
 /** The reserved value, on stream 1005: any int64 a publisher sets reaches the handler

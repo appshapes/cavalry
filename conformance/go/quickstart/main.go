@@ -541,6 +541,7 @@ func edges(client *cavalry.Client) {
 		fail("%s: after the poll the subscription lists %d images and counts %d, with an image at index 0 (%v) and none "+
 			"past the count (%v) expected", name, len(images), subscription.ImageCount(), atZero != nil, pastCount == nil)
 	}
+	goodImage(name, "an image just taken", atZero)
 	var abi *cavalry.Error
 	if !errors.As(subscription.Err(), &abi) || abi.Fn != "cavalry_subscription_poll" || !strings.Contains(abi.Message, "(polling)") {
 		fail("%s: after the refused polls the subscription's Err is %v; expected the refusal of cavalry_subscription_poll, "+
@@ -638,11 +639,18 @@ func edges(client *cavalry.Client) {
 	if !slices.Equal(received, []int{16, 17, 18}) {
 		fail("%s: received %v; expected messages 16, 17 and 18, the last after the refused close", name, received)
 	}
+	// An image is good until its subscription's next Poll or Close (spec/c-abi.md,
+	// "Lifetimes"; work item 922): the polls since ended the one kept above, and the Close
+	// ends the last.
+	lastImage := must(subscription.ImageAt(0))
+	goodImage(name, "an image taken after the polls", lastImage)
+	refusedImage(name, "after the polls and a new list", atZero)
 	registered := cavalry.Registered()
 	if err := subscription.Close(); err != nil || !subscription.IsClosed() || cavalry.Registered() != registered-1 {
 		fail("%s: the close after the poll returned %v, IsClosed is %v and the table holds %d, was %d", name, err,
 			subscription.IsClosed(), cavalry.Registered(), registered)
 	}
+	refusedImage(name, "after the subscription's Close", lastImage)
 	// After its own Close the wrapper hands the ABI a null handle, the other place where
 	// the ABI refuses a subscription's images: the count is -1, and Images and ImageAt each
 	// return that refusal, ErrNull, with no slice, no image and no nil error (work item
@@ -679,7 +687,34 @@ func edges(client *cavalry.Client) {
 		"second commit left ErrNoClaim in Err; a close with a claim outstanding set Claim to nil; a close from inside the "+
 		"handler returned *Error with ErrPolling, kept the subscription open for message 18, and the close after the poll "+
 		"freed its slot; after that Close ImageCount was -1 and Images and ImageAt each returned the ABI's refusal with "+
-		"ErrNull; an add whose channel is not UTF-8 returned *Error with ErrNotUTF8", name)
+		"ErrNull; an image kept past a Poll and a new list, and one kept past the Close, returned *Error with ErrNull "+
+		"and the client's own words for both of its reads; an add whose channel is not UTF-8 returned *Error with "+
+		"ErrNotUTF8", name)
+}
+
+// goodImage is both reads of an image that is good: each answers, with no error.
+func goodImage(name, what string, image *cavalry.Image) {
+	position, positionErr := image.Position()
+	_, endedErr := image.IsEndOfStream()
+	if positionErr != nil || endedErr != nil || position < 0 {
+		fail("%s: %s is at %d, with the error %v, and IsEndOfStream returned %v; expected a position and no error", name,
+			what, position, positionErr, endedErr)
+	}
+}
+
+// refusedImage is both reads of an image that was kept too long: each returns the client's
+// own *Error, whose words are not the library's, so the library was not called.
+func refusedImage(name, when string, image *cavalry.Image) {
+	_, positionErr := image.Position()
+	_, endedErr := image.IsEndOfStream()
+	for fn, err := range map[string]error{"cavalry_image_position": positionErr, "cavalry_image_is_end_of_stream": endedErr} {
+		var refusal *cavalry.Error
+		if !errors.As(err, &refusal) || refusal.Fn != fn || refusal.Code != cavalry.ErrNull ||
+			!strings.HasPrefix(refusal.Message, "the image was taken before ") {
+			fail("%s: %s of a kept image, %s, returned the error %v; expected the client's *Error with ErrNull", name, fn,
+				when, err)
+		}
+	}
 }
 
 func rangeOf(from, to int) []int {

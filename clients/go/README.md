@@ -494,6 +494,13 @@ beside three members.
   close zeroes the claim struct too, so `Commit`, `Abort` and `SetReservedValue`
   after it answer -1 with `ErrNoClaim` in `Err` and the ABI reads no freed handle
   through the struct's `publication` (`spec/c-abi.md`, "Which claim a struct names").
+- Never read an image that a program kept too long. An `Image` is good until its
+  subscription's next `Poll` or its `Close()`, since the library may free what the image
+  reads once its subscription lists other images (`spec/c-abi.md`, "Lifetimes"). After
+  that `image.Position()` and `image.IsEndOfStream()` return an `*Error` with `ErrNull`,
+  before the ABI is called. Take the image again from `subscription.Images()` after the
+  `Poll`. Its session id, its source and its other constants are the value's own copy
+  and stay readable.
 - Never read a refusal as an answer. A `Poll` from inside a handler of the same
   subscription returns −1 with `ErrPolling` in `Err`, or with `ErrNegative` for a
   fragment limit below zero, which the client refuses first, and the poll in progress

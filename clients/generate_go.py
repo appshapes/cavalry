@@ -1874,10 +1874,15 @@ func (h *Header) Values() (Frame, bool) {
 		TermID: int32(f.term_id), ReservedValue: int64(f.reserved_value)}, true
 }
 
-// Image is one of a subscription's images, valid until the subscription's next poll or
-// close.
+// Image is one of a subscription's images, good until the subscription's next Poll or
+// Close. After that Position and IsEndOfStream return an *Error with ErrNull, before the
+// ABI is called, since the library may have freed what they read: take the image again
+// after the Poll. The constants are this value's own copy and stay readable (README, "What
+// it must never do").
 type Image struct {
-	ptr *C.cavalry_image_t
+	ptr          *C.cavalry_image_t
+	subscription *Subscription
+	listing      uint64
 
 	SourceIdentity      string
 	CorrelationID       int64
@@ -1886,11 +1891,34 @@ type Image struct {
 	InitialTermID       int32
 }
 
-// Position is the image's position.
-func (i *Image) Position() int64 { return int64(C.cavalry_image_position(i.ptr)) }
+// kept is the refusal of an image that its subscription's last Poll or Close ended, nil for
+// one that is good.
+func (i *Image) kept(fn string) error {
+	if i.subscription.listing == i.listing {
+		return nil
+	}
+	return &Error{Fn: fn, Code: ErrNull, Message: "the image was taken before its subscription's last Poll or Close, " +
+		"and is good only until then; take it again from the subscription after the Poll. See " +
+		"clients/go/README.md#what-it-must-never-do"}
+}
 
-// IsEndOfStream is whether the image's publisher has ended the stream.
-func (i *Image) IsEndOfStream() bool { return bool(C.cavalry_image_is_end_of_stream(i.ptr)) }
+// Position is the image's position, or an *Error with ErrNull for an image that was kept
+// past its subscription's next Poll or Close.
+func (i *Image) Position() (int64, error) {
+	if err := i.kept("cavalry_image_position"); err != nil {
+		return 0, err
+	}
+	return int64(C.cavalry_image_position(i.ptr)), nil
+}
+
+// IsEndOfStream is whether the image's publisher has ended the stream, or an *Error as
+// Position returns one.
+func (i *Image) IsEndOfStream() (bool, error) {
+	if err := i.kept("cavalry_image_is_end_of_stream"); err != nil {
+		return false, err
+	}
+	return bool(C.cavalry_image_is_end_of_stream(i.ptr)), nil
+}
 
 // Subscription is a subscription: Poll calls the handler for each fragment and returns
 // the count, with a *HandlerError when a handler call panicked, once the ABI has
@@ -1908,6 +1936,9 @@ type Subscription struct {
 	raised  int
 	first   any
 	err     C.cavalry_go_error_t
+	// listing counts the polls and the close: an image that was taken under another count
+	// is refused (Image).
+	listing uint64
 
 	// reply and service are the handlers of a cluster session's poll and of a cluster
 	// service's in progress: each keeps its slot in the table and its poll's state in a
@@ -1953,6 +1984,7 @@ func (s *Subscription) Poll(handler FragmentHandler, fragmentLimit int) (int, er
 	if s.polling {
 		return int(C.cavalry_go_poll(s.handle, C.uintptr_t(s.slot), C.int64_t(fragmentLimit), &s.err)), nil
 	}
+	s.listing++
 	s.handler = handler
 	s.polling = true
 	s.raised = 0
@@ -2070,12 +2102,12 @@ func (s *Subscription) ImageAt(index int) (*Image, error) {
 	if err := check("cavalry_image_constants", C.cavalry_image_constants(ptr, &k)); err != nil {
 		return nil, err
 	}
-	return &Image{ptr: ptr, SourceIdentity: C.GoString(k.source_identity), CorrelationID: int64(k.correlation_id),
-		PositionBitsToShift: uint(k.position_bits_to_shift), SessionID: int32(k.session_id),
-		InitialTermID: int32(k.initial_term_id)}, nil
+	return &Image{ptr: ptr, subscription: s, listing: s.listing, SourceIdentity: C.GoString(k.source_identity),
+		CorrelationID: int64(k.correlation_id), PositionBitsToShift: uint(k.position_bits_to_shift),
+		SessionID: int32(k.session_id), InitialTermID: int32(k.initial_term_id)}, nil
 }
 
-// Images is every image, valid until the next poll or close. Where the ABI refuses the
+// Images is every image, good until the next Poll or Close. Where the ABI refuses the
 // count, from inside a handler of this subscription's own poll or after this
 // subscription's own Close, it returns the ABI's *Error, with ErrPolling or ErrNull, and
 // no slice: a refusal is no empty slice (README, "What it must never do"). The goroutine
@@ -2118,6 +2150,7 @@ func (s *Subscription) Close() error {
 	}
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
+	s.listing++
 	if result := C.cavalry_subscription_close(s.handle); result != 0 {
 		err := lastError("cavalry_subscription_close")
 		if err.Code == ErrPolling {

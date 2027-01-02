@@ -9,17 +9,25 @@ import static java.lang.foreign.ValueLayout.ADDRESS;
 import static java.lang.foreign.ValueLayout.JAVA_INT;
 import static java.lang.foreign.ValueLayout.JAVA_LONG;
 
-/** One of a subscription's images, valid until the subscription's next poll or close. */
+/** One of a subscription's images, good until the subscription's next poll or close. After that
+ * {@link #position()} and {@link #isEndOfStream()} throw {@link CavalryException} with
+ * {@link Abi#ERR_NULL}, before the ABI is called, since the library may have freed what they
+ * read: take the image again after the poll. The constants are this object's own copy and stay
+ * readable (clients/jvm/README.md, "What it must never do"). */
 public final class Image {
     private final MemorySegment pointer;
+    private final Subscription subscription;
+    private final long listing;
     private final String sourceIdentity;
     private final long correlationId;
     private final long positionBitsToShift;
     private final int sessionId;
     private final int initialTermId;
 
-    Image(MemorySegment pointer) {
+    Image(MemorySegment pointer, Subscription subscription) {
         this.pointer = pointer;
+        this.subscription = subscription;
+        this.listing = subscription.listing();
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment k = arena.allocate(Abi.cavalry_image_constants_t);
             Abi.check("cavalry_image_constants", (int) Abi.cavalry_image_constants.invokeExact(pointer, k));
@@ -53,8 +61,17 @@ public final class Image {
         return initialTermId;
     }
 
+    private void refuseKept(String fn) {
+        if (subscription.listing() != listing) {
+            throw new CavalryException(fn, Abi.ERR_NULL, "the image was taken before its subscription's last poll or "
+                + "close, and is good only until then; take it again from the subscription after the poll. See "
+                + "clients/jvm/README.md#what-it-must-never-do");
+        }
+    }
+
     /** The image's position. */
     public long position() {
+        refuseKept("cavalry_image_position");
         try {
             return (long) Abi.cavalry_image_position.invokeExact(pointer);
         } catch (Throwable t) {
@@ -64,6 +81,7 @@ public final class Image {
 
     /** Whether the image's publisher has ended the stream. */
     public boolean isEndOfStream() {
+        refuseKept("cavalry_image_is_end_of_stream");
         try {
             return (boolean) Abi.cavalry_image_is_end_of_stream.invokeExact(pointer);
         } catch (Throwable t) {

@@ -536,6 +536,13 @@ members.
   handle, so that it can be polled and closed after the poll. A publication's close zeroes the claim struct too, so `commit`, `abort` and `setReservedValue` after it answer -1 with
   `CAVALRY_ERR_NO_CLAIM` and the ABI reads no freed handle through the struct's
   `publication` (`spec/c-abi.md`, "Which claim a struct names").
+- Never read an image that a program kept too long. An `Image` is good until its
+  subscription's next `poll` or its `close()`, since the library may free what the image
+  reads once its subscription lists other images (`spec/c-abi.md`, "Lifetimes"). After
+  that `image.position()` and `image.isEndOfStream` throw `CavalryError` with
+  `CAVALRY_ERR_NULL`, before the ABI is called. Take the image again from
+  `subscription.images()` after the `poll`. Its session id, its source and its other
+  constants are the object's own copy and stay readable.
 - Never read a refusal as an answer. A `poll` from inside a handler of the same
   subscription returns −1 with `CAVALRY_ERR_POLLING`, and the poll in progress goes
   on. `subscription.imageCount()` returns −1 there, and `subscription.images()` and

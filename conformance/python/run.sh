@@ -2,7 +2,8 @@
 # Builds the driver and cavalry-ffi's shared library in release, starts a driver on a
 # directory of its own, runs conformance/python/quickstart.py through clients/python with
 # the runner's Python 3, then clients/python/README.md's example through
-# conformance/python/readme.py; then conformance/python/version.py, the version round,
+# conformance/python/readme.py; then conformance/python/image.py, the image round (work
+# item 922); then conformance/python/version.py, the version round,
 # beside a driver of its own whose counters file says another version
 # (conformance/version-round.sh; ADR 0194); then starts three cluster members on the
 # loopback, each a
@@ -83,6 +84,11 @@ PYTHONPATH=clients/python python3 conformance/python/quickstart.py
 # line the README says the reader will see (conformance/python/readme.py).
 echo "conformance/python: run clients/python/README.md's example"
 python3 conformance/python/readme.py
+
+# The image round, on the same driver: an image kept past its subscription's next poll or
+# close is refused before the library is called (spec/c-abi.md, "Lifetimes"; work item 922).
+echo "conformance/python: run image.py"
+python3 conformance/python/image.py
 
 # The version round (conformance/version-round.sh; ADR 0194): a client meets a driver it
 # cannot work with as an error. A driver of the round's own, whose counters file is

@@ -1366,6 +1366,7 @@ public final class Subscription implements AutoCloseable {
     private final Header header;
     private FragmentHandler handler;
     private boolean polling;
+    private long listing;
     private int raised;
     private Throwable first;
     private final String channel;
@@ -1425,6 +1426,7 @@ public final class Subscription implements AutoCloseable {
                 throw Abi.failed("cavalry_subscription_poll", t);
             }
         }
+        listing++;
         this.handler = handler;
         polling = true;
         raised = 0;
@@ -1479,6 +1481,12 @@ public final class Subscription implements AutoCloseable {
         }
     }
 
+    /** The count of polls and closes, which an image was taken under: an image that was taken
+     * under another is refused ({@link Image}). */
+    long listing() {
+        return listing;
+    }
+
     /** How many images the subscription has, or -1 where the ABI refuses the call: from
      * inside a handler of this subscription's own poll, with {@link Abi#ERR_POLLING} as
      * the thread's error, and after this subscription's own {@code close()}, with
@@ -1510,7 +1518,7 @@ public final class Subscription implements AutoCloseable {
             throw Abi.failed("cavalry_subscription_image_at_index", t);
         }
         if (pointer.address() != 0) {
-            return new Image(pointer);
+            return new Image(pointer, this);
         }
         if (imageCount() < 0) {
             throw Abi.lastError("cavalry_subscription_image_count");
@@ -1518,7 +1526,7 @@ public final class Subscription implements AutoCloseable {
         return null;
     }
 
-    /** Every image, valid until the next poll or close. Where the ABI refuses the count,
+    /** Every image, good until the next poll or close. Where the ABI refuses the count,
      * from inside a handler of this subscription's own poll or after this subscription's
      * own {@code close()}, it throws {@link CavalryException} with the ABI's code,
      * {@link Abi#ERR_POLLING} or {@link Abi#ERR_NULL}: a refusal is no empty list (README,
@@ -1570,6 +1578,7 @@ public final class Subscription implements AutoCloseable {
         if (handle.address() == 0) {
             return;
         }
+        listing++;
         int result;
         try {
             result = (int) Abi.cavalry_subscription_close.invokeExact(handle);
@@ -2844,17 +2853,25 @@ import static java.lang.foreign.ValueLayout.ADDRESS;
 import static java.lang.foreign.ValueLayout.JAVA_INT;
 import static java.lang.foreign.ValueLayout.JAVA_LONG;
 
-/** One of a subscription's images, valid until the subscription's next poll or close. */
+/** One of a subscription's images, good until the subscription's next poll or close. After that
+ * {@link #position()} and {@link #isEndOfStream()} throw {@link CavalryException} with
+ * {@link Abi#ERR_NULL}, before the ABI is called, since the library may have freed what they
+ * read: take the image again after the poll. The constants are this object's own copy and stay
+ * readable (clients/jvm/README.md, "What it must never do"). */
 public final class Image {
     private final MemorySegment pointer;
+    private final Subscription subscription;
+    private final long listing;
     private final String sourceIdentity;
     private final long correlationId;
     private final long positionBitsToShift;
     private final int sessionId;
     private final int initialTermId;
 
-    Image(MemorySegment pointer) {
+    Image(MemorySegment pointer, Subscription subscription) {
         this.pointer = pointer;
+        this.subscription = subscription;
+        this.listing = subscription.listing();
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment k = arena.allocate(Abi.cavalry_image_constants_t);
             Abi.check("cavalry_image_constants", (int) Abi.cavalry_image_constants.invokeExact(pointer, k));
@@ -2888,8 +2905,17 @@ public final class Image {
         return initialTermId;
     }
 
+    private void refuseKept(String fn) {
+        if (subscription.listing() != listing) {
+            throw new CavalryException(fn, Abi.ERR_NULL, "the image was taken before its subscription's last poll or "
+                + "close, and is good only until then; take it again from the subscription after the poll. See "
+                + "clients/jvm/README.md#what-it-must-never-do");
+        }
+    }
+
     /** The image's position. */
     public long position() {
+        refuseKept("cavalry_image_position");
         try {
             return (long) Abi.cavalry_image_position.invokeExact(pointer);
         } catch (Throwable t) {
@@ -2899,6 +2925,7 @@ public final class Image {
 
     /** Whether the image's publisher has ended the stream. */
     public boolean isEndOfStream() {
+        refuseKept("cavalry_image_is_end_of_stream");
         try {
             return (boolean) Abi.cavalry_image_is_end_of_stream.invokeExact(pointer);
         } catch (Throwable t) {
