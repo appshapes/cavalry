@@ -75,9 +75,11 @@ pub(crate) struct Registration {
     pub(crate) retired: spsc::Consumer<Retired>,
     /// The correlation id of the subscription's `remove subscription`, which the
     /// subscription stores before it sends the command: [`NOT_REMOVED`] until then,
-    /// and [`REMOVAL_NOT_SENT`] when the command could not be written. The conductor
-    /// keeps the registration until it reads the driver's answer to that command, and
-    /// releases every record the driver announces for it meanwhile (ADR 0179).
+    /// [`REMOVAL_NOT_SENT`] when the command could not be written, and [`ADD_GAVE_UP`]
+    /// when there never was a handle. The conductor sends what was not sent
+    /// ([`crate::conductor::Conductor`], `send_owed`), keeps the registration until it
+    /// reads the driver's answer to that command, and releases every record the driver
+    /// announces for it meanwhile (ADR 0179).
     pub(crate) removal: Arc<AtomicI64>,
     /// Shared with the subscription: the images the driver refused it, which its next
     /// poll reports (ADR 0190).
@@ -142,10 +144,13 @@ impl Refusals {
 
 /// [`Registration::removal`] while the subscription has sent no `remove subscription`.
 pub(crate) const NOT_REMOVED: i64 = -1;
-/// [`Registration::removal`] when the subscription is gone and its `remove
-/// subscription` could not be written: the driver keeps the subscription until the
-/// client closes, and the conductor keeps the registration as long.
+/// [`Registration::removal`] when the handle is gone and its remove command could not
+/// be written, as when the ring was full: the conductor sends it when it can.
 pub(crate) const REMOVAL_NOT_SENT: i64 = -2;
+/// [`Registration::removal`] when the add waited past the response timeout, so that no
+/// handle was made: the driver may still register it, and the conductor sends the
+/// remove once it has read that the driver did.
+pub(crate) const ADD_GAVE_UP: i64 = -3;
 
 /// Why a poll could not go on. A fault names the image it retired; the subscription
 /// keeps its other images and the next poll continues with them. A poll that faults

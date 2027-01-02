@@ -31,10 +31,11 @@ use cavalry_shm::log::{LogBuffers, LogDirectory, LogError};
 use cavalry_shm::spsc;
 
 use crate::error::Closed;
+use crate::publication::{NOTHING_TO_REMOVE, PublicationRegistration};
 use crate::recording::RecordingStop;
 use crate::replay::ReplayEnd;
 use crate::response::Response;
-use crate::subscription::{ImageEvent, Registration};
+use crate::subscription::{ADD_GAVE_UP, ImageEvent, NOT_REMOVED, REMOVAL_NOT_SENT, Registration};
 use crate::watch::{Pair, WakeDue};
 
 /// How often a client sends `client keepalive` when it has sent nothing else
@@ -99,22 +100,30 @@ pub(crate) const MAX_SUBSCRIPTIONS: usize = 1024;
 /// - Live: its add was answered `subscription ready` no later than that answer, and
 ///   it has sent no removal. The driver held it when it sent that answer.
 /// - With its removal unsent, as when the ring was full: the same, and the driver
-///   holds it until the client closes.
+///   holds it until the conductor has sent the removal.
 /// - With its removal on its way. The driver answers `remove subscription` as it reads
 ///   it, and the conductor reads the broadcast buffer in order and forgets the
 ///   registration at that answer. So the driver read this removal after it sent that
 ///   add's answer, and held the subscription when it sent it.
 ///
-/// A registration whose subscription's halves went with no removal sent, of an add
-/// the driver refused or whose answer was never read, is what the sweep forgets.
-/// So every registration but the one admitted is of a subscription the driver held at
-/// the one moment it sent that answer, and the driver holds [`MAX_SUBSCRIPTIONS`] at
-/// most, of every client together. Against a driver that keeps its bound the registry is never full after
-/// its sweep, and it refuses only where the driver has gone past its bound. A
-/// subscription whose add the client never read the answer to is in no registration:
-/// the driver may hold it, and the client does not know it
-/// (`spec/client-protocol.md`, "The records a client writes").
+/// A registration of an add that the driver refused is forgotten at that answer. One
+/// whose add gave up waiting ([`ADD_GAVE_UP`]) stays until the driver has answered, and
+/// is one of the three from then on. Until then it takes a place, one for each response
+/// timeout that passed while the driver answered nothing, and one whose command the
+/// driver unblocked is never answered. So every other registration but the one admitted
+/// is of a subscription the driver held at the one moment it sent that answer, and the
+/// driver holds [`MAX_SUBSCRIPTIONS`] at most, of every client together. Against a driver
+/// that keeps its bound the registry is never full after its sweep but for those, and
+/// where it is full it refuses.
 pub(crate) const SUBSCRIPTION_REGISTRY: usize = MAX_SUBSCRIPTIONS + 1;
+
+/// How many registrations the conductor's publications registry holds: the
+/// registrations of publications the driver holds for all its clients
+/// (`spec/client-protocol.md`, "Sizes"), and one for the add in flight. Full even so,
+/// which takes adds that gave up while the driver read nothing, a registration is
+/// dropped: its handle still sends its own remove, and what is lost is the conductor's
+/// second try.
+pub(crate) const PUBLICATION_REGISTRY: usize = MAX_PUBLICATIONS + 1;
 
 /// How many registrations may wait for the conductor between two of its cycles.
 pub(crate) const REGISTRATION_QUEUE: usize = 64;
@@ -503,6 +512,8 @@ pub(crate) struct Conductor {
     responses: spsc::Producer<Response>,
     registrations: spsc::Consumer<Registration>,
     registry: Registry,
+    publication_registrations: spsc::Consumer<PublicationRegistration>,
+    publications: PublicationRegistry,
     replay_registrations: spsc::Consumer<ReplayRegistration>,
     replays: ReplayRegistry,
     recording_registrations: spsc::Consumer<RecordingRegistration>,
@@ -567,6 +578,7 @@ impl Conductor {
         shared: Arc<Shared>,
         responses: spsc::Producer<Response>,
         registrations: spsc::Consumer<Registration>,
+        publication_registrations: spsc::Consumer<PublicationRegistration>,
         replay_registrations: spsc::Consumer<ReplayRegistration>,
         recording_registrations: spsc::Consumer<RecordingRegistration>,
         client_id: i64,
@@ -581,6 +593,8 @@ impl Conductor {
             responses,
             registrations,
             registry: Registry::new(),
+            publication_registrations,
+            publications: PublicationRegistry::with_capacity(PUBLICATION_REGISTRY),
             replay_registrations,
             replays: ReplayRegistry::with_capacity(MAX_REPLAYS + 1),
             recording_registrations,
@@ -708,9 +722,60 @@ impl Conductor {
     }
 
     /// One cycle's work after the heartbeat: the keepalive, the subscriptions added or
-    /// gone since the last cycle, then a batch of events.
+    /// gone since the last cycle, the removes still owed, then a batch of events.
     fn duty_cycle(&mut self, now: i64) -> Result<usize, Closed> {
-        Ok(self.keepalive(now)? + self.registrations() + self.events()?)
+        Ok(self.keepalive(now)? + self.registrations() + self.send_owed() + self.events()?)
+    }
+
+    /// Sends the driver every remove that no handle can send: the handle's own found the
+    /// ring full, or the add gave up waiting and the driver has registered it since.
+    /// Until it is sent, a publication does not end for its subscribers, and a
+    /// subscription holds its publishers back. A ring that is still full leaves the
+    /// rest to a later cycle (ADR 0236).
+    fn send_owed(&mut self) -> usize {
+        let mut sent = 0;
+        loop {
+            let subscription = self.registry.owed();
+            let Some(registration_id) = subscription.or_else(|| self.publications.owed()) else {
+                return sent;
+            };
+            // Not once the client is closed: a command after its `client close` would
+            // read to the driver as a new client's first.
+            if self.shared.closed().is_some() {
+                return sent;
+            }
+            let (client_id, correlation_id) = (self.client_id, self.producer.next_correlation_id());
+            let command = if subscription.is_some() {
+                Command::RemoveSubscription {
+                    client_id,
+                    correlation_id,
+                    registration_id,
+                }
+            } else {
+                Command::RemovePublication {
+                    client_id,
+                    correlation_id,
+                    registration_id,
+                }
+            };
+            let Ok(length) = command.write(&mut self.scratch) else {
+                return sent;
+            };
+            let written = self.shared.write(
+                &mut self.producer,
+                command.command_type() as i32,
+                &self.scratch[..length],
+            );
+            if written.is_err() {
+                return sent;
+            }
+            if subscription.is_some() {
+                self.registry.sent(registration_id, correlation_id);
+            } else {
+                self.publications.forget(registration_id);
+            }
+            sent += 1;
+        }
     }
 
     /// Drops the mappings the subscriptions retired and forgets a registration whose
@@ -719,7 +784,11 @@ impl Conductor {
     /// subscriptions, replays and recordings the user's thread added: the sweeps first,
     /// so that one dropped before another was added leaves its place to it.
     fn registrations(&mut self) -> usize {
-        self.registry.sweep() + self.replays.sweep() + self.recordings.sweep() + self.admit()
+        self.registry.sweep()
+            + self.publications.sweep()
+            + self.replays.sweep()
+            + self.recordings.sweep()
+            + self.admit()
     }
 
     /// Admits every registration queued, each through [`Registry::admit`], every replay
@@ -729,6 +798,10 @@ impl Conductor {
         let mut work = 0;
         while let Some(registration) = self.registrations.poll() {
             self.registry.admit(registration);
+            work += 1;
+        }
+        while let Some(registration) = self.publication_registrations.poll() {
+            self.publications.admit(registration);
             work += 1;
         }
         while let Some(registration) = self.replay_registrations.poll() {
@@ -820,6 +893,8 @@ impl Conductor {
             let registrations = &mut self.registrations;
             let registry = &mut self.registry;
             let mut own = [&mut self.overdue, &mut self.rejected];
+            let publication_registrations = &mut self.publication_registrations;
+            let publications = &mut self.publications;
             let counters = &self.counters;
             let mut outcome = Ok(Outcome::Nothing);
             let got = self.receiver.receive(|type_id, message| {
@@ -830,17 +905,32 @@ impl Conductor {
                 }
                 // The driver's answer to a `remove subscription`, which is nobody's
                 // pending command either: its registration can be forgotten, since
-                // the driver announces nothing more for it (ADR 0179).
-                if registry.removing() {
+                // the driver announces nothing more for it (ADR 0179). And its answer
+                // to an add, whatever command the user's thread waits on by now: one
+                // that gave up is owed a remove only if the driver registered it. A
+                // `subscription ready` is taken below, by `event`.
+                while let Some(registration) = registrations.poll() {
+                    registry.admit(registration);
+                }
+                while let Some(registration) = publication_registrations.poll() {
+                    publications.admit(registration);
+                }
+                if registry.waits() || publications.waits() {
                     match Event::parse(type_id, message) {
                         Ok(Event::OperationSuccess { correlation_id }) => {
                             registry.removed(correlation_id);
                         }
+                        Ok(
+                            Event::PublicationReady { correlation_id, .. }
+                            | Event::ExclusivePublicationReady { correlation_id, .. },
+                        ) => publications.answer(correlation_id),
                         Ok(Event::Error {
                             offending_correlation_id,
                             ..
                         }) => {
                             registry.removed(offending_correlation_id);
+                            registry.refused(offending_correlation_id);
+                            publications.refused(offending_correlation_id);
                         }
                         _ => {}
                     }
@@ -1001,13 +1091,8 @@ impl Conductor {
         correlation_id: i64,
         subscriber_registration_id: i64,
     ) -> Result<(), Closed> {
-        let Some(registration) = self.registry.get(subscriber_registration_id) else {
-            return Ok(());
-        };
-        registration
-            .images
-            .offer(ImageEvent::Unavailable { correlation_id })
-            .map_err(|_| Closed::Overrun)
+        self.registry
+            .unavailable(subscriber_registration_id, correlation_id)
     }
 }
 
@@ -1174,12 +1259,12 @@ impl Registry {
             // A registration whose subscription sent `remove subscription` stays until
             // the driver has answered it (`removed`): until then the driver may
             // announce an image for it, whose record `image_available` releases. So
-            // does one whose removal could not be written, which the driver keeps
-            // until the client closes. One whose halves were dropped with no removal,
-            // an `add subscription` the driver refused, has nothing to wait for.
+            // does one whose removal could not be written, until the conductor has sent
+            // it (`owed`), and one whose add gave up, until the driver has answered.
+            // One whose halves were dropped with none of these, an `add subscription`
+            // that was never sent, has nothing to wait for.
             if self.subscriptions[index].images.peer_dropped()
-                && self.subscriptions[index].removal.load(Ordering::Acquire)
-                    == crate::subscription::NOT_REMOVED
+                && self.subscriptions[index].removal.load(Ordering::Acquire) == NOT_REMOVED
             {
                 self.subscriptions.swap_remove(index);
                 work += 1;
@@ -1242,11 +1327,58 @@ impl Registry {
         }
     }
 
-    /// Whether a registration waits for the answer to its removal.
-    pub(crate) fn removing(&self) -> bool {
+    /// Forgets the registration `registration_id` whose add the driver refused. An
+    /// `error` under the id of one that is answered is a refusal of an image, and
+    /// forgets nothing ([`Registry::refuses`]).
+    pub(crate) fn refused(&mut self, registration_id: i64) {
+        self.subscriptions.retain(|registration| {
+            registration.answered || registration.registration_id != registration_id
+        });
+    }
+
+    /// Whether a registration waits for the answer to its add or to its removal.
+    pub(crate) fn waits(&self) -> bool {
+        self.subscriptions.iter().any(|registration| {
+            !registration.answered || registration.removal.load(Ordering::Acquire) >= 0
+        })
+    }
+
+    /// A subscription whose `remove subscription` the conductor has to send.
+    pub(crate) fn owed(&self) -> Option<i64> {
         self.subscriptions
             .iter()
-            .any(|registration| registration.removal.load(Ordering::Acquire) >= 0)
+            .find(|registration| owes(&registration.removal, registration.answered))
+            .map(|registration| registration.registration_id)
+    }
+
+    /// Tells the subscription `registration_id` that its image `correlation_id` went. A
+    /// subscription whose queue is full has not polled while a queue's worth of events
+    /// came: `overrun`. One whose handle is gone, and which waits for its removal, is
+    /// told nothing: nobody would read it, and a full queue would close the client.
+    pub(crate) fn unavailable(
+        &mut self,
+        registration_id: i64,
+        correlation_id: i64,
+    ) -> Result<(), Closed> {
+        let Some(registration) = self.get(registration_id) else {
+            return Ok(());
+        };
+        if registration.images.peer_dropped() {
+            return Ok(());
+        }
+        registration
+            .images
+            .offer(ImageEvent::Unavailable { correlation_id })
+            .map_err(|_| Closed::Overrun)
+    }
+
+    /// The conductor sent the removal of `registration_id` as `correlation_id`.
+    pub(crate) fn sent(&mut self, registration_id: i64, correlation_id: i64) {
+        if let Some(registration) = self.get(registration_id) {
+            registration
+                .removal
+                .store(correlation_id, Ordering::Release);
+        }
     }
 
     /// The registration of the subscription with `registration_id`.
@@ -1259,6 +1391,99 @@ impl Registry {
     #[cfg(test)]
     fn len(&self) -> usize {
         self.subscriptions.len()
+    }
+}
+
+/// Whether the conductor has to send the remove of a registration: its handle could not,
+/// or its add gave up and the driver has answered it since.
+fn owes(removal: &AtomicI64, answered: bool) -> bool {
+    match removal.load(Ordering::Acquire) {
+        REMOVAL_NOT_SENT => true,
+        ADD_GAVE_UP => answered,
+        _ => false,
+    }
+}
+
+/// The publications one client holds or is adding, by the correlation id of the add,
+/// so that one whose handle could not send its remove, or that never had a handle, is
+/// removed all the same (`spec/client-protocol.md`, "Commands"). Bounded by
+/// [`PUBLICATION_REGISTRY`].
+pub(crate) struct PublicationRegistry {
+    publications: Vec<PublicationRegistration>,
+    capacity: usize,
+}
+
+impl PublicationRegistry {
+    pub(crate) fn with_capacity(capacity: usize) -> Self {
+        Self {
+            publications: Vec::with_capacity(capacity),
+            capacity,
+        }
+    }
+
+    /// Admits `registration`, sweeping first when the registry is full. Still full, it is
+    /// dropped and the call returns `false`; [`PUBLICATION_REGISTRY`] says what is lost.
+    pub(crate) fn admit(&mut self, registration: PublicationRegistration) -> bool {
+        if self.publications.len() >= self.capacity {
+            self.sweep();
+        }
+        if self.publications.len() >= self.capacity {
+            return false;
+        }
+        self.publications.push(registration);
+        true
+    }
+
+    /// Forgets every registration with nothing left to remove. Returns how many.
+    pub(crate) fn sweep(&mut self) -> usize {
+        let before = self.publications.len();
+        self.publications.retain(|registration| {
+            registration.removal.load(Ordering::Acquire) != NOTHING_TO_REMOVE
+        });
+        before - self.publications.len()
+    }
+
+    /// The driver has registered the add `registration_id`.
+    pub(crate) fn answer(&mut self, registration_id: i64) {
+        for registration in &mut self.publications {
+            if registration.registration_id == registration_id {
+                registration.answered = true;
+            }
+        }
+    }
+
+    /// The driver has refused the add `registration_id`, and holds nothing of it.
+    pub(crate) fn refused(&mut self, registration_id: i64) {
+        self.publications.retain(|registration| {
+            registration.answered || registration.registration_id != registration_id
+        });
+    }
+
+    /// Whether a registration waits for the answer to its add.
+    pub(crate) fn waits(&self) -> bool {
+        self.publications
+            .iter()
+            .any(|registration| !registration.answered)
+    }
+
+    /// A publication whose `remove publication` the conductor has to send.
+    pub(crate) fn owed(&self) -> Option<i64> {
+        self.publications
+            .iter()
+            .find(|registration| owes(&registration.removal, registration.answered))
+            .map(|registration| registration.registration_id)
+    }
+
+    /// The conductor sent the removal of `registration_id`: nothing follows that the
+    /// client has to read.
+    pub(crate) fn forget(&mut self, registration_id: i64) {
+        self.publications
+            .retain(|registration| registration.registration_id != registration_id);
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.publications.len()
     }
 }
 
@@ -2881,12 +3106,131 @@ mod tests {
         assert_eq!(registry.sweep(), 0);
     }
 
+    /// More images go than the queue holds, before the driver has read the removal: a
+    /// subscription whose handle is gone is told nothing and the client stays open, and
+    /// one whose handle lives and does not poll is `overrun` (work item 927).
+    #[test]
+    fn images_that_go_after_their_subscription_close_no_client() {
+        let mut registry = Registry::with_capacity(4);
+        for id in [1, 2] {
+            let (registration, side) = registration(id);
+            assert!(registry.admit(registration));
+            assert!(registry.answer(id));
+            // The queue of these tests holds two.
+            if id == 1 {
+                side.remove_unsent();
+                for image in 10..20 {
+                    assert_eq!(registry.unavailable(1, image), Ok(()), "image {image}");
+                }
+            } else {
+                assert_eq!(registry.unavailable(2, 10), Ok(()));
+                assert_eq!(registry.unavailable(2, 11), Ok(()));
+                assert_eq!(registry.unavailable(2, 12), Err(Closed::Overrun));
+                drop(side);
+            }
+        }
+    }
+
+    /// The conductor sends a remove once, for a handle that could not and for an add that
+    /// gave up, and for the second only once the driver has registered it; a refused add
+    /// is forgotten (work item 927). The registry of publications is bounded, and sweeps
+    /// before it refuses.
+    #[test]
+    fn a_remove_is_owed_when_it_was_not_sent_or_its_add_gave_up_and_was_answered() {
+        use super::PublicationRegistry;
+        use crate::publication::{NOTHING_TO_REMOVE, PublicationRegistration};
+        use crate::subscription::{ADD_GAVE_UP, NOT_REMOVED, REMOVAL_NOT_SENT};
+        // A subscription.
+        let mut registry = Registry::with_capacity(4);
+        let (unsent, unsent_side) = registration(1);
+        let (late, late_side) = registration(2);
+        let (refused, refused_side) = registration(3);
+        for registration in [unsent, late, refused] {
+            assert!(registry.admit(registration));
+        }
+        assert!(registry.waits(), "for the answers to the adds");
+        assert!(registry.answer(1));
+        assert_eq!(registry.owed(), None, "its handle lives");
+        unsent_side.remove_unsent();
+        assert_eq!(registry.owed(), Some(1));
+        registry.sent(1, 77);
+        assert_eq!(registry.owed(), None, "it is sent once");
+        assert!(registry.removed(77));
+        late_side.removal.store(ADD_GAVE_UP, Ordering::Release);
+        drop(late_side);
+        refused_side.removal.store(ADD_GAVE_UP, Ordering::Release);
+        drop(refused_side);
+        registry.sweep();
+        assert_eq!(registry.len(), 2, "both wait for the driver's answer");
+        assert_eq!(
+            registry.owed(),
+            None,
+            "the driver may not have read the add"
+        );
+        registry.refused(3);
+        assert_eq!(registry.len(), 1, "the driver holds nothing of it");
+        assert!(registry.answer(2));
+        assert_eq!(registry.owed(), Some(2));
+        registry.refused(2);
+        assert_eq!(registry.len(), 1, "an image refused is not the add refused");
+
+        // A publication, and the registry at its capacity.
+        let publication = |registration_id| {
+            let removal = Arc::new(AtomicI64::new(NOT_REMOVED));
+            let registration = PublicationRegistration {
+                registration_id,
+                removal: Arc::clone(&removal),
+                answered: false,
+            };
+            (registration, removal)
+        };
+        let mut registry = PublicationRegistry::with_capacity(3);
+        let (unsent, unsent_removal) = publication(1);
+        let (late, late_removal) = publication(2);
+        let (refused, refused_removal) = publication(3);
+        for registration in [unsent, late, refused] {
+            assert!(registry.admit(registration));
+        }
+        assert!(
+            !registry.admit(publication(4).0),
+            "full, and nothing to sweep"
+        );
+        registry.answer(1);
+        assert_eq!(registry.owed(), None, "its handle lives");
+        unsent_removal.store(REMOVAL_NOT_SENT, Ordering::Release);
+        assert_eq!(registry.owed(), Some(1));
+        registry.forget(1);
+        late_removal.store(ADD_GAVE_UP, Ordering::Release);
+        refused_removal.store(ADD_GAVE_UP, Ordering::Release);
+        assert_eq!(
+            registry.owed(),
+            None,
+            "the driver may not have read the add"
+        );
+        registry.refused(3);
+        assert_eq!(registry.len(), 1);
+        registry.answer(2);
+        assert!(!registry.waits());
+        assert_eq!(registry.owed(), Some(2));
+        registry.forget(2);
+        for id in 5..8 {
+            let (registration, removal) = publication(id);
+            assert!(registry.admit(registration));
+            removal.store(NOTHING_TO_REMOVE, Ordering::Release);
+        }
+        assert!(
+            registry.admit(publication(8).0),
+            "a full registry sweeps first"
+        );
+        assert_eq!(registry.len(), 1);
+    }
+
     /// A registration whose subscription sent `remove subscription` is kept until the
     /// driver has answered that command: until then the driver may announce an image
     /// for the subscription, and the conductor must still know the registration to
     /// store that image's release word (ADR 0179). One whose removal could not be
-    /// written is kept, since the driver keeps the subscription. Only one whose halves
-    /// went with no removal at all, an add the driver refused, is forgotten at a sweep.
+    /// written is kept until the conductor has sent it. Only one whose halves went with
+    /// no removal at all, an add that was never sent, is forgotten at a sweep.
     #[test]
     fn a_removed_subscriptions_registration_is_kept_until_the_driver_has_answered() {
         use crate::subscription::REMOVAL_NOT_SENT;
@@ -2897,12 +3241,13 @@ mod tests {
         for registration in [removed, unsent, refused] {
             assert!(registry.admit(registration));
         }
-        assert!(!registry.removing(), "none has sent a removal yet");
+        assert!(registry.answer(1) && registry.answer(2));
+        assert!(registry.waits(), "the third has no answer to its add");
         removed_side.remove(77);
         unsent_side.remove_unsent();
         drop(refused_side);
-        assert!(registry.removing(), "one waits for its answer");
-        assert_eq!(registry.sweep(), 1, "the add the driver refused, alone");
+        assert!(registry.waits());
+        assert_eq!(registry.sweep(), 1, "the add that was not sent, alone");
         assert!(registry.get(3).is_none());
         let kept = registry.get(1).expect("kept until the driver answers");
         assert!(
@@ -2923,10 +3268,10 @@ mod tests {
         assert!(registry.removed(77));
         assert!(registry.get(1).is_none());
         assert!(!registry.removed(77));
-        assert!(!registry.removing());
+        assert!(!registry.waits());
         assert!(
             registry.get(2).is_some(),
-            "the driver was never told of this one"
+            "the driver was not told of this one yet"
         );
     }
 
