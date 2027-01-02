@@ -9,7 +9,7 @@ use std::ffi::c_int;
 /// This page's version: the header's `CAVALRY_ABI_VERSION`, which
 /// `cavalry_context_init` passes to `cavalry_context_init_v` and the library compares
 /// with its own.
-pub const CAVALRY_ABI_VERSION: c_int = 8;
+pub const CAVALRY_ABI_VERSION: c_int = 9;
 /// The environment variable a context's default directory reads.
 pub const CAVALRY_DIR_ENV: &str = "CAVALRY_DIR";
 /// The images a subscription holds at most.
@@ -114,6 +114,14 @@ pub const CAVALRY_ERR_FAULT_CLOSED: c_int = 122;
 /// images since the poll before; the message says how many, the latest of the
 /// driver's codes, and what to do. The subscription and the client go on (ADR 0190).
 pub const CAVALRY_ERR_FAULT_IMAGE_REFUSED: c_int = 123;
+/// A poll stopped because an image went with messages unread, from the position that
+/// `cavalry_subscription_fault` gives; neither they nor any sent later are delivered.
+/// The subscription and the client go on: poll on (ADR 0220).
+pub const CAVALRY_ERR_FAULT_IMAGE_UNREAD: c_int = 124;
+/// A poll stopped because an image went before its end of stream was seen: all was read
+/// up to the position, and the publisher may have sent more; what came behind a gap is
+/// not delivered. The subscription and the client go on: poll on (ADR 0220).
+pub const CAVALRY_ERR_FAULT_IMAGE_END_NOT_SEEN: c_int = 125;
 /// A message longer than the publication allows; the message names the length and
 /// the limit.
 pub const CAVALRY_ERR_TOO_LONG: c_int = 130;

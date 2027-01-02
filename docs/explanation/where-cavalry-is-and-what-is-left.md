@@ -210,7 +210,7 @@ commit of ADR 0187 it does not yet name them.
 | A follower is cut off or started again | It rejoins about 10 s after the cut is mended, but for one case in which the cluster settles later ([Known limits](#known-limits-of-a-cluster)); tests over drivers | As today | Done |
 | A member takes the log slowly | It paces the whole cluster under `fc=min`; `doctor` has no finding | `doctor` names the member | After the beta |
 | A host loses power | Since 2026-11-22, held by work item 287, three pull requests on `master`: the driver cuts each recording a crash left live to what it had synced, and the member starts on its directory again (ADR 0143, ADR 0144). A test over three drivers has all three hosts lose power together. A member that lost power under a driver of an earlier version, a build of `master` before commit dfbbe930 of 2026-11-22 that no release carries, is not started on its directory, which nothing refuses: it is started on a new one, as the next row says | A check at the start | Done |
-| A member's log directory is lost | Since 2026-11-22 the member is started on a new log directory, and it comes back with no vote on what it forgot (ADR 0145). It takes a leader only once it has heard every other member, so it follows no leader that a later term deposed. Then it withholds its vote and seeks no leadership for as long as it holds its vote floor, which it clears once it has joined its leader's live log in one run with its log at or past the floor and past its leader's answer to that run, and so holds every committed entry it could have acknowledged, a new leadership term the leader's sender held back by flow control included, and an entry a late report of its earlier run commits (since 2026-11-25, ADR 0161, ADR 0163, work items 411 and 463). `cluster.vote_floor`, `cluster.floor_answer`, `cluster.vote_floors_cleared`, `cluster.votes_withheld` and `cluster.leaders_withheld` say so, and `cavalry doctor` names a member that holds a vote floor, with where its log is and whether its leader has answered it, and one that has taken no leader yet. While another member is stopped it follows no leader, and while it withholds, a cluster of three elects a leader only while both other members run. Since 2026-11-26 a member that holds nothing, its log empty and no candidate term stored, stands and votes only once every other voter has reported in its election (ADR 0174, work item 476). So two members of three whose logs are empty, both lost or one lost and the other never caught up, wait for the third, which holds the log, while it is stopped; before, they elected as a new cluster and started an empty history. Once the third runs, they withhold and it leads. A new cluster elects only once each of its members has run. `cluster.voters_unheard` and `cavalry doctor`'s `cluster-no-leader` show the wait. Tests of three members in memory hold each of these cases | The member comes back with no vote on what it forgot | Done, feature 3 |
+| A member's log directory is lost | Since 2026-11-22 the member is started on a new log directory, and it comes back with no vote on what it forgot (ADR 0145). It takes a leader only once it has heard every other member, so it follows no leader that a later term deposed. Then it withholds its vote and seeks no leadership for as long as it holds its vote floor, which it clears once it has joined its leader's live log in one run with its log at or past the floor and past its leader's answer to that run, and so holds every committed entry it could have acknowledged, a new leadership term the leader's sender held back by flow control included, and an entry a late report of its earlier run commits (since 2026-11-25, ADR 0161, ADR 0163, work items 411 and 463). `cluster.vote_floor`, `cluster.floor_answer`, `cluster.vote_floors_cleared`, `cluster.votes_withheld` and `cluster.leaders_withheld` say so, and `cavalry doctor` names a member that holds a vote floor, with where its log is and whether its leader has answered it, and one that has taken no leader yet. While another member is stopped it follows no leader, and while it withholds, a cluster of three elects a leader only while both other members run. Since 2026-11-26 a member that holds nothing, its log empty and no candidate term stored, stands and votes only once every other voter has reported in its election (ADR 0174, work item 476). Since 2027-01-02 that holds for every voter whose log is empty, whatever candidate term it stores (ADR 0229, work item 908). So two members of three whose logs are empty, both lost or one lost and the other never caught up, wait for the third, which holds the log, while it is stopped; before, they elected as a new cluster and started an empty history. Once the third runs, they withhold and it leads. A new cluster elects only once each of its members has run. `cluster.voters_unheard` and `cavalry doctor`'s `cluster-no-leader` show the wait. Tests of three members in memory hold each of these cases | The member comes back with no vote on what it forgot | Done, feature 3 |
 | Members are started with different members strings | Three rules that no member checks (ADR 0134) | Members tell each other, and `doctor` names the one | After the beta; `spec/cluster.md`, "Changing a standby's mark", states the rules, and [Promote a standby to a voter](../how-to/promote-a-standby.md) is the procedure that keeps them |
 | One member id is run on two hosts with different logs | Found on 2026-11-25 (work item 470): a second run on one host is refused, but two hosts that each hold the address of the member's endpoints can both run it, and no member checks that. A committed entry can then be lost | Refused, with a counter and a `doctor` finding | After the beta; `spec/cluster.md`, "A member's start", states the rule, one host and one log directory at a time ([ADR 0173](../decisions/0173-state-that-a-member-id-runs-on-one-host-and-one-log-directory-at-a-time.md)), and the prerequisites of [Run a cluster of three members](../how-to/run-a-cluster.md) give the steps |
 | A member is lost after the logs were purged | It cannot be replaced: no member starts from a peer's snapshot | Replaced on a new host while the cluster runs | After the beta |
@@ -224,14 +224,14 @@ soak.
 ### Known limits of a cluster
 
 The table above has what the cluster does at each fault. These limits are beside it. They
-are the main ones found by 2027-01-01, and the list is not complete. Most of them say one
+are the main ones found by 2027-01-02, and the list is not complete. Most of them say one
 thing: the elections of 0.1.0 are not yet robust under faults. After some losses, restarts
 and cuts, a cluster can stay without a leader for a minute or longer, or until an operator
-acts, and in some cases no step is known. None of them delivers a message wrongly, and in no
-case tried of these limits did the cluster itself lose a committed entry. One of them names
-the cuts of a member's log, made by hand, after which it can. They were found in the code of
-0.1.0 before its release, and work items 807, 808, 824, 847, 850, 851 and 862 have the
-evidence. The first two were known on 2026-12-31, and the others were found on 2027-01-01.
+acts, and in some cases no step is known. Some of them can lose a committed entry, or leave
+a member with entries that the cluster does not have, and each of those says so. They were
+found in the code of 0.1.0 before its release, and work items 807, 808, 824, 847, 850, 851,
+862, 899 and 908 have the evidence. The first two were known on 2026-12-31, and the others were
+found on 2027-01-01 and 2027-01-02.
 
 - **A leader whose log directory has no room stays leader, and the cluster commits
   nothing until you stop that member.**
@@ -341,6 +341,58 @@ evidence. The first two were known on 2026-12-31, and the others were found on 2
   answered. A service started after its member avoids the wait. It does not come after a
   stop with `SIGTERM`, nor when the leader alone is back at once: the others then elect
   another member, in about 11 s.
+- **After a quorum has lost its logs, a member that kept its own can differ for good.** The
+  committed entries that only the lost logs held are gone from the cluster. Once
+  every voter that knew a term has lost its log directory, the term can be led a second time,
+  and its positions are written again. A standby that kept its log follows the new leader and
+  keeps the old entries, and no counter says so once the leader's log is the longer one. Ten
+  runs in memory show it. Promoted to a voter, such a standby has the cluster lose
+  entries committed since. A lost log directory that is found again does the same, when its
+  member is started on it after a leader was elected without it. Once a voter was started on an
+  empty directory since the loss, 0.1.0 has no way to bring those entries back that was shown
+  to be safe. By reading, a client cannot tell a late reply of the first leader from one of
+  the second. [After a quorum has lost its log
+  directories](../how-to/run-a-cluster.md#after-a-quorum-has-lost-its-log-directories) says how
+  the cluster runs again, and what never to do. [ADR
+  0227](../decisions/0227-count-a-members-report-and-not-its-log-toward-a-commit.md) has the
+  reason. Work item 909 is to mend it.
+- **After a voter lost its log, a late message can still cost a committed entry.** The
+  voter with the empty log counts what each other voter says of its log. Such a report can
+  be older than an entry that its sender holds now. A leader without that entry can then
+  be elected, and other entries are written over committed ones, while a member that holds
+  them kept its log. So 0.1.0 does not show that a cluster keeps every committed entry
+  once a voter has lost its log directory. The cases known are these, and the list is not
+  known to be whole.
+
+  With three voters, one lost log is enough, where the report is read late. It takes a
+  network, or a sender, that holds the report until the voter has come back. With five
+  voters, two lost logs are enough, and nothing has to be read late: the voter counts what
+  it read for as long as its election lasts, and a partition at that time keeps the newer
+  report from it. Where several voters lost their logs, a late vote, commit position or
+  new leadership term can do the same.
+
+  It was shown in a cluster in memory, and where a message is read late it was put in its
+  place by hand. Runs on drivers, with the transport alone and no cluster, have shown that
+  a member's new run can read what a peer wrote before that run began, where the peer's
+  sender held it back or the peer's setup frame came late.
+
+  What shows it: a member that holds the entries and ran on refuses the new leader's cut,
+  and `cluster.truncations_refused` rises on it. Do not start that member again, since it
+  then cuts them, and copy its log directory. Nothing else shows it. Keep each member's
+  log directory on storage that outlives its host, so that no voter loses its log. If one
+  does, stop no other member until it has caught up. Work item 908 is to close this, and
+  work item 913 is to have the searches find it: today they cannot.
+- **A member that catches up does not check which leader's replay it reads.** By reading, and
+  not by a run, it can take the replay of a leader that was deposed meanwhile, and hold that
+  leader's entries as the new leader's. It needs the old leader's process to have stood still
+  with the replay begun, and the member to start again within seconds. No log has to be lost
+  for it. Work item 912 is to show it or to rule it out.
+- **No member checks which members string the others run with.** While you change a standby's
+  mark, a voter that loses its log directory has to be started with the right one of the two
+  strings. With the wrong one the cluster can lose a committed entry, and nothing says so.
+  [Promote a
+  standby](../how-to/promote-a-standby.md#if-a-voter-loses-its-log-directory-during-the-change)
+  has the choice.
 - **A cluster does not pass over a message that a client sent twice.** A missing
   answer does not say that the message is not in the log: in the run above, 1,534
   messages were in it and had no answer. A program that sends a message again sends it

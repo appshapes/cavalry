@@ -2925,10 +2925,10 @@ struct Counters {
     /// leader's live log with its log at or past the floor (ADR 0145, ADR 0161), and
     /// past an answer of its leader's to its present run (ADR 0163).
     vote_floor: Stored,
-    /// `cluster.voters_unheard`: while the member holds nothing, its log empty and no
-    /// candidate term stored, the voters it has not heard report in its present
-    /// election, and 0 for any other member, stored each cycle; such a member stands and
-    /// votes only once it is 0 (work item 476).
+    /// `cluster.voters_unheard`: while the member's log is empty, the voters it has not
+    /// heard report in its present election, and 0 for a member whose log holds
+    /// anything, stored each cycle; a member whose log is empty stands and votes only
+    /// once it is 0 (work items 476 and 908).
     voters_unheard: Stored,
     /// `cluster.floor_answer`: the lowest log position of the floor answers the member
     /// took since it stored its vote floor, in this run, −1 for none, stored each cycle
@@ -4128,7 +4128,8 @@ impl ConsensusModule {
         self.core.append_position()
     }
 
-    /// The commit position this member knows, which never falls.
+    /// The commit position this member knows. It falls in one case alone: to the end of
+    /// the member's log, as the member begins to lead a term or takes a leader (ADR 0225).
     pub fn commit_position(&self) -> i64 {
         self.core.commit_position()
     }

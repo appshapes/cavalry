@@ -30,8 +30,8 @@ use cavalry_proto::cluster::{
 };
 use cavalry_shm::counters::CounterId;
 use cavalry_shm::counters::generated::{
-    CLUSTER_BALLOTS_LOST, CLUSTER_CANDIDACIES, CLUSTER_CATCHUPS, CLUSTER_ELECTION_STEPS,
-    CLUSTER_ELECTIONS, CLUSTER_ELECTIONS_CLOSED, CLUSTER_ELECTIONS_FAILED,
+    CLUSTER_BALLOTS_LOST, CLUSTER_CANDIDACIES, CLUSTER_CATCHUPS, CLUSTER_COMMITTED_BYTES_GIVEN_UP,
+    CLUSTER_ELECTION_STEPS, CLUSTER_ELECTIONS, CLUSTER_ELECTIONS_CLOSED, CLUSTER_ELECTIONS_FAILED,
     CLUSTER_FLOOR_ANSWERS_IGNORED, CLUSTER_FLOOR_ANSWERS_SENT, CLUSTER_HIGHER_TERMS_SEEN,
     CLUSTER_JOIN_POSITION_MISMATCHES, CLUSTER_LEADER_HEARTBEAT_TIMEOUTS,
     CLUSTER_LEADER_QUORUM_LOSSES, CLUSTER_LEADER_STEP_DOWNS, CLUSTER_LEADERS_WITHHELD,
@@ -665,13 +665,13 @@ pub struct Counts {
     /// vote, and the member's own does not (ADR 0134).
     pub standby_vote_requests: u64,
     /// `cluster.votes_withheld`: a request vote the member answered with nothing
-    /// because it withholds its vote, its log empty beside a member that holds one, or
-    /// holding nothing, its log empty and no candidate term stored (work item 476), or a
-    /// vote floor held, and not every voter had reported a log the candidate's is at
-    /// least, or a voter other than the candidate had named the request's term or a
-    /// later one (ADR 0145, ADR 0161). A member that holds nothing and answers with
-    /// nothing only because a voter has not reported, no log heard and no floor held,
-    /// counts nothing here: `cluster.voters_unheard` shows that wait (ADR 0174).
+    /// because it withholds its vote, its log empty beside a member that holds one or
+    /// while a voter has not reported (ADR 0229), or a vote floor held, and not every
+    /// voter had reported a log the candidate's is at least, or a voter other than the
+    /// candidate had named the request's term or a later one (ADR 0145, ADR 0161). A
+    /// member whose log is empty and that answers with nothing only because a voter has
+    /// not reported, no log heard and no floor held, counts nothing here:
+    /// `cluster.voters_unheard` shows that wait (ADR 0174).
     pub votes_withheld: u64,
     /// `cluster.leaders_withheld`: a new leadership term the member, a voter with its
     /// log empty, ignored where it would otherwise have taken the sender as its leader:
@@ -693,11 +693,15 @@ pub struct Counts {
     /// `cluster.floor_answers_ignored`: a floor answer the member read and did not
     /// take, one that was not for its present run with its leader (ADR 0163).
     pub floor_answers_ignored: u64,
+    /// `cluster.committed_bytes_given_up`: the bytes between the end of this member's log
+    /// and the highest commit position a leader had told it, as it began to lead a term:
+    /// committed entries that the cluster goes on without (ADR 0225).
+    pub committed_bytes_given_up: u64,
 }
 
 impl Counts {
     /// How many counts a member keeps: one counter of `counters.toml` each.
-    pub const LEN: usize = 29;
+    pub const LEN: usize = 30;
 
     /// Each count with the id of its counter in `counters.toml`, the constant
     /// `cavalry-shm` generates from it: what the consensus module stores, each as a
@@ -758,6 +762,10 @@ impl Counts {
             (CLUSTER_VOTE_FLOORS_CLEARED, self.vote_floors_cleared),
             (CLUSTER_FLOOR_ANSWERS_SENT, self.floor_answers_sent),
             (CLUSTER_FLOOR_ANSWERS_IGNORED, self.floor_answers_ignored),
+            (
+                CLUSTER_COMMITTED_BYTES_GIVEN_UP,
+                self.committed_bytes_given_up,
+            ),
         ]
     }
 }
@@ -1383,7 +1391,9 @@ impl Consensus {
     }
 
     /// The commit position this member knows: on the leader the position a quorum has
-    /// appended, on a follower the one its leader told it. It never falls.
+    /// appended, on a follower the one its leader told it. It falls in one case alone: to
+    /// the member's append position, as it begins to lead a term or takes a leader (ADR
+    /// 0225).
     pub fn commit_position(&self) -> i64 {
         self.commit_position
     }
@@ -1809,6 +1819,7 @@ impl Consensus {
                         self.role = Role::Follower;
                         self.log_session_id = log_session_id;
                         self.leader_log_position = log_position;
+                        self.forget_commits_past_the_log();
                         self.leader_word(clock, log_position, commit_position);
                         self.step(ElectionState::FollowerReplay, clock);
                         Ok(())
@@ -1839,6 +1850,7 @@ impl Consensus {
                         self.role = Role::Follower;
                         self.log_session_id = log_session_id;
                         self.leader_log_position = log_position;
+                        self.forget_commits_past_the_log();
                         self.leader_word(clock, log_position, commit_position);
                         self.replication = Some(Replication {
                             stop: action.stop_position,
@@ -2130,6 +2142,28 @@ impl Consensus {
         )
     }
 
+    /// A commit position above the end of this member's log, which a leader told it while
+    /// it held less, goes as the member leads a term or takes a leader: the commit
+    /// position becomes the end of its log (`spec/cluster.md`, "The commit position";
+    /// ADR 0225). Where a quorum still holds the entries above its end, the leader it
+    /// takes has them and tells their position again. Where none does they are gone, and
+    /// the old number would call new entries committed that no quorum holds.
+    fn forget_commits_past_the_log(&mut self) {
+        self.commit_position = self.commit_position.min(self.append_position);
+    }
+
+    /// As [`Consensus::forget_commits_past_the_log`], for a member that leads from here:
+    /// its log is the cluster's, so the committed entries that it knows of and does not
+    /// hold are given up. Their bytes are counted.
+    fn give_up_commits_past_the_log(&mut self) {
+        let given_up = self.commit_position.saturating_sub(self.append_position);
+        self.counts.committed_bytes_given_up = self
+            .counts
+            .committed_bytes_given_up
+            .saturating_add(u64::try_from(given_up).unwrap_or(0));
+        self.forget_commits_past_the_log();
+    }
+
     fn leader_word(&mut self, clock: Clock, log_position: i64, commit_position: i64) {
         self.last_leader_word_ns = clock.now_ns;
         self.leader_log_position = self.leader_log_position.max(log_position);
@@ -2302,11 +2336,11 @@ impl Consensus {
             term: request.log_leadership_term_id,
             position: request.log_position,
         };
-        // A member that holds nothing, its log empty and no candidate term stored, votes
-        // by that one case even when it does not withhold, in a cluster of empty logs
-        // once every voter has reported: the term condition keeps it from a second vote
-        // in a term it voted in before it lost its log (work item 476; ADR 0174).
-        if self.withholds(Some(candidate_log)) || self.holds_nothing() {
+        // A member whose log is empty votes by that one case even when it does not
+        // withhold, in a cluster of empty logs once every voter has reported: the term
+        // condition keeps it from a second vote in a term it voted in before it lost its
+        // log (work items 476 and 908; ADR 0174, ADR 0229).
+        if self.withholds(Some(candidate_log)) || self.log_empty() {
             let mut reports = self.reports(self.own_report());
             if let Some(slot) = self
                 .other(candidate_member_id)
@@ -2327,7 +2361,7 @@ impl Consensus {
                 )
             });
             if !withheld_vote(self.count, &reports, candidate_log) || !fresh {
-                // A member that holds nothing and waits for a voter it has not heard,
+                // A member whose log is empty and that waits for a voter it has not heard,
                 // with no log heard and no floor held, answers with nothing and counts
                 // nothing: `cluster.voters_unheard` shows that wait, and
                 // `cluster.votes_withheld` the refusals that keep a committed entry, or
@@ -2335,7 +2369,7 @@ impl Consensus {
                 // the case itself, the candidate's request taken as its report: a
                 // refusal by the term condition is counted, though the candidate has
                 // sent no report of its own.
-                let waiting = self.holds_nothing()
+                let waiting = self.log_empty()
                     && self.vote_floor < 0
                     && !self.log_heard(Some(candidate_log))
                     && self.other(candidate_member_id).is_some_and(|candidate| {
@@ -2748,23 +2782,22 @@ impl Consensus {
     /// Whether this member withholds its vote and its candidacy (`spec/cluster.md`,
     /// "A member that lost its log"; ADR 0145): its log empty while a member's report
     /// in this election, or `candidate`, the log of a request it answers, holds a log,
-    /// or, while it holds no candidate term either, while a voter has not reported in
-    /// this election (work item 476); or a vote floor held, which it clears once it has
-    /// joined a leader's live log in this run with its append position at or past the
-    /// floor and at or past a floor answer (ADR 0161, ADR 0163). A member that holds
-    /// nothing votes by the one guarded case whether it withholds or not.
+    /// or while a voter has not reported in this election, whatever candidate term it
+    /// stores (work items 476 and 908; ADR 0229); or a vote floor held, which it clears
+    /// once it has joined a leader's live log in this run with its append position at or
+    /// past the floor and at or past a floor answer (ADR 0161, ADR 0163). A member whose
+    /// log is empty votes by the one guarded case whether it withholds or not.
     fn withholds(&self, candidate: Option<LogReport>) -> bool {
         let log_heard = self.log_heard(candidate);
         // Every other voter of the members string has reported in this election: until
-        // then a member that holds nothing, its log empty and no candidate term stored,
-        // withholds too, since a candidate it voted for before it lost its log names
-        // that term only in a report (work item 476).
+        // then a member whose log is empty withholds too. A voter that still holds an
+        // entry the member acknowledged before it lost its log, or that it voted for,
+        // shows it only in a report (work items 476 and 908).
         withholds(
             self.own_report(),
             self.vote_floor,
             log_heard,
             self.unheard_voters() == 0,
-            self.candidate_term,
         )
     }
 
@@ -2868,12 +2901,13 @@ impl Consensus {
         self.answered_term = answer.leadership_term_id;
     }
 
-    /// The voters of this member's members string, other than itself, that it has not
-    /// heard report in its present election: 0 once each has. A member whose log is
-    /// empty, beside members whose logs are empty too, stands and votes only once this
-    /// is 0 (`spec/cluster.md`, "A member that lost its log"; work item 476).
+    /// While this member's log is empty, the voters of its members string, other than
+    /// itself, that it has not heard report in its present election: 0 once each has, and
+    /// 0 for a member whose log holds anything. A member whose log is empty stands and
+    /// votes only once this is 0 (`spec/cluster.md`, "A member that lost its log"; work
+    /// items 476 and 908).
     pub fn voters_unheard(&self) -> i64 {
-        if !self.holds_nothing() {
+        if !self.log_empty() {
             return 0;
         }
         i64::try_from(self.unheard_voters()).unwrap_or(i64::MAX)
@@ -2915,17 +2949,6 @@ impl Consensus {
             .enumerate()
             .filter(|&(index, peer)| index != self.own && !peer.reported)
             .count()
-    }
-
-    /// Whether this member holds nothing: its log empty and no candidate term stored, as
-    /// a member whose log directory was lost, or a new cluster's member that has not
-    /// voted, holds none. Such a member may have voted before it lost its directory and
-    /// forgotten it, so it stands and votes only once every voter has reported, and then
-    /// by the one guarded case (work item 476). A member that holds a candidate term
-    /// holds one at or above every term it could have voted in, and votes only in a
-    /// term above it (ADR 0174).
-    fn holds_nothing(&self) -> bool {
-        self.log_empty() && self.candidate_term < 0
     }
 
     /// The vote floor this member holds, −1 for none: the end of the log of the leader
@@ -3134,6 +3157,7 @@ impl Consensus {
         self.log_term = self.candidate_term;
         self.term = self.candidate_term;
         self.term_base = self.append_position;
+        self.give_up_commits_past_the_log();
         self.leader_id = self.member_id();
         self.led_from_start = self.startup;
         // Init gave up the log of any term this member led before, so `log` is `None`
@@ -3167,6 +3191,7 @@ impl Consensus {
         self.log_term = term;
         self.term = term;
         self.term_base = self.append_position;
+        self.give_up_commits_past_the_log();
         self.leader_id = self.member_id();
         self.led_from_start = self.startup;
         // No log is held here, as in `lead_elected`: init gave up the log of any term

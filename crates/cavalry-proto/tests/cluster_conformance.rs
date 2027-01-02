@@ -711,7 +711,6 @@ fn arithmetic_vector(name: &str, vector: &Value) {
                 int(inputs, "vote_floor"),
                 heard,
                 reported,
-                int(inputs, "candidate_term"),
             )})
         }
         "clears-vote-floor" => {

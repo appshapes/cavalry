@@ -55,6 +55,14 @@ nomination delay. A member built before the amendment votes and stands there as 
 did, and nothing a member sends tells the two builds apart, so a new cluster is started
 with members of one build.
 
+Version 3 is amended a second time, with no version moved (work item 908; ADR 0229). Every
+member whose log is empty now waits for every voter, whatever candidate term it stores:
+before, one that stored a candidate term waited for none. And a voter that loses its log
+directory while a running voter is made a standby is started with the older members string
+first ("Changing a standby's mark", rule 3). It changes no message and no layout, and
+nothing that a reader accepts. A member built before the amendment stands and votes as it
+did, so what the amendment keeps, it keeps once every voter is of a build that has it.
+
 ## Members and streams
 
 A cluster is a members string, the same string on every member and every client,
@@ -194,7 +202,8 @@ holds; a member that records an image from its join position holds every positio
 from there.
 
 A leadership term is the span of the log one leader writes. Its leadership term id is
-an `i64` from 0 upward, one more than the term before it, never reused; −1 is no term.
+an `i64` from 0 upward, one more than the term before it, and used once but in the case of
+"A term that is led again", below; −1 is no term.
 The term base log position is the position at which the term's first entry, its new
 leadership term event, begins. The log leadership term id of a member is the highest
 term in its record of recorded terms, −1 for none, which is not the term of its last
@@ -237,7 +246,10 @@ append position is the end
 of the contiguous span its recordings hold, as "The log" defines it, never a
 recording's position beyond a hole; the commit position is the position the leader has
 found a quorum has appended ("Roles and the election"). An entry at or below the
-commit position is committed and never changes; an entry above it may be truncated by
+commit position is committed and never changes, unless every voter that holds it loses its
+log ("A term that is led again", below), or a voter's log was cut at its end and its start
+does not miss it, or a message is late ("What a late
+message can do"); an entry above it may be truncated by
 the next leader, and the service reads nothing above it ("The service").
 
 The entries, each a template of this page:
@@ -949,27 +961,68 @@ term it was reported for and the time it arrived, its own among them, set to its
 append position and term on every duty cycle. A member is active while its last
 append position is younger than the leader heartbeat timeout: the position it last
 reported, in an append position or in a canvass position, which carries its append
-position too, so that either keeps it active (ADR 0083). A member counts toward
-the quorum position only when it is active, its last report was for the leader's
-term, and the position is at or past the leader's term base log position: a position
-below the base, a canvass position for an older term and an append position for an
-older term count for nothing, since a member whose highest recorded term is older may
-vote for a log that lacks what the leader would commit, Raft's rule that a leader
-commits no older term's entries by counting replicas (ADR
-0058). The quorum position is the quorum-th highest position among the members that
-count, 0 when fewer than a quorum count; the commit position is the lesser of the
-quorum position and the leader's own append position, and it never falls: during an
-election it stays where it was until a quorum has recorded the leader's term, and
-then it becomes the term base log position. The `commit-position` vectors pin the
-count. The leader sends commit position to every follower when it rises and, as its
-heartbeat, when the leader heartbeat interval has passed since the last. A follower
-that has had no commit position or new leadership term from its leader for the leader
-heartbeat timeout holds an election; a leader whose active members fall below a quorum
-holds one too, counted in `cluster.leader_quorum_losses`. A follower whose image of its leader's
-log is no longer available (`spec/client-protocol.md`, "Events", unavailable image)
-holds one as well, counted in `cluster.log_images_lost`: it can append nothing more
-from an image it does not have, and the image it joins after is checked where it
-joins (state 15).
+position too, so that either keeps it active (ADR 0083). A member counts toward the
+quorum position only when it is active, its last report was for the leader's term,
+and the position is at or past the leader's term base log position: a position below
+the base, a canvass position for an older term and an append position for an older
+term count for nothing, since a member whose highest recorded term is older may vote
+for a log that lacks what the leader would commit, Raft's rule that a leader commits
+no older term's entries by counting replicas (ADR 0058). The leader counts the report
+and not the log: a member that reported a position and then lost its log counts at
+that position until the leader reads its next report or the last one is as old as the
+leader heartbeat timeout. So an entry can be called committed while fewer logs than a
+quorum hold it, and while a voter that holds it keeps its log, what is to keep the entry
+is that such a member withholds its vote ("A member that lost its log"; ADRs 0145 and
+0227). It does not keep it where a message is late ("What a late message can
+do"). A member whose log was truncated at its end, which its start does not miss, does
+not withhold. The quorum position is the quorum-th highest position among the members
+that count, 0 when fewer than a quorum count; the commit position is the lesser of the
+quorum position and the leader's own append position, and it does not fall but in the
+one case below: during an election it stays where it was until a
+quorum has recorded the leader's term, and then it becomes the term base log
+position. The `commit-position` vectors pin the count. The leader sends commit
+position to every follower when it rises and, as its heartbeat, when the leader
+heartbeat interval has passed since the last. A follower that has had no commit
+position or new leadership term from its leader for the leader heartbeat timeout
+holds an election; a leader whose active members fall below a quorum holds one too,
+counted in `cluster.leader_quorum_losses`. A follower whose image of its leader's log
+is no longer available (`spec/client-protocol.md`, "Events", unavailable image) holds
+one as well, counted in `cluster.log_images_lost`: it can append nothing more from an
+image it does not have, and the image it joins after is checked where it joins (state
+15).
+
+**A term that is led again.** A member's log directory holds the terms it knows as well as
+its log ("The log"). When every voter that stored a term loses its log directory, no voter
+knows of the term any more. A member that never heard of it can then stand in it, and lead
+it a second time (ADR 0227). What the first leader of the term had committed is gone from
+the voters with their logs. The second leader writes other entries at the same positions, under
+the same leadership term id, so a term and a position no longer name one entry. Three
+things follow:
+
+- A member that kept entries of the first leadership, as a standby can, takes the second
+  leader, truncates nothing and appends after what it has. Its log then differs from the
+  leader's, and no counter says so. A log directory that was lost and is found again is such
+  a log too. So neither is started beside the second leader: that member starts on an empty
+  log directory.
+- A client cannot tell a late reply of the first leader from a reply of the second. What
+  "Replies" says of a stale reply holds between two terms, and not within this one.
+- A cluster session id can be given again. A new leader goes on after the last id in its log,
+  and the session open events of the first leadership are gone from it.
+
+**A commit position past a member's log.** A leader tells its commit position to a
+follower that holds less, as one that is catching up does. Such a member goes on from
+that position only while it follows the leader that told it. As it begins to lead a
+term, and as it takes a leader, going to follower replay or to follower log
+replication, its commit position becomes the lesser of that position and its own
+append position, before it reads the position that the new leader names (ADR 0225).
+Where a quorum still holds the entries above its end, the leader it takes holds them,
+and tells their position again. Where none does, they are gone, and so is their
+position: the entries written there next are committed as any are. A member that
+begins to lead adds the bytes by which the position fell to
+`cluster.committed_bytes_given_up`, since no voter that took part in its election
+held those entries. That is the least that is gone: what was committed after the last
+position the member was told is not in it, so 0 does not show that nothing is gone. A
+follower counts nothing: its leader can hold them.
 
 **Logs compared.** One log is at least another when its log leadership term id, the
 highest term in its record, is higher, or equal with a log position at least the other's: the
@@ -1112,9 +1165,12 @@ told to truncate before then, it cuts nothing, and the leader's next new
 leadership term tells it again ("The service"; ADR 0103). A truncation is counted in
 `cluster.log_truncations`. A reader that knows a commit position above the position
 it is told to truncate to truncates nothing and fails its election, counted in
-`cluster.truncations_refused` and `cluster.elections_failed`: a committed entry is
-never truncated, and a leader that holds what was committed names no such position
-(ADR 0083). A truncation whose command or write faults leaves the member's recordings,
+`cluster.truncations_refused` and `cluster.elections_failed`: a leader that holds what
+was committed names no such position (ADR 0083). A member holds that position in memory
+alone. So after a start it refuses no cut until a leader has told it one. Where a late
+message had a leader elected without a committed entry, or the new leadership term is
+late itself, it can then cut a committed entry ("What a late message can do").
+A truncation whose command or write faults leaves the member's recordings,
 its log recordings file and its record of terms cut as far as its steps went, and the
 end of the log it reports as it was: the member **owes** that truncation, keeps its
 position in memory alone, counted once in `cluster.truncations_faulted` with the
@@ -1231,7 +1287,8 @@ position.
 its append position, the term base log position, and the term's session messages and
 events follow. A term's entries above the commit position at the time its leader was
 lost may be truncated by the next leader, as new leadership term's rules say; a
-committed entry is never truncated, since a quorum of members that have recorded the
+committed entry is never truncated, but where a message is late ("What a late message
+can do"), since a quorum of members that have recorded the
 leader's term holds it, each counted toward the commit only once it recorded the
 term ("The commit position"), and no candidate whose log is behind such a voter's, by
 the highest term in the record and then by position, gets that voter's vote. A session message in a truncated entry is lost, and so is
@@ -1324,9 +1381,27 @@ them.
    operator who cannot reach a member's host does not know that its process has
    ended, and makes sure of it before a change counts that member out.
 3. No member is started with an older string than the newest that a member of the
-   cluster was started with. The rule reaches a member when it is started. A
-   member that runs on through a change, unheard, is never started and is rule
-   2's.
+   cluster was started with, but in the one case below. The rule reaches a member
+   when it is started. A member that runs on through a change, unheard, is never
+   started and is rule 2's.
+
+The one case: a change makes a voter that still runs a standby, and another voter loses
+its log directory before the change is complete. That other voter is started on its new
+log directory with the older string, and with the new one once its election is closed
+behind a leader and it holds no vote floor ("A member that lost its log"). A voter whose
+log is empty waits for the report of every voter that its own string names, and the new
+string does not name the member that becomes a standby. That member can be the one that
+still holds what the two of them committed, and with the new string the emptied voter
+would elect a leader without it. The older string names it, and every voter of the new
+one. The two strings stay one mark apart, since a change is not complete while a member
+runs with the older string (rule 2). In every other change the emptied voter is started
+with the new string (ADR 0229). A promotion's new string names every voter of both
+strings, and the older one does not name the promoted member, which can have been counted.
+And when the voter that becomes a standby does not run again, a voter with an empty log
+and the older string would wait for it for ever.
+The voter that becomes a standby is started with the older string too while the members
+elect no leader without it: with the new string it cannot lead, and it can be the only
+member that still holds what was committed.
 
 `cluster.voters` holds which members a member's own string gives a vote, and
 `cluster.standby` whether it marks the member itself, so that which string each
@@ -1367,29 +1442,39 @@ which the `withheld-vote` and `votes-in-term` vectors pin, the voters alone give
 
 - Its log is empty, log leadership term id −1 at position 0, while a member's report
   in this election, or the request it answers, holds a log, log leadership term id 0
-  or more or a position above 0; or, while its record of terms holds no candidate
-  term either, while a voter of its members string other than itself has not reported
-  in this election.
+  or more or a position above 0; or while a voter of its members string other than
+  itself has not reported in this election, whatever candidate term the member stores.
 - It holds a vote floor.
 
-So a member that holds nothing, its log empty and no candidate term stored, beside
-members whose logs are empty too, a member of a new cluster before its first vote or
-one that lost its log in the new cluster's first ballot, stands and votes only once
-every voter has reported in this election, and it votes then by the one case above,
-whether it withholds or not (work item 476; ADR 0174). When it stands, it takes the
-term above each term a member named in this election, where that is above candidate
-term + 1 (state 2), so that the vote it gives itself keeps the same term condition:
-a term it voted in before it lost its log is one a voter it heard named. A member
-whose log is empty and that holds a candidate term kept its record of terms, and with
-it every vote it cast, or stored the term while it held nothing: standing above each
+So a member whose log is empty stands and votes only once every other voter of its
+members string has reported in this election, and it votes then by the one case above,
+whether it withholds or not (work items 476 and 908; ADR 0174, ADR 0229). That holds for
+a member of a new cluster, for one that lost its log directory, and for either once it
+has stored a candidate term. A candidate term says which votes the member cast since it
+had this log directory. It does not say that the member never lost another one, with
+entries it had acknowledged. Only the log of a voter that holds them shows that, and an
+election begins with no report heard. Without the rule, one log lost is enough: of three
+voters, two with empty logs hear the third, which alone still holds the committed
+entries, and store a candidate term. They start again while the third is stopped, hear no
+log, elect a leader between them, and it writes other entries at the same positions. The
+member waits for every voter and not for every member: a standby is counted toward no
+commit, and one that is stopped for good would hold the cluster for good. So entries that
+a standby alone still holds are not waited for.
+
+When a member that holds nothing, its log empty and no candidate term stored, stands, it
+takes the term above each term a member named in this election, where that is above
+candidate term + 1 (state 2), so that the vote it gives itself keeps the same term
+condition: a term it voted in before it lost its log is one a voter it heard named. A
+member whose log is empty and that holds a candidate term kept its record of terms, and
+with it every vote it cast, or stored the term while it held nothing: standing above each
 term named, or voting by the one case above, in which every voter but the candidate
 named a lower term. Each way its candidate term is at or above every term it could
-have voted in, and a member votes only in a term above its candidate term, so it is
-not held back so: when a new cluster's first leader stops before its new leadership
-term reaches the other two, and both voted in its election, the two elect again, as
-before, since each heard every voter in that election. A member that holds nothing
-and has not heard that leader in its present election waits for it to run again
-("What it costs"). Without the rule, a member
+have voted in, so it stands in candidate term + 1. When a new cluster's first leader
+stops before its new leadership term reaches the other two, and both voted in its
+election, the two elect again while that election lasts, since each heard every voter in
+it. One that began another election since, or was started again, waits for the stopped
+leader to run again
+("What it costs"). The rule keeps one leader to a term as well. Without it, a member
 that voted for one candidate in the cluster's first ballot and lost its log before
 the term's first entry would vote for a second candidate of that term, since no log
 is heard, and the two would lead one term. Under the rule, every report such a
@@ -1397,22 +1482,23 @@ member counts names a term at least the one it voted in, if the voter is the
 candidate it voted for: it read that candidate's request before it lost its log, so
 every frame of that candidate's stream written before the request was
 sent before it, and of those, a datagram still on its way at the start is dropped
-below the new image ("What the second case rests on"). A frame held back to the new
-image was written after the request, so after the candidate stored the term. A vote
-a voter cast for a candidacy of the member's earlier run in a term, held by the
+below the new image ("What the second case rests on"), unless the setup frame that
+makes the image is late itself ("What a late message can do"). A frame held back to
+the new image was written after the request, so after the candidate stored the term. A
+vote a voter cast for a candidacy of the member's earlier run in a term, held by the
 voter's sender and sent to the new run, is counted by a ballot of the new run only if
-the earlier run never led that term. Had it led the term, it read another voter's
-vote in it, every frame of that voter the new run reads was written after that vote
-and names the term or a later one, and the new run stands above it. Had it not, every
-vote counted for the member in the term was given to it, so no other candidate can
-lead the term while only this member has lost its log. A vote that named the run it
-answers would make the argument unneeded (work item 500). The
-cost is the start of a new cluster: it elects its first leader only once each of its
-members has run, and two members that run while the third has never started wait
-for it, with no bound (`cluster-no-leader` in `cavalry doctor` says how many voters
-the member has not heard, from `cluster.voters_unheard`, and to start them). An election
-with a quorum alone, once the startup canvass timeout passes, rests on a member's state
-being kept, so this page keeps that timeout for a member whose log is not empty.
+the earlier run never led that term. Had it led the term, it read another voter's vote
+in it, every frame of that voter the new run reads was written after that vote and
+names the term or a later one, and the new run stands above it. Had it not, every vote
+counted for the member in the term was given to it, so no other candidate can lead the
+term while only this member has lost its log. A vote that named the run it answers
+would make the argument unneeded (work item 500). The cost is the start of a new
+cluster: it elects its first leader only once each of its members has run, and two
+members that run while the third has never started wait for it, with no bound
+(`cluster-no-leader` in `cavalry doctor` says how many voters the member has not
+heard, from `cluster.voters_unheard`, and to start them). An election with a quorum
+alone, once the startup canvass timeout passes, rests on a member's state being kept,
+so this page keeps that timeout for a member whose log is not empty.
 
 The **vote floor** is the mark a member that took a leader with its log empty, or whose
 start found the last recordings of its log missing, holds until it has caught up. The
@@ -1580,21 +1666,23 @@ any of the log, and a start beside it with no `terms` file is refused ("A member
 start"). A member that held any of the log and starts on a new log directory starts
 on a new driver, then. Each peer's stream begins on it in a new image, made once the
 member subscribes, by the peer's setup frame at the peer's sender position, and a
-datagram below it is dropped (`spec/udp.md`, "The receiver", steps 1 and 2). A member
-that held none of the log can start beside a driver that ran on. Its subscription
-then joins each image of a peer's stream that the driver kept at the image's rebuild
-position, which is past every frame a reader of the image has read (steps 3 and 5), or it
-gets a new image, where the image was retired with the subscription of the run
-before (step 5; ADR 0068). Either way the first fact holds, and the second is not
-needed, since the member acknowledged nothing. A member that starts on the log
-directory it kept, with an empty log, needs neither: it recorded no term, so it
-counted toward no commit, and it keeps its candidate term, so it votes once in a
-term. A member that holds a floor from its start, its last recordings missing ("A member's
-start"; ADR 0213), may start beside a driver that ran on, and may have acknowledged entries.
-Its safety rests on two other things. It keeps its candidate term, so it takes no leader of a term below the highest its record
-held at this start; a term it had dropped before, under a leader whose record lacks it, had
-committed nothing. And it clears its floor only by a floor answer, which
-names this run's session.
+datagram below it is dropped (`spec/udp.md`, "The receiver", steps 1 and 2). A setup
+frame that is read late names an older position, and the image then begins there:
+neither fact holds after it ("What a late message can do"). A member that held none of
+the log can start beside a driver that ran on. Its subscription then joins each image
+of a peer's stream that the driver kept at the image's rebuild position, which is past
+every frame a reader of the image has read (steps 3 and 5), or it gets a new image,
+where the image was retired with the subscription of the run before (step 5; ADR
+0068). Either way the first fact holds, and the second is not needed, since the member
+acknowledged nothing. A member that starts on the log directory it kept, with an empty
+log, needs neither: it recorded no term, so it counted toward no commit, and it keeps
+its candidate term, so it votes once in a term. A member that holds a floor from its
+start, its last recordings missing ("A member's start"; ADR 0213), may start beside a
+driver that ran on, and may have acknowledged entries. Its safety rests on two other
+things. It keeps its candidate term, so it takes no leader of a term below the highest
+its record held at this start; a term it had dropped before, under a leader whose
+record lacks it, had committed nothing. And it clears its floor only by a floor
+answer, which names this run's session.
 
 One kind of frame is outside the second fact. A frame that a peer wrote before the
 start and that its sender had not yet sent is sent to the new image. The sender holds
@@ -1642,15 +1730,59 @@ their logs while the third, which holds the log, is stopped, and two of three th
 hold no log, one that lost it and one that never held a byte of it, as a new
 cluster's member that started late and has not caught up, elect nothing while the
 third is stopped: each waits for every voter's report, and the third's holds a log
-(work item 476). Once the third runs, they withhold and it leads. A member that
-holds nothing and has not heard a new cluster's first leader in its present
-election, its frames lost on the way or the member started again since, waits for
-that leader too, when it stops before its new leadership term reaches the member
-that voted for it: the two elect nothing until the leader runs again, where before
-they elected between them (work item 476). And a member whose
+(work item 476). Once the third runs, they withhold and it leads. A member whose log is
+empty and that has not heard a new cluster's first leader in its present election, its
+frames lost on the way or the member started again since, waits for that leader too, when
+it stops before the others hold any of its log: no leader is elected until the first one
+runs again, whether or not the member voted for it. Before, two such members elected
+between them, and they still do in the election in which each heard the leader (work items
+476 and 908). `cluster.voters_unheard` counts the voters a member waits for. And a member whose
 leader's log no longer begins at position 0, its recordings purged below a snapshot,
 cannot replicate what it lacks, and withholds until it is started from a peer's
 snapshot, which this version does not do (work item 365).
+
+**What a late message can do.** The rules of this section hold for what each member's
+present run says of what it holds now. They do not hold for a message that is late: one
+that its sender wrote before it lost its log directory, or before its log held an entry
+that it holds now. A message is late in two ways. It can be read late. Or it was read in
+time and is still counted: a member counts a voter as heard, and its report, for as long
+as its election lasts. A vote names a term, and not the run whose request it answers. A
+canvass position, an append position, a commit position and a new leadership term name a
+term, and not which leadership of it, where it was led again. And a report does not say
+what it was asked by, so a member cannot tell one that was written before its own run
+began. Such a message can elect a leader that lacks a committed entry, can have a leader
+commit what no quorum holds, or can have a member cut a committed entry from its log,
+while a voter that holds the entry has kept its log.
+
+What it takes. The cases known are these, and the list is not known to be whole. Of
+three voters, one lost log can be enough, where a report is read late: a voter that lost
+its log reads what another voter said of its log before it held a committed entry,
+counts it as that voter's report, and then elects a leader without that entry. Of five
+voters, two lost logs can be enough with no message read late. A voter that lost its log
+reads in time what another voter says of its log. That other voter then takes the entry,
+which commits it, and is cut off. The leader loses its log. The first voter still counts
+what it had read, and elects a leader without the entry. A voter that holds the entry
+and comes back then refuses the new leader's cut, counted in
+`cluster.truncations_refused`, or cuts the entry, if it was started again. Where this
+page says that what a member cuts or drops was never committed, it holds but for these
+cases.
+
+No clock bounds how late a message is read. An image ends 10 s after its last activity
+by the reading driver's clock, but a member reads its streams before its timers, and the
+age of a report counts from when it is read: a member whose process stood still reads a
+message of any age as a fresh one. So no rule of this page rests its safety on the end
+of an image. These cases were shown in a cluster in memory, and where a message is read
+late it was put in its place by hand. Runs on drivers have shown the transport's part: a
+member's new run can read what a peer wrote before that run began. Its peer's sender had
+held the message back, its window full. Or the peer's setup frame came late: the image
+begins at the position that the frame names, and the messages from there on are read,
+late ones or ones that the peer's sender sends again. A late datagram of data alone is
+dropped. Those runs had the transport alone, and no cluster. No run has shown a network
+that holds a setup frame until a member has lost its log and is back. Work item 908 is
+open for these cases, and work item 913 is to have the searches find them. A leader's
+replay to a member that catches up names no leadership either. By reading, and not by a
+run, a member can take the replay of a leader that was deposed, with no log lost; work
+item 912 is open for that.
 
 **A member's start.** A member starts on a new log directory or on the one it kept
 ("The log"; ADR 0089, ADR 0108). On a new one its record holds no term, its candidate
@@ -1750,7 +1882,8 @@ Nor does a member whose log ends below that position. The snapshot is of a posit
 that the member read from its committed log, which it reads from its own
 recordings; the member listed it only once its log had synced to that position
 ("Snapshots"; ADR 0143); and a truncation never cuts below a commit position
-("Messages during an election"; ADR 0083). So the log that the member left reaches
+("Messages during an election"; ADR 0083), but where a message is late ("What a late
+message can do"). So the log that the member left reaches
 that position, whatever stopped the member, and a log that ends below it has lost
 its end. Where the catalog lacks the file's
 last recordings, they are then no truncation that the member's stop cut short:
@@ -1813,23 +1946,24 @@ furthest end of the ones before it. In every one of them a start would give the
 member a log shorter than the one it reported, or a module that does not know its
 sessions, and with a member whose log is behind it is a quorum that can elect a
 leader without an entry the cluster committed. A member started on a new log
-directory beside the others is safe while each other member holds the log it kept,
-a new leadership term its leader's sender held back by flow control among the
-frames it reads ("Taking a leader"; ADR 0161, ADR 0163). It takes a leader once it has heard
-every other voter, or voted that leader in, it joins and replicates the log, and it
-withholds its vote until it has caught up past its vote floor and past its leader's
-answer to its present run, and joined the live log, which clears the floor ("A member
-that lost its log"; ADR 0145, ADR 0161, ADR 0163). It waits, taking no leader,
-while another voter is stopped. And beside a member that holds no log either, one
-that never caught up, while the member that holds the log is stopped, the two elect
-nothing: the member on the new directory holds nothing, and waits for every voter's
-report, and once the third runs its report holds a log, so the two withhold and it
-leads, as "A member that lost its log" says (ADR 0174). So a cluster that has
-lost a member's log directory starts that member again on a new one and is back to
-its full count once the member has caught up. Where its leader's log no longer begins at position 0, the member cannot catch
-up, and the cluster is brought back to its full count by starting it again as a new
-cluster, every member on a new log directory. A member that does not start counts nothing: it adds its counters once
-it has read its log, and its error says which case it met.
+directory beside the others is safe while each other member holds the log it kept, a new
+leadership term its leader's sender held back by flow control among the frames it reads
+("Taking a leader"; ADR 0161, ADR 0163), but for a report that is late ("What a
+late message can do"). It takes a leader once it has heard every other voter, or voted
+that leader in, it joins and replicates the log, and it withholds its vote until it has
+caught up past its vote floor and past its leader's answer to its present run, and
+joined the live log, which clears the floor ("A member that lost its log"; ADR 0145, ADR
+0161, ADR 0163). It waits, taking no leader, while another voter is stopped. And beside
+a member that holds no log either, one that never caught up, while the member that holds
+the log is stopped, the two elect nothing: the member on the new directory holds
+nothing, and waits for every voter's report, and once the third runs its report holds a
+log, so the two withhold and it leads, as "A member that lost its log" says (ADR 0174).
+So a cluster that has lost a member's log directory starts that member again on a new
+one and is back to its full count once the member has caught up. Where its leader's log
+no longer begins at position 0, the member cannot catch up, and the cluster is brought
+back to its full count by starting it again as a new cluster, every member on a new log
+directory. A member that does not start counts nothing: it adds its counters once it has
+read its log, and its error says which case it met.
 
 The members of a cluster are all of a version that elects. A member of a version
 before ADR 0104, whose leader is the member with the lowest id, casts no vote and
@@ -2772,6 +2906,7 @@ that a reader of a counters file knows which transition it saw.
 | `cluster.leader_quorum_losses` | a leader whose active members fell below a quorum, once each time they fall: the election's leader holds an election, which in leader log replication and leader ready is its election failed, counted in `cluster.elections_failed` too (ADR 0082) |
 | `cluster.images_beyond_bound` | an image announced on a subscription that the member polls in its duty cycle and that held 256, which is not read ("Values"; ADR 0223). The member's read of its own committed log, and the load of a snapshot at its start, pass over another replay's image and count nothing |
 | `cluster.images_gone` | an image whose log the driver had removed before the member could open it, its publisher having left while the member was held up; counted where the one above is (ADR 0223) |
+| `cluster.committed_bytes_given_up` | the bytes between the end of the member's log and the highest commit position a leader had told it, added as the member begins to lead a term: at least that much of what was committed is gone ("A commit position past a member's log"; ADR 0225) |
 | `cluster.log_images_lost` | a follower whose image of its leader's log was no longer available, so that it held an election |
 | `cluster.elections_failed` | an election that failed in a state and began again at init |
 | `cluster.elections_closed` | an election that closed: leader ready to closed, the term's first entry appended, or follower ready to closed, the append position sent |
@@ -2779,7 +2914,7 @@ that a reader of a counters file knows which transition it saw.
 | `cluster.leader_heartbeat_timeouts` | a follower that held an election for want of a leader's heartbeat |
 | `cluster.leader_step_downs` | a leader whose election had closed that held an election on a canvass position with either term, a request vote whose candidate term id or a commit position whose leadership term id above its own term |
 | `cluster.higher_terms_seen` | a follower whose election had closed that held an election on a request vote whose candidate term id or a commit position whose leadership term id above its own term: a term the cluster began without it (ADR 0082) |
-| `cluster.log_truncations` | a member that truncated its log on a new leadership term, to one of two positions: the message's next term base log position, the tail of an older term that no quorum recorded (ADR 0083); or, before it dropped the terms its leader's record lacks, the base of the lowest of them, the drop counted in `cluster.terms_dropped` (ADR 0096); counted once when it finishes, also a truncation the member owed after a fault, which finishes on a later duty cycle (ADR 0148) ("Messages during an election") |
+| `cluster.log_truncations` | a member that truncated its log on a new leadership term, to one of two positions: the message's next term base log position, the tail of an older term that no quorum recorded, unless a late message had the leader elected or is the one that asks for the cut ("What a late message can do"; ADR 0083); or, before it dropped the terms its leader's record lacks, the base of the lowest of them, the drop counted in `cluster.terms_dropped` (ADR 0096); counted once when it finishes, also a truncation the member owed after a fault, which finishes on a later duty cycle (ADR 0148) ("Messages during an election") |
 | `cluster.truncations_refused` | a member told to truncate below the commit position it knows, which kept its log and failed its election ("Messages during an election"; ADR 0083) |
 | `cluster.terms_dropped` | a member that dropped from its record of terms the terms its leader's record lacks, on a new leadership term whose log leadership term id was below its own and whose next leadership term id was above it ("Messages during an election"; ADR 0096) |
 | `cluster.votes_for`, `cluster.votes_against` | a vote sent, by its value |
@@ -2794,8 +2929,8 @@ that a reader of a counters file knows which transition it saw.
 | `cluster.floor_answers_ignored` | from version 3, a floor answer the member read and did not take: one that named another member, came from a member that is not its leader or for a term not its leader's, or named a session other than its own consensus publication's to that leader, as an answer to its earlier run does ("The floor answer"; ADR 0163) |
 | `cluster.floor_answer` | a gauge, from version 3: the lowest log position of the floor answers the member took since it stored its vote floor, in this run, −1 for none; the clear's third condition reads it ("The floor answer"; ADR 0163) |
 | `cluster.standby_vote_requests` | a request vote that the member read as a standby and answered with nothing: the candidate's string gives this member a vote, and the member's own does not ("Standbys", "Changing a standby's mark") |
-| `cluster.votes_withheld` | a request vote that the member answered with nothing because it withholds its vote, its log empty while a member that holds one is heard, or holding nothing, its log empty and no candidate term stored, or a vote floor held, and not every voter had reported a log the candidate's is at least, or a voter other than the candidate had named the request's term or a later one ("A member that lost its log"; ADR 0145, ADR 0174); not one that a member holding nothing answered with nothing only because a voter has not reported, no log heard and no floor held, a wait that `cluster.voters_unheard` shows |
-| `cluster.voters_unheard` | a gauge: while the member holds nothing, its log empty and no candidate term stored, the voters of its members string, other than itself, that it has not heard report in its present election, and 0 once each has and for any other member; such a member, beside members whose logs are empty too, stands and votes only once it is 0 ("A member that lost its log"; ADR 0174) |
+| `cluster.votes_withheld` | a request vote that the member answered with nothing because it withholds its vote, its log empty while a member that holds one is heard, or while a voter has not reported, or a vote floor held, and not every voter had reported a log the candidate's is at least, or a voter other than the candidate had named the request's term or a later one ("A member that lost its log"; ADR 0145, ADR 0174); not one that a member whose log is empty answered with nothing only because a voter has not reported, no log heard and no floor held, a wait that `cluster.voters_unheard` shows (ADR 0229) |
+| `cluster.voters_unheard` | a gauge: while the member's log is empty, whatever candidate term it stores, the voters of its members string, other than itself, that it has not heard report in its present election, and 0 once each has and for a member whose log holds anything; a member whose log is empty stands and votes only once it is 0 ("A member that lost its log"; ADR 0174, ADR 0229) |
 | `cluster.leaders_withheld` | a new leadership term that a voter whose log is empty ignored, where it would otherwise have taken the sender as its leader: it had not voted that leader in, and had not heard each other voter in this election name a term at most the leader's ("A member that lost its log", "Taking a leader"; ADR 0145) |
 | `cluster.protocol_version` | a gauge: the member's own version of this page in semantic form, 256 for version 1. It does not change while the member runs. A member of a build older than this counter has none: every member of version 0, and one of the first build of version 1 ("Versions and the upgrade"; ADR 0137) |
 | `cluster.sessions` | a gauge: open sessions, on every member, as the snapshot it started from and its log's committed session open and close events since left them |

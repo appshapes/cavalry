@@ -17,8 +17,9 @@ use cavalry_raft::{ElectionState, Role};
 /// committed entry is never lost and never replaced. A member's own log up to the
 /// commit position it knows is part of them. The leader's commit position is at or
 /// below the append positions of a quorum, a quorum of the members the leader's own
-/// members string gives a vote (ADR 0134), no member's commit position falls, and no
-/// two members lead one term, running or stopped.
+/// members string gives a vote (ADR 0134), what a member holds and knows as
+/// committed never ends lower than before, where a commit position past the end of its log
+/// can fall to that end (ADR 0225), and no two members lead one term, running or stopped.
 ///
 /// Across the whole run, and across a wipe, which a member's new run forgets (work item
 /// 476): one term is led by one run of one member, never by two members nor by two
@@ -29,6 +30,7 @@ use cavalry_raft::{ElectionState, Role};
 pub struct Safety {
     ids: Vec<i32>,
     committed: Vec<u8>,
+    /// Where what each member held and knew as committed ended at the last step.
     last_commit: Vec<i64>,
     /// The leader, its run, its commit position and the length of [`Safety::committed`]
     /// when the leader's log was last compared with it.
@@ -205,9 +207,46 @@ impl Safety {
         self.votes.clear();
     }
 
-    /// One term, one run of one member to lead it; a second vote of a member id in a
-    /// term only once the run it first voted for can no longer lead the term.
-    fn check_terms(&mut self, cluster: &Cluster) {
+    /// Forgets the terms, with their leaders and their votes, that no member stores any
+    /// more: none of the members, a stopped one and a standby among them, holds that term
+    /// or a later one in its record of terms or as its candidate term. Such a term can be
+    /// led again (`spec/cluster.md`, "A term that is led again"; ADR 0227). While one
+    /// member stores it, a second leader of it fails the check.
+    ///
+    /// A term stored is lost with its member's log alone. So a test that takes the logs of a
+    /// quorum calls this right after each loss, before the next step, and any other test
+    /// never does.
+    pub fn forget_terms_nobody_stores(&mut self, cluster: &Cluster) {
+        let stored = self
+            .ids
+            .iter()
+            .filter_map(|&id| cluster.record_of_terms(id))
+            .map(|(record, candidate)| {
+                record
+                    .iter()
+                    .map(|&(term, _)| term)
+                    .fold(candidate, i64::max)
+            })
+            .max()
+            .unwrap_or(-1);
+        self.leaders.retain(|&term, _| term <= stored);
+        self.votes.retain(|&(_, term), _| term <= stored);
+    }
+
+    /// One vote of a member id in a term, and one run of one member to lead it. A member
+    /// votes again in a term only once the run it first voted for can no longer lead it.
+    /// An error says what was met: a second vote, a second leader, or both, each found
+    /// whatever the other is.
+    pub fn terms(&mut self, cluster: &Cluster) -> Result<(), String> {
+        let votes = self.votes_of_terms(cluster);
+        let leaders = self.leaders_of_terms(cluster);
+        match (votes, leaders) {
+            (Err(votes), Err(leaders)) => Err(format!("{votes}; and {leaders}")),
+            (votes, leaders) => votes.and(leaders),
+        }
+    }
+
+    fn leaders_of_terms(&mut self, cluster: &Cluster) -> Result<(), String> {
         for &id in &self.ids {
             let Some(member) = cluster.member(id) else {
                 continue;
@@ -218,15 +257,18 @@ impl Safety {
             let term = member.leadership_term_id();
             let run = cluster.run(id).expect("a member");
             let first = *self.leaders.entry(term).or_insert((id, run));
-            assert_eq!(
-                first,
-                (id, run),
-                "term {term} led by member {} in its run {} and by member {id} in its run \
-                 {run}",
-                first.0,
-                first.1
-            );
+            if first != (id, run) {
+                return Err(format!(
+                    "term {term} led by member {} in its run {} and by member {id} in its run \
+                     {run}",
+                    first.0, first.1
+                ));
+            }
         }
+        Ok(())
+    }
+
+    fn votes_of_terms(&mut self, cluster: &Cluster) -> Result<(), String> {
         let cast = cluster.votes_cast();
         for vote in cast.get(self.votes_read..).unwrap_or(&[]) {
             let key = (vote.voter, vote.term);
@@ -249,20 +291,26 @@ impl Safety {
                         }
                         Role::Follower => false,
                     });
-            assert!(
-                !can_lead,
-                "member {} voted in term {} for member {candidate}'s run {run}, which can \
-                 still lead it, and then for member {}'s run {}",
-                vote.voter, vote.term, vote.candidate, vote.run
-            );
+            if can_lead {
+                return Err(format!(
+                    "member {} voted in term {} for member {candidate}'s run {run}, which can \
+                     still lead it, and then for member {}'s run {}",
+                    vote.voter, vote.term, vote.candidate, vote.run
+                ));
+            }
             self.votes.insert(key, now);
         }
         self.votes_read = cast.len();
-        assert_eq!(cluster.votes_unrecorded(), 0, "votes went unrecorded");
+        if cluster.votes_unrecorded() > 0 {
+            return Err("votes went unrecorded".into());
+        }
+        Ok(())
     }
 
     pub fn check(&mut self, cluster: &Cluster) {
-        self.check_terms(cluster);
+        if let Err(what) = self.terms(cluster) {
+            panic!("{what}");
+        }
         self.check_applied(cluster);
         let mut led: Vec<i64> = self
             .ids
@@ -328,13 +376,14 @@ impl Safety {
         }
         for (index, &id) in self.ids.iter().enumerate() {
             let known = cluster.commit_position(id).expect("a member");
-            assert!(
-                known >= self.last_commit[index],
-                "member {id}'s commit position fell"
-            );
-            self.last_commit[index] = known;
-            let run = cluster.run(id).expect("a member");
             let end = cluster.append_position(id).expect("a member").min(known);
+            assert!(
+                end >= self.last_commit[index],
+                "member {id} held {} bytes that it knew as committed, and holds {end}",
+                self.last_commit[index]
+            );
+            self.last_commit[index] = end;
+            let run = cluster.run(id).expect("a member");
             let now = (run, known, end, self.committed.len());
             if self.compared[index] == now {
                 continue;

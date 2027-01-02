@@ -42,15 +42,24 @@ committed once a quorum, two of three, has it on disk.
   ([ADR 0145](../decisions/0145-withhold-the-vote-of-a-member-that-lost-its-log-until-it-holds-what-the-cluster-held.md),
   [ADR 0161](../decisions/0161-hold-a-members-vote-floor-until-it-has-joined-the-live-log-and-then-clear-it.md),
   [ADR 0163](../decisions/0163-clear-a-vote-floor-only-on-a-leaders-answer-to-the-present-run.md)).
-  Until it has caught up, the cluster tolerates one failed member fewer. That is
+  While you change a standby's mark, read [If a voter loses its log directory during the
+  change](promote-a-standby.md#if-a-voter-loses-its-log-directory-during-the-change) before
+  you start it: the members string it starts with decides whether committed entries are
+  kept. Until it has caught up, the cluster tolerates one failed member fewer. That is
   safe while each other member holds the log it kept, a new leadership term that the
   leader's sender held back by flow control included, and a report of its earlier run
-  that reaches the leader late included. Beside another member that holds no log
+  that reaches the leader late included. One case is not safe: this member counts what
+  another member said of its log before it held a committed entry, and that other member
+  then stops ([the known
+  limits](../explanation/where-cavalry-is-and-what-is-left.md), work item 908). So stop no
+  other member until this one has caught up. Beside another member that holds no log
   either, because it started late and has not yet caught up, while the member that
-  holds the log is stopped, the two elect nothing: the member on the empty directory
-  waits for every member's report, and `cluster.voters_unheard` counts the members it
-  waits for. Once the stopped member runs again, it leads
-  ([ADR 0174](../decisions/0174-have-a-member-that-holds-nothing-vote-only-once-every-voter-has-reported.md)).
+  holds the log is stopped, the two elect nothing: a member whose log is empty
+  waits for every voter's report, also when it is started again, and
+  `cluster.voters_unheard` counts the voters it waits for. Once the stopped member runs
+  again, it leads
+  ([ADR 0174](../decisions/0174-have-a-member-that-holds-nothing-vote-only-once-every-voter-has-reported.md),
+  [ADR 0229](../decisions/0229-have-a-voter-with-an-empty-log-wait-for-every-other-voter.md)).
   A volume spares the wait.
 - Each member id run on one host, and on one log directory, at a time. No member
   checks this in this version, and a cluster that breaks the rule can lose an entry
@@ -335,7 +344,9 @@ Work item 856 is to have a member see at its start that its log was cut.
 nobody cut.** When a recording of a member's log was deleted, truncated or purged, or
 may have been, read
 [When a recording of a member's log was
-deleted](#when-a-recording-of-a-members-log-was-deleted) first.
+deleted](#when-a-recording-of-a-members-log-was-deleted) first. When a quorum of the voters
+lost their log directories, read [After a quorum has lost its log
+directories](#after-a-quorum-has-lost-its-log-directories) first.
 
 - `cavalry run: CAVALRY_CLUSTER_MEMBERS is set and CAVALRY_CLUSTER_MEMBER_ID is not`,
   or the other way round: a member needs both. Set the one that is missing. Nothing
@@ -456,8 +467,9 @@ deleted](#when-a-recording-of-a-members-log-was-deleted) first.
   Another names a position `below position` of `the newest snapshot the member can
   read`: the last recordings of the member's log are gone, and the log that is left
   ends below the position the member's start would read it from. A truncation
-  never cuts that far, so a recording at or above the snapshot's position was
-  removed, as by a `purge recording` that a program sent. Cut
+  never cuts that far, but for [the known limit on a late
+  message](../explanation/where-cavalry-is-and-what-is-left.md). So a recording at or above
+  the snapshot's position was removed, as by a `purge recording` that a program sent. Cut
   nothing of a member's log: `cavalry record` refuses it, and a program that calls the
   client's functions itself is not refused.
   Start the member with the log directory it had, whole. If that directory is
@@ -614,15 +626,18 @@ deleted](#when-a-recording-of-a-members-log-was-deleted) first.
   `cluster.election_cause`. A leader needs the votes of two of three members. A
   cluster with a quorum that runs, and reaches each other, can stay without a leader
   too: the entries in bold after this one have the cases, and what to do. A
-  member that holds nothing, its log empty and no candidate term stored, as a new
-  cluster's members do before their first vote, waits until it has heard every other
-  member, for as long as that takes: start the member it has not heard, a first
-  leader that stopped among them. At a start, a member that holds a log or a
-  candidate term waits 60 s, the startup canvass timeout, for a member it has not
-  heard, before two of them elect. Run `doctor` on each member's
-  host, and check that each host reaches the `consensus` endpoint of every other,
-  the second port of each entry in step 1. In canvass the message has one more
-  sentence, for a member that has replicated a term it missed: it canvasses again
+  voter whose log is empty waits until it has heard every other voter, for as long as
+  that takes: `cluster.voters_unheard` on it is above 0, and the message says how many it
+  has not heard. That is so in a new cluster until every voter has started. It is so too
+  when a new cluster's first leader stops before the others hold any of its log and they
+  are started again: the two that run are a quorum, and they still wait for that leader,
+  because a member that lost its log looks the same. Start the voter it has not heard, on
+  the log directory it has. At a start, a member that holds a log waits 60 s, the
+  startup canvass timeout, for a member it has not heard, before two of them elect. Run
+  `doctor` on each member's host, and check that each host reaches the `consensus`
+  endpoint of every other, the second port of each entry in step 1. In canvass the
+  message has one more sentence, for a member that has replicated a term it missed: it
+  canvasses again
   with no leader, in the same election, until the leader it replicated from answers
   it. A member that stays there waits for that one member and not for votes, so
   check the `consensus` endpoints between the two hosts. The message ends with how
@@ -799,6 +814,18 @@ deleted](#when-a-recording-of-a-members-log-was-deleted) first.
 - `WARN cluster.images_gone`: a peer or a cluster client left while this member's process
   was held up for more than 1 s. Nothing committed is lost. Look for what holds the process
   up: `doctor` on this host reports CPU throttling.
+- `cluster.committed_bytes_given_up` above 0: this member was elected without entries that
+  the cluster had committed, and at least that many bytes of them are gone from the
+  cluster's log. It happens only when the voters that held them lost their log
+  directories, were started on new ones, or had the end of their logs truncated. Keep
+  every old log directory of the cluster, since one of them can hold the entries. No
+  command of this version puts them back. What comes from then on is committed as before.
+  A count of 0 does not show that nothing is gone: the member counts from the last
+  position it was told. It starts again at 0 with the member. `doctor` does not print that
+  counter: read it from the `counters` file in the driver's directory ([the counters
+  file](../reference/counters-file.md)). [ADR
+  0225](../decisions/0225-hold-no-commit-position-past-the-end-of-a-members-own-log.md)
+  has the reason.
 - `WARN cluster.leader_heartbeat_timeouts`: the follower heard nothing from its leader
   for 10 s and began its election again. Check that the leader runs, that `doctor` on
   the leader's host shows no `cluster-quorum-lost`, and that this host reaches the
@@ -919,7 +946,9 @@ deleted](#when-a-recording-of-a-members-log-was-deleted) first.
   is the older, correct the variable and start nothing. If the member runs the older,
   read [Before you stop a member](#before-you-stop-a-member), and start the member again
   with the newest. Never start a member with the
-  older one. Do not leave it: two members whose strings differ by more than one
+  older one, but for [a voter that loses its log directory during a
+  change](promote-a-standby.md#if-a-voter-loses-its-log-directory-during-the-change), which
+  can have to run with it until it has caught up. Do not leave it: two members whose strings differ by more than one
   member's `standby` mark can elect a leader that lacks an entry the cluster
   committed.
 - `WARN cluster.standby_vote_requests`: this member is a standby, and a member
@@ -1500,6 +1529,78 @@ directory, and it catches up. Neither a purge nor a truncation has been tried.
 system room and to start `cavalry run` again on the same log directory. Never start it on
 an empty directory in its place: the member then starts without its log and without a
 vote.
+
+## After a quorum has lost its log directories
+
+Use this section when a quorum of the voters, two of three, has lost its log directories,
+and the member that led was one of them, or you do not know which one led. What only the
+lost directories held is gone from the cluster. Two kinds of old log directory can do harm
+now: **one that is found again, and the one of a standby that kept its log.** The cluster can
+write other entries at the positions that they hold, under the same term number, and no
+member notices ([`spec/cluster.md`](../reference/cluster.md#roles-and-the-election), "A term
+that is led again").
+
+**Four rules hold in every case:**
+
+- Delete no log directory. An old one can hold the only copy of a committed entry.
+- Stop no voter that kept its log while a voter runs that was started on an empty directory.
+  Such voters can elect a leader without it, and then write over what it holds. This rule
+  ends when `cavalry doctor` prints no `WARN cluster.vote_floor` for any voter and one says
+  `the leader`.
+- Give no voter an empty directory a second time.
+- Promote no standby that kept its log, until it was started on an empty directory as step 3
+  says.
+
+**1. Was any voter started on a new, empty log directory since the loss?** Find out for each
+voter that lost its directory, also whether a service manager started it. `cavalry doctor`
+does not show it. A driver that was started as a member leaves the files `log-recordings`,
+`terms` and `catalog` in the directory it was given, also where that is the empty place on
+which a disk was mounted before. When you do not know, take it as yes, and go to step 2.
+
+**If no voter was, and a lost directory is found again,** use it:
+
+1. Take each of these voters out of a service manager's hands.
+2. See that the directory is the one the member ran on last, and not a backup or an older
+   copy, and that nobody cut its log. When you are not sure, do not use it.
+3. Start each member whose directory is found on that directory, and each voter that kept its
+   log on its own. Do it before any voter starts on an empty directory.
+4. When `cavalry doctor` shows that all of these run, go to step 2 for the voters whose
+   directory stays lost. When every lost directory was found, you are done: leave out the
+   other steps.
+
+**2. Have every voter run.** If a voter was ever started on an empty directory since the loss,
+start no member on a lost directory that is found again, now or later. 0.1.0 has no way to
+bring its entries back that was shown to be safe. Copy the directory and keep it.
+
+1. Start each voter that kept its log and does not run, on that log.
+2. When `cavalry doctor` shows that these run, start each other voter that does not run, on
+   the directory it has now, or on a new, empty one if it has none. A voter with an empty log
+   can wait for every other voter, so all of them have to run.
+
+**3. Give each standby that kept its log a new directory.** When `cavalry doctor` on one
+voter says `the leader`, and `election closed` on every voter, take each such standby: stop
+it, make sure that its process has ended, and start it on a new, empty log directory. Do it
+for each of them, because nothing shows which of them differ from the leader. Keep the old
+directory.
+
+**How to see that it worked.** `cavalry doctor` on each member says `election closed`. One
+voter says `the leader`, and every other member's `commit position` is the leader's, or
+moves with it. The line of a standby says `a standby, which follows the log and has no
+vote,`. No voter prints `WARN cluster.vote_floor`. A member that does not catch up on its
+empty directory is in the entry on a directory with no `log-recordings` file, above.
+
+**Two mistakes have no way back in 0.1.0:** a standby was promoted on its old log, or a
+member was started on a found directory after a voter was started on an empty one. Stop
+nothing, and keep every directory. A voter that was given an empty directory twice goes
+on with step 2.
+
+**What was tried.** Clusters of three and of five voters, in memory, on 2027-01-02, each with
+a standby that ran or was stopped meanwhile, 300 seeds a case. Done as this section says, no
+seed lost an entry that was committed since or that a kept log held, and no log differed at
+the end. Where no voter had been started on an empty directory, the found one brought back
+what it held, each time. Each rule is there because breaking it lost committed entries in
+such a run. Work item 909 is to bring steps that use a found directory in more cases. None of
+this was made on running drivers.
 
 ## When a recording of a member's log was deleted
 

@@ -55,13 +55,20 @@ It promotes member 3. Then it shows the two changes that replace a lost voter.
   The standby's line says `a standby, which follows the log and has no vote,` and the
   same `commit position` as the leader's line: it has caught up.
 - One place that holds the members string for every host, such as the file your
-  deployment sets `CAVALRY_CLUSTER_MEMBERS` from. After this page, no member may
-  start with the older string again.
+  deployment sets `CAVALRY_CLUSTER_MEMBERS` from. Keep the older string at hand until
+  this page is done: [a voter that loses its log directory during the
+  change](#if-a-voter-loses-its-log-directory-during-the-change) can need it. After this
+  page, no member may start with the older string again.
 - No voter's log was cut at its end, as far as you know, and you have no reason to
   suspect it.
   `doctor` does not show such a log, and the stop of another voter can then lose a
   committed entry. [Before you stop a member](run-a-cluster.md#before-you-stop-a-member)
   names the reasons, and what to do first.
+- No quorum of the voters lost its log directories while this standby kept its log. If one
+  did, the standby can hold other entries than the leader, and no counter says so. Promoted,
+  it can have the cluster lose committed entries. Start it on a new, empty log directory
+  first, as [After a quorum has lost its log
+  directories](run-a-cluster.md#after-a-quorum-has-lost-its-log-directories) says.
 
 ## Steps
 
@@ -77,7 +84,9 @@ It promotes member 3. Then it shows the two changes that replace a lost voter.
 
    Put the new string in the one place of the Prerequisites now, before step 4.
    From here on, whatever starts a member, you or a service manager after a crash
-   or a reboot, must start it with the new string and never with the older one.
+   or a reboot, must start it with the new string and never with the older one. There is
+   one exception: [a voter that loses its log directory during the
+   change](#if-a-voter-loses-its-log-directory-during-the-change).
    A member that is started early that way has had its turn: of step 4, or of
    step 5 when it is the leader of step 3.
 
@@ -227,6 +236,54 @@ Do not make both changes in one string. Two strings that differ by two marks can
 each elect a leader with no voter in common, and the second leader then lacks what
 the first committed. `spec/cluster.md`, "Changing a standby's mark", has the
 example, and a test of `cavalry-raft` runs it.
+
+## If a voter loses its log directory during the change
+
+A voter can lose its log directory before the change is complete, on a disk that fails for
+example. Do these steps before any other step of this page. Do not stop the leader
+meanwhile, and make no second change.
+
+1. Choose the string for that voter. It decides whose log the voter waits for:
+   - **The older string,** when the change makes another voter a standby and that other
+     voter still runs, or can run again. The older string is the one from before the
+     change.
+   - **The new string, in every other case:** when the change promotes a standby, when the
+     voter that becomes a standby is gone for good ("Replace a lost voter with a standby",
+     the first change), and when the voter that lost its directory is itself the one that
+     becomes a standby.
+2. Set `CAVALRY_CLUSTER_MEMBERS` to that string on this voter's host, and on no other, so
+   that a service manager starts it with the same one. Start the voter on a new, empty log
+   directory. If it was started already with the other string, by a service manager for
+   example, stop it, and start it again with this one on the log directory it has now.
+3. Wait until `cavalry doctor` on it says `election closed` and `it follows member`, and
+   prints no `WARN cluster.vote_floor`. While it runs with the older string, `doctor` prints
+   `WARN cluster-voters` for it when it is given the new one, and says to start it again with
+   the newest. That is expected here. Do it only once the three lines of this step are as it
+   says.
+4. If you chose the older string, set the variable on this host to the new one now, and
+   start the voter again with it, on the same log directory. Then go on with the steps
+   above.
+
+If you chose the older string, and the voter that becomes a standby then turns out to be gone
+for good, the cluster can stay without a leader while the emptied voter waits for it. Start
+the emptied voter again with the new string, on the same log directory. Make sure first that
+the lost voter cannot run again ("Replace a lost voter with a standby"). With three voters, this gives up
+what only those two of them held.
+
+If the leader stops in this time, start it again at once, and with the older string if it is
+the voter that becomes a standby. If every member runs and none says `the leader` for more
+than two minutes, the voter that becomes a standby can be the only one that still holds what
+was committed, and with the new string it cannot lead. Start it again with the older string
+as well, on the log directory it has. Once a member says `the leader`, go on with step 3, and
+then start each member with the new string, the leader last.
+
+Why the string matters: a voter with an empty log cannot know what it held. It waits for
+every voter that its own string names, and then elects only a leader whose log is as long as
+each of theirs. With the wrong string it does not ask the one member that still holds a
+committed entry, and the entry is lost; or it waits for a member that never comes. Runs of
+three and five members in memory show both
+([ADR 0229](../decisions/0229-have-a-voter-with-an-empty-log-wait-for-every-other-voter.md)).
+It was not made on running drivers.
 
 ## How to verify it worked
 
