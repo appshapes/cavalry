@@ -336,6 +336,68 @@ fn two_members_that_lost_their_logs_while_the_third_is_stopped_wait_for_it() {
     }
 }
 
+/// What `docs/how-to/run-a-cluster.md` has an operator do with a member that passes over
+/// a leader while every member runs: start it again on the log directory it has. It
+/// started on an empty one, and heard a voter name a term that the voter then lost with
+/// its own log. The cluster leads in a lower term, and no member holds the one it heard.
+/// Started again, the member hears the terms the voters hold now, takes the leader and
+/// votes again within seconds. That it does not join by itself before is work item 907,
+/// and nothing here asserts it.
+#[test]
+fn a_member_that_heard_a_term_its_voter_lost_joins_once_it_is_started_again() {
+    let ids = [0, 1, 2];
+    let mut safety = Safety::new(&ids);
+    let (mut cluster, leader) = elected(5, &mut safety);
+    let others = followers(&ids, leader);
+    let (emptied, voter) = (others[0], others[1]);
+    let committed = offer(&mut cluster, &mut safety, 0, 20);
+    safety.run(&mut cluster, 1_000);
+
+    // The leader reaches neither of the others, which reach each other. The voter stands
+    // for one term after another, and the member on the empty log hears each of them.
+    cluster.cut(leader);
+    safety.wipe(&mut cluster, emptied);
+    safety.run(&mut cluster, 60_000);
+    let (_, named) = cluster.record_of_terms(voter).expect("a member");
+
+    // The voter loses its log, and the terms it stood for with it.
+    safety.wipe(&mut cluster, voter);
+    cluster.heal(leader);
+    safety.run_until(
+        &mut cluster,
+        60_000,
+        "a leader leads and the voter follows it",
+        |cluster| settled(cluster, &[leader, voter]) && cluster.leader() == Some(leader),
+    );
+    safety.run(&mut cluster, 60_000);
+    let term = cluster
+        .member(leader)
+        .expect("a member")
+        .leadership_term_id();
+    assert!(
+        named > term,
+        "the voter named term {named}, and the cluster leads in term {term}"
+    );
+    assert!(cluster.counts(emptied).expect("a member").leaders_withheld > 0);
+
+    safety.restart(&mut cluster, emptied);
+    safety.run_until(
+        &mut cluster,
+        5_000,
+        "the member started again follows the leader and votes again",
+        |cluster| {
+            settled(cluster, &ids)
+                && cluster.append_position(emptied) >= Some(committed)
+                && cluster.member(emptied).expect("a member").vote_floor() == -1
+        },
+    );
+    assert_eq!(
+        cluster.leader(),
+        Some(leader),
+        "no election was held for it"
+    );
+}
+
 /// A member that lost its log follows no leader that a later term has deposed. A leads
 /// term t and can reach nobody; `voter` still reaches A, so its canvass positions keep A
 /// quorate. `voter` and `parted` elect `parted` in t + 1 and commit entries that A lacks.

@@ -62,6 +62,11 @@ It promotes member 3. Then it shows the two changes that replace a lost voter.
   `doctor` does not show such a log, and the stop of another voter can then lose a
   committed entry. [Before you stop a member](run-a-cluster.md#before-you-stop-a-member)
   names the reasons, and what to do first.
+- No quorum of the voters lost its log directories while this standby kept its log. If one
+  did, the standby can hold other entries than the leader, and no counter says so. Promoted,
+  it can have the cluster lose committed entries. Start it on a new, empty log directory
+  first, as [After a quorum has lost its log
+  directories](run-a-cluster.md#after-a-quorum-has-lost-its-log-directories) says.
 
 ## Steps
 
