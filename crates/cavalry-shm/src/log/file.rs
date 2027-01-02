@@ -598,12 +598,53 @@ impl LogBuffers {
         Ok(())
     }
 
+    /// How far the frames from position `from`, where a frame begins, are committed, for
+    /// the driver's cleaning: the position after the last committed frame that begins
+    /// below `to`, within `from`'s term. An answer below both `to` and the end of that
+    /// term is the place of a claim that is still open, which its publisher can yet write
+    /// into: the driver cleans no byte from there on (`spec/log-buffer.md`, "The driver",
+    /// "Cleaning"; ADR 0237). Each frame's length is an acquire load, so what its
+    /// publisher wrote comes before what the cleaning writes over it. A length that no
+    /// frame at its place can have is [`LogError::Frame`]: nothing tells where the next
+    /// frame begins.
+    pub fn committed_to(&self, from: i64, to: i64) -> Result<i64, LogError> {
+        let positions = self.mapped.positions;
+        if to <= from || from < 0 || from % i64::from(FRAME_ALIGNMENT) != 0 {
+            return Ok(from);
+        }
+        let term_length = positions.term_length();
+        let partition = positions.partition_of(from);
+        let begin = positions.term_offset_of(from);
+        let until = (to - from).min(i64::from(term_length - begin)) as u32 + begin;
+        let mut offset = begin;
+        while offset < until {
+            let length = layout::frame_word_length(self.mapped.frame(partition, offset).word());
+            if length == 0 {
+                break;
+            }
+            let left = term_length - offset;
+            let magnitude = length.unsigned_abs();
+            if magnitude < FRAME_HEADER || magnitude > left {
+                return Err(LogError::Frame(cavalry_proto::frame::FrameError::Length {
+                    found: i64::from(length),
+                    limit: left as usize,
+                }));
+            }
+            if length < 0 {
+                break;
+            }
+            offset += layout::aligned_length(magnitude);
+        }
+        Ok(from + i64::from(offset - begin))
+    }
+
     /// The driver's cleaning: zeroes the bytes from position `from` up to `to`, one
     /// term at a time, with the first eight bytes of the range zeroed first, before a
     /// release fence, and again last with a release store, and returns the new clean
     /// position: the end of the range cleaned, which is `to` or the end of `from`'s term,
-    /// whichever is first. The caller cleans only below the slowest subscriber's position,
-    /// before it raises the limit (`spec/log-buffer.md`, "The driver").
+    /// whichever is first. The caller cleans only below the slowest subscriber's position
+    /// and what [`committed_to`](Self::committed_to) answers, before it raises the limit
+    /// (`spec/log-buffer.md`, "The driver").
     pub fn clean(&self, from: i64, to: i64) -> Result<i64, LogError> {
         self.mapped.require_writable()?;
         let positions = self.mapped.positions;
@@ -627,7 +668,8 @@ impl LogBuffers {
     }
 
     /// The driver's unblocking at `consumer_position`, the slowest subscriber's position
-    /// that has not moved for the unblock timeout (`spec/log-buffer.md`, "The driver"):
+    /// that has not moved for the unblock timeout, or the place of an open claim below it
+    /// at which the cleaning has stood for as long (`spec/log-buffer.md`, "The driver"):
     /// a stale claim becomes a padding frame, a gap of zeros before a later frame
     /// becomes one, a gap to the end of the term becomes one and the stream rotates, and
     /// a consumer position at the start of the next term rotates.
@@ -656,8 +698,15 @@ impl LogBuffers {
         }
         let partition = Positions::partition_of_count(blocked_count);
         let raw = meta.tails[partition].load();
-        let term_id = raw.term_id();
-        let tail_offset = raw.term_offset(term_length);
+        // A place that only the cleaning waits for can be two terms behind the publishers,
+        // and the partition's tail then says the next term that will use it: the place's
+        // own term is full.
+        let term_id = positions.term_id_of(consumer_position);
+        let tail_offset = if raw.term_id().wrapping_sub(term_id) > 0 {
+            term_length
+        } else {
+            raw.term_offset(term_length)
+        };
         let first = self.mapped.frame(partition, blocked_offset);
         let length = layout::frame_word_length(first.word());
         if length < 0 {
