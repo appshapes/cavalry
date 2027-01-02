@@ -648,7 +648,9 @@ impl Promises {
             let kept_by = self.protectors(voters, same);
             if claim.len() > told {
                 let entry = &claimed[same];
-                let twice = self.led.get(&entry.term).is_some_and(|runs| runs.len() > 1);
+                // A standby that kept the log of a history that every voter lost: a term
+                // was led again since, and nobody asks a standby for its own.
+                let twice = self.led.values().any(|runs| runs.len() > 1);
                 let what = format!(
                     "member {id} was told of another committed entry at {}, of term {} and not \
                      {}{}",
