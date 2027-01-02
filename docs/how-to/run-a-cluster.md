@@ -721,18 +721,19 @@ directories](#after-a-quorum-has-lost-its-log-directories) first.
   not been made on running drivers.
 - **A leader that comes back while another voter is stopped can be waited for, a minute or
   longer.** It needs a leader that stops while it holds an entry no other member has, and
-  that is back about 10 s later, as the others begin to vote. It votes against every other candidate then. A
-  member that has just started stands for leader at once only when it has heard every
-  voter. While one is stopped it waits 60 s, the startup canvass timeout, and 60 s more
-  for each ballot that it loses to another candidate. In 139 of 140 cases in memory, with
+  that is back about 10 s later, as the others begin to vote. Its log is the longest, so
+  it votes against the others. And a member that has just started stands for leader at
+  once only when it has heard every voter. While one is stopped it waits 60 s, the startup
+  canvass timeout, and 60 s more for each ballot that it loses to another candidate. In 139 of 140 cases in memory, with
   messages of up to 20 ms, a leader came within 60.5 s, and in one after 120.6 s.
 
   Start the stopped voter again on the log directory it kept, unless its log was cut at
   its end, or may have been: see [When a recording of a member's log was
   deleted](#when-a-recording-of-a-members-log-was-deleted) first. The member with the
-  longest log hears it, and leads: no run has shown this step, and the specification has
-  it so. If you cannot start it, wait, and do not start the member that came back again:
-  that begins its 60 s anew. No committed entry is lost.
+  longest log then hears every voter and stands. In 140 cases in memory the cluster had no
+  leader after 20 s, and had one within 0.7 s of this step in each. If you cannot start the
+  stopped voter, wait, and do not start the member that came back again: that begins its
+  60 s anew. No committed entry is lost.
 
   With every voter running there is no such wait
   ([ADR 0238](../decisions/0238-have-a-candidate-that-a-longer-log-voted-against-wait.md)).
