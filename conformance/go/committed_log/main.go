@@ -278,13 +278,14 @@ func main() {
 		fail("the table holds %d slots after the log's close, %d before its open", cavalry.Registered(), held)
 	}
 
-	// A log whose own image faults (ADR 0080). The log's replay plays into a log buffer of
-	// its own, the one file that appears under the member's `publications/` when the log is
-	// opened. Before any poll of the log, the round changes one byte of the entry the replay
-	// wrote there, its frame's version, to one no reader accepts (spec/frame.md, "What a
-	// reader rejects"). The poll that reads the frame returns -1 with the fault, once; Fault
-	// answers it until the next poll; and Faulted answers it from that poll on, the same
-	// code, session and position, whatever is polled after.
+	// A log whose own image faults (ADR 0080). The log's replay plays into a log buffer of its
+	// own, the one file that appears under the member's `publications/` when the log is
+	// opened. Before any poll of the log, the round changes the term id of the entry the
+	// replay wrote there to the one three terms on, which is what a partition holds when the
+	// log went on without its reader (spec/log-buffer.md, "A reader the driver no longer
+	// counts"; ADR 0232). The poll that reads the frame returns -1 with the fault, once; Fault
+	// answers it until the next poll; and Faulted answers it from that poll on, the same code,
+	// session and position, whatever is polled after.
 	publications := filepath.Join(memberDir, "publications")
 	before := map[string]bool{}
 	listed, err := os.ReadDir(publications)
@@ -322,7 +323,11 @@ func main() {
 		}
 		time.Sleep(idle)
 	}
-	_, err = replayLog.WriteAt([]byte{9}, 4) // the frame's version byte
+	termID := make([]byte, 4)
+	_, err = replayLog.ReadAt(termID, 20)
+	mustOK(err)
+	binary.LittleEndian.PutUint32(termID, binary.LittleEndian.Uint32(termID)+3)
+	_, err = replayLog.WriteAt(termID, 20)
 	mustOK(err)
 	mustOK(replayLog.Close())
 	var delivered []int64

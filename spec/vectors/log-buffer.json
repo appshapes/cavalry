@@ -805,6 +805,146 @@
         "committed": "2000000000c00100e0ff000001000000e9030000fbffffff0000000000000000",
         "aborted": "2000000000c00000e0ff000001000000e9030000fbffffff0000000000000000"
       }
+    },
+    {
+      "name": "read-first-frame",
+      "region": "read",
+      "inputs": {
+        "initial_term_id": -5,
+        "term_length": 65536,
+        "position": 0
+      },
+      "bytes": "4000000000c001000000000001000000e9030000fbffffff0000000000000000",
+      "fields": {
+        "position_after": 64
+      }
+    },
+    {
+      "name": "read-fourth-term",
+      "region": "read",
+      "inputs": {
+        "initial_term_id": -5,
+        "term_length": 65536,
+        "position": 196704
+      },
+      "bytes": "4000000000c001006000000001000000e9030000feffffff0000000000000000",
+      "fields": {
+        "position_after": 196768
+      }
+    },
+    {
+      "name": "read-padding",
+      "region": "read",
+      "inputs": {
+        "initial_term_id": -5,
+        "term_length": 65536,
+        "position": 4096
+      },
+      "bytes": "00f0000000c000000010000001000000e9030000fbffffff0000000000000000",
+      "fields": {
+        "position_after": 65536
+      }
+    },
+    {
+      "name": "read-term-id-wraps-past-max",
+      "region": "read",
+      "inputs": {
+        "initial_term_id": 2147483646,
+        "term_length": 65536,
+        "position": 131072
+      },
+      "bytes": "4000000000c001000000000001000000e9030000000000800000000000000000",
+      "fields": {
+        "position_after": 131136
+      }
+    },
+    {
+      "name": "read-three-terms-on",
+      "region": "read",
+      "inputs": {
+        "initial_term_id": -5,
+        "term_length": 65536,
+        "position": 0
+      },
+      "bytes": "4000000000c001000000000001000000e9030000feffffff0000000000000000",
+      "error": "term"
+    },
+    {
+      "name": "read-three-terms-back",
+      "region": "read",
+      "inputs": {
+        "initial_term_id": -5,
+        "term_length": 65536,
+        "position": 196608
+      },
+      "bytes": "4000000000c001000000000001000000e9030000fbffffff0000000000000000",
+      "error": "term"
+    },
+    {
+      "name": "read-padding-three-terms-on",
+      "region": "read",
+      "inputs": {
+        "initial_term_id": -5,
+        "term_length": 65536,
+        "position": 4096
+      },
+      "bytes": "00f0000000c000000010000001000000e9030000feffffff0000000000000000",
+      "error": "term"
+    },
+    {
+      "name": "read-other-offset",
+      "region": "read",
+      "inputs": {
+        "initial_term_id": -5,
+        "term_length": 65536,
+        "position": 4096
+      },
+      "bytes": "4000000000c00100e00f000001000000e9030000fbffffff0000000000000000",
+      "error": "term"
+    },
+    {
+      "name": "read-offset-of-another-term",
+      "region": "read",
+      "inputs": {
+        "initial_term_id": -5,
+        "term_length": 65536,
+        "position": 4096
+      },
+      "bytes": "4000000000c001000000000001000000e9030000feffffff0000000000000000",
+      "error": "term"
+    },
+    {
+      "name": "read-version-before-term",
+      "region": "read",
+      "inputs": {
+        "initial_term_id": -5,
+        "term_length": 65536,
+        "position": 0
+      },
+      "bytes": "4000000001c001000000000001000000e9030000feffffff0000000000000000",
+      "error": "version"
+    },
+    {
+      "name": "read-type-before-term",
+      "region": "read",
+      "inputs": {
+        "initial_term_id": -5,
+        "term_length": 65536,
+        "position": 0
+      },
+      "bytes": "4000000000c003000000000001000000e9030000feffffff0000000000000000",
+      "error": "type"
+    },
+    {
+      "name": "read-length-before-term",
+      "region": "read",
+      "inputs": {
+        "initial_term_id": -5,
+        "term_length": 65536,
+        "position": 65504
+      },
+      "bytes": "4000000000c00100e0ff000001000000e9030000feffffff0000000000000000",
+      "error": "length"
     }
   ]
 }
