@@ -72,6 +72,8 @@ them after the beta.
   (`cluster-no-leader`); a standby, named as one in its note; a member that runs
   with other voters than the members string its host is configured with, both sets
   by their ids, as while a standby's mark is changed (`cluster-voters`; ADR 0134);
+  a voter that lost its log during such a change and follows a leader that its own
+  string marks a standby, with the string it needs (`cluster-leader-standby`; ADR 0229);
   a member that has taken its leader and joins
   its log, with what its election's state waits for, an image of the leader's log, a
   replication or a catch-up, and the path that needs with its endpoints

@@ -99,6 +99,10 @@ const DOC_STANDBY: &str = cavalry_proto::doc_url!("how-to/promote-a-standby");
 /// What to ask before a cluster member that runs is stopped.
 const DOC_BEFORE_A_STOP: &str =
     cavalry_proto::doc_url!("how-to/run-a-cluster", "before-you-stop-a-member");
+/// The section that says which members string a voter that lost its log directory starts with
+/// while a standby's mark is changed. It is named in words beside its page: the URL of the
+/// section is longer than what the C ABI keeps of a message whole (`spec/c-abi.md`).
+const LOST_IN_A_CHANGE: &str = "\"If a voter loses its log directory during the change\"";
 const DOC_RING_FULL: &str =
     cavalry_proto::doc_url!("reference/command-ring", "when-the-ring-is-full");
 const DOC_RING_REJECTS: &str =
@@ -1932,6 +1936,35 @@ impl Cluster {
             })
     }
 
+    /// Whether a `cluster.voters` of `mask` gives member `id` a vote, by the member's place
+    /// in this string; `None` where it cannot be told: this string does not name the
+    /// member, or the mask names a place this string has no member for.
+    fn votes_in(&self, mask: i64, id: i32) -> Option<bool> {
+        let rising = self.rising();
+        let places = u32::try_from(rising.len()).ok()?;
+        if mask <= 0 || mask.checked_shr(places).unwrap_or(0) != 0 {
+            return None;
+        }
+        let place = rising.iter().position(|(member, _)| *member == id)?;
+        Some(mask >> place & 1 == 1)
+    }
+
+    /// The one member whose mark this string changes against a `cluster.voters` of `runs`,
+    /// with whether this string gives it a vote; `None` when the two differ by another
+    /// number of marks, or are not of the same members.
+    fn one_mark_changed(&self, runs: i64) -> Option<(i32, bool)> {
+        let given = self.voters_mask();
+        let mut changed = self
+            .ids()
+            .iter()
+            .filter(|&&id| self.votes_in(runs, id) != self.votes_in(given, id));
+        let (Some(&id), None) = (changed.next(), changed.next()) else {
+            return None;
+        };
+        self.votes_in(runs, id)?;
+        Some((id, self.votes_in(given, id)?))
+    }
+
     /// The voters a `cluster.voters` of `mask` names, by their ids in this string:
     /// `member 0`, `members 0 and 1`, `members 0, 1 and 3`. A mask that names a
     /// place the string has no member for is of another string, and is said by its
@@ -2021,7 +2054,9 @@ fn election_state_name(code: i64) -> String {
 /// the path that needs, a note (`cluster-joining`); a leader that lost its quorum
 /// (`cluster-quorum-lost`); a commit position behind the leader's own append position
 /// (`cluster-commit-waits`); a member that runs with other voters than the members
-/// string doctor was given names (`cluster-voters`; ADR 0134); a voter that holds a vote
+/// string doctor was given names (`cluster-voters`; ADR 0134); a voter that lost its log
+/// and follows a leader that its own string marks a standby (`cluster-leader-standby`; ADR
+/// 0229); a voter that holds a vote
 /// floor, which withholds its vote until it has joined a leader's live log at or past
 /// the floor and, from version 3, past its leader's answer, with where
 /// its log is (`cluster.vote_floor`; ADR 0145, ADR 0161), or, for a member of a build
@@ -2191,11 +2226,11 @@ fn cluster_checks(
         for member in &members {
             member_findings(member, cluster, findings);
         }
-        // The eleven of `member_findings`, the vote floor's (ADR 0145), the control
+        // The twelve of `member_findings`, the vote floor's (ADR 0145), the control
         // toggle's (ADR 0147), the owed truncation's (ADR 0148), the leader's
         // timers' (ADR 0151) and the leader's service's (ADR 0167) among them, and
         // one for each of the member's counts.
-        checks += 11 + MEMBER_COUNTS.len();
+        checks += 12 + MEMBER_COUNTS.len();
     }
     if sessions {
         stale.sort_by_key(|(session, counter, _)| (*session, counter.0));
@@ -2442,6 +2477,64 @@ fn no_leader_message(member: &MemberCounters, state: i64, cluster: Option<&Clust
     )
 }
 
+/// The leader that `member` follows and that the member's own members string marks a
+/// standby, while the member is a voter that holds a vote floor; `None` otherwise, and
+/// where the string doctor was given does not say which place is the leader's. Such a
+/// member lost its log and was started with the wrong one of the two strings of a change
+/// (`spec/cluster.md`, "Changing a standby's mark", rule 3; ADR 0229): with its string it
+/// helps to elect a leader and never asks the one it follows, whose log can be the only
+/// one left with a committed entry.
+fn leader_marked_standby(member: &MemberCounters, cluster: &Cluster) -> Option<i32> {
+    let leader = member
+        .leader
+        .and_then(|leader| i32::try_from(leader).ok())
+        .filter(|&leader| leader >= 0 && leader != member.id)?;
+    (holds_vote_floor(member) && cluster.votes_in(member.voters?, leader) == Some(false))
+        .then_some(leader)
+}
+
+/// Whether `member` is a voter that holds a vote floor, and so withholds its vote. A
+/// standby can hold one too, and has no vote to withhold.
+fn holds_vote_floor(member: &MemberCounters) -> bool {
+    member.standby != Some(1) && member.vote_floor.is_some_and(|floor| floor >= 0)
+}
+
+/// Whether `member` is a voter whose log is empty, or that holds a vote floor: it lost its
+/// log and has not got it back.
+fn lost_its_log(member: &MemberCounters) -> bool {
+    holds_vote_floor(member) || (member.standby != Some(1) && member.append_position == Some(0))
+}
+
+/// Whether `member` has no leader, by its own gauge.
+fn follows_none(member: &MemberCounters) -> bool {
+    member.leader.is_some_and(|leader| leader < 0)
+}
+
+/// What `cluster-leader-standby` says: which string the member needs, and whether the one
+/// on this host is that one. It names neither string as the newer: the member's own is the
+/// newer one where a voter was made a standby, and the older one where a standby was
+/// promoted.
+fn leader_standby_message(id: i32, leader: i32, cluster: &Cluster) -> String {
+    let members = MEMBERS_KEY.env;
+    let which = if cluster.votes_in(cluster.voters_mask(), leader) == Some(true) {
+        format!("{members} on this host is that string")
+    } else {
+        format!(
+            "{members} on this host gives member {leader} no vote either: set it to that \
+             string first, on this host alone"
+        )
+    };
+    format!(
+        "member {id} lost its log, holds a vote floor, and follows member {leader}, which the \
+         members string that member {id} runs with marks a standby. While it runs with that \
+         string it can help to elect a leader that lacks an entry the cluster committed, and \
+         member {leader} can be the only member that still holds it. Do not stop member \
+         {leader}. Start member {id} again, on the log directory it has now, with the members \
+         string that gives member {leader} a vote. {which}. Do this before any other step of a \
+         change of a standby's mark: read {LOST_IN_A_CHANGE} in {DOC_STANDBY}"
+    )
+}
+
 /// What `cluster-voters` says: the member runs with a members string that gives a
 /// vote to other members than the string doctor was given, the one this host is
 /// configured with (`spec/cluster.md`, "Changing a standby's mark"; ADR 0134). A
@@ -2449,14 +2542,45 @@ fn no_leader_message(member: &MemberCounters, state: i64, cluster: Option<&Clust
 /// started with a new string, or a host whose configuration is not the cluster's.
 /// A member that was started with an older string on a host that still holds it has
 /// no such finding: its `cluster-member` note names the voters it runs with.
-fn voters_message(id: i32, runs: i64, cluster: &Cluster) -> String {
+///
+/// A voter that lost its log is not always to start with the newest string at once (rule 3;
+/// ADR 0229), so what it is told follows what its counters say ([`newest_string_step`]).
+fn voters_message(member: &MemberCounters, runs: i64, cluster: &Cluster) -> String {
     let members = MEMBERS_KEY.env;
-    format!(
+    let id = member.id;
+    let differ = format!(
         "member {id} runs with a members string that gives a vote to {}, and {members} \
-         on this host gives one to {}. A member takes its members string when it \
+         on this host gives one to {}.",
+        cluster.voters_text(runs),
+        cluster.voters_text(cluster.voters_mask())
+    );
+    if leader_marked_standby(member, cluster).is_some() {
+        return format!(
+            "{differ} This member lost its log during the change, and which string it needs is \
+             not always the newest: do what its cluster-leader-standby finding says, before \
+             any other step: read {LOST_IN_A_CHANGE} in {DOC_STANDBY}"
+        );
+    }
+    // The host's string gives one more voter a vote, and this member has neither its log nor
+    // a leader. Where that voter is being made a standby the host's string is the older one,
+    // and where it is promoted the newer one: in both it is the one that asks that voter.
+    if let Some((voter, true)) = cluster.one_mark_changed(runs)
+        && lost_its_log(member)
+        && follows_none(member)
+    {
+        return format!(
+            "{differ} This member lost its log. If member {voter} runs or can run again, start \
+             this member again with the string on this host, on the log directory it has now, \
+             whichever of the two is the newer: member {voter} can be the only one that holds \
+             what this member has lost. If member {voter} is gone for good, leave this member \
+             as it is. Read {LOST_IN_A_CHANGE} in {DOC_STANDBY}"
+        );
+    }
+    format!(
+        "{differ} A member takes its members string when it \
          starts, and no member may be started with an older string than the \
-         cluster's newest: if {members} here is the newest, read \
-         {DOC_BEFORE_A_STOP}, then start this member again with it; if this member runs the newest, set {members} here to it and start \
+         cluster's newest: if {members} here is the newest, {}; if this member runs the \
+         newest, set {members} here to it and start \
          nothing. While a standby's mark is changed, start each \
          member again with the new string, one at a time and the leader last; the \
          change is complete when no member has this finding, every member's \
@@ -2464,9 +2588,51 @@ fn voters_message(id: i32, runs: i64, cluster: &Cluster) -> String {
          one leader, and the voters among them are a quorum of the new string's \
          voters; a standby that runs is not one of them. Make no second change before \
          that: {DOC_STANDBY}",
-        cluster.voters_text(runs),
-        cluster.voters_text(cluster.voters_mask())
+        newest_string_step(member, runs, cluster)
     )
+}
+
+/// What the member is to do where the string on its host is the cluster's newest. It is to
+/// start again with it, but for a voter that lost its log while the newest string makes
+/// another voter a standby: that one waits for the other voter, or for its own vote floor
+/// to clear, since with the newest string it no longer asks the voter that can be the only
+/// one left with a committed entry (`spec/cluster.md`, "Changing a standby's mark", rule 3;
+/// ADR 0229). Whether that other voter still runs is on no counter of this host, so the
+/// operator is asked.
+fn newest_string_step(member: &MemberCounters, runs: i64, cluster: &Cluster) -> String {
+    let start = format!("read {DOC_BEFORE_A_STOP}, then start this member again with it");
+    let floor = holds_vote_floor(member);
+    match cluster.one_mark_changed(runs) {
+        // A promotion: the newest string names every voter of the older one.
+        Some((_, true)) if floor => format!(
+            "start this member again with it now, and do not wait for its cluster.vote_floor \
+             finding to end: read {LOST_IN_A_CHANGE} in {DOC_STANDBY}"
+        ),
+        Some((standby, false))
+            if standby != member.id && follows_none(member) && lost_its_log(member) =>
+        {
+            let then = if floor {
+                " If no leader is elected then, do what its cluster.vote_floor finding says."
+            } else {
+                ""
+            };
+            format!(
+                "ask first whether member {standby}, which it makes a standby, runs or can run \
+                 again. If it does, leave this member as it is, since member {standby} can be \
+                 the only one that holds what this member has lost. If member {standby} is gone \
+                 for good, start this member with the newest string now, since it waits for \
+                 member {standby} without end.{then} Read {LOST_IN_A_CHANGE} in {DOC_STANDBY}"
+            )
+        }
+        Some((standby, false)) if standby != member.id && floor => format!(
+            "do not start this member with it yet, and do not stop the leader: this member lost \
+             its log and has not got it back. Once it has no cluster.vote_floor finding, start \
+             it again with the newest string: read {LOST_IN_A_CHANGE} in {DOC_STANDBY}"
+        ),
+        // A member that did not lose its log, and one that did and is itself the voter
+        // that becomes a standby: it has no vote to give with the newest string.
+        _ => start,
+    }
 }
 
 /// What `cluster-joining` says of a member that has taken its leader, its election in
@@ -2640,7 +2806,20 @@ fn member_findings(
         findings.push(Finding {
             check: "cluster-voters",
             level: Level::Warn,
-            message: voters_message(id, runs, cluster),
+            message: voters_message(member, runs, cluster),
+            doc: DOC_CLUSTER,
+        });
+    }
+    // A voter that lost its log during a change of a standby's mark and runs with the
+    // string that does not ask the leader it follows (ADR 0229). Where both strings agree
+    // it is the only finding that says so.
+    if let Some(cluster) = cluster.filter(|cluster| cluster.ids().contains(&id))
+        && let Some(leader) = leader_marked_standby(member, cluster)
+    {
+        findings.push(Finding {
+            check: "cluster-leader-standby",
+            level: Level::Warn,
+            message: leader_standby_message(id, leader, cluster),
             doc: DOC_CLUSTER,
         });
     }
@@ -10823,6 +11002,305 @@ mod tests {
         );
     }
 
+    /// The members string of members 0 to `standbys.len() - 1`, one that `standbys` says
+    /// true of marked a standby.
+    fn marked(standbys: &[bool]) -> String {
+        let member = |(id, standby): (usize, &bool)| {
+            let ports: Vec<String> = (0..5)
+                .map(|port| format!("127.0.0.1:{}", 9000 + id * 10 + port))
+                .collect();
+            let mark = if *standby { ",standby" } else { "" };
+            format!("{id},{}{mark}", ports.join(","))
+        };
+        standbys
+            .iter()
+            .enumerate()
+            .map(member)
+            .collect::<Vec<_>>()
+            .join("|")
+    }
+
+    /// A voter that lost its log directory while a standby's mark is changed: what it is
+    /// told for each of the two strings it can run with and each that its host can hold
+    /// (`spec/cluster.md`, "Changing a standby's mark", rule 3; ADR 0229). The wrong string
+    /// loses a committed entry, and waiting with the older one can have no end, so each
+    /// case has its own step. The member that is asked is member 0, and member 1 leads
+    /// where one does.
+    #[test]
+    fn a_voter_that_lost_its_log_is_told_which_members_string_to_start_with() {
+        const FOLLOW: &str = "cluster-leader-standby";
+        const DIFFER: &str = "cluster-voters";
+        let all = [false, false, false];
+        let one_is_standby = [false, true, false];
+        let two_is_standby = [false, false, true];
+        let zero_is_standby = [true, false, false];
+        // The leader, the vote floor and the append position.
+        let leads = (1, 4096, 0);
+        let empty = (-1, -1, 0);
+        // The case; the marks the member runs with; the marks on its host; what it follows
+        // and holds; the findings about a string, each with a part of what it says.
+        type Case<'a> = (
+            &'a str,
+            [bool; 3],
+            [bool; 3],
+            (i64, i64, i64),
+            &'a [(&'a str, &'a str)],
+        );
+        let cases: [Case<'_>; 13] = [
+            (
+                "1: the newest string made its leader a standby, and the host has it too",
+                one_is_standby,
+                one_is_standby,
+                leads,
+                &[(
+                    FOLLOW,
+                    "Start member 0 again, on the log directory it has now, with the members \
+                     string that gives member 1 a vote. CAVALRY_CLUSTER_MEMBERS on this host \
+                     gives member 1 no vote either: set it to that string first, on this host \
+                     alone.",
+                )],
+            ),
+            (
+                "2: as 1, and the host still has the older string",
+                one_is_standby,
+                all,
+                leads,
+                &[
+                    (
+                        DIFFER,
+                        "do what its cluster-leader-standby finding says, before",
+                    ),
+                    (
+                        FOLLOW,
+                        "gives member 1 a vote. CAVALRY_CLUSTER_MEMBERS on this host is that string.",
+                    ),
+                ],
+            ),
+            (
+                "3: a promoted standby leads, the member has the older string and the host the newest",
+                one_is_standby,
+                all,
+                leads,
+                &[
+                    (
+                        DIFFER,
+                        "do what its cluster-leader-standby finding says, before",
+                    ),
+                    (FOLLOW, "Do not stop member 1."),
+                ],
+            ),
+            (
+                "4: as 3, and the host has the older string too",
+                one_is_standby,
+                one_is_standby,
+                leads,
+                &[(FOLLOW, "set it to that string first")],
+            ),
+            (
+                "5: a voter is made a standby, and the member catches up with the older string",
+                all,
+                one_is_standby,
+                leads,
+                &[(
+                    DIFFER,
+                    "is the newest, do not start this member with it yet, and do not stop the \
+                     leader: this member lost its log and has not got it back. Once it has no \
+                     cluster.vote_floor finding, start it again with the newest string",
+                )],
+            ),
+            (
+                "6: a standby is promoted, and the member catches up with the older string",
+                two_is_standby,
+                all,
+                leads,
+                &[(
+                    DIFFER,
+                    "is the newest, start this member again with it now, and do not wait for its \
+                     cluster.vote_floor finding to end",
+                )],
+            ),
+            (
+                "7 and 8: a voter is made a standby, and the member has taken no leader",
+                all,
+                two_is_standby,
+                empty,
+                &[(
+                    DIFFER,
+                    "is the newest, ask first whether member 2, which it makes a standby, runs \
+                     or can run again. If it does, leave this member as it is, since member 2 \
+                     can be the only one that holds what this member has lost. If member 2 is \
+                     gone for good, start this member with the newest string now",
+                )],
+            ),
+            (
+                "9: the newest string on both, and no leader: nothing on this host shows it",
+                two_is_standby,
+                two_is_standby,
+                empty,
+                &[],
+            ),
+            (
+                "9, and the host has the older string: never told to take it off the host",
+                two_is_standby,
+                all,
+                empty,
+                &[(
+                    DIFFER,
+                    "gives one to members 0, 1 and 2. This member lost its log. If member 2 runs \
+                     or can run again, start this member again with the string on this host, on \
+                     the log directory it has now, whichever of the two is the newer: member 2 \
+                     can be the only one that holds what this member has lost. If member 2 is \
+                     gone for good, leave this member as it is. Read ",
+                )],
+            ),
+            (
+                "9 as above, and it holds a floor and part of the log",
+                two_is_standby,
+                all,
+                (-1, 4096, 1024),
+                &[(
+                    DIFFER,
+                    "start this member again with the string on this host",
+                )],
+            ),
+            (
+                "7 and 8, and it had followed a leader, and holds a floor and part of the log",
+                all,
+                two_is_standby,
+                (-1, 4096, 1024),
+                &[(
+                    DIFFER,
+                    "since it waits for member 2 without end. If no leader is elected then, do \
+                     what its cluster.vote_floor finding says. Read ",
+                )],
+            ),
+            (
+                "the member that lost its log is the one that becomes a standby, and follows",
+                all,
+                zero_is_standby,
+                leads,
+                &[(
+                    DIFFER,
+                    "then start this member again with it; if this member runs",
+                )],
+            ),
+            (
+                "the same, and it has taken no leader",
+                all,
+                zero_is_standby,
+                empty,
+                &[(
+                    DIFFER,
+                    "then start this member again with it; if this member runs",
+                )],
+            ),
+        ];
+        for (place, (case, runs, host, holds, expected)) in cases.iter().enumerate() {
+            let host = Cluster::of(Some(&marked(host))).expect("the host's string parses");
+            let runs_with = Cluster::of(Some(&marked(runs))).expect("the member's string parses");
+            let (leader, floor, append) = *holds;
+            let (_, findings) = cluster_findings_in(
+                &format!("lost-in-a-change-{place}"),
+                0,
+                Some(&host),
+                &[
+                    (CLUSTER_ROLE, 0),
+                    (CLUSTER_ELECTION_STATE, if leader < 0 { 1 } else { 17 }),
+                    (CLUSTER_LEADERSHIP_TERM_ID, 2),
+                    (CLUSTER_LEADER_MEMBER_ID, leader),
+                    (CLUSTER_APPEND_POSITION, append),
+                    (CLUSTER_VOTERS, runs_with.voters_mask()),
+                    (CLUSTER_STANDBY, 0),
+                    (CLUSTER_VOTE_FLOOR, floor),
+                ],
+            );
+            let said: Vec<&Finding> = findings
+                .iter()
+                .filter(|found| [FOLLOW, DIFFER].contains(&found.check))
+                .collect();
+            assert_eq!(
+                said.iter().map(|found| found.check).collect::<Vec<_>>(),
+                expected.iter().map(|(check, _)| *check).collect::<Vec<_>>(),
+                "{case}: {findings:?}"
+            );
+            for (found, (_, part)) in said.iter().zip(*expected) {
+                assert_eq!(found.level, Level::Warn, "{case}");
+                assert!(found.message.contains(part), "{case}: {}", found.message);
+            }
+        }
+    }
+
+    /// The steps for a voter that lost its log are said to no other member: a voter with a
+    /// log, while it has no leader for a moment too, a standby that holds a floor, which has no vote to withhold, and a member whose
+    /// string differs by two marks, which no rule allows, get the step of every change.
+    #[test]
+    fn the_steps_for_a_lost_log_are_said_to_no_other_member() {
+        let as_ever = "is the newest, read ";
+        // The case; the marks the member runs with; the marks on its host; its own mark; its
+        // vote floor; its leader.
+        for (test, runs, host, standby, floor, leader) in [
+            ("has-its-log", [false; 3], [false, true, false], 0, -1, 1),
+            (
+                "has-its-log-and-no-leader-a-voter-fewer",
+                [false; 3],
+                [false, true, false],
+                0,
+                -1,
+                -1,
+            ),
+            (
+                "has-its-log-and-no-leader-a-voter-more",
+                [false, true, false],
+                [false; 3],
+                0,
+                -1,
+                -1,
+            ),
+            (
+                "a-standby",
+                [true, false, false],
+                [true, true, false],
+                1,
+                4096,
+                1,
+            ),
+            ("two-marks", [false; 3], [false, true, true], 0, 4096, 1),
+        ] {
+            let host = Cluster::of(Some(&marked(&host))).expect("the host's string parses");
+            let runs = Cluster::of(Some(&marked(&runs))).expect("the member's string parses");
+            let (_, findings) = cluster_findings_in(
+                test,
+                0,
+                Some(&host),
+                &[
+                    (CLUSTER_ROLE, 0),
+                    (CLUSTER_ELECTION_STATE, if leader < 0 { 1 } else { 17 }),
+                    (CLUSTER_LEADERSHIP_TERM_ID, 2),
+                    (CLUSTER_LEADER_MEMBER_ID, leader),
+                    (CLUSTER_APPEND_POSITION, 8192),
+                    (CLUSTER_VOTERS, runs.voters_mask()),
+                    (CLUSTER_STANDBY, standby),
+                    (CLUSTER_VOTE_FLOOR, floor),
+                ],
+            );
+            let differ = findings
+                .iter()
+                .find(|found| found.check == "cluster-voters")
+                .expect("the strings differ");
+            assert!(
+                differ.message.contains(as_ever),
+                "{test}: {}",
+                differ.message
+            );
+            assert!(
+                !findings
+                    .iter()
+                    .any(|found| found.check == "cluster-leader-standby"),
+                "{test}: {findings:?}"
+            );
+        }
+    }
+
     /// A member that runs with other voters than the string doctor was given names is
     /// reported, with both sets by their ids and what to do: a member takes its string
     /// when it starts. A member that runs with the string's voters has no such
@@ -11067,7 +11545,7 @@ mod tests {
 
         // A follower that follows: the note alone, with who it is and what it knows.
         let (checks, findings) = cluster_findings("cluster-follower", 1, &follower);
-        assert_eq!(checks, 31);
+        assert_eq!(checks, 32);
         assert_eq!(findings.len(), 1, "{findings:?}");
         assert_eq!(findings[0].check, "cluster-member");
         assert_eq!(findings[0].level, Level::Note);
@@ -11247,7 +11725,7 @@ mod tests {
         let dir = TestDir::new("cluster-session-member");
         let reader = session_file(&dir, 7, 2, Some((1, &follower)));
         let mut findings = Vec::new();
-        assert_eq!(cluster_checks(&reader, true, None, &mut findings), 32);
+        assert_eq!(cluster_checks(&reader, true, None, &mut findings), 33);
         let found: Vec<&str> = findings.iter().map(|finding| finding.check).collect();
         assert_eq!(
             found,
