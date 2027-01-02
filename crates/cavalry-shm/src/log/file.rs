@@ -22,10 +22,11 @@ use crate::allocate;
 use crate::pretouch;
 
 use super::LogError;
-use super::cells::{FrameCells, MetaDataCells};
+use super::cells::{FrameCells, MetaDataCells, PublisherCells};
 use super::layout::{
-    self, ClaimRefused, HEADER_LENGTH, HeaderFields, LogDirectory, LogType, META_DATA_LENGTH,
-    NOT_ENDED, PARTITION_COUNT, Padding, Positions, Reserved, Rotation, Tail, aligned_length,
+    self, ClaimRefused, ENDED, HEADER_LENGTH, HeaderFields, LogDirectory, LogType,
+    META_DATA_LENGTH, NO_CLAIM, NOT_ENDED, PARTITION_COUNT, Padding, Positions, Reserved, Rotation,
+    Tail, aligned_length,
 };
 
 const FRAME_ALIGNMENT: u32 = cavalry_proto::frame::FRAME_ALIGNMENT as u32;
@@ -280,6 +281,8 @@ pub enum ClaimError {
     /// The stream reached the largest position its term length allows: close the
     /// publication and create a new one.
     MaxPositionExceeded,
+    /// The driver has ended the stream: add the publication again, for a new one.
+    Closed,
     /// A message longer than the log allows: MTU length − 32 for a claim, the smaller of
     /// term length ÷ 8 and 16 MiB for an offer.
     TooLong {
@@ -299,6 +302,7 @@ impl ClaimError {
             ClaimError::BackPressured => "back-pressured",
             ClaimError::AdminAction => "admin-action",
             ClaimError::MaxPositionExceeded => "max-position-exceeded",
+            ClaimError::Closed => "closed",
             ClaimError::TooLong { .. } => "too-long",
         }
     }
@@ -339,6 +343,11 @@ impl fmt::Display for ClaimError {
                 "claim refused ({reason}): the stream reached the largest position its term length \
                  allows; close the publication and create a new one, with a longer term to make this \
                  rarer; see {DOC}"
+            ),
+            ClaimError::Closed => write!(
+                f,
+                "claim refused ({reason}): the driver has ended this stream; add the \
+                 publication again; see {DOC}"
             ),
             ClaimError::TooLong { found, limit } => write!(
                 f,
@@ -472,6 +481,9 @@ impl LogBuffers {
         meta.active_term_count.store(term_count);
         meta.stream.set_end_of_stream_position(NOT_ENDED);
         meta.stream.set_connected(false);
+        for publisher in &meta.publishers {
+            publisher.empty_it();
+        }
         meta.header.publish(fields);
         Ok(mapped)
     }
@@ -763,6 +775,213 @@ impl LogBuffers {
         Ok(UnblockOutcome::NoAction)
     }
 
+    /// The driver ends the stream: every claim and offer that begins after this is
+    /// [`ClaimError::Closed`], whatever the limit says. It is never taken back.
+    pub fn set_ended(&self) -> Result<(), LogError> {
+        self.mapped.require_writable()?;
+        self.mapped.meta().stream.set_ended();
+        Ok(())
+    }
+
+    /// Whether the driver has ended the stream.
+    pub fn has_ended(&self) -> bool {
+        self.mapped.meta().stream.state() == ENDED
+    }
+
+    /// The publishers that have a slot in this log, in the order of the slots.
+    pub fn publishers(&self) -> impl Iterator<Item = PublisherSlot> + '_ {
+        self.mapped
+            .meta()
+            .publishers
+            .iter()
+            .enumerate()
+            .filter_map(|(index, cells)| {
+                cells.client_id().map(|client_id| PublisherSlot {
+                    index,
+                    client_id,
+                    word: cells.word(),
+                })
+            })
+    }
+
+    /// Empties every slot of client `client_id`, of which nothing is left that could
+    /// store: the driver holds its lock (ADR 0179).
+    pub fn empty_slots_of(&self, client_id: i64) -> Result<(), LogError> {
+        self.mapped.require_writable()?;
+        for cells in &self.mapped.meta().publishers {
+            if cells.client_id() == Some(client_id) {
+                cells.empty_it();
+            }
+        }
+        Ok(())
+    }
+
+    /// One look at `place`, a frame's beginning, for the driver: whether it is open, and
+    /// which publishers may still write there. `claimed_to` is the producer position,
+    /// **which the caller loaded before this call**: the words come after it and the
+    /// place last. In this order a publisher that claimed the place is seen by its word,
+    /// and one that has committed it is seen by the place.
+    pub fn look(&self, place: i64, claimed_to: i64) -> Result<Look, LogError> {
+        let positions = self.mapped.positions;
+        if place < 0 || place % i64::from(FRAME_ALIGNMENT) != 0 {
+            return Err(LogError::Position {
+                found: place,
+                current: 0,
+                limit: positions.max_position(),
+            });
+        }
+        let mut holders = 0u32;
+        let mut lowest = NO_CLAIM;
+        for publisher in self.publishers() {
+            lowest = lowest.min(publisher.word);
+            if publisher.word <= place {
+                holders |= 1 << publisher.index;
+            }
+        }
+        let length = layout::frame_word_length(
+            self.mapped
+                .frame(
+                    positions.partition_of(place),
+                    positions.term_offset_of(place),
+                )
+                .word(),
+        );
+        Ok(Look {
+            open: claimed_to > place && length <= 0,
+            holders,
+            lowest,
+        })
+    }
+
+    /// The first frame, claimed or committed, that begins behind the one at `place`, in
+    /// its term and below `claimed_to`. In an exclusive log the publisher of the place
+    /// has written it, so it has left the place: load this first and look at the place
+    /// after it.
+    pub fn frame_behind(&self, place: i64, claimed_to: i64) -> Option<i64> {
+        let positions = self.mapped.positions;
+        let partition = positions.partition_of(place);
+        let begin = positions.term_offset_of(place);
+        let until = self.end_within_term(place, claimed_to);
+        let word = |offset| layout::frame_word_length(self.mapped.frame(partition, offset).word());
+        let length = word(begin).unsigned_abs().max(1);
+        let mut offset = begin.saturating_add(aligned_length(length));
+        while offset < until {
+            if word(offset) != 0 {
+                return Some(place + i64::from(offset - begin));
+            }
+            offset += FRAME_ALIGNMENT;
+        }
+        None
+    }
+
+    /// The offset in `place`'s term at which `to` stands, or the term's end.
+    fn end_within_term(&self, place: i64, to: i64) -> u32 {
+        let positions = self.mapped.positions;
+        let begin = positions.term_offset_of(place);
+        let left = positions.term_length() - begin;
+        begin + (to - place).clamp(0, i64::from(left)) as u32
+    }
+
+    /// Writes a padding frame over each open place from `from`, a frame's beginning, up
+    /// to `to`, within `from`'s term, and returns how many it wrote. The caller has
+    /// looked ([`look`](Self::look)): nobody who could still write stands below `to`,
+    /// and `to` is at most the producer position that the look was given. A concurrent
+    /// log whose term is full with this rotates, as the publisher would have.
+    pub fn pad_open_places(&self, from: i64, to: i64) -> Result<u32, LogError> {
+        self.mapped.require_writable()?;
+        let positions = self.mapped.positions;
+        let term_length = positions.term_length();
+        let partition = positions.partition_of(from);
+        let term_id = positions.term_id_of(from);
+        let until = self.end_within_term(from, to);
+        let default_header = self.mapped.fields.default_frame_header();
+        let word = |offset| layout::frame_word_length(self.mapped.frame(partition, offset).word());
+        let mut offset = positions.term_offset_of(from);
+        let mut padded = 0;
+        while offset < until {
+            let length = word(offset);
+            let magnitude = length.unsigned_abs();
+            let left = term_length - offset;
+            if length != 0 && (magnitude < FRAME_HEADER || magnitude > left) {
+                return Err(LogError::Frame(cavalry_proto::frame::FrameError::Length {
+                    found: i64::from(length),
+                    limit: left as usize,
+                }));
+            }
+            let frame_length = if length == 0 {
+                let mut next = offset + FRAME_ALIGNMENT;
+                while next < until && word(next) == 0 {
+                    next += FRAME_ALIGNMENT;
+                }
+                next - offset
+            } else {
+                magnitude
+            };
+            if length <= 0 {
+                let padding = Padding {
+                    term_offset: offset,
+                    frame_length,
+                };
+                self.mapped
+                    .pad(partition, term_id, padding, &default_header);
+                padded += 1;
+            }
+            offset += aligned_length(frame_length);
+        }
+        if padded > 0
+            && offset == term_length
+            && self.mapped.fields.log_type() == LogType::Concurrent
+        {
+            let count = positions.term_count_of(from) as i32;
+            self.mapped.rotate(&rotation_after(count, term_id), count);
+        }
+        Ok(padded)
+    }
+
+    /// The driver closes a concurrent log's tail for good and returns where the stream
+    /// ends: no claim gets a place from here on, also one whose publisher had looked at
+    /// "is connected" and at the limit before [`set_ended`](Self::set_ended) and adds
+    /// only now. The next partition is given to no term, with an offset of a whole term,
+    /// so nobody rotates into it, and the active tail is filled; what the last add
+    /// returns is the end. **The tail says nothing afterwards**: the caller keeps the end
+    /// and loads the producer position no more.
+    pub fn close_tail(&self) -> Result<i64, LogError> {
+        self.mapped.require_writable()?;
+        if self.mapped.fields.log_type() != LogType::Concurrent {
+            return Err(LogError::Type {
+                found: self.mapped.fields.log_type() as i32,
+            });
+        }
+        let positions = self.mapped.positions;
+        let term_length = positions.term_length();
+        let meta = self.mapped.meta();
+        loop {
+            let (count, tail) = self.mapped.active()?;
+            let rotation = rotation_after(count, tail.term_id());
+            let next = &meta.tails[rotation.next_partition];
+            let found = next.load();
+            if found.term_id() == rotation.next_tail.term_id() {
+                // Somebody is rotating: the count is raised for them, and the next term
+                // is the one to close.
+                meta.active_term_count
+                    .compare_exchange(count, rotation.next_term_count);
+                continue;
+            }
+            if found.term_id() != rotation.expected_term_id {
+                return Err(LogError::Tail {
+                    found: found.term_id(),
+                    expected: rotation.expected_term_id,
+                });
+            }
+            let nobodys = Tail::pack(rotation.next_tail.term_id().wrapping_add(1), term_length);
+            if next.compare_exchange(found, nobodys).is_ok() {
+                let partition = Positions::partition_of_count(count);
+                let last = meta.tails[partition].fetch_add(term_length);
+                return Ok(positions.position(last.term_id(), last.term_offset(term_length)));
+            }
+        }
+    }
+
     /// Whether every frame word from `from` up to `until` in `partition` is 0.
     fn zeroed_between(&self, partition: usize, from: u32, until: u32) -> bool {
         (from..until)
@@ -776,6 +995,23 @@ impl LogBuffers {
     /// [`LogError::Type`] on type 2, whose terms the receiver writes.
     pub fn appender(&self) -> Result<TermAppender, LogError> {
         TermAppender::new(Arc::clone(&self.mapped))
+    }
+
+    /// The appender of a publisher of client `client_id`, which takes a slot in a
+    /// concurrent log: there it says where it may still write, so that the driver pads
+    /// no place of a publisher that lives. With every slot taken it has none, and the
+    /// driver takes it for one that may write anywhere.
+    pub fn appender_of(&self, client_id: i64) -> Result<TermAppender, LogError> {
+        let mut appender = TermAppender::new(Arc::clone(&self.mapped))?;
+        if appender.exclusive.is_none() {
+            appender.slot = self
+                .mapped
+                .meta()
+                .publishers
+                .iter()
+                .position(|cells| cells.take(client_id));
+        }
+        Ok(appender)
     }
 
     /// The driver's receiver's writer on this log, which must be writable and of type
@@ -837,6 +1073,30 @@ struct ExclusiveTail {
     term_offset: u32,
 }
 
+/// A publisher's slot in a concurrent log, as the driver finds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PublisherSlot {
+    /// Which slot it is, from 0.
+    pub index: usize,
+    /// The client whose publisher it is.
+    pub client_id: i64,
+    /// The lowest position at which the publisher may have an open claim, or
+    /// [`layout::NO_CLAIM`].
+    pub word: i64,
+}
+
+/// What [`LogBuffers::look`] found at a place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Look {
+    /// The place is claimed and not committed.
+    pub open: bool,
+    /// The slots, a bit for each by its index, whose publishers may still write at the
+    /// place: their word is at or below it.
+    pub holders: u32,
+    /// The lowest word of all publishers.
+    pub lowest: i64,
+}
+
 /// A publisher's handle on a log: claims frames in place and offers messages by copy
 /// (`spec/log-buffer.md`, "Claim, commit and abort"). One per publishing thread; several
 /// appenders on one concurrent log coordinate through the tail's fetch-and-add. The
@@ -845,6 +1105,14 @@ pub struct TermAppender {
     mapped: Arc<Mapped>,
     default_header: [u8; FRAME_HEADER_LENGTH],
     exclusive: Option<ExclusiveTail>,
+    /// This publisher's slot in a concurrent log.
+    slot: Option<usize>,
+}
+
+/// The cells of slot `slot`.
+#[inline(always)]
+fn publisher(mapped: &Mapped, slot: Option<usize>) -> Option<&PublisherCells> {
+    slot.and_then(|index| mapped.meta().publishers.get(index))
 }
 
 impl TermAppender {
@@ -873,7 +1141,21 @@ impl TermAppender {
             mapped,
             default_header,
             exclusive,
+            slot: None,
         })
+    }
+
+    /// Whether this publisher has a slot.
+    pub fn has_slot(&self) -> bool {
+        self.slot.is_some()
+    }
+
+    /// Gives the slot back: this appender claims no more.
+    pub fn give_slot_back(&mut self) {
+        if let Some(cells) = publisher(&self.mapped, self.slot) {
+            cells.empty_it();
+        }
+        self.slot = None;
     }
 
     /// The longest body one claim carries: MTU length − 32.
@@ -887,8 +1169,16 @@ impl TermAppender {
     }
 
     /// The producer position as this appender sees it.
+    ///
+    /// [`LogError::Ended`] on a concurrent log that the driver has ended, whose tail it
+    /// closes.
     pub fn position(&self) -> Result<i64, LogError> {
-        let (_, tail) = self.active()?;
+        let active = self.active();
+        // After the tail: one that the driver closed is never taken for a position.
+        if self.exclusive.is_none() && self.mapped.meta().stream.state() == ENDED {
+            return Err(LogError::Ended);
+        }
+        let (_, tail) = active?;
         let positions = self.mapped.positions;
         Ok(positions.position(tail.term_id(), tail.term_offset(positions.term_length())))
     }
@@ -916,15 +1206,27 @@ impl TermAppender {
     }
 
     /// Steps 1 to 3 for a reservation of `aligned` bytes: the term and offset the frame
-    /// goes to, or the refusal.
+    /// goes to, or the refusal. A publisher with a slot has its word there when this
+    /// returns a place, and none when it returns a refusal.
     fn place(&mut self, aligned: u32, limit: i64) -> Result<(usize, i32, u32, i64), ClaimError> {
         let positions = self.mapped.positions;
+        // Before the limit, whose counter the driver gives to another publication once
+        // this stream is gone, and before the tail, which the driver closes.
+        let state = self.mapped.meta().stream.state();
+        if state == ENDED {
+            return Err(ClaimError::Closed);
+        }
         let (term_count, tail) = match self.active() {
             Ok(active) => active,
             Err(_) => return Err(ClaimError::AdminAction),
         };
-        let is_connected = self.mapped.meta().stream.is_connected();
-        layout::before_reserve(&positions, term_count, tail, aligned, limit, is_connected)?;
+        let position =
+            layout::before_reserve(&positions, term_count, tail, aligned, limit, state == 1)?;
+        // Before the add, and only for a claim that is allowed: a publisher that waits at
+        // the limit stands in nobody's way.
+        if let Some(cells) = publisher(&self.mapped, self.slot) {
+            cells.enter(position);
+        }
         let before = self.reserve(term_count, aligned);
         let partition = Positions::partition_of_count(term_count);
         match layout::after_reserve(&positions, term_count, before, aligned) {
@@ -948,6 +1250,7 @@ impl TermAppender {
                     ex.term_id = rotation.next_tail.term_id();
                     ex.term_offset = 0;
                 }
+                self.leave();
                 Err(ClaimError::AdminAction)
             }
             Reserved::MaxPositionExceeded { term_id, padding } => {
@@ -955,8 +1258,17 @@ impl TermAppender {
                     self.mapped
                         .pad(partition, term_id, padding, &self.default_header);
                 }
+                self.leave();
                 Err(ClaimError::MaxPositionExceeded)
             }
+        }
+    }
+
+    /// The last store of a claim is made.
+    #[inline(always)]
+    fn leave(&self) {
+        if let Some(cells) = publisher(&self.mapped, self.slot) {
+            cells.leave();
         }
     }
 
@@ -986,6 +1298,7 @@ impl TermAppender {
             body,
             header,
             position_after,
+            slot: publisher(&self.mapped, self.slot),
             done: false,
         })
     }
@@ -1051,7 +1364,14 @@ impl TermAppender {
             term_offset += aligned_length(frame_length);
             flags = Flags::NONE;
         }
+        self.leave();
         Ok(position_after)
+    }
+}
+
+impl Drop for TermAppender {
+    fn drop(&mut self) {
+        self.give_slot_back();
     }
 }
 
@@ -1073,10 +1393,22 @@ pub struct BufferClaim<'a> {
     body: &'a mut [u8],
     header: [u8; FRAME_HEADER_LENGTH],
     position_after: i64,
+    /// The publisher's slot, whose word goes when the frame is written.
+    slot: Option<&'a PublisherCells>,
     done: bool,
 }
 
 impl BufferClaim<'_> {
+    /// The claim's last store, and after it the publisher's word.
+    #[inline(always)]
+    fn publish(&mut self, header: &[u8; FRAME_HEADER_LENGTH]) {
+        self.frame.publish(layout::frame_word(header));
+        if let Some(cells) = self.slot {
+            cells.leave();
+        }
+        self.done = true;
+    }
+
     /// The body, in place in the term: write the message here.
     pub fn body(&mut self) -> &mut [u8] {
         self.body
@@ -1097,17 +1429,13 @@ impl BufferClaim<'_> {
     /// Publishes the frame with a release store of its positive length, and returns the
     /// position after it.
     pub fn commit(mut self) -> i64 {
-        self.frame
-            .publish(layout::frame_word(&layout::committed_header(&self.header)));
-        self.done = true;
+        self.publish(&layout::committed_header(&self.header));
         self.position_after
     }
 
     /// Turns the frame into padding a reader skips, and returns the position after it.
     pub fn abort(mut self) -> i64 {
-        self.frame
-            .publish(layout::frame_word(&layout::aborted_header(&self.header)));
-        self.done = true;
+        self.publish(&layout::aborted_header(&self.header));
         self.position_after
     }
 }
@@ -1115,8 +1443,7 @@ impl BufferClaim<'_> {
 impl Drop for BufferClaim<'_> {
     fn drop(&mut self) {
         if !self.done {
-            self.frame
-                .publish(layout::frame_word(&layout::aborted_header(&self.header)));
+            self.publish(&layout::aborted_header(&self.header));
         }
     }
 }

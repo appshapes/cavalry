@@ -56,12 +56,12 @@ use cavalry_shm::counters::generated::{
     DRIVER_LOG_CREATE_FAILED, DRIVER_REGISTRY_FULL, IMAGE_HWM_POSITION, IMAGE_REBUILD_POSITION,
     IMAGE_REMOVED, LOG_BUFFER_REJECTED_FRAME, LOG_BUFFER_REJECTED_POSITION,
     LOG_BUFFER_REJECTED_TAIL, PUBLICATION_ADD_DEFERRED, PUBLICATION_ADD_DEFERRED_TIMED_OUT,
-    PUBLICATION_ADD_DEFERRED_WAITING, PUBLICATION_CLEANING_HELD, PUBLICATION_LIMIT,
-    PUBLICATION_POSITION, PUBLICATION_UNBLOCKED, RECORDING_ARMED, RECORDING_ARMED_DROPPED,
-    RECORDING_ARMED_FAILED, RECORDING_ARMED_STARTED, RECORDING_BYTES, RECORDING_CATALOG_FULL,
-    RECORDING_CATALOG_TRUNCATED, RECORDING_CUT_TO_SYNCED, RECORDING_DELETED,
-    RECORDING_FILES_REMOVED, RECORDING_INDEX_REWRITTEN, RECORDING_INVALIDATED, RECORDING_POSITION,
-    RECORDING_RECOVERED, RECORDING_RETENTION_FAILED, RECORDING_SLOT_DROPPED,
+    PUBLICATION_ADD_DEFERRED_WAITING, PUBLICATION_CLAIMS_HELD, PUBLICATION_CLEANING_HELD,
+    PUBLICATION_CLOSED_OVER_CLAIM, PUBLICATION_LIMIT, PUBLICATION_POSITION, PUBLICATION_UNBLOCKED,
+    RECORDING_ARMED, RECORDING_ARMED_DROPPED, RECORDING_ARMED_FAILED, RECORDING_ARMED_STARTED,
+    RECORDING_BYTES, RECORDING_CATALOG_FULL, RECORDING_CATALOG_TRUNCATED, RECORDING_CUT_TO_SYNCED,
+    RECORDING_DELETED, RECORDING_FILES_REMOVED, RECORDING_INDEX_REWRITTEN, RECORDING_INVALIDATED,
+    RECORDING_POSITION, RECORDING_RECOVERED, RECORDING_RETENTION_FAILED, RECORDING_SLOT_DROPPED,
     RECORDING_START_FAILED, RECORDING_STARTED, RECORDING_STOPPED, RECORDING_SYNCED_POSITION,
     RECORDING_TRUNCATED, REPLAY_ENDED, REPLAY_FAILED, REPLAY_NOT_CONNECTED, REPLAY_POSITION,
     REPLAY_START_FAILED, REPLAY_STARTED, REPLAY_STOPPED, SENDER_BYTES_UNSENT,
@@ -76,7 +76,7 @@ use cavalry_shm::counters::generated::{
 use cavalry_shm::counters::layout::MAX_LABEL_LENGTH;
 use cavalry_shm::counters::{Counter, CounterId, CountersError, CountersFile, Scope};
 use cavalry_shm::log::layout::{self as log_layout, NOT_ENDED};
-use cavalry_shm::log::{HeaderFields, LogBuffers, LogType, UnblockOutcome as LogUnblock};
+use cavalry_shm::log::{HeaderFields, LogBuffers, LogType};
 use cavalry_shm::spsc;
 
 use crate::clock::EpochClock;
@@ -878,6 +878,55 @@ struct Registration {
     correlation_id: i64,
 }
 
+/// The driver's looks at one open claim, in a row (`spec/log-buffer.md`, "The driver",
+/// "Unblocking"; ADR 0233).
+#[derive(Clone, Copy)]
+struct ClaimLooks {
+    /// How many looks found the place open.
+    count: u32,
+    /// The slots whose publishers might write at the place in every one of them. The
+    /// claim's own publisher is among them while it lives: its word moves only once it
+    /// has finished.
+    holders: u32,
+    /// Whether the claim is counted in `publication.claims_held`.
+    counted: bool,
+}
+
+impl ClaimLooks {
+    const fn none() -> Self {
+        Self {
+            count: 0,
+            holders: u32::MAX,
+            counted: false,
+        }
+    }
+}
+
+/// What a look at an open claim asks of the conductor.
+enum Verdict {
+    /// Nothing yet.
+    Wait,
+    /// The first time that the claim is waited for past the timeout: its publisher lives
+    /// and has the stream to itself.
+    Held,
+    /// So many places were padded: nobody that lives could write there.
+    Padded(u32),
+    /// A publisher that lives holds the claim and others share the stream: end it.
+    End,
+    /// A frame in the log is none that a publisher writes.
+    Damaged,
+}
+
+/// How the client of a registration went.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Departure {
+    /// It removed the registration or closed itself, or the driver holds its lock:
+    /// nothing of it claims any more.
+    Done,
+    /// The driver gave it up, and its process may still run.
+    MayWrite,
+}
+
 /// One publication: a log and its counters, shared by its registrations.
 struct Publication {
     /// The first registration's correlation id: names the log and the images.
@@ -914,6 +963,12 @@ struct Publication {
     /// that has not moved, and since when. Once the publication ended with no end known,
     /// its recording's position instead.
     stalled: Option<(i64, i64)>,
+    /// The looks at the place that `stalled` names, since it has stood.
+    claim_looks: ClaimLooks,
+    /// The clients that have gone with a registration that had no slot in the log, and
+    /// that may still write: the driver does not hold their lock. At most the clients
+    /// that had a registration here, [`spec::MAX_CLIENTS`].
+    unslotted_gone: Vec<i64>,
     /// The open claim last counted in `publication.cleaning_held`: each counts once.
     held_at: Option<i64>,
     /// The end of stream position, `NOT_ENDED` where nobody knows it (ADR 0235), and when
@@ -961,6 +1016,118 @@ impl Publication {
             return Some(end);
         }
         self.sound_producer_position().filter(|&again| again > end)
+    }
+
+    /// Whether client `client_id` has more registrations here than slots in the log: one
+    /// of its publishers then does not say where it may write.
+    fn lacks_slot(&self, client_id: i64) -> bool {
+        let registrations = self
+            .registrations
+            .iter()
+            .filter(|registration| registration.client_id == client_id)
+            .count();
+        let slots = self
+            .log
+            .publishers()
+            .filter(|slot| slot.client_id == client_id)
+            .count();
+        registrations > slots
+    }
+
+    /// One look at `place`, where a reader, the sender or the cleaning stands with the
+    /// producer beyond it (ADR 0233). The order of the loads is the rule: the tail, the
+    /// publishers' words, the place.
+    fn look_at_claim(&mut self, place: i64) -> Verdict {
+        // A closed publication's tail says nothing; its end does.
+        let claimed_to = match self.closing {
+            Some((end, _)) => Some(end),
+            None => self.sound_producer_position(),
+        };
+        let Some(claimed_to) = claimed_to else {
+            return Verdict::Wait;
+        };
+        // An exclusive publisher that has written behind the place has left it: loaded
+        // before the place is.
+        let behind = self
+            .exclusive
+            .then(|| self.log.frame_behind(place, claimed_to))
+            .flatten();
+        let Ok(look) = self.log.look(place, claimed_to) else {
+            return Verdict::Wait;
+        };
+        if !look.open {
+            self.claim_looks = ClaimLooks::none();
+            return Verdict::Wait;
+        }
+        self.claim_looks.count = self.claim_looks.count.saturating_add(1);
+        self.claim_looks.holders &= look.holders;
+        // A publication that closed with its end has nobody left that could write.
+        let nobody = self.closing.is_some();
+        if self.claim_looks.count < spec::CLAIM_LOOKS && !nobody {
+            return Verdict::Wait;
+        }
+        let pad_to = if nobody {
+            Some(claimed_to)
+        } else if self.exclusive {
+            behind
+        } else {
+            let unslotted = !self.unslotted_gone.is_empty()
+                || self
+                    .registrations
+                    .iter()
+                    .any(|registration| self.lacks_slot(registration.client_id));
+            if look.holders == 0 && !unslotted {
+                Some(look.lowest.min(claimed_to))
+            } else if self.claim_looks.holders == 0 && !unslotted {
+                // Somebody stands at or below the place now and did not before: a
+                // publisher that is moving. Look again.
+                return Verdict::Wait;
+            } else if self.is_shared_with_a_holder() {
+                return Verdict::End;
+            } else {
+                None
+            }
+        };
+        match pad_to {
+            Some(to) => match self.log.pad_open_places(place, to) {
+                Ok(0) => Verdict::Wait,
+                Ok(padded) => {
+                    self.claim_looks = ClaimLooks::none();
+                    Verdict::Padded(padded)
+                }
+                Err(_) => Verdict::Damaged,
+            },
+            None if self.claim_looks.counted => Verdict::Wait,
+            None => {
+                self.claim_looks.counted = true;
+                Verdict::Held
+            }
+        }
+    }
+
+    /// Whether a publisher is registered beside the one that holds the claim.
+    fn is_shared_with_a_holder(&self) -> bool {
+        match self.registrations.as_slice() {
+            [] => false,
+            [only] => {
+                let holds = self.log.publishers().any(|slot| {
+                    slot.client_id == only.client_id
+                        && self.claim_looks.holders & (1 << slot.index) != 0
+                });
+                !holds && !self.lacks_slot(only.client_id)
+            }
+            _ => true,
+        }
+    }
+
+    /// Whether a publisher may be in a claim of a shared log whose tail the driver has
+    /// closed: it gets no new place, and may yet write into one that it has.
+    fn may_be_written(&self) -> bool {
+        !self.unslotted_gone.is_empty()
+            || self
+                .log
+                .publishers()
+                .any(|slot| slot.word != cavalry_shm::log::layout::NO_CLAIM)
     }
 
     /// Whether a frame is committed at `position`. One that fails its check is none: a
@@ -1467,6 +1634,8 @@ struct Statics {
     log_buffer_rejected_tail: Counter,
     log_buffer_rejected_frame: Counter,
     publication_cleaning_held: Counter,
+    publication_claims_held: Counter,
+    publication_closed_over_claim: Counter,
     recording_started: Counter,
     recording_stopped: Counter,
     recording_truncated: Counter,
@@ -1517,6 +1686,8 @@ impl Statics {
             log_buffer_rejected_tail: get(LOG_BUFFER_REJECTED_TAIL)?,
             log_buffer_rejected_frame: get(LOG_BUFFER_REJECTED_FRAME)?,
             publication_cleaning_held: get(PUBLICATION_CLEANING_HELD)?,
+            publication_claims_held: get(PUBLICATION_CLAIMS_HELD)?,
+            publication_closed_over_claim: get(PUBLICATION_CLOSED_OVER_CLAIM)?,
             recording_started: get(RECORDING_STARTED)?,
             recording_stopped: get(RECORDING_STOPPED)?,
             recording_truncated: get(RECORDING_TRUNCATED)?,
@@ -2170,7 +2341,9 @@ impl Conductor {
                 registration_id,
             } => self.remove_subscription(client_id, correlation_id, registration_id, now),
             Command::ClientKeepalive { .. } => {}
-            Command::ClientClose { client_id, .. } => self.remove_client(client_id, now),
+            Command::ClientClose { client_id, .. } => {
+                self.remove_client(client_id, Departure::Done, now);
+            }
             Command::StartRecording {
                 correlation_id,
                 stream_id,
@@ -2773,6 +2946,7 @@ impl Conductor {
                         // Loaded after the lock was taken: every command the client
                         // wrote is before it.
                         self.gone[index].read_to = self.consumer.producer_position();
+                        self.forget_publishers_of(client_id);
                         let mut held = 0;
                         while held < self.held.len() {
                             if self.held[held].client_id == client_id {
@@ -2847,6 +3021,15 @@ impl Conductor {
         true
     }
 
+    /// Nothing of client `client_id` can store any more: no publisher of it holds a
+    /// claim, in any log (ADR 0233).
+    fn forget_publishers_of(&mut self, client_id: i64) {
+        for publication in &mut self.publications {
+            let _ = publication.log.empty_slots_of(client_id);
+            publication.unslotted_gone.retain(|&gone| gone != client_id);
+        }
+    }
+
     /// What a client the driver cannot ask about left held: a record whose release
     /// word is stored is let go, and every other is out of use until the driver
     /// starts again, counted in `counters.retired`.
@@ -2911,7 +3094,7 @@ impl Conductor {
                     && publication.udp.is_none()
             })
         };
-        if let Some(index) = live {
+        if let Some(index) = live.filter(|&index| !self.end_held(index, now)) {
             let publication = &mut self.publications[index];
             publication.registrations.push(registration);
             self.registration_count += 1;
@@ -3026,6 +3209,8 @@ impl Conductor {
             producer: join_position,
             producer_loaded_at: now,
             stalled: None,
+            claim_looks: ClaimLooks::none(),
+            unslotted_gone: Vec::new(),
             held_at: None,
             closing: None,
             tail_damaged: false,
@@ -3185,7 +3370,7 @@ impl Conductor {
                         .as_ref()
                         .is_some_and(|udp| udp.endpoint_id == endpoint_id)
             });
-            if let Some(index) = live {
+            if let Some(index) = live.filter(|&index| !self.end_held(index, now)) {
                 let held = self.publications[index]
                     .udp
                     .as_ref()
@@ -3485,6 +3670,8 @@ impl Conductor {
             producer: start_position,
             producer_loaded_at: now,
             stalled: None,
+            claim_looks: ClaimLooks::none(),
+            unslotted_gone: Vec::new(),
             held_at: None,
             closing: None,
             tail_damaged: false,
@@ -4122,14 +4309,33 @@ impl Conductor {
             );
             return;
         };
-        self.drop_registration(index, registration_id, now);
+        self.drop_registration(index, registration_id, Departure::Done, now);
         self.send(&Event::OperationSuccess { correlation_id });
     }
 
     /// Removes one registration of the publication at `index`; the last one closes the
     /// publication: the end of stream position is stored and the linger starts.
-    fn drop_registration(&mut self, index: usize, registration_id: i64, now: i64) {
+    fn drop_registration(
+        &mut self,
+        index: usize,
+        registration_id: i64,
+        departure: Departure,
+        now: i64,
+    ) {
         let publication = &mut self.publications[index];
+        let client = publication
+            .registrations
+            .iter()
+            .find(|registration| registration.correlation_id == registration_id)
+            .map(|registration| registration.client_id);
+        if let Some(client_id) = client
+            && departure == Departure::MayWrite
+            && !publication.exclusive
+            && publication.lacks_slot(client_id)
+            && !publication.unslotted_gone.contains(&client_id)
+        {
+            publication.unslotted_gone.push(client_id);
+        }
         let before = publication.registrations.len();
         publication
             .registrations
@@ -4138,7 +4344,7 @@ impl Conductor {
             .registration_count
             .saturating_sub(before - publication.registrations.len());
         if publication.registrations.is_empty() {
-            self.close_publication(index, now);
+            self.close_publication(index, departure, now);
         }
     }
 
@@ -4146,16 +4352,41 @@ impl Conductor {
     /// position is stored and the linger starts. The end is the producer position, loaded
     /// afresh. With a damaged tail nobody knows it, and the publication is ended without
     /// one (ADR 0235).
-    fn close_publication(&mut self, index: usize, now: i64) {
+    ///
+    /// A publisher that may still write gets no end stored behind its back (ADR 0233).
+    /// In a shared log the driver closes the tail, so that whoever claims from here on
+    /// gets no place, and then looks whether anybody stands in a claim. An exclusive
+    /// publisher keeps its own tail, so it must be gone.
+    fn close_publication(&mut self, index: usize, departure: Departure, now: i64) {
         let publication = &mut self.publications[index];
         if publication.closing.is_some() {
             return;
         }
-        let end = publication.sound_end();
-        if end.is_none() {
+        // First of all: no claim begins after this.
+        let _ = publication.log.set_ended();
+        let mut end = publication.sound_end();
+        if !publication.exclusive {
+            end = end.and_then(|least| {
+                publication
+                    .log
+                    .close_tail()
+                    .ok()
+                    .filter(|&closed| closed >= least)
+            });
+        }
+        if let Some(end) = end {
+            publication.producer = end;
+        } else {
             self.count_damaged_tail(index);
         }
-        self.end_publication(index, now, end.unwrap_or(NOT_ENDED));
+        let publication = &self.publications[index];
+        let may_write = if publication.exclusive {
+            departure == Departure::MayWrite
+        } else {
+            publication.may_be_written()
+        };
+        let end = end.filter(|_| !may_write).unwrap_or(NOT_ENDED);
+        self.end_publication(index, now, end);
     }
 
     /// Ends the publication at `index` at `end`, and looks at no tail. With `NOT_ENDED`
@@ -4165,6 +4396,7 @@ impl Conductor {
     /// publication are stopped by [`Conductor::stop_recording_without_end`].
     fn end_publication(&mut self, index: usize, now: i64, end: i64) {
         let publication = &mut self.publications[index];
+        let _ = publication.log.set_ended();
         if end == NOT_ENDED {
             // From here on it is the recording's clock. An ordinary close leaves it: a
             // claim whose publisher died is unblocked at its time in the linger too.
@@ -4995,7 +5227,7 @@ impl Conductor {
                             .find(|subscription| subscription.registration_id == subscription_id)
                             .map(|subscription| subscription.client_id)
                     {
-                        self.remove_client(client_id, now);
+                        self.remove_client(client_id, Departure::MayWrite, now);
                         self.send(&Event::ClientTimeout { client_id });
                     }
                 }
@@ -5616,7 +5848,7 @@ impl Conductor {
     /// Client close and client timeout: every registration, subscription and counter of
     /// the client goes, as if removed, a counter with its `unavailable counter` and no
     /// `operation success`, and the client is forgotten.
-    fn remove_client(&mut self, client_id: i64, now: i64) {
+    fn remove_client(&mut self, client_id: i64, mut departure: Departure, now: i64) {
         let locks = self
             .clients
             .iter()
@@ -5626,6 +5858,18 @@ impl Conductor {
         // Before anything of the client's is freed, so that what is freed below is
         // held for a client the driver can ask about, where it can.
         let asked = self.client_going(client_id, locks);
+        // A client that the driver gives up may have ended long ago, or stand still in a
+        // claim. Its lock tells which, and whether a stream of its own gets its end.
+        if departure == Departure::MayWrite
+            && asked
+            && matches!(
+                self.try_client_lock(&self.client_gone_path(client_id)),
+                LockTry::Taken
+            )
+        {
+            departure = Departure::Done;
+            self.forget_publishers_of(client_id);
+        }
         while let Some(index) = self
             .client_counters
             .iter()
@@ -5654,7 +5898,7 @@ impl Conductor {
             })
             .collect();
         for (index, registration_id) in registrations {
-            self.drop_registration(index, registration_id, now);
+            self.drop_registration(index, registration_id, departure, now);
         }
         while let Some(index) = self
             .subscriptions
@@ -5683,7 +5927,7 @@ impl Conductor {
             .map(|client| client.id)
             .collect();
         for client_id in &stale {
-            self.remove_client(*client_id, now);
+            self.remove_client(*client_id, Departure::MayWrite, now);
             self.statics.client_timed_out.increment();
             self.send(&Event::ClientTimeout {
                 client_id: *client_id,
@@ -5744,7 +5988,7 @@ impl Conductor {
                 .find(|subscription| subscription.registration_id == subscription_id)
                 .map(|subscription| subscription.client_id);
             if let Some(client_id) = client {
-                self.remove_client(client_id, now);
+                self.remove_client(client_id, Departure::MayWrite, now);
                 self.send(&Event::ClientTimeout { client_id });
             }
         }
@@ -5772,8 +6016,10 @@ impl Conductor {
         // stores to that line on every commit, and a load on every cycle kept the line
         // moving between the two caches, which the publisher paid at p50 and p99.99.
         // Closing loads it afresh (`drop_registration`), so the end of stream is exact.
-        let due = now.saturating_sub(publication.producer_loaded_at)
-            >= spec::nanos(spec::PRODUCER_POSITION_INTERVAL);
+        // A closed publication keeps its end: its tail says nothing any more (ADR 0233).
+        let due = publication.closing.is_none()
+            && now.saturating_sub(publication.producer_loaded_at)
+                >= spec::nanos(spec::PRODUCER_POSITION_INTERVAL);
         if due {
             match publication.sound_producer_position() {
                 Some(position) => {
@@ -5949,34 +6195,59 @@ impl Conductor {
         // sender a blocked claim stops wherever a recorder stands. An open claim that the
         // cleaning stands at comes first: it is below them all.
         let waiting = open_claim.unwrap_or(rest);
-        if producer > waiting {
-            match publication.stalled {
-                Some((stalled_at, since)) if stalled_at == waiting => {
-                    let stood = now.saturating_sub(since);
-                    if open_claim.is_some()
-                        && publication.held_at != open_claim
-                        && stood >= spec::nanos(spec::CLEANING_HELD_AFTER)
-                    {
-                        publication.held_at = open_claim;
-                        self.statics.publication_cleaning_held.increment();
-                    }
-                    if stood >= spec::nanos(spec::PUBLICATION_UNBLOCK_TIMEOUT) {
-                        match publication.log.unblock(waiting) {
-                            Ok(LogUnblock::Unblocked | LogUnblock::UnblockedToEnd) => {
-                                self.statics.publication_unblocked.increment();
-                            }
-                            Ok(LogUnblock::Rotated | LogUnblock::NoAction) | Err(_) => {}
-                        }
-                        publication.stalled = Some((waiting, now));
-                        moved = true;
-                    }
-                }
-                _ => publication.stalled = Some((waiting, now)),
-            }
-        } else {
+        if producer <= waiting {
             publication.stalled = None;
+            return moved;
         }
-        moved
+        match publication.stalled {
+            Some((stalled_at, since)) if stalled_at == waiting => {
+                if now.saturating_sub(since) < spec::nanos(spec::CLAIM_LOOK_INTERVAL) {
+                    return moved;
+                }
+            }
+            _ => {
+                publication.stalled = Some((waiting, now));
+                publication.claim_looks = ClaimLooks::none();
+                return moved;
+            }
+        }
+        // One look for each second that the driver ran, and not the clock: after a stop
+        // of the whole host the publisher has its time again (ADR 0233).
+        publication.stalled = Some((waiting, now));
+        if open_claim.is_some() && publication.held_at != open_claim {
+            publication.held_at = open_claim;
+            self.statics.publication_cleaning_held.increment();
+        }
+        match publication.look_at_claim(waiting) {
+            Verdict::Wait => return moved,
+            Verdict::Held => self.statics.publication_claims_held.increment(),
+            Verdict::Padded(padded) => {
+                for _ in 0..padded {
+                    self.statics.publication_unblocked.increment();
+                }
+            }
+            Verdict::End => {
+                self.statics.publication_closed_over_claim.increment();
+                self.close_damaged(index, now);
+            }
+            Verdict::Damaged => {
+                self.statics.log_buffer_rejected_frame.increment();
+                self.close_damaged(index, now);
+            }
+        }
+        true
+    }
+
+    /// Ends the publication at `index` when its only publisher is held in a claim that the
+    /// driver has waited for past the unblock timeout: whoever shares the stream from now
+    /// on gets a new one (ADR 0233). Returns whether it did.
+    fn end_held(&mut self, index: usize, now: i64) -> bool {
+        if !self.publications[index].claim_looks.counted {
+            return false;
+        }
+        self.statics.publication_closed_over_claim.increment();
+        self.close_damaged(index, now);
+        true
     }
 
     /// Closes the publication at `index`, whose log holds a tail or a frame that no
@@ -8004,6 +8275,8 @@ impl Conductor {
             producer: start_position,
             producer_loaded_at: now,
             stalled: None,
+            claim_looks: ClaimLooks::none(),
+            unslotted_gone: Vec::new(),
             held_at: None,
             closing: None,
             tail_damaged: false,
@@ -14189,7 +14462,7 @@ mod recording {
 
             write_the_tail(&h, |tail| tail - 64);
             if close_first {
-                h.conductor.close_publication(0, h.now);
+                h.conductor.close_publication(0, Departure::Done, h.now);
             } else {
                 h.now += 10 * MS;
                 h.conductor.duty_cycle(h.now);
@@ -14225,7 +14498,7 @@ mod recording {
             }
             assert_eq!(h.conductor.publications[0].producer, 0, "not looked yet");
             write_the_tail(&h, |tail| tail - lowered);
-            h.conductor.close_publication(0, h.now);
+            h.conductor.close_publication(0, Departure::Done, h.now);
             assert_eq!(
                 h.conductor.publications[0].log.end_of_stream_position(),
                 end
@@ -14260,18 +14533,18 @@ mod recording {
         let first = log.reader(0).expect("a reader");
         assert!(!first.block(1).expect("the first frame").is_empty());
         assert!(log.reader(3 * term).expect("a reader").block(1).is_err());
-        h.conductor.close_publication(0, now);
+        h.conductor.close_publication(0, Departure::Done, now);
         let log = &h.conductor.publications[0].log;
         assert_eq!(log.end_of_stream_position(), 3 * term);
         assert_eq!(h.counter(LOG_BUFFER_REJECTED_TAIL), 0);
     }
 
-    /// A publisher dies in a claim, another commits behind it and closes the publication
-    /// 12 s later. The claim is unblocked 15 s after the stream stood still, within the
-    /// linger, so that the readers get what is behind it: a close does not begin the time
-    /// again (`spec/log-buffer.md`, "The driver", "Unblocking").
+    /// A publisher dies in a claim, another commits behind it and closes the publication.
+    /// Nobody is left that could write into the claim, so the driver pads it at its next
+    /// look, within the linger, and the readers get what is behind it (`spec/log-buffer.md`,
+    /// "The driver", "Unblocking"; ADR 0233).
     #[test]
-    fn a_close_leaves_a_dead_publishers_claim_its_time() {
+    fn a_dead_publishers_claim_is_padded_at_the_first_look_after_a_close() {
         let mut h = Harness::new("close-over-a-claim");
         let now = h.now;
         h.conductor
@@ -14291,10 +14564,9 @@ mod recording {
         h.conductor.keep_publications(stood);
         let after = |seconds| stood + spec::nanos(Duration::from_secs(seconds));
         h.conductor.keep_publications(after(12));
-        h.conductor.close_publication(0, after(12));
-        h.conductor.keep_publications(after(14));
+        h.conductor.close_publication(0, Departure::Done, after(12));
         assert_eq!(h.counter(PUBLICATION_UNBLOCKED), 0);
-        h.conductor.keep_publications(after(15));
+        h.conductor.keep_publications(after(13));
         assert_eq!(h.counter(PUBLICATION_UNBLOCKED), 1);
         let publication = &h.conductor.publications[0];
         let reader = publication.log.reader(0).expect("a reader");
@@ -15037,6 +15309,18 @@ mod replay {
     /// subscriber stood at, and a second publisher. The subscriber left, and `next`, a
     /// subscription or a recording, begins at the producer position, 224, past the claim
     /// (ADR 0237).
+    /// The client whose publisher stands in the claim.
+    const HELD: i64 = 99;
+
+    /// The driver's looks at a claim, one a second from `now`, as many as make the unblock
+    /// timeout but `less`.
+    fn looks(h: &mut Harness, now: i64, less: u32) {
+        for look in 1..=spec::CLAIM_LOOKS - less {
+            h.conductor
+                .keep_publications(now + spec::nanos(spec::CLAIM_LOOK_INTERVAL * look));
+        }
+    }
+
     fn begun_past_an_open_claim(
         test: &str,
         next: impl FnOnce(&mut Conductor, i64),
@@ -15055,8 +15339,8 @@ mod replay {
         h.conductor.keep_publications(now);
         let publication = &h.conductor.publications[0];
         let limit = publication.limit.get();
-        let appender = || publication.log.appender().expect("an appender");
-        let (mut held, mut other) = (appender(), appender());
+        let appender = |client| publication.log.appender_of(client).expect("an appender");
+        let (mut held, mut other) = (appender(HELD), appender(CLIENT));
         other.offer(&[1; 32], limit, 0).expect("the first message");
         std::mem::forget(held.try_claim(64, limit).expect("the claim"));
         other.offer(&[1; 32], limit, 0).expect("one behind it");
@@ -15176,7 +15460,9 @@ mod replay {
                 assert_eq!(log.clean(64, 160).expect("cleans"), 160, "no header");
             }
             let (now, timeout) = (h.now, spec::nanos(spec::PUBLICATION_UNBLOCK_TIMEOUT));
-            h.conductor.keep_publications(now + timeout - 1);
+            // Its process has ended, and the driver holds its client's lock.
+            h.conductor.forget_publishers_of(HELD);
+            looks(&mut h, now, 1);
             assert_eq!(h.conductor.statics.publication_unblocked.get(), 0);
             h.conductor.keep_publications(now + timeout);
             assert_eq!(h.conductor.statics.publication_unblocked.get(), 1);
@@ -15205,8 +15491,8 @@ mod replay {
             .add_subscription(CLIENT, 3, STREAM, IPC_CHANNEL, now);
         h.conductor.keep_publications(now);
         let log = &h.conductor.publications[0].log;
-        let appender = || log.appender().expect("an appender");
-        let (mut dead, mut other) = (appender(), appender());
+        let appender = |client| log.appender_of(client).expect("an appender");
+        let (mut dead, mut other) = (appender(HELD), appender(CLIENT));
         let window = h.conductor.publications[0].limit.get();
         other.offer(&[1; 32], window, 0).expect("the first message");
         std::mem::forget(dead.try_claim(64, window).expect("the claim"));
@@ -15236,12 +15522,114 @@ mod replay {
             other.offer(&[7; 32], limit, 0),
             Err(ClaimError::BackPressured)
         ));
+        h.conductor.forget_publishers_of(HELD);
+        looks(&mut h, now, 0);
         now += spec::nanos(spec::PUBLICATION_UNBLOCK_TIMEOUT);
-        h.conductor.keep_publications(now);
         assert_eq!(h.conductor.statics.publication_unblocked.get(), 1);
         let after = run_on(&mut h, &mut other, now);
         let term = i64::from(cavalry_shm::log::layout::MIN_TERM_LENGTH);
         assert!(after >= came + 3 * term, "the stream went on to {after}");
+    }
+
+    /// A publisher that lives stands in a claim while another shares the stream. After
+    /// fifteen looks the driver ends the stream and writes nothing where the publisher
+    /// may still write: no end is stored, every publisher is told `closed`, and the claim
+    /// is as it was (ADR 0233). A host that stood still gives one look and no more.
+    #[test]
+    fn a_stream_is_ended_over_a_claim_whose_publisher_lives() {
+        let (mut h, _held, mut other) = joined_past_an_open_claim("open-claim-lives");
+        let now = h.now;
+        h.conductor
+            .add_publication(HELD, 6, STREAM, IPC_CHANNEL, false, now);
+        let before = place_of_the_claim(&h);
+        let hour = spec::nanos(Duration::from_secs(3_600));
+        h.conductor.keep_publications(now + hour);
+        looks(&mut h, now + hour, 2);
+        assert!(h.conductor.publications[0].closing.is_none(), "14 looks");
+        h.conductor
+            .keep_publications(now + hour + spec::nanos(spec::PUBLICATION_UNBLOCK_TIMEOUT));
+        let publication = &h.conductor.publications[0];
+        assert_eq!(publication.closing.map(|(end, _)| end), Some(NOT_ENDED));
+        assert_eq!(publication.log.end_of_stream_position(), NOT_ENDED);
+        assert_eq!(place_of_the_claim(&h), before, "nobody wrote there");
+        assert_eq!(other.offer(&[7; 32], i64::MAX, 0), Err(ClaimError::Closed));
+        let statics = &h.conductor.statics;
+        assert_eq!(statics.publication_closed_over_claim.get(), 1);
+        assert_eq!(statics.publication_unblocked.get(), 0);
+    }
+
+    /// The same, and the publisher has the stream to itself: the driver waits and counts
+    /// it once. A second publisher on the stream gets a new log.
+    #[test]
+    fn a_lone_publisher_in_a_claim_is_waited_for() {
+        let mut h = Harness::new("open-claim-lone");
+        let now = h.now;
+        h.conductor
+            .add_publication(HELD, 2, STREAM, IPC_CHANNEL, false, now);
+        h.conductor
+            .add_subscription(CLIENT, 3, STREAM, IPC_CHANNEL, now);
+        h.conductor.keep_publications(now);
+        let publication = &h.conductor.publications[0];
+        let mut held = publication.log.appender_of(HELD).expect("an appender");
+        let claim = held
+            .try_claim(64, publication.limit.get())
+            .expect("the claim");
+        let stood = now + spec::nanos(spec::PRODUCER_POSITION_INTERVAL);
+        h.conductor.keep_publications(stood);
+        for round in 0..3 {
+            looks(
+                &mut h,
+                stood + round * spec::nanos(spec::PUBLICATION_UNBLOCK_TIMEOUT),
+                0,
+            );
+        }
+        assert!(h.conductor.publications[0].closing.is_none());
+        let statics = &h.conductor.statics;
+        assert_eq!(statics.publication_claims_held.get(), 1);
+        assert_eq!(statics.publication_unblocked.get(), 0);
+
+        h.conductor
+            .add_publication(CLIENT, 6, STREAM, IPC_CHANNEL, false, now);
+        let publications = &h.conductor.publications;
+        assert_eq!(publications.len(), 2, "a stream of its own");
+        assert_eq!(publications[0].closing.map(|(end, _)| end), Some(NOT_ENDED));
+        assert_eq!(publications[1].registrations.len(), 1);
+        assert!(publications[1].closing.is_none());
+        claim.commit();
+        assert!(matches!(
+            held.try_claim(64, i64::MAX),
+            Err(ClaimError::Closed)
+        ));
+    }
+
+    /// What a client that the driver gave up leaves behind (ADR 0233). Shared and outside
+    /// a claim: an end, and no place for what it claims after it. Shared and in a claim,
+    /// or exclusive: no end, since it may still write.
+    #[test]
+    fn a_publisher_that_was_given_up_gets_no_place_behind_the_end() {
+        for (exclusive, in_a_claim) in [(false, false), (false, true), (true, false)] {
+            let mut h = Harness::new(&format!("given-up-{exclusive}-{in_a_claim}"));
+            let now = h.now;
+            h.conductor
+                .add_publication(HELD, 2, STREAM, IPC_CHANNEL, exclusive, now);
+            h.conductor
+                .add_subscription(CLIENT, 3, STREAM, IPC_CHANNEL, now);
+            h.conductor.keep_publications(now);
+            let publication = &h.conductor.publications[0];
+            let limit = publication.limit.get();
+            let mut held = publication.log.appender_of(HELD).expect("an appender");
+            held.offer(&[7; 32], limit, 0).expect("a message");
+            if in_a_claim {
+                std::mem::forget(held.try_claim(32, limit).expect("the claim"));
+            }
+            h.conductor.remove_client(HELD, Departure::MayWrite, now);
+            let ended = exclusive || in_a_claim;
+            let end = if ended { NOT_ENDED } else { 64 };
+            let publication = &h.conductor.publications[0];
+            assert_eq!(publication.closing.map(|(end, _)| end), Some(end));
+            assert_eq!(publication.log.end_of_stream_position(), end);
+            assert!(held.offer(&[7; 32], limit, 0) == Err(ClaimError::Closed));
+        }
     }
 
     /// A recording that is the first reader begins at the producer position, past an open
@@ -21251,7 +21639,7 @@ mod receiving {
             h.counter(SUBSCRIPTION_ADD_DEFERRED_WAITING),
             spec::MAX_SUBSCRIPTIONS as i64
         );
-        h.conductor.remove_client(1, now);
+        h.conductor.remove_client(1, Departure::Done, now);
         assert!(h.conductor.pending_subscriptions.is_empty());
         assert_eq!(h.counter(SUBSCRIPTION_ADD_DEFERRED_WAITING), 0);
         assert!(h.cycle_until(|h| h.conductor.receive_endpoints.is_empty()));
@@ -21596,7 +21984,7 @@ mod receiving {
         assert_eq!(h.conductor.registration_count, 0);
         // The client goes: its held adds go with it, and the endpoint's close registers
         // nothing and binds nothing.
-        h.conductor.remove_client(1, now);
+        h.conductor.remove_client(1, Departure::Done, now);
         assert!(h.conductor.pending_publications.is_empty());
         assert_eq!(h.counter(PUBLICATION_ADD_DEFERRED_WAITING), 0);
         assert!(h.cycle_until(|h| h.conductor.receive_endpoints.is_empty()));
@@ -22135,7 +22523,7 @@ mod held {
             "the client holds its lock"
         );
         let now = h.now;
-        h.conductor.remove_client(7, now);
+        h.conductor.remove_client(7, Departure::Done, now);
         assert_eq!(h.counter(COUNTERS_HELD), 2);
         assert!(
             h.conductor.client_gone_path(7).exists() && !h.conductor.client_lock_path(7).exists(),
@@ -22169,7 +22557,7 @@ mod held {
         let held_by_client = lock(&h, 7);
         add(&mut h, 7, 100);
         let now = h.now;
-        h.conductor.remove_client(7, now);
+        h.conductor.remove_client(7, Departure::Done, now);
         // The first try, in the cycle after the client went, finds the lock held.
         h.cycle();
         assert_eq!(h.counter(COUNTERS_HELD), 1);
@@ -22198,7 +22586,7 @@ mod held {
         );
         writer.release(released).expect("the word is stored");
         let now = h.now;
-        h.conductor.remove_client(7, now);
+        h.conductor.remove_client(7, Departure::Done, now);
         assert_eq!(
             h.counter(COUNTERS_HELD),
             0,
@@ -22274,7 +22662,7 @@ mod held {
         // the client for one without a lock; make it one that the driver can ask.
         h.conductor.clients[0].locks = true;
         let now = h.now;
-        h.conductor.remove_client(7, now);
+        h.conductor.remove_client(7, Departure::Done, now);
         assert_eq!(
             h.counter(COUNTERS_HELD),
             i64::try_from(count).expect("small")
@@ -22323,7 +22711,8 @@ mod held {
             locks.push(lock(&h, 1_000 + client));
             add(&mut h, 1_000 + client, 2 * client + 10_000);
             let now = h.now;
-            h.conductor.remove_client(1_000 + client, now);
+            h.conductor
+                .remove_client(1_000 + client, Departure::Done, now);
         }
         assert_eq!(h.conductor.gone.len(), spec::MAX_CLIENTS);
         assert_eq!(
@@ -22336,7 +22725,7 @@ mod held {
         locks.push(lock(&h, last));
         let record = add(&mut h, last, 50_000);
         let now = h.now;
-        h.conductor.remove_client(last, now);
+        h.conductor.remove_client(last, Departure::Done, now);
         assert_eq!(h.conductor.gone.len(), spec::MAX_CLIENTS, "no place for it");
         assert_eq!(h.counter(COUNTERS_RETIRED), 1);
         assert_eq!(
@@ -22378,7 +22767,7 @@ mod held {
         let _held_by_client = lock(&h, 7);
         let record = add(&mut h, 7, 100);
         let now = h.now;
-        h.conductor.remove_client(7, now);
+        h.conductor.remove_client(7, Departure::Done, now);
         assert_eq!(h.counter(COUNTERS_HELD), 1);
         std::fs::remove_file(h.conductor.client_gone_path(7)).expect("removed by hand");
         h.now += spec::nanos(spec::LOCK_CHECK_INTERVAL) + MS;
@@ -22433,7 +22822,7 @@ mod held {
         keepalive(&mut h, 7, 100);
         assert_eq!(h.counter(CLIENT_WITHOUT_LOCK), 0);
         let now = h.now;
-        h.conductor.remove_client(7, now);
+        h.conductor.remove_client(7, Departure::Done, now);
         assert_eq!(h.conductor.gone.len(), 1);
         // The client's last command, written to the ring and not yet read, and then
         // its lock let go.
@@ -22480,7 +22869,7 @@ mod held {
         let held_by_client = lock(&h, 7);
         keepalive(&mut h, 7, 100);
         let now = h.now;
-        h.conductor.remove_client(7, now);
+        h.conductor.remove_client(7, Departure::Done, now);
         let ring = CommandRing::open(h.dir.path(), true).expect("the ring");
         let mut producer = ring.producer(spec::DRIVER_TIMEOUT).expect("a producer");
         let command = Command::ClientKeepalive {
@@ -22523,7 +22912,7 @@ mod held {
         let held_by_client = lock(&h, 7);
         let record = add(&mut h, 7, 100);
         let now = h.now;
-        h.conductor.remove_client(7, now);
+        h.conductor.remove_client(7, Departure::Done, now);
         assert_eq!(h.counter(COUNTERS_HELD), 1);
         // The client is continued: its keepalive, and a second one a while later.
         keepalive(&mut h, 7, 200);
