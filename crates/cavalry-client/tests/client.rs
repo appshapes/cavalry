@@ -191,8 +191,8 @@ fn a_file_left_unfinished_is_refused_at_the_driver_timeout() {
         assert!(message.contains("cavalry run"), "{what}: {message}");
         assert!(
             message.contains(cavalry_proto::doc_url!(
-                "reference/client-protocol",
-                "the-driver-directory"
+                "how-to/run-the-driver",
+                "start-a-driver-again"
             )),
             "{what}: {message}"
         );

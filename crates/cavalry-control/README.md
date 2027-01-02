@@ -155,7 +155,7 @@ fn main() {
     assert!(first.message.contains("cavalry run"));
     assert_eq!(
         first.doc,
-        "https://appshapes.github.io/cavalry/0.1.0/reference/client-protocol.html#the-driver-directory"
+        "https://appshapes.github.io/cavalry/0.1.0/how-to/run-the-driver.html#start-a-driver-again"
     );
 
     // With a driver running, the same call reports its heartbeat, the command ring's
@@ -169,7 +169,7 @@ Running it prints the report, one line per finding. On macOS:
 
 ```text
 cavalry doctor: /tmp/cavalry-control-readme-4242, checks run: 1
-  FAIL driver-directory       no driver directory at /tmp/cavalry-control-readme-4242; start a driver with `cavalry run`, or point doctor at the directory the driver uses; see https://appshapes.github.io/cavalry/0.1.0/reference/client-protocol.html#the-driver-directory
+  FAIL driver-directory       no driver directory at /tmp/cavalry-control-readme-4242; point doctor at the directory the driver uses, or start a driver with `cavalry run --dir /tmp/cavalry-control-readme-4242 --log-dir <its log directory>`, with the log directory that the driver had: never start a cluster member on another one, and leave --log-dir out only where no driver ran before; see https://appshapes.github.io/cavalry/0.1.0/how-to/run-the-driver.html#start-a-driver-again
   1 failed, 0 warnings
 ```
 

@@ -14,6 +14,8 @@ const DOC_DIRECTORY: &str =
     cavalry_proto::doc_url!("reference/client-protocol", "the-driver-directory");
 const DOC_LIVENESS: &str =
     cavalry_proto::doc_url!("reference/client-protocol", "liveness-and-timeouts");
+const DOC_START_AGAIN: &str =
+    cavalry_proto::doc_url!("how-to/run-the-driver", "start-a-driver-again");
 const DOC_ERRORS: &str = cavalry_proto::doc_url!("reference/client-protocol", "error-codes");
 const DOC_SIZES: &str = cavalry_proto::doc_url!("reference/client-protocol", "sizes");
 const DOC_COMMANDS: &str = cavalry_proto::doc_url!("reference/client-protocol", "commands");
@@ -219,21 +221,58 @@ impl ClientError {
     }
 }
 
+/// The most bytes of a message that the C ABI hands over whole (`spec/c-abi.md`, "The
+/// message"). Of a longer one it drops the middle.
+const WHOLE_MESSAGE: usize = 511;
+
+/// What a client says of the log directory, which only a driver's counters file names.
+const ITS_LOG: &str = "never start a cluster member on another log directory than it had";
+
+/// A message that ends with the command that starts a driver in `dir`. The command names both
+/// directories: without them it starts a driver on those of the shell it is typed in, and in a
+/// shell that names a cluster member it starts that member on an empty log (work item 941).
+/// The path is printed whole, where a shell reads it as it stands and the message then fits
+/// [`WHOLE_MESSAGE`]. Otherwise its place says what goes there, which no shell runs.
+fn with_a_start(dir: &std::path::Path, message: impl Fn(&str) -> String) -> String {
+    let command =
+        |driver: &str| format!("`cavalry run --dir {driver} --log-dir <its log directory>`");
+    std::path::absolute(dir)
+        .ok()
+        .as_deref()
+        .and_then(std::path::Path::to_str)
+        .filter(|dir| cavalry_proto::is_typed_as_printed(dir))
+        .map(|dir| message(&command(dir)))
+        .filter(|message| message.len() <= WHOLE_MESSAGE)
+        .unwrap_or_else(|| message(&command("<that directory>")))
+}
+
 impl fmt::Display for ClientError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let reason = self.reason();
         match self {
-            ClientError::NotFound { dir } => write!(
+            ClientError::NotFound { dir } => f.write_str(&with_a_start(dir, |run| {
+                format!(
+                    "client refused ({reason}): no driver at {}; set CAVALRY_DIR to the \
+                     directory of the driver to use, or start one with {run}. A first driver \
+                     needs no --log-dir; {ITS_LOG}; see {DOC_START_AGAIN}",
+                    dir.display()
+                )
+            })),
+            ClientError::DriverGone { dir, reason: why } => {
+                f.write_str(&with_a_start(dir, |run| {
+                    format!(
+                        "client refused ({reason}): the driver at {} is gone ({}); start it \
+                         again with {run}, then connect again; {ITS_LOG}; see {DOC_START_AGAIN}",
+                        dir.display(),
+                        why.reason()
+                    )
+                }))
+            }
+            ClientError::Closed(why @ Closed::DriverClosed) => write!(
                 f,
-                "client refused ({reason}): no driver at {}; start one with `cavalry run`, or set \
-                 CAVALRY_DIR to the directory of the driver to use; see {DOC_DIRECTORY}",
-                dir.display()
-            ),
-            ClientError::DriverGone { dir, reason: why } => write!(
-                f,
-                "client refused ({reason}): the driver at {} is gone ({}); start one with \
-                 `cavalry run`, then connect again; see {DOC_DIRECTORY}",
-                dir.display(),
+                "client closed ({}): the driver closed; start it again with `cavalry run --dir \
+                 <its driver directory> --log-dir <its log directory>` and connect a new \
+                 client; {ITS_LOG}; see {DOC_START_AGAIN}",
                 why.reason()
             ),
             ClientError::Closed(why) => write!(
@@ -242,8 +281,7 @@ impl fmt::Display for ClientError {
                 why.reason(),
                 match why {
                     Closed::ByUser => "close was called; connect a new client",
-                    Closed::DriverClosed =>
-                        "the driver closed; start one with `cavalry run` and connect a new client",
+                    Closed::DriverClosed => "the driver closed",
                     Closed::DriverTimeout =>
                         "the driver's heartbeat went stale; check whether it is alive with \
                          `cavalry doctor`, and connect a new client",
@@ -408,6 +446,70 @@ impl From<LogError> for ClientError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each error that says to start a driver prints a command that starts none on the
+    /// directories of the shell it is typed in: it names the driver directory, whole or not
+    /// at all, and has a place for the log directory, which a client does not know. The
+    /// message fits what the C ABI hands over whole with a driver directory of up to 132
+    /// bytes, and names it twice up to 74.
+    #[test]
+    fn a_start_that_an_error_prints_names_both_directories() {
+        let gone = |dir: &std::path::Path| {
+            [
+                ClientError::NotFound { dir: dir.into() },
+                ClientError::DriverGone {
+                    dir: dir.into(),
+                    reason: Closed::DriverTimeout,
+                },
+            ]
+            .map(|error| error.to_string())
+        };
+        for named in [
+            "/dev/shm/cavalry-operator".to_string(),
+            format!("/{}", "d".repeat(73)),
+        ] {
+            for message in gone(std::path::Path::new(&named)) {
+                assert!(
+                    message.contains(&format!(
+                        "`cavalry run --dir {named} --log-dir <its log directory>`"
+                    )),
+                    "{message}"
+                );
+                assert!(
+                    message.len() <= WHOLE_MESSAGE,
+                    "{}: {message}",
+                    message.len()
+                );
+                assert!(message.contains(ITS_LOG) && message.ends_with(DOC_START_AGAIN));
+            }
+        }
+        // The path is named once already. Here there is no room for it twice, or a shell
+        // would end it at the `&`.
+        let long = format!("/{}", "d".repeat(131));
+        for message in [long.as_str(), "/srv/a&b"]
+            .into_iter()
+            .flat_map(|dir| gone(std::path::Path::new(dir)))
+        {
+            assert!(
+                message
+                    .contains("`cavalry run --dir <that directory> --log-dir <its log directory>`"),
+                "{message}"
+            );
+            assert!(
+                message.len() <= WHOLE_MESSAGE,
+                "{}: {message}",
+                message.len()
+            );
+        }
+        let closed = ClientError::Closed(Closed::DriverClosed).to_string();
+        assert!(
+            closed.contains(
+                "`cavalry run --dir <its driver directory> --log-dir <its log directory>`"
+            ) && closed.contains(ITS_LOG)
+                && closed.len() <= WHOLE_MESSAGE,
+            "{closed}"
+        );
+    }
 
     /// A refused command's text names one page and section, and ends with it: the
     /// driver's own where its message ends with one, whichever page that is, and this
