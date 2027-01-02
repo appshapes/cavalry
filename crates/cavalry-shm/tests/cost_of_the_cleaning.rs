@@ -4,7 +4,8 @@
 //!
 //! Another thread writes a term of frames of one size. This thread then cleans it range by
 //! range, as the conductor does behind a reader, by turns without the look and with it, and
-//! times each range. Every figure is of one range, cleaned once. The writing is timed as
+//! times each range. Every figure is of one range, cleaned once. The longest is the window,
+//! half a term: what one pass cleans when the slowest reader jumps by a window. The writing is timed as
 //! well, a term at a time and with nothing else running: what one publisher can write at
 //! the most, which is what the cleaning has to keep up with.
 
@@ -24,7 +25,7 @@ fn the_cost_of_the_look_at_each_frame() {
     println!("{} {}", std::env::consts::OS, std::env::consts::ARCH);
     println!("ns for one range: p50 / p99 / p99.99 / max (ranges)");
     for frame in [32usize, 64, 1024] {
-        for range in [4096i64, 65_536, 4 * 1024 * 1024] {
+        for range in [4096i64, 65_536, 4 * 1024 * 1024, 32 * 1024 * 1024] {
             let mut times = [Vec::new(), Vec::new()];
             let mut written = Vec::new();
             for round in 0..ROUNDS {
