@@ -180,7 +180,39 @@ struct Elected {
     log: Vec<Entry>,
 }
 
+/// What a member says to another and is acted on, which has to be true (work item 908).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Word {
+    /// A leader holds a report of its own term for a member that never had the leader's log
+    /// up to there since this leadership began.
+    Report,
+    /// A voter voted for a log without a committed entry that the voter once had in its own
+    /// log, while a voter still protects that entry.
+    Vote,
+}
+
+/// An untrue word that was acted on.
+#[derive(Clone, Debug)]
+pub struct Untrue {
+    pub word: Word,
+    pub at_ms: i64,
+    pub text: String,
+}
+
+/// One leadership, and how far each member has had its log since it began.
+struct Leadership {
+    run: Run,
+    term: i64,
+    had: Vec<i64>,
+    /// What it was last compared at: each log's run and end.
+    compared: Vec<(i64, i64, i64)>,
+    /// The members whose untrue report is written down already.
+    found: BTreeSet<usize>,
+}
+
 pub struct Promises {
+    leaderships: Vec<Leadership>,
+    untrue: Vec<Untrue>,
     ids: Vec<i32>,
     started_ms: i64,
     given_up: BTreeSet<i32>,
@@ -210,6 +242,8 @@ pub struct Promises {
 impl Promises {
     pub fn new(cluster: &Cluster, ids: &[i32]) -> Self {
         Self {
+            leaderships: Vec::new(),
+            untrue: Vec::new(),
             ids: ids.to_vec(),
             started_ms: cluster.time_ms(),
             given_up: BTreeSet::new(),
@@ -232,6 +266,106 @@ impl Promises {
 
     pub fn findings(&self) -> &[Finding] {
         &self.findings
+    }
+
+    /// The untrue words that were acted on, in order. None of them ends a run.
+    pub fn untrue(&self) -> &[Untrue] {
+        &self.untrue
+    }
+
+    fn say_untrue(&mut self, cluster: &Cluster, word: Word, text: String) {
+        if self.untrue.len() < MAX_FINDINGS {
+            let at_ms = self.now(cluster);
+            self.untrue.push(Untrue { word, at_ms, text });
+        }
+    }
+
+    /// Whether the member at `place` ever had the committed entry at `index` in its log.
+    fn ever_had(&self, place: usize, index: usize) -> bool {
+        let book = &self.books[place];
+        let entry = &self.committed[index];
+        book.has > index || book.lost.iter().any(|before| held(&before.log, entry))
+    }
+
+    /// A vote says that the candidate's log holds every committed entry that the voter ever
+    /// had, while anybody protects it.
+    fn check_word_of_vote(&mut self, cluster: &Cluster, voter: i32, candidate: i32, term: i64) {
+        let Some(place) = self.place(voter) else {
+            return;
+        };
+        let log: Vec<Lent<'_>> = cluster.entries_held(candidate).collect();
+        let from = shared(&log, &self.committed);
+        let voters = self.voters(cluster);
+        let lacks = (from..self.committed.len())
+            .find(|&index| self.ever_had(place, index) && !self.protectors(&voters, index).is_empty());
+        if let Some(index) = lacks {
+            let text = format!(
+                "member {voter} voted in term {term} for member {candidate}, whose log lacks the \
+                 committed entry at {} that {voter} once had; protected by {:?}",
+                self.committed[index].begin,
+                self.protectors(&voters, index)
+            );
+            self.say_untrue(cluster, Word::Vote, text);
+        }
+    }
+
+    /// A report says that the member has the leader's log up to there.
+    fn check_words_of_reports(&mut self, cluster: &Cluster) {
+        for place in 0..self.ids.len() {
+            let id = self.ids[place];
+            let member = cluster.member(id).expect("a member");
+            if member.role() != Role::Leader {
+                continue;
+            }
+            let (term, run) = (
+                member.leadership_term_id(),
+                (id, cluster.run(id).expect("a run")),
+            );
+            let known = |it: &Leadership| (it.run, it.term) == (run, term);
+            let at = self.leaderships.iter().position(known).unwrap_or_else(|| {
+                self.leaderships.push(Leadership {
+                    run,
+                    term,
+                    had: vec![0; self.ids.len()],
+                    compared: vec![(-1, -1, -1); self.ids.len()],
+                    found: BTreeSet::new(),
+                });
+                self.leaderships.len() - 1
+            });
+            let own_end = cluster.log_end(id);
+            let mut of_leader: Option<Vec<Lent<'_>>> = None;
+            let mut untrue = Vec::new();
+            for (other, &by) in self.ids.iter().enumerate() {
+                if other == place {
+                    continue;
+                }
+                let leadership = &mut self.leaderships[at];
+                let end = cluster.append_position(by).unwrap_or(0);
+                let now = (cluster.run(by).unwrap_or(-1), end, own_end);
+                if leadership.compared[other] != now {
+                    leadership.compared[other] = now;
+                    let own = of_leader.get_or_insert_with(|| cluster.entries_held(id).collect());
+                    let same = Self::reported(cluster, by);
+                    let both = own.iter().zip(&same).take_while(|(own, its)| own == its);
+                    let had = both.last().map_or(0, |(own, _)| own.1);
+                    leadership.had[other] = leadership.had[other].max(had);
+                }
+                if let Some((of, position)) = member.report_of(by)
+                    && of == term
+                    && position > leadership.had[other]
+                    && leadership.found.insert(other)
+                {
+                    untrue.push(format!(
+                        "member {id} leads term {term} and holds a report of {position} for \
+                         member {by}, which has had its log only to {}",
+                        leadership.had[other]
+                    ));
+                }
+            }
+            for text in untrue {
+                self.say_untrue(cluster, Word::Report, text);
+            }
+        }
     }
 
     /// The first broken promise, which ends a run.
@@ -437,6 +571,7 @@ impl Promises {
         for place in 0..self.ids.len() {
             self.check_log(cluster, &voters, place);
         }
+        self.check_words_of_reports(cluster);
     }
 
     /// Reads every log once more, whether or not it changed.
@@ -451,6 +586,7 @@ impl Promises {
         let cast: Vec<_> = cluster.votes_cast()[self.votes_read..].to_vec();
         self.votes_read += cast.len();
         for vote in cast {
+            self.check_word_of_vote(cluster, vote.voter, vote.candidate, vote.term);
             let to = (vote.candidate, vote.run);
             let before = self.votes.entry((vote.voter, vote.term)).or_default();
             if before.contains(&to) {
