@@ -8,8 +8,8 @@ becomes a position is [`spec/durable-log.md`](../reference/durable-log.md), "Tim
 ## Prerequisites
 
 - A driver running on this host ([Run a driver and read doctor](run-the-driver.md)),
-  on the log directory that holds the recording; `--log-dir <path>` or
-  `CAVALRY_LOG_DIR` names another than the default.
+  on the log directory that holds the recording. The command reads the directory that
+  the driver records into, which the driver names, so it needs no `--log-dir`.
 - A recording, live or stopped ([Record a stream to the durable log](record-a-stream.md)).
   `just doctor` lists the live ones by id; the catalog holds every one, and the id of a
   stopped recording is the one `cavalry record` printed when it started.
@@ -247,8 +247,11 @@ its send endpoint stays open for the publication linger after it
   bound is the client's, not one of the driver's registries. Wait for a start to be
   answered, then start the next.
 - `time index refused (io)` or `rejected (empty)` on `--from <instant>`: the recording's
-  index is missing, unreadable or has no entry yet; pass a position, or `--log-dir` the
-  directory the driver uses.
+  index is missing, unreadable or has no entry yet; pass a position.
+- `is not the log directory the driver records into`, or another refusal that names the
+  driver's log directory, on an instant: nothing was played.
+  [Record a stream](record-a-stream.md#when-it-does-not-work) says what to do for each. A
+  position in the place of the instant reads no directory.
 - `replay --channel with a channel other than cavalry:ipc needs --stream <id>`, exit
   2, before anything is sent: the subscriber on that channel's endpoint reads the
   stream it chose, and the command cannot pick one of its own. Pass `--stream` with the

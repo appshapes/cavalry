@@ -44,7 +44,8 @@ what it keeps in its directory is [`spec/client-protocol.md`](../reference/clien
    `cargo run --release -p cavalry -- run --dir /dev/shm/cavalry-two`, or set
    `CAVALRY_DIR`; the flag wins. The log directory, where recordings go on disk, is
    `~/.local/share/cavalry/log` by default; `--log-dir <path>` or `CAVALRY_LOG_DIR`
-   chooses another, and `doctor` checks what it is on (`log-directory-backing`). On a
+   chooses another, and `doctor` checks what it is on (`log-directory-backing`) and
+   prints the one a running driver records into (`log-directory-of-driver`). On a
    host with isolated CPUs, run the driver on one of them with
    `CAVALRY_CONDUCTOR_IDLE_STRATEGY=busy-spin`. Two more keys, set together, make the
    driver a member of a cluster: `CAVALRY_CLUSTER_MEMBERS` and

@@ -1306,9 +1306,12 @@ parts, for the member that you move and for every other one:
 target/release/cavalry doctor --dir <driver directory> --log-dir <the member's log directory>
 ```
 
-Without `--log-dir` it reads the default directory. When the member does not run on that one
-and is stopped, nothing there tells `doctor` that a member is concerned. It can then say to
-use another log directory, or to purge a recording. Do neither for a member.
+Without `--log-dir` it reads the directory that the driver in `--dir` records into, or did
+last. It reads the default directory when that driver's counters file is gone or names no
+log directory, when the path is over 110 bytes, and when the path does not lead to the
+driver's log from where you run `doctor`. When the member does not run on the default one,
+nothing there tells `doctor` that a member is concerned. It can then say to use another log
+directory, or to purge a recording. Do neither for a member.
 
 ### Delete a member's older snapshots
 
@@ -1411,8 +1414,8 @@ again when no answer comes.
    leave the other members running, and read the entry above on what `doctor` prints.
 9. Keep the old directory until then, and until the copy is known to be on the disk: the
    copy's last step says when that is. Then remove it, so that nobody starts a member on it
-   and no command reads it. It is often the default one, which `cavalry record` and `cavalry
-   doctor` read without `--log-dir`.
+   and no command reads it. It is often the default one, on which a member starts again that
+   is started without `--log-dir` and `CAVALRY_LOG_DIR`.
 10. **Move the next member only once this one's copy is known to be on its disk.** When two
     members run on copies that are not, one loss of power on both hosts can leave too few
     members that may start again.
@@ -1497,10 +1500,10 @@ recording is a member's. What it refuses, it does not send, and it says why:
 - All four are refused for the newest snapshot of the member and of its service. An older
   one can go while the member runs, its service has started from a snapshot, and no start
   passed one over.
-- When the driver hosts a member, the command has to know the member's log directory.
-  Name it with `--log-dir` when it is not the default one.
+- The command reads the log directory that the driver says it records into, and needs no
+  `--log-dir`. When you name another one, it refuses.
 - While the member records no live log, every cut on that driver is refused, a recording of
-  another program included, since nothing shows then which directory is the member's. That
+  another program included, since nothing shows then which recordings are the member's. That
   is so in an election, while the member catches up, and once its recording stopped on a
   full disk. Wait until `cavalry doctor` says `election closed`. When that does not come
   within five minutes, read the entry above on what `doctor` prints for the member. When
@@ -1508,7 +1511,7 @@ recording is a member's. What it refuses, it does not send, and it says why:
   program, read [Before you stop a member](#before-you-stop-a-member), and start `cavalry
   run` again. When the disk is full, move the member as above.
 
-**Four ways stay open, and nothing refuses them:**
+**Two ways stay open, and nothing refuses them:**
 
 - **A program that calls the client's functions itself,** such as
   `Cavalry::purge_recording`, cuts whatever it names. A job that removes old recordings by
@@ -1516,17 +1519,6 @@ recording is a member's. What it refuses, it does not send, and it says why:
   rule for such a program, in the step that cuts a recording.
 - **Files removed by hand, or an older copy of the log directory put back.** The command
   has no part in it, and a start does not see every case of it.
-- **A driver that records into a member's log directory and does not run as that
-  member:** it was started without the cluster's settings, or its member is still
-  starting. The command then reads the directory that you name with `--log-dir`, or the
-  default one. When that is another directory than the driver's, the cut goes through.
-  Always name the driver's. Work item 860 is to have the driver say it.
-- **An older log directory of the same member,** left behind when the member was started
-  on a copy or on a new directory. It is often the default one, which the command reads
-  without `--log-dir`. The command nearly always sees that the member does not run on it.
-  It can take it for the right one when the member was killed on it, and the recording of
-  the live log has the same id and comes from the same leader's session in both. Always
-  name the directory that the member runs on.
 
 A member that has lost its newest snapshot starts from an older one, or reads its log
 from position 0. Where its log no longer reaches back that far, it cannot run. After whole
