@@ -16,7 +16,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use cavalry_client::{
-    Cavalry, ClientError, ClusterError, ClusterSession, Offer, Publication, Subscription,
+    Cavalry, ClientError, ClusterError, ClusterSession, Fault, Offer, Publication, Subscription,
 };
 use cavalry_driver::Driver;
 use cavalry_proto::cluster::{EGRESS_STREAM_ID, EventCode, INGRESS_STREAM_ID, Message, Stream};
@@ -812,6 +812,64 @@ fn a_session_whose_leader_is_lost_is_turned_by_the_member_that_leads_next() {
         world.played.seen(|seen| seen.messages[0].clone()),
         (1, TERM + 1, SESSION, 0, b"to the next leader".to_vec())
     );
+    session.close().expect("the session closes");
+    world.close();
+}
+
+/// Replies that were there and were not read when their publication went are the
+/// program's to hear (ADR 0220): the poll that finds it out gives the fault `unread`,
+/// with no reply handed over. The session stays open, and a new leader turns it.
+#[test]
+fn replies_left_unread_when_their_publication_went_are_reported_and_the_session_stays_open() {
+    let mut world = World::start("unread", [Reply::Ok, Reply::Silent, Reply::Silent]);
+    let mut session = world.connect().expect("the session opens");
+    world
+        .played
+        .send
+        .send(Ask::Send(encode(&Message::SessionMessage {
+            leadership_term_id: TERM,
+            cluster_session_id: SESSION,
+            timestamp: TIME,
+            payload: b"never read",
+        })))
+        .expect("sent");
+    // The message has gone out before its publication closes, and nobody polls until the
+    // image has gone: 10 s after the last datagram, which the linger of 5 s ends.
+    std::thread::sleep(Duration::from_millis(500));
+    world.played.send.send(Ask::DropEgress).expect("sent");
+    std::thread::sleep(Duration::from_secs(18));
+    let mut read = 0;
+    let fault = session
+        .poll(|_, _| read += 1, 10)
+        .expect_err("a reply was not read");
+    assert!(
+        matches!(
+            fault,
+            Fault::Image {
+                reason: Fault::UNREAD,
+                ..
+            }
+        ),
+        "{fault}"
+    );
+    assert_eq!((read, session.closed()), (0, None));
+
+    world.played.send.send(Ask::NewEgress).expect("sent");
+    world
+        .played
+        .send
+        .send(Ask::Send(encode(&Message::NewLeaderEvent {
+            leadership_term_id: TERM + 1,
+            cluster_session_id: SESSION,
+            leader_member_id: 1,
+            ingress_endpoints: world.played.endpoints.as_bytes(),
+        })))
+        .expect("sent");
+    let mut read = Vec::new();
+    assert!(poll_until(&mut session, &mut read, |session, _| {
+        session.leader_member_id() == 1
+    }));
+    assert_eq!(session.closed(), None);
     session.close().expect("the session closes");
     world.close();
 }

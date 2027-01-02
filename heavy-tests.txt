@@ -27,6 +27,7 @@ cavalry-raft lib module::tests::
 cavalry-raft cluster
 cavalry-raft cluster_service
 cavalry-raft cluster_sessions
+cavalry-raft images_that_go
 cavalry-raft ingress_images
 cavalry-raft log_directory
 cavalry-raft member_id_hosts
