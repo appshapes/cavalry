@@ -53,6 +53,12 @@ nix = { version = "0.32", default-features = false, features = ["socket"] }
 name = "reallocation_counted"
 harness = false
 
+# A publisher that is stopped past the client timeout and goes on, as a program with no
+# test harness: it starts itself again as the publisher that it stops (work item 931).
+[[test]]
+name = "publisher_stood_still"
+harness = false
+
 # Inherits unsafe_code = "deny" (CLAUDE.md, "Unsafe").
 [lints]
 workspace = true
