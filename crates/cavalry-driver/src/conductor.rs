@@ -1851,11 +1851,13 @@ impl Conductor {
     /// One duty cycle; returns how much work it found, 0 when the conductor may idle.
     fn duty_cycle(&mut self, now: i64) -> usize {
         let mut work = 0;
-        // The heartbeat is the epoch clock, which clients compare with their own. It is
-        // stored once per heartbeat interval of the nano clock, and at once when the
-        // epoch clock, read on this duty cycle, is found that far from the value last
-        // stored, forward or back: a step of the host's clock, after which the stored
-        // value is that much wrong in a client's eyes until the next store (ADR 0109).
+        // The heartbeat is the epoch clock. An open client asks whether it still
+        // changes (ADR 0226); a reader that looks once, and a client of an earlier
+        // release, compares it with its own clock. It is stored once per heartbeat
+        // interval of the nano clock, and at once when the epoch clock, read on this
+        // duty cycle, is found that far from the value last stored, forward or back: a
+        // step of the host's clock, after which the stored value is that much wrong in
+        // such a reader's eyes until the next store (ADR 0109).
         let interval = spec::nanos(spec::HEARTBEAT_INTERVAL);
         let epoch_now = self.epoch.at(now);
         if now.saturating_sub(self.last_heartbeat) >= interval

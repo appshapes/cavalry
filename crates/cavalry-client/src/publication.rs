@@ -9,7 +9,7 @@ use cavalry_shm::command_ring::Producer;
 use cavalry_shm::counters::CounterValue;
 use cavalry_shm::log::{BufferClaim, ClaimError, LogBuffers, TermAppender};
 
-use crate::conductor::{Shared, epoch_time};
+use crate::conductor::Shared;
 use crate::error::ClientError;
 
 /// Why a claim or an offer did not write: the result codes, as a type the caller
@@ -294,10 +294,10 @@ impl Publication {
             registration_id: self.registration_id,
         };
         if let Ok(length) = command.write(&mut self.scratch) {
-            let _ = self.producer.write(
+            let _ = self.shared.write(
+                &mut self.producer,
                 command.command_type() as i32,
                 &self.scratch[..length],
-                epoch_time(),
             );
         }
     }
