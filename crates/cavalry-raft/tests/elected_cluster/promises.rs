@@ -1,36 +1,81 @@
 //! What an elected cluster promises where logs are lost, and a check of it that names
 //! what was lost (`spec/cluster.md`, "The log" and "A term that is led again"; work item
-//! 913). [`Safety`](super::Safety) takes every entry committed once as kept for ever,
-//! which no cluster can hold once every voter that held it has lost its log. This check
-//! holds the two promises the page makes, each by who kept what:
+//! 913; CLAUDE.md, invariant 1). [`Safety`](super::Safety) takes every entry committed
+//! once as kept for ever, which no cluster can hold once every voter that held it has
+//! lost its log. This check says for each entry and each term who protects it.
 //!
-//! 1. **An entry.** While a voter that holds a committed entry keeps its log, no other
-//!    entry is written at that entry's position.
-//! 2. **A term.** While a voter that stored a term, or a later one, keeps its log
-//!    directory, that term has one leader, and no voter votes twice in it.
+//! **Who protects what.**
+//! - A voter protects an entry from the moment it reports it in its log until it loses
+//!   that log, or the end of it that holds the entry. When it gets the entry again, it
+//!   protects it again.
+//! - A voter protects a term and its leader from the moment it stores the term from that
+//!   leader's run, by its vote for it, by recording its term, or as that run, until it
+//!   loses its log directory. Going on to a later term does not end that.
+//! - A cut that the protocol makes is no loss.
+//! - A member that the string of every member does not make a voter protects nothing, and
+//!   neither does a voter that the operator gave up ([`Promises::give_up`]).
 //!
-//! It asserts nothing: it writes down each [`Finding`], broken or allowed, so that a
-//! search can report the kinds apart and say which logs were lost before.
+//! **What is promised.**
+//! 1. A committed entry stays: none that a voter protects is cut from that voter's log,
+//!    and the leader of a later term holds each of them from its first step. That is
+//!    looked at when a leader is elected, and again when an entry is first told, against
+//!    each later leader whose term a voter still protects.
+//! 2. A term has one leader: when a second run leads it, no voter still protects the
+//!    first. No voter votes for a second run while the first can still lead the term.
+//! 3. Committed means held: when a member is first told that an entry is committed, a
+//!    quorum of the string that the leader counted with has had it in its log, and has
+//!    lost it since only with its log; and each of them had recorded that leader's term.
+//! 4. A service sees one history: what a member was told is committed is not replaced in
+//!    its log, and no two members are told different entries at one position, while a
+//!    voter protects one of them.
+//! 5. A committed entry is one that was written: a leader of its term appended it there,
+//!    and no message of a client stands twice. So a search gives each message a number of
+//!    its own.
 //!
-//! A voter is a member that the string of every member gives a vote, so while two
-//! strings are in use a member that only one of them makes a voter protects nothing
-//! here. An entry is committed once any member was told so, which a late commit
-//! position can do wrongly: the check finds that when the cluster commits another.
+//! It looks at logs, records of terms, votes and the commit positions that members were
+//! told, and never at what a rule of the election keeps for itself, so no rule can
+//! satisfy it by its own books. It asserts nothing: it writes down each [`Finding`],
+//! broken or allowed.
+//!
+//! **What it does not look at:** what a client was told (work item 915), a service that
+//! starts from a snapshot of a history that is gone, and a disk that lost a part in the
+//! middle. A standby that kept its log while every voter that held it lost theirs can
+//! differ for good from a term that is led again: that is the known limit of work item
+//! 909, and [`Kind::TwoHistories`] counts it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
+use cavalry_proto::cluster::{Message, Stream, quorum};
 use cavalry_raft::Role;
 use cavalry_raft::memory::Cluster;
 
 /// What a finding is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
-    /// An entry was committed at the position of another committed entry.
-    EntryWrittenOver,
-    /// Two runs led one term.
+    /// Promise 1: a committed entry was cut from the log of a voter that protected it.
+    EntryCut,
+    /// Promise 1: the leader of a later term did not hold a committed entry.
+    LeaderWithout,
+    /// Promise 1: an entry was first told as committed after a later term had a leader that
+    /// did not hold it, and a voter still protects that later leader.
+    ToldTooLate,
+    /// Promise 2: two runs led one term.
     TermLedTwice,
-    /// One member id voted for two runs in one term.
+    /// Promise 2: one member id voted for a second run while the first could lead.
     VotedTwice,
+    /// Promise 3: an entry was told as committed that no quorum had held.
+    NotHeld,
+    /// Promise 4: a member was told of another entry at a committed one's position.
+    EntryWrittenOver,
+    /// Promise 4: an entry that a member was told is committed left that member's log.
+    ToldReplaced,
+    /// The known limit of work item 909, never a broken promise.
+    TwoHistories,
+    /// Promise 5: no leader of its term appended a committed entry.
+    NotWritten,
+    /// Promise 5: one message of a client is committed at two positions.
+    StandsTwice,
 }
 
 /// One thing that the promises speak of.
@@ -39,10 +84,10 @@ pub struct Finding {
     pub kind: Kind,
     /// Milliseconds since the cluster's start.
     pub at_ms: i64,
-    /// The voters whose logs or directories make it a broken promise: none where it is
-    /// allowed, because every voter that held it had lost it.
+    /// The voters that make it a broken promise, because they protect what was lost: none
+    /// where it is allowed.
     pub kept_by: Vec<i32>,
-    /// What happened, and the logs lost before it.
+    /// What happened, who protected it last where nobody does, and the logs lost before.
     pub text: String,
 }
 
@@ -55,33 +100,112 @@ impl Finding {
 /// The most findings it writes down: a run is read from its first.
 const MAX_FINDINGS: usize = 64;
 
+/// One run of one member, as [`Cluster::run`] numbers it.
+type Run = (i32, i64);
+
+/// An entry as a log holds it, lent.
+type Lent<'a> = (i64, i64, &'a [u8]);
+
+#[derive(Clone, Debug)]
+struct Entry {
+    begin: i64,
+    end: i64,
+    bytes: Rc<[u8]>,
+    /// The term it stands in, by the record of the member that was told of it.
+    term: i64,
+}
+
+impl Entry {
+    fn is(&self, other: &Lent<'_>) -> bool {
+        (self.begin, self.end) == (other.0, other.1) && *self.bytes == *other.2
+    }
+}
+
+/// How many entries the two hold alike from the start.
+fn shared(log: &[Lent<'_>], entries: &[Entry]) -> usize {
+    let both = log.iter().zip(entries);
+    both.take_while(|(log, entry)| entry.is(log)).count()
+}
+
+fn lent(entries: &[Entry]) -> Vec<Lent<'_>> {
+    let all = entries.iter();
+    all.map(|it| (it.begin, it.end, &*it.bytes)).collect()
+}
+
+fn holds(log: &[Lent<'_>], entry: &Entry) -> bool {
+    log.binary_search_by_key(&entry.begin, |it| it.0)
+        .is_ok_and(|at| entry.is(&log[at]))
+}
+
+fn term_at(record: &[(i64, i64)], position: i64) -> i64 {
+    let below = record.iter().rev().find(|&&(_, base)| base <= position);
+    below.map_or(-1, |&(term, _)| term)
+}
+
+/// What a member had when it lost its log or the end of it.
+struct Before {
+    log: Vec<Entry>,
+    recorded: BTreeSet<i64>,
+}
+
+/// The check's book of one member.
+#[derive(Default)]
+struct Book {
+    /// How many of the committed entries it protects, counted from the first.
+    has: usize,
+    /// Every entry it was told is committed and held, since it last lost its log.
+    told: Vec<Entry>,
+    /// For each term, the runs it has stored the term from since it last lost its
+    /// directory.
+    knows: BTreeMap<i64, BTreeSet<Run>>,
+    /// The terms its record has held since then.
+    recorded: BTreeSet<i64>,
+    lost: Vec<Before>,
+    /// What it was last compared at.
+    compared: Option<(i64, i64, i64, i64, u64, usize)>,
+    /// The run and term it was last seen to lead, and how many entries of its log have
+    /// been noted as written.
+    leads: Option<(i64, i64, usize)>,
+}
+
+/// Committed entries that nobody protects any more.
+struct Gone {
+    from: usize,
+    to: usize,
+    how: String,
+}
+
+/// A leader's log at its first step.
+struct Elected {
+    run: Run,
+    term: i64,
+    log: Vec<Entry>,
+}
+
 pub struct Promises {
     ids: Vec<i32>,
     started_ms: i64,
-    /// The bytes of every committed entry, in order.
-    committed: Vec<u8>,
-    /// For each member, how many of those bytes it has held since it last lost a log: a
-    /// truncation that the protocol made takes nothing from this, a loss does.
-    kept: Vec<usize>,
-    /// For each member, its run, append position, commit position and the two lengths
-    /// above, when it was last compared.
-    compared: Vec<(i64, i64, i64, usize, usize)>,
-    /// For each member, every higher term it stored since it last lost its directory,
-    /// and when.
-    stored: Vec<Vec<(i64, i64)>>,
-    /// For each term, the first run that led it and when, and every run that did.
-    led: BTreeMap<i64, (i64, BTreeSet<(i32, i64)>)>,
-    /// For each member id and term, when it first voted, and the runs it voted for.
-    votes: BTreeMap<(i32, i64), (i64, BTreeSet<(i32, i64)>)>,
-    /// For each member, when it lost its directory.
-    lost_ms: Vec<Vec<i64>>,
+    given_up: BTreeSet<i32>,
+    /// Every committed entry, in order.
+    committed: Vec<Entry>,
+    /// Counts the changes of `committed`, so that no member is compared with an old one.
+    version: u64,
+    books: Vec<Book>,
+    /// For each term, the runs that led it, in order.
+    led: BTreeMap<i64, Vec<Run>>,
+    elected: Vec<Elected>,
+    /// For each member id and term, the runs it voted for, in order.
+    votes: BTreeMap<(i32, i64), Vec<Run>>,
     votes_read: usize,
+    /// For each term and position, each entry that a leader of the term appended.
+    written: BTreeMap<(i64, i64), Vec<Entry>>,
+    /// The position of each committed message of a client.
+    messages: BTreeMap<Vec<u8>, i64>,
+    gone: Vec<Gone>,
     losses: Vec<String>,
+    at_stake: u32,
+    highest_told: i64,
     findings: Vec<Finding>,
-}
-
-fn shared(a: &[u8], b: &[u8]) -> usize {
-    a.iter().zip(b).take_while(|(a, b)| a == b).count()
 }
 
 impl Promises {
@@ -89,15 +213,20 @@ impl Promises {
         Self {
             ids: ids.to_vec(),
             started_ms: cluster.time_ms(),
+            given_up: BTreeSet::new(),
             committed: Vec::new(),
-            kept: vec![0; ids.len()],
-            compared: vec![(-1, -1, -1, 0, 0); ids.len()],
-            stored: vec![Vec::new(); ids.len()],
+            version: 0,
+            books: ids.iter().map(|_| Book::default()).collect(),
             led: BTreeMap::new(),
+            elected: Vec::new(),
             votes: BTreeMap::new(),
-            lost_ms: vec![Vec::new(); ids.len()],
             votes_read: 0,
+            written: BTreeMap::new(),
+            messages: BTreeMap::new(),
+            gone: Vec::new(),
             losses: Vec::new(),
+            at_stake: 0,
+            highest_told: 0,
             findings: Vec::new(),
         }
     }
@@ -111,14 +240,42 @@ impl Promises {
         self.findings.iter().find(|finding| finding.broken())
     }
 
-    /// How many bytes of committed entries `member` has held since it last lost a log.
-    pub fn kept(&self, member: i32) -> usize {
-        self.place(member).map_or(0, |at| self.kept[at])
+    /// How many elections came after a loss while a voter still protected a committed
+    /// entry. A run in which there was none tests nothing.
+    pub fn at_stake(&self) -> u32 {
+        self.at_stake
     }
 
-    /// How many bytes of entries were committed.
+    /// The highest position that a member was told is committed.
+    pub fn highest_told(&self) -> i64 {
+        self.highest_told
+    }
+
+    /// How many entries were committed.
     pub fn committed(&self) -> usize {
         self.committed.len()
+    }
+
+    /// How many of the committed entries some voter protects.
+    pub fn protected(&self, cluster: &Cluster) -> usize {
+        let voters = self.voters(cluster);
+        voters
+            .iter()
+            .map(|&at| self.books[at].has)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Whether `member` protects every committed entry.
+    pub fn holds_all(&self, member: i32) -> bool {
+        self.place(member)
+            .is_some_and(|at| self.books[at].has == self.committed.len())
+    }
+
+    /// The operator gives `member` up for good: it protects nothing from here on, as the
+    /// steps of `docs/how-to/run-a-cluster.md` say.
+    pub fn give_up(&mut self, member: i32) {
+        self.given_up.insert(member);
     }
 
     fn place(&self, member: i32) -> Option<usize> {
@@ -129,47 +286,108 @@ impl Promises {
         cluster.time_ms() - self.started_ms
     }
 
-    /// The voters of every member's string, by their places among the ids.
-    fn voters(&self, cluster: &Cluster) -> Vec<usize> {
+    /// The places of the members that `mask` makes voters, a bit for each in the rising
+    /// order of the ids.
+    fn places(&self, mask: i64) -> Vec<usize> {
         let mut rising = self.ids.clone();
         rising.sort_unstable();
-        let masks = self
-            .ids
-            .iter()
-            .filter_map(|&id| cluster.member(id))
-            .fold(-1_i64, |all, member| all & member.voters());
         (0..self.ids.len())
             .filter(|&at| {
                 let bit = rising.iter().position(|&id| id == self.ids[at]);
-                bit.is_some_and(|bit| masks >> bit & 1 == 1)
+                bit.is_some_and(|bit| mask >> bit & 1 == 1)
             })
             .collect()
     }
 
+    /// The voters of every member's string that were not given up.
+    fn voters(&self, cluster: &Cluster) -> Vec<usize> {
+        let members = self.ids.iter().filter_map(|&id| cluster.member(id));
+        let all = self.places(members.fold(-1_i64, |all, member| all & member.voters()));
+        let left = all.into_iter();
+        left.filter(|&at| !self.given_up.contains(&self.ids[at]))
+            .collect()
+    }
+
+    /// The entries of `member`'s log as far as it reports them.
+    fn reported<'a>(cluster: &'a Cluster, member: i32) -> Vec<Lent<'a>> {
+        let end = cluster.append_position(member).unwrap_or(0);
+        let all = cluster.entries_held(member);
+        all.take_while(|it| it.1 <= end).collect()
+    }
+
+    fn owned(cluster: &Cluster, member: i32, log: &[Lent<'_>]) -> Vec<Entry> {
+        let (record, _) = cluster.record_of_terms(member).unwrap_or_default();
+        log.iter()
+            .map(|&(begin, end, bytes)| Entry {
+                begin,
+                end,
+                bytes: bytes.into(),
+                term: term_at(&record, begin),
+            })
+            .collect()
+    }
+
+    /// Writes down what `member` has, before it loses some of it.
+    fn before_a_loss(&mut self, cluster: &Cluster, place: usize) -> usize {
+        self.note_written(cluster, place);
+        let id = self.ids[place];
+        let log = Self::owned(cluster, id, &Self::reported(cluster, id));
+        let recorded = self.books[place].recorded.clone();
+        self.books[place].lost.push(Before { log, recorded });
+        self.protected(cluster)
+    }
+
+    fn after_a_loss(&mut self, cluster: &Cluster, before: usize, how: String) {
+        let left = self.protected(cluster);
+        if left < before {
+            self.gone.push(Gone {
+                from: left,
+                to: before,
+                how: how.clone(),
+            });
+        }
+        self.losses.push(how);
+    }
+
     /// Starts `member` again on an empty log directory.
     pub fn wipe(&mut self, cluster: &mut Cluster, member: i32) {
+        let Some(place) = self.place(member) else {
+            return;
+        };
+        let before = self.before_a_loss(cluster, place);
         cluster.wipe(member);
+        let lost = std::mem::take(&mut self.books[place].lost);
+        self.books[place] = Book {
+            lost,
+            ..Book::default()
+        };
         let at = self.now(cluster);
-        if let Some(place) = self.place(member) {
-            self.kept[place] = 0;
-            self.stored[place].clear();
-            self.lost_ms[place].push(at);
-            self.losses
-                .push(format!("member {member} its directory at {at}"));
-        }
+        self.after_a_loss(
+            cluster,
+            before,
+            format!("member {member} its directory at {at}"),
+        );
     }
 
     /// Deletes `member`'s recordings from `position` and starts it again on the rest.
     pub fn delete_recordings(&mut self, cluster: &mut Cluster, member: i32, position: i64) {
+        let Some(place) = self.place(member) else {
+            return;
+        };
+        let before = self.before_a_loss(cluster, place);
         cluster.delete_recordings_from(member, position);
         cluster.restart(member);
+        let log = Self::reported(cluster, member);
+        let book = &mut self.books[place];
+        book.has = book.has.min(shared(&log, &self.committed));
+        let told = shared(&log, &book.told);
+        book.told.truncate(told);
         let at = self.now(cluster);
-        if let Some(place) = self.place(member) {
-            let holds = shared(&cluster.log(member), &self.committed);
-            self.kept[place] = self.kept[place].min(holds);
-            self.losses
-                .push(format!("member {member} its log from {position} at {at}"));
-        }
+        self.after_a_loss(
+            cluster,
+            before,
+            format!("member {member} its log from {position} at {at}"),
+        );
     }
 
     fn find(&mut self, cluster: &Cluster, kind: Kind, kept_by: Vec<i32>, what: &str) {
@@ -184,9 +402,25 @@ impl Promises {
         self.findings.push(Finding {
             kind,
             at_ms: self.now(cluster),
-            text: format!("{what}; kept by {kept_by:?}; lost before it: {lost}"),
+            text: format!("{what}; protected by {kept_by:?}; lost before it: {lost}"),
             kept_by,
         });
+    }
+
+    /// Who took the committed entry at `index` from the last voter that protected it.
+    fn last_of(&self, index: usize) -> String {
+        let of = |gone: &&Gone| (gone.from..gone.to).contains(&index);
+        let gone = self.gone.iter().rev().find(of);
+        gone.map_or_else(
+            || "no voter ever protected it".to_owned(),
+            |gone| format!("the last to protect it lost it: {}", gone.how),
+        )
+    }
+
+    /// The voters that protect the committed entry at `index`.
+    fn protectors(&self, voters: &[usize], index: usize) -> Vec<i32> {
+        let has = voters.iter().filter(|&&at| self.books[at].has > index);
+        has.map(|&at| self.ids[at]).collect()
     }
 
     /// One step of the cluster, and the check after it.
@@ -197,134 +431,389 @@ impl Promises {
 
     pub fn check(&mut self, cluster: &Cluster) {
         let voters = self.voters(cluster);
-        self.check_terms(cluster, &voters);
-        self.check_entries(cluster, &voters);
-    }
-
-    /// When the member at `place` stored `term` or a later one, if it still has it.
-    fn since(&self, place: usize, term: i64) -> Option<i64> {
-        let stored = self.stored[place].iter();
-        stored
-            .filter(|&&(at_least, _)| at_least >= term)
-            .map(|&(_, at)| at)
-            .next()
-    }
-
-    /// The voters that keep a term that was led, or voted in, until `until_ms`, when the
-    /// member at `stands` leads it or is voted for in it again: each that stored the
-    /// term by then, or before that member stood in it, or that stored a later one. The
-    /// storing that the second candidacy makes by itself, the candidate's own and that of
-    /// those who vote for it, keeps nothing.
-    fn keepers(&self, voters: &[usize], term: i64, until_ms: i64, stands: usize) -> Vec<i32> {
-        let stood = self.since(stands, term).unwrap_or(i64::MAX);
-        let keeps = |&&voter: &&usize| {
-            self.since(voter, term)
-                .is_some_and(|at| at <= until_ms || at < stood)
-                || self.since(voter, term + 1).is_some()
-        };
-        let kept = voters.iter().filter(keeps);
-        kept.map(|&voter| self.ids[voter]).collect()
-    }
-
-    fn check_terms(&mut self, cluster: &Cluster, voters: &[usize]) {
-        let now = self.now(cluster);
+        self.check_votes(cluster);
         for place in 0..self.ids.len() {
-            let (record, candidate) = cluster.record_of_terms(self.ids[place]).expect("a member");
-            let term = record
-                .last()
-                .map_or(candidate, |&(term, _)| term.max(candidate));
-            if term >= 0
-                && self.stored[place]
-                    .last()
-                    .is_none_or(|&(last, _)| term > last)
-            {
-                self.stored[place].push((term, now));
-            }
+            self.check_leader(cluster, &voters, place);
+            self.note_written(cluster, place);
         }
+        self.note_records(cluster);
         for place in 0..self.ids.len() {
-            let id = self.ids[place];
-            let member = cluster.member(id).expect("a member");
-            if member.role() != Role::Leader {
-                continue;
-            }
-            let (term, run) = (member.leadership_term_id(), cluster.run(id).expect("a run"));
-            let (first_ms, runs) = self.led.entry(term).or_insert((now, BTreeSet::new()));
-            if !runs.insert((id, run)) || runs.len() == 1 {
-                continue;
-            }
-            let (first_ms, runs) = (*first_ms, runs.clone());
-            let kept_by = self.keepers(voters, term, first_ms, place);
-            let what = format!("term {term} was led by the runs {runs:?}");
-            self.find(cluster, Kind::TermLedTwice, kept_by, &what);
+            self.check_log(cluster, &voters, place);
         }
+    }
+
+    /// Reads every log once more, whether or not it changed.
+    pub fn check_again(&mut self, cluster: &Cluster) {
+        for book in &mut self.books {
+            book.compared = None;
+        }
+        self.check(cluster);
+    }
+
+    fn check_votes(&mut self, cluster: &Cluster) {
         let cast: Vec<_> = cluster.votes_cast()[self.votes_read..].to_vec();
         self.votes_read += cast.len();
         for vote in cast {
-            let (first_ms, runs) = self
-                .votes
-                .entry((vote.voter, vote.term))
-                .or_insert((now, BTreeSet::new()));
-            if !runs.insert((vote.candidate, vote.run)) || runs.len() == 1 {
+            let to = (vote.candidate, vote.run);
+            let before = self.votes.entry((vote.voter, vote.term)).or_default();
+            if before.contains(&to) {
                 continue;
             }
-            let (first_ms, runs) = (*first_ms, runs.clone());
-            // Its first vote held until it lost its directory: a voter that stored the
-            // term before then knew the term that the lost vote was cast in.
-            let held_to = self
-                .place(vote.voter)
-                .and_then(|place| self.lost_ms[place].iter().find(|&&at| at >= first_ms))
-                .copied()
-                .unwrap_or(first_ms);
-            let Some(stands) = self.place(vote.candidate) else {
-                continue;
-            };
-            let kept_by = self.keepers(voters, vote.term, held_to, stands);
-            let what = format!(
-                "member {} voted in term {} for the runs {runs:?}",
-                vote.voter, vote.term
-            );
-            self.find(cluster, Kind::VotedTwice, kept_by, &what);
+            let others = before.clone();
+            before.push(to);
+            if let Some(place) = self.place(vote.voter) {
+                let knows = &mut self.books[place].knows;
+                knows.entry(vote.term).or_default().insert(to);
+            }
+            let first = others
+                .iter()
+                .find(|&&run| can_lead(cluster, run, vote.term));
+            if let Some(&(first, run)) = first {
+                let what = format!(
+                    "member {} voted in term {} for member {first}'s run {run}, which can still \
+                     lead it, and then for member {}'s run {}",
+                    vote.voter, vote.term, vote.candidate, vote.run
+                );
+                self.find(cluster, Kind::VotedTwice, vec![first], &what);
+            }
         }
     }
 
-    fn check_entries(&mut self, cluster: &Cluster, voters: &[usize]) {
-        for place in 0..self.ids.len() {
-            let id = self.ids[place];
-            let appended = cluster.append_position(id).expect("a member");
-            let told = cluster.commit_position(id).expect("a member");
-            let run = cluster.run(id).expect("a member");
-            let now = (run, appended, told, self.committed.len(), self.kept[place]);
-            if self.compared[place] == now {
-                continue;
-            }
-            let claim = cluster.log_to(id, told.min(appended));
-            let same = shared(&claim, &self.committed);
-            if same < claim.len() && same == self.committed.len() {
-                self.committed = claim;
-            } else if same < claim.len() {
-                // The member was told that another entry is committed there.
-                let kept_by: Vec<i32> = voters
-                    .iter()
-                    .filter(|&&voter| self.kept[voter] > same)
-                    .map(|&voter| self.ids[voter])
-                    .collect();
-                let what = format!(
-                    "member {id} was told of another committed entry, {same} bytes into \
-                     the {} committed",
-                    self.committed.len()
-                );
-                let replaces = kept_by.is_empty() && cluster.role(id) == Some(Role::Leader);
-                self.find(cluster, Kind::EntryWrittenOver, kept_by, &what);
-                if replaces {
-                    self.committed = claim;
-                    for kept in &mut self.kept {
-                        *kept = (*kept).min(same);
-                    }
-                }
-            }
-            let holds = shared(&cluster.log_to(id, appended), &self.committed);
-            self.kept[place] = self.kept[place].max(holds);
-            self.compared[place] = (run, appended, told, self.committed.len(), self.kept[place]);
+    fn check_leader(&mut self, cluster: &Cluster, voters: &[usize], place: usize) {
+        let id = self.ids[place];
+        let member = cluster.member(id).expect("a member");
+        if member.role() != Role::Leader {
+            return;
+        }
+        let (term, run) = (
+            member.leadership_term_id(),
+            (id, cluster.run(id).expect("a run")),
+        );
+        let before = self.led.entry(term).or_default();
+        if before.contains(&run) {
+            return;
+        }
+        let others = before.clone();
+        before.push(run);
+        let knows = self.books[place].knows.entry(term).or_default();
+        let knew = knows.clone();
+        knows.insert(run);
+        if !others.is_empty() {
+            let of = |&&at: &&usize| {
+                let knows = if at == place {
+                    Some(&knew)
+                } else {
+                    self.books[at].knows.get(&term)
+                };
+                knows.is_some_and(|knows| others.iter().any(|other| knows.contains(other)))
+            };
+            let kept_by: Vec<i32> = voters.iter().filter(of).map(|&at| self.ids[at]).collect();
+            let what = format!("term {term} was led by the runs {others:?} and then by {run:?}");
+            self.find(cluster, Kind::TermLedTwice, kept_by, &what);
+        }
+        let log: Vec<Lent<'_>> = cluster.entries_held(id).collect();
+        let same = shared(&log, &self.committed);
+        let protected = self.protected(cluster);
+        if protected > 0 && !self.losses.is_empty() {
+            self.at_stake += 1;
+        }
+        if self.committed.get(same).is_some_and(|it| it.term < term) {
+            let kept_by = self.protectors(voters, same);
+            let what = format!(
+                "member {id} leads term {term} without the committed entry at {} of term {}{}",
+                self.committed[same].begin,
+                self.committed[same].term,
+                self.unprotected(same, &kept_by)
+            );
+            self.find(cluster, Kind::LeaderWithout, kept_by, &what);
+        }
+        let log = Self::owned(cluster, id, &log);
+        self.elected.push(Elected { run, term, log });
+    }
+
+    fn unprotected(&self, index: usize, kept_by: &[i32]) -> String {
+        if kept_by.is_empty() {
+            format!(" ({})", self.last_of(index))
+        } else {
+            String::new()
         }
     }
+
+    /// Notes each entry that the member at `place` appended as the leader of its term.
+    fn note_written(&mut self, cluster: &Cluster, place: usize) {
+        let id = self.ids[place];
+        let member = cluster.member(id).expect("a member");
+        if member.role() != Role::Leader {
+            return;
+        }
+        let (term, run) = (member.leadership_term_id(), cluster.run(id).expect("a run"));
+        let (record, _) = cluster.record_of_terms(id).expect("a member");
+        let Some(&(_, base)) = record.iter().find(|&&(recorded, _)| recorded == term) else {
+            return;
+        };
+        let from = match self.books[place].leads {
+            Some((of, in_term, noted)) if (of, in_term) == (run, term) => noted,
+            _ => cluster
+                .entries_held(id)
+                .take_while(|it| it.0 < base)
+                .count(),
+        };
+        let mut noted = from;
+        for (begin, end, bytes) in cluster.entries_held(id).skip(from) {
+            self.written.entry((term, begin)).or_default().push(Entry {
+                begin,
+                end,
+                bytes: bytes.into(),
+                term,
+            });
+            noted += 1;
+        }
+        self.books[place].leads = Some((run, term, noted));
+    }
+
+    /// Notes each term that a record holds now and did not before, as stored from the run
+    /// that led it last.
+    fn note_records(&mut self, cluster: &Cluster) {
+        for (place, &id) in self.ids.iter().enumerate() {
+            let (record, _) = cluster.record_of_terms(id).expect("a member");
+            let book = &mut self.books[place];
+            for (term, _) in record {
+                if book.recorded.insert(term)
+                    && let Some(&run) = self.led.get(&term).and_then(|runs| runs.last())
+                {
+                    book.knows.entry(term).or_default().insert(run);
+                }
+            }
+        }
+    }
+
+    fn check_log(&mut self, cluster: &Cluster, voters: &[usize], place: usize) {
+        let id = self.ids[place];
+        let appended = cluster.append_position(id).expect("a member");
+        let commit = cluster.commit_position(id).expect("a member");
+        let now = (
+            cluster.run(id).expect("a member"),
+            appended,
+            commit,
+            cluster.log_end(id),
+            self.version,
+            self.committed.len(),
+        );
+        if self.books[place].compared == Some(now) {
+            return;
+        }
+        let log = Self::reported(cluster, id);
+        let votes = voters.contains(&place);
+        self.check_told(cluster, voters, place, &log);
+        let claim = log.iter().take_while(|it| it.1 <= commit).count();
+        self.check_claim(cluster, voters, place, &log[..claim]);
+        let same = shared(&log, &self.committed);
+        let has = self.books[place].has;
+        if same < has {
+            let entry = &self.committed[same];
+            let what = format!(
+                "the committed entry at {} of term {} was cut from member {id}'s log",
+                entry.begin, entry.term
+            );
+            self.books[place].has = same;
+            if votes {
+                self.find(cluster, Kind::EntryCut, vec![id], &what);
+            }
+        } else {
+            self.books[place].has = same;
+        }
+        self.books[place].compared = Some((
+            now.0,
+            now.1,
+            now.2,
+            now.3,
+            self.version,
+            self.committed.len(),
+        ));
+    }
+
+    /// What the member was told before still stands in its log.
+    fn check_told(&mut self, cluster: &Cluster, voters: &[usize], place: usize, log: &[Lent<'_>]) {
+        let stands = shared(log, &self.books[place].told);
+        let Some(entry) = self.books[place].told.get(stands).cloned() else {
+            return;
+        };
+        let kept_by: Vec<i32> = if self
+            .committed
+            .get(stands)
+            .is_some_and(|it| it.is(&(entry.begin, entry.end, &entry.bytes)))
+        {
+            self.protectors(voters, stands)
+        } else {
+            Vec::new()
+        };
+        let what = format!(
+            "the entry at {} of term {}, which member {} was told is committed, left its log{}",
+            entry.begin,
+            entry.term,
+            self.ids[place],
+            self.unprotected(stands, &kept_by)
+        );
+        self.books[place].told.truncate(stands);
+        self.find(cluster, Kind::ToldReplaced, kept_by, &what);
+    }
+
+    /// The entries that the member at `place` is told are committed, `claim`.
+    fn check_claim(
+        &mut self,
+        cluster: &Cluster,
+        voters: &[usize],
+        place: usize,
+        claim: &[Lent<'_>],
+    ) {
+        let id = self.ids[place];
+        let told = self.books[place].told.len();
+        if claim.len() <= told && claim.len() <= self.committed.len() {
+            return;
+        }
+        let claimed = Self::owned(cluster, id, claim);
+        let same = shared(claim, &self.committed);
+        let mut from = same;
+        if same < claim.len() && same < self.committed.len() {
+            let leads = cluster.role(id) == Some(Role::Leader);
+            let kept_by = self.protectors(voters, same);
+            if claim.len() > told {
+                let entry = &claimed[same];
+                let twice = self.led.get(&entry.term).is_some_and(|runs| runs.len() > 1);
+                let what = format!(
+                    "member {id} was told of another committed entry at {}, of term {} and not \
+                     {}{}",
+                    entry.begin,
+                    entry.term,
+                    self.committed[same].term,
+                    self.unprotected(same, &kept_by)
+                );
+                if !voters.contains(&place) && twice {
+                    self.find(cluster, Kind::TwoHistories, Vec::new(), &what);
+                } else {
+                    self.find(cluster, Kind::EntryWrittenOver, kept_by.clone(), &what);
+                }
+            }
+            if leads && kept_by.is_empty() {
+                self.committed.truncate(same);
+                self.version += 1;
+                let end = claimed[same].begin;
+                self.messages.retain(|_, &mut at| at < end);
+                for book in &mut self.books {
+                    book.has = book.has.min(same);
+                }
+            } else {
+                from = claim.len();
+            }
+        }
+        for entry in claimed.iter().skip(from) {
+            self.commit(cluster, voters, place, entry);
+        }
+        if claimed.len() > told {
+            self.highest_told = self.highest_told.max(claimed.last().map_or(0, |it| it.end));
+            self.books[place].told = claimed;
+        }
+    }
+
+    /// An entry is told as committed for the first time, to the member at `place`.
+    fn commit(&mut self, cluster: &Cluster, voters: &[usize], place: usize, entry: &Entry) {
+        let id = self.ids[place];
+        let index = self.committed.len();
+        self.committed.push(entry.clone());
+        self.version += 1;
+        for &at in voters {
+            if self.books[at].has == index && holds(&Self::reported(cluster, self.ids[at]), entry) {
+                self.books[at].has = index + 1;
+            }
+        }
+
+        // Promise 3.
+        let term = cluster.member(id).expect("a member").leadership_term_id();
+        let leads = |id: &i32| {
+            let member = cluster.member(*id).expect("a member");
+            member.role() == Role::Leader && member.leadership_term_id() == term
+        };
+        let leader = self.ids.iter().copied().find(leads).unwrap_or(id);
+        let string = self.places(cluster.member(leader).expect("a member").voters());
+        let had = |&&at: &&usize| {
+            let book = &self.books[at];
+            (book.recorded.contains(&term) && holds(&Self::reported(cluster, self.ids[at]), entry))
+                || book.lost.iter().any(|before| {
+                    before.recorded.contains(&term) && holds(&lent(&before.log), entry)
+                })
+        };
+        let held_by: Vec<i32> = string.iter().filter(had).map(|&at| self.ids[at]).collect();
+        if held_by.len() < quorum(string.len()) {
+            let what = format!(
+                "member {id} was told in term {term} that the entry at {} of term {} is \
+                 committed, which only {held_by:?} had held, of {} voters",
+                entry.begin,
+                entry.term,
+                string.len()
+            );
+            self.find(cluster, Kind::NotHeld, vec![leader], &what);
+        }
+
+        // Promise 1, for a leader that was elected before the entry was told, while a voter
+        // still protects that leader's term: one that every voter lost binds nobody.
+        let without = self.elected.iter().find_map(|elected| {
+            if elected.term <= entry.term || holds(&lent(&elected.log), entry) {
+                return None;
+            }
+            let knows = |&&at: &&usize| {
+                let knows = self.books[at].knows.get(&elected.term);
+                knows.is_some_and(|runs| runs.contains(&elected.run))
+            };
+            let by: Vec<i32> = voters
+                .iter()
+                .filter(knows)
+                .map(|&at| self.ids[at])
+                .collect();
+            (!by.is_empty()).then_some((elected.run, elected.term, by))
+        });
+        if let Some((run, later, by)) = without {
+            let what = format!(
+                "the entry at {} of term {} was told as committed to member {id} after {run:?} \
+                 led term {later} without it",
+                entry.begin, entry.term
+            );
+            self.find(cluster, Kind::ToldTooLate, by, &what);
+        }
+
+        // Promise 5.
+        let same = |it: &Entry| it.is(&(entry.begin, entry.end, &entry.bytes));
+        let written = self.written.get(&(entry.term, entry.begin));
+        if !written.is_some_and(|all| all.iter().any(same)) {
+            let what = format!(
+                "no leader of term {} appended the entry at {} that member {id} was told is \
+                 committed",
+                entry.term, entry.begin
+            );
+            self.find(cluster, Kind::NotWritten, vec![id], &what);
+        }
+        if let Ok(Message::SessionMessage { payload, .. }) =
+            Message::parse(Stream::Log, &entry.bytes)
+            && let Some(first) = self.messages.insert(payload.to_vec(), entry.begin)
+        {
+            let what = format!(
+                "one message of a client is committed at {first} and at {}",
+                entry.begin
+            );
+            self.find(cluster, Kind::StandsTwice, vec![id], &what);
+        }
+    }
+}
+
+/// Whether `run` can still lead `term`: it leads it, or stands in it.
+fn can_lead(cluster: &Cluster, (id, run): Run, term: i64) -> bool {
+    cluster.run(id) == Some(run)
+        && cluster
+            .member(id)
+            .is_some_and(|member| match member.role() {
+                Role::Leader => member.leadership_term_id() == term,
+                Role::Candidate => {
+                    cluster.record_of_terms(id).map(|(_, stored)| stored) == Some(term)
+                }
+                Role::Follower => false,
+            })
 }

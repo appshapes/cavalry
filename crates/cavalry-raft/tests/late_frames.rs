@@ -16,6 +16,8 @@
 
 mod elected_cluster;
 
+use std::collections::BTreeMap;
+
 use cavalry_proto::cluster::{Message, Stream};
 use cavalry_raft::memory::{Cluster, MAX_LATE};
 use cavalry_raft::{ElectionState, Role};
@@ -164,15 +166,15 @@ fn told(c: &Cluster, id: i32) -> i64 {
 #[derive(Default)]
 struct Count {
     made: u32,
-    entries: u32,
-    terms: u32,
-    votes: u32,
+    /// In how many a loss was followed by an election while an entry was protected.
+    at_stake: u32,
+    kinds: BTreeMap<Kind, u32>,
     first: Option<String>,
 }
 
 impl Count {
     fn broken(&self) -> u32 {
-        self.entries + self.terms + self.votes
+        self.kinds.values().sum()
     }
 }
 
@@ -181,14 +183,11 @@ fn count(seeds: u64, scene: impl Fn(u64) -> Option<World>) -> Count {
     for seed in 1..=seeds {
         let Some(world) = scene(seed) else { continue };
         all.made += 1;
+        all.at_stake += u32::from(world.p.at_stake() > 0);
         let Some(finding) = world.p.broken() else {
             continue;
         };
-        match finding.kind {
-            Kind::EntryWrittenOver => all.entries += 1,
-            Kind::TermLedTwice => all.terms += 1,
-            Kind::VotedTwice => all.votes += 1,
-        }
+        *all.kinds.entry(finding.kind).or_default() += 1;
         all.first
             .get_or_insert_with(|| format!("seed {seed}: {finding:?}"));
     }
@@ -202,9 +201,9 @@ fn hold(what: &str, seeds: u64, least: u32, scene: impl Fn(u64, bool) -> Option<
         let how = if late { "arrives" } else { "is lost" };
         let all = count(seeds, |seed| scene(seed, late));
         println!(
-            "{what} {how}: made {} of {seeds}; the first promise broken was an entry in {}, a \
-             term led twice in {}, a second vote in {}",
-            all.made, all.entries, all.terms, all.votes
+            "{what} {how}: made {} of {seeds}, {} with something to lose; the first promise \
+             broken: {:?}",
+            all.made, all.at_stake, all.kinds
         );
         assert!(
             all.made >= least,

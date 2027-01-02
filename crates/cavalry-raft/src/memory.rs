@@ -1749,6 +1749,16 @@ impl Cluster {
             .unwrap_or_default()
     }
 
+    /// Every entry of the member's log, as [`Cluster::entries`] gives them, lent and not
+    /// copied, so that a check can read whole logs at each step (work item 913).
+    pub fn entries_held(&self, member: i32) -> impl Iterator<Item = (i64, i64, &[u8])> {
+        self.index(member)
+            .and_then(|index| self.world.disks.get(index))
+            .into_iter()
+            .flat_map(|disk| &disk.log)
+            .map(|entry| (entry.position, entry.position_after, entry.bytes.as_slice()))
+    }
+
     /// The position after the last entry the member's log holds, 0 for an empty log:
     /// where a cut left it.
     pub fn log_end(&self, member: i32) -> i64 {
