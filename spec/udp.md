@@ -706,6 +706,51 @@ hands back for a session whose last subscription on the endpoint and stream was 
 while the image was being created is retired at once, as step 5 says, and its record
 freed.
 
+**What tells two senders apart.** The session id does, and nothing else. The receiver finds
+the image of a frame by the endpoint the datagram arrived on, the stream id and the session
+id. It does not compare the source address: it keeps the one of the setup frame, to answer
+to and as the image's source identity. One driver gives no session id to two live
+publications of one stream id (`spec/client-protocol.md`, "Commands"). Two drivers each
+begin at a random i32 and count up from it, so between them nothing but those two numbers
+keeps the ids apart. Two publications of two drivers on one endpoint and stream id that did
+hold one session id at one time would be one session to the receiver. While the image of
+the first lives, the second's setup frames are ignored as the first's are, and it gets no
+status message, so it is never connected. When the receiving driver starts again, the
+second's setup frame can be the one that makes the new image. The first is connected still
+and goes on sending, until it has had no status message for the connection timeout. Its
+data datagrams whose position lies in the image's window are then written into the image
+of the second. Its heartbeats are taken for that image too, for as long as its publication
+lives: one can name a position that the second has not reached, and the one after its
+close can end the image. No counter tells this state. The sender has the same rule: a status
+message, a NAK or an RTT measurement finds its publication by the send endpoint, the
+session id and the stream id. On a channel with an endpoint its socket is connected and
+takes datagrams from that endpoint's address alone. One that is late, and was meant for a
+publication that has gone, finds none unless the session id is in use again there, and is
+then held by the bounds of "The sender" alone (ADR 0230).
+
+**What a late setup frame does where the session has no record.** What keeps a late one out
+is the session's record: a session with an image ignores it, and one on cool-down drops it.
+A driver that has just started has no record. Nor has a session whose endpoint was closed
+and bound again, or whose cool-down has ended. There a setup frame that waited in the
+network makes an image like any other, at the position it names, which can be far behind the
+sender's present one. Where the sender still runs and is at most half a term ahead, a NAK
+brings all of it again from there. Where it is further ahead, what it sends is an over-run
+and nothing is read, until the image has timed out and its cool-down has ended, about 20 s.
+Where the sender has gone, the late messages that follow the setup frame are read up to the
+first that is missing. A late data datagram alone does none of this: it asks for a setup, or
+lies below the image and is an under-run. No counter tells a late setup frame from a present
+one.
+
+Each message of such an image is the sender's own, in order and at its own position, but the
+program can have read it before its driver or its subscription began again. A program that
+must not act twice keeps the position it has read to, for each session, and passes over what
+lies below it. One that reads a replay takes the image with the session id that `replay
+ready` names, and not the first that comes, which can be an earlier replay's.
+
+A run on drivers on macOS showed two of these cases on 2027-01-02, in ten rounds of ten
+each: a new driver with the sender less than half a term ahead, and a new driver with the
+sender gone (work item 908). The other cases are by the code.
+
 An endpoint has a life of its own, so the two registries of "Values" have a release. A
 receive endpoint is bound by the first `add subscription` on its resolved channel and
 closes when its last subscription is removed and its last image retired; a send

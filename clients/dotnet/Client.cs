@@ -257,7 +257,9 @@ public sealed class Client : IDisposable
     /// <summary>Opens a session with a cluster: <paramref name="members"/> is the members
     /// string the cluster's members were started with, and
     /// <paramref name="responseChannel"/> a channel of this host for the cluster's answers,
-    /// <c>cavalry:udp?endpoint=&lt;host&gt;:&lt;port&gt;</c>. The call returns once the leader
+    /// <c>cavalry:udp?endpoint=&lt;host&gt;:&lt;port&gt;</c>. Give each open session a response
+    /// channel of its own: two sessions with two clusters on one channel take each other's
+    /// replies, and nothing refuses the second (ADR 0230). The call returns once the leader
     /// has opened the session, and waits for that for 20 s at most beyond its adds, holding
     /// the client's lock as an add does. Its <see cref="CavalryException"/> has
     /// <see cref="Abi.ERR_CLUSTER_MEMBERS"/>, <see cref="Abi.ERR_CLUSTER_REFUSED"/>,

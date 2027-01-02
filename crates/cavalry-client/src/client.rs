@@ -2021,6 +2021,11 @@ impl Cavalry {
     /// `response_channel`, `cavalry:udp?endpoint=<host:port>`, a host and port of this
     /// client's host that every member can reach.
     ///
+    /// Give each open session a response channel of its own. What a cluster sends names
+    /// the session and not the cluster, and the session ids of two clusters can be equal,
+    /// so two sessions with two clusters on one channel take each other's replies. Nothing
+    /// refuses the second one (ADR 0230).
+    ///
     /// The call subscribes to the response channel, adds a publication to every
     /// member's `ingress` endpoint, and sends a session connect to one member after
     /// another, the first in the string first. A member that is not the leader

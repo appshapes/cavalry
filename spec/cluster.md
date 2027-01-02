@@ -796,7 +796,10 @@ The member counts a snapshot it lists in `cluster.service_snapshots_listed` and
 stores its log position in `cluster.service_snapshot_position`. An ack that fails
 one of the four is counted in `cluster.service_acks_rejected`, and nothing is
 listed. A list that cannot be written ends the member's duty cycle with that
-error, as its own snapshot's list does.
+error, as its own snapshot's list does. An ack names no program, and the member cannot
+tell two apart. So the snapshots beside a member are one program's, and a different program
+that reads the same log gives none: a start from a listed snapshot hands over the state of
+whichever program gave it (ADR 0230).
 
 A member answers no ack and waits for none. It does not know which services read
 its log (ADR 0066), so its own snapshot counts without a service's, and a
@@ -2284,6 +2287,47 @@ has no session event within the session connect timeout reports the connect lost
 its caller and may send it again with a new correlation id; one that reads a session
 event whose version has a major other than its own reports the cluster's version to
 its caller and sends nothing more.
+
+**Whose a response channel is.** A response channel is one session's own. No message of
+the egress stream names the cluster it comes from. A client takes a session message, a
+new leader event and a closed event by the cluster session id they carry, and the first
+two by a leadership term that is not below the one it compares with. It does not compare
+the publication that carried them. Every new cluster gives its session ids from 0 and counts
+its terms from 0. So two sessions with two clusters on one response channel, both with id
+0, each hand over the other cluster's replies, follow the other's new leader and close at
+the other's closed event. Two sessions of one cluster have two ids and are told apart, and
+have a channel each all the same: each reads every image on the channel, so one that is
+not polled holds back the other's replies (`spec/udp.md`, "The receiver", step 4). Nothing
+checks this rule: no driver, client or member refuses a second session on a channel. It
+holds until the messages of a session name their session (ADR 0230).
+
+The channel is the session's for as long as its cluster holds the session, which can be
+longer than the program runs. After a session close, the service can still answer what was
+appended before it, until the session close event is committed. After a program that was
+killed, the leader holds the session for the session timeout, and a leader elected in that
+time counts it anew. After the session close event the leader and the service close their
+publications to the channel, and what those had not sent can still arrive for the
+publication linger, 5 s. Before that has passed, a session with another cluster does not
+use the channel.
+
+A cluster that is started again on empty log directories is another cluster under the same
+addresses. Its leader compares the term and the session id of a message and nothing else,
+so a client that still holds a session of the cluster before can write into the session of
+a new client, or close it. A program that has ended can too: what it offered and its
+driver had not sent goes to the new leader when that one connects the publication. So when
+the new cluster starts, no program that held a session of the old one has run for 20 s:
+the client liveness timeout, 10 s, then the publication linger, 5 s, and a margin
+(`spec/client-protocol.md`, "Liveness and timeouts"). Where the host of such a program was
+suspended or its clock was set back in that time, its driver can hold the publication for
+longer, and that driver is stopped first.
+
+A connect's correlation id is compared by the client alone: a member echoes it and never
+compares it. The Rust client, which every other client is built on, begins it at its
+process's monotonic clock, in nanoseconds from the process's first reading of it, and adds
+one for each connect of a call. So two calls of one process, one after the other, never
+use one id, and between two processes nothing but the nanosecond of the call keeps the ids
+apart. It matters where the answer to the connect of a program that was killed reaches the
+next program on the same response channel (ADR 0230).
 
 An open session carries session messages from the client, each a session message header
 with the client's term and session id and the payload; the leader appends each as an
