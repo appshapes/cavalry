@@ -497,7 +497,6 @@ impl World {
     fn joined(&mut self) {
         if self.h.conductor.statics.publication_closed_over_claim.get() > self.over_claim {
             say!(self, "a join ended the stream");
-            self.see_words();
             self.by_the_letter(true);
         }
     }
@@ -627,6 +626,7 @@ impl World {
         };
         if number > 1 {
             self.h.conductor.touch_client(client, self.now);
+            self.see_words();
             self.h.conductor.add_publication(
                 client,
                 registration,
@@ -966,6 +966,8 @@ impl World {
     fn share(&mut self) {
         self.other_lock = Some(lock(&self.h, OTHER));
         self.h.conductor.touch_client(OTHER, self.now);
+        // As they are when the driver begins: one that goes on inside the join stood there.
+        self.see_words();
         self.driving(true);
         self.h
             .conductor
