@@ -924,7 +924,8 @@ enum Verdict {
 /// How a registration went.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Departure {
-    /// Its handle removed it: nothing of it claims any more.
+    /// Its handle removed it, or its client's lock says that its process is dead: nothing
+    /// of it claims any more.
     Removed,
     /// Its client closed or was given up. A publication's handle outlives its client, and
     /// a process that stood still goes on, so the publisher may still be in a claim. Its
@@ -1128,6 +1129,27 @@ impl Publication {
             }
             _ => true,
         }
+    }
+
+    /// The clients that may hold the claim the driver waits for: each whose slot said so
+    /// in every look, and each that has no slot to say it.
+    fn may_hold_the_claim(&self) -> Vec<i64> {
+        let mut clients: Vec<i64> = self
+            .log
+            .publishers()
+            .filter(|slot| self.claim_looks.holders & (1 << slot.index) != 0)
+            .map(|slot| slot.client_id)
+            .chain(self.unslotted_gone.iter().copied())
+            .chain(
+                self.registrations
+                    .iter()
+                    .map(|registration| registration.client_id)
+                    .filter(|&client_id| self.lacks_slot(client_id)),
+            )
+            .collect();
+        clients.sort_unstable();
+        clients.dedup();
+        clients
     }
 
     /// Whether a publisher is there, or was, that has no slot and may still write.
@@ -5939,14 +5961,19 @@ impl Conductor {
         let asked = self.client_going(client_id, locks);
         // A client that the driver gives up may have ended long ago, or stand still in a
         // claim. Its lock tells which; `try_locks` asks again while it is held.
-        if asked
+        let dead = asked
             && matches!(
                 self.try_client_lock(&self.client_gone_path(client_id)),
                 LockTry::Taken
-            )
-        {
+            );
+        if dead {
             self.forget_publishers_of(client_id);
         }
+        let departure = if dead {
+            Departure::Removed
+        } else {
+            Departure::ClientGone
+        };
         while let Some(index) = self
             .client_counters
             .iter()
@@ -5975,7 +6002,7 @@ impl Conductor {
             })
             .collect();
         for (index, registration_id) in registrations {
-            self.drop_registration(index, registration_id, Departure::ClientGone, now);
+            self.drop_registration(index, registration_id, departure, now);
         }
         while let Some(index) = self
             .subscriptions
@@ -6004,13 +6031,16 @@ impl Conductor {
             .map(|client| client.id)
             .collect();
         for client_id in &stale {
-            self.remove_client(*client_id, now);
-            self.statics.client_timed_out.increment();
-            self.send(&Event::ClientTimeout {
-                client_id: *client_id,
-            });
+            self.give_up_client(*client_id, now);
         }
         stale.len()
+    }
+
+    /// Gives up a client that was silent for its time, or whose process is dead.
+    fn give_up_client(&mut self, client_id: i64, now: i64) {
+        self.remove_client(client_id, now);
+        self.statics.client_timed_out.increment();
+        self.send(&Event::ClientTimeout { client_id });
     }
 
     /// The driver's duties on every publication (`spec/log-buffer.md`, "The driver"):
@@ -6307,6 +6337,8 @@ impl Conductor {
                     self.statics.publication_unblocked.increment();
                 }
             }
+            // Who held the claim is dead: the next look finds the place left.
+            Verdict::End if self.give_up_dead_holders(index, now) => {}
             Verdict::End => {
                 self.statics.publication_closed_over_claim.increment();
                 self.close_damaged(index, now);
@@ -6333,9 +6365,45 @@ impl Conductor {
         if !held {
             return false;
         }
+        if self.give_up_dead_holders(index, now) {
+            // With its last publisher gone the publication has closed, with its end.
+            return self.publications[index].closing.is_some();
+        }
         self.statics.publication_closed_over_claim.increment();
         self.close_damaged(index, now);
         true
+    }
+
+    /// Before the publication at `index` is ended over a claim: tries the lock of each
+    /// client that may hold it, once (ADR 0233). A client keeps its lock for as long as
+    /// any handle of it exists, a publication's after the client's close too, so a lock
+    /// that the driver takes is a client of which nothing can store. Such a client is
+    /// given up as if its time had run out, and one that had gone already leaves its
+    /// slots. Returns whether there was one. At most one try for each client, and only
+    /// here, so never for a message.
+    fn give_up_dead_holders(&mut self, index: usize, now: i64) -> bool {
+        let mut dead = false;
+        for client_id in self.publications[index].may_hold_the_claim() {
+            if self.gone.iter().any(|gone| gone.client_id == client_id) {
+                let path = self.client_gone_path(client_id);
+                if matches!(self.try_client_lock(&path), LockTry::Taken) {
+                    self.forget_publishers_of(client_id);
+                    dead = true;
+                }
+            } else if self
+                .clients
+                .iter()
+                .any(|client| client.id == client_id && client.locks)
+                && matches!(
+                    self.try_client_lock(&self.client_lock_path(client_id)),
+                    LockTry::Taken
+                )
+            {
+                self.give_up_client(client_id, now);
+                dead = true;
+            }
+        }
+        dead
     }
 
     /// Closes the publication at `index`, whose log holds a tail or a frame that no
@@ -15819,6 +15887,87 @@ mod replay {
         let statics = &h.conductor.statics;
         assert_eq!(statics.publication_unblocked.get(), 1);
         assert_eq!(statics.publication_closed_over_claim.get(), 0);
+    }
+
+    /// The lock of client `client_id`, held as its process holds it, and the client known
+    /// to the driver.
+    fn living(h: &mut Harness, client_id: i64) -> std::fs::File {
+        let file = std::fs::File::options()
+            .write(true)
+            .create_new(true)
+            .open(h.conductor.client_lock_path(client_id))
+            .expect("the lock file");
+        file.try_lock().expect("the lock");
+        let now = h.now;
+        let _ = h.conductor.touch_client(client_id, now);
+        file
+    }
+
+    /// The holder's process dies after the driver has looked ten times, and its client
+    /// has not been silent for long enough to be given up. Its lock says so at the
+    /// fifteenth look: the place is padded a look later and the stream goes on (work item
+    /// 918, seed 1813 of its search). While the lock is held the stream is ended, also when the
+    /// client was closed and a publication of it lives on.
+    #[test]
+    fn a_holder_that_died_before_the_last_look_ends_no_stream() {
+        for (dies, closed) in [(true, false), (true, true), (false, false), (false, true)] {
+            let name = format!("open-claim-dies-{dies}-{closed}");
+            let (mut h, _held, _other) = joined_past_an_open_claim(&name);
+            let now = h.now;
+            let lock = living(&mut h, HELD);
+            if closed {
+                h.conductor.remove_client(HELD, now);
+            }
+            looks(&mut h, now, 5);
+            let lock = (!dies).then_some(lock);
+            looks(&mut h, now + spec::nanos(spec::CLAIM_LOOK_INTERVAL * 10), 9);
+            let statics = &h.conductor.statics;
+            assert_eq!(
+                statics.publication_unblocked.get(),
+                i64::from(dies),
+                "{name}"
+            );
+            let ended = statics.publication_closed_over_claim.get();
+            assert_eq!(ended, i64::from(!dies), "{name}");
+            assert_eq!(h.conductor.publications[0].closing.is_some(), !dies);
+            let given_up = h.conductor.statics.client_timed_out.get();
+            assert_eq!(given_up, i64::from(dies && !closed), "{name}");
+            drop(lock);
+        }
+    }
+
+    /// A lone publisher hung in a claim, its process was killed and a new one adds the
+    /// publication at once. The stream gets its end, and no fault, since nobody is left
+    /// who could write; one that lives gets none.
+    #[test]
+    fn a_killed_publisher_s_stream_ends_whole_when_the_next_one_joins() {
+        for dies in [true, false] {
+            let mut h = Harness::new(&format!("open-claim-restarted-{dies}"));
+            let now = h.now;
+            let lock = living(&mut h, HELD);
+            h.conductor
+                .add_publication(HELD, 2, STREAM, IPC_CHANNEL, false, now);
+            h.conductor
+                .add_subscription(CLIENT, 3, STREAM, IPC_CHANNEL, now);
+            h.conductor.keep_publications(now);
+            let limit = h.conductor.publications[0].limit.get();
+            let log = LogBuffers::open(h.dir.path(), 2, true).expect("the log");
+            let mut held = log.appender_of(HELD).expect("an appender");
+            std::mem::forget(held.try_claim(64, limit).expect("the claim"));
+            let stood = now + spec::nanos(spec::PRODUCER_POSITION_INTERVAL);
+            h.conductor.keep_publications(stood);
+            looks(&mut h, stood, 0);
+            assert_eq!(h.conductor.statics.publication_claims_held.get(), 1);
+            let lock = (!dies).then_some(lock);
+            h.conductor
+                .add_publication(CLIENT, 6, STREAM, IPC_CHANNEL, false, stood);
+            assert_eq!(h.conductor.publications.len(), 2);
+            let end = if dies { 96 } else { NOT_ENDED };
+            assert_eq!(log.end_of_stream_position(), end);
+            let ended = h.conductor.statics.publication_closed_over_claim.get();
+            assert_eq!(ended, i64::from(!dies));
+            drop(lock);
+        }
     }
 
     /// The holder's client was given up and lives, and the one publisher left has no slot:
