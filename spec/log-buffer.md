@@ -288,7 +288,9 @@ inside a message's body that is zero there, reads that nothing more is committed
 waits until its client closes: nothing wrong is delivered, and the close is the report.
 And when the read began at a frame that is not the first of the range the driver is
 cleaning at that moment, a look that falls inside that one cleaning can pass, though a
-later message of the read had lost bytes already.
+later message of the read had lost bytes already. In a publication's log such a read is the
+exception. In an image it is the usual one, since the driver cleans an image a term behind
+its readers.
 
 ## The receiver
 
