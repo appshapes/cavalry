@@ -183,6 +183,11 @@ struct Publication {
     sender_held_at: Option<i64>,
 }
 
+/// The session id of the log publication of a leader of `term`.
+fn log_session_id(term: i64) -> i32 {
+    1_000 + i32::try_from(term).unwrap_or(0)
+}
+
 /// A member's image of a log publication.
 #[derive(Clone, Copy)]
 struct Image {
@@ -711,7 +716,7 @@ impl Io for MemberIo<'_> {
         if let Some(disk) = self.world.disks.get_mut(self.own) {
             disk.took_a_log_cut_short |= disk.cut_short;
         }
-        let session_id = 1_000 + i32::try_from(term).unwrap_or(0);
+        let session_id = log_session_id(term);
         self.world.publications.push(Publication {
             session_id,
             leader: self.own,
@@ -1757,6 +1762,23 @@ impl Cluster {
             .into_iter()
             .flat_map(|disk| &disk.log)
             .map(|entry| (entry.position, entry.position_after, entry.bytes.as_slice()))
+    }
+
+    /// Whether a leader of `term` appended exactly this entry: `bytes` from `position` to
+    /// `position_after`. Every entry that any run appended counts for the cluster's life,
+    /// whatever became of the run and of its log.
+    pub fn appended_in(&self, term: i64, position: i64, position_after: i64, bytes: &[u8]) -> bool {
+        let session_id = log_session_id(term);
+        self.world
+            .publications
+            .iter()
+            .filter(|publication| publication.session_id == session_id)
+            .filter_map(|publication| {
+                let entries = &publication.entries;
+                let at = entries.binary_search_by_key(&position, |entry| entry.position);
+                at.ok().and_then(|at| entries.get(at))
+            })
+            .any(|entry| entry.position_after == position_after && entry.bytes == bytes)
     }
 
     /// The position after the last entry the member's log holds, 0 for an empty log:

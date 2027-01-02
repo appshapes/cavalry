@@ -530,8 +530,8 @@ fn no_promise_is_broken_where_logs_are_lost_and_messages_come_late() {
 
 fn search(late: bool) {
     let from = setting("PROMISE_SEARCH_FROM", 1);
-    let count = setting("PROMISE_SEARCH_COUNT", 300);
-    let show = setting("PROMISE_SEARCH_SHOW", 3);
+    let count = setting("PROMISE_SEARCH_COUNT", 3_000);
+    let show = setting("PROMISE_SEARCH_SHOW", 6);
     let threads = setting("PROMISE_SEARCH_THREADS", 3).max(1);
     let started = std::time::Instant::now();
     let mut ran: Vec<(u64, Ran)> = std::thread::scope(|scope| {

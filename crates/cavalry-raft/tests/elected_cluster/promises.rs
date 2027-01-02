@@ -164,11 +164,6 @@ struct Book {
     lost: Vec<Before>,
     /// What it was last compared at.
     compared: Option<(i64, i64, i64, i64, u64, usize)>,
-    /// The run and term it was last seen to lead, and how many entries of its log have
-    /// been noted as written.
-    leads: Option<(i64, i64, usize)>,
-    /// Where its log ended then.
-    noted_end: i64,
 }
 
 /// Committed entries that nobody protects any more.
@@ -191,6 +186,9 @@ pub struct Promises {
     given_up: BTreeSet<i32>,
     /// Every committed entry, in order.
     committed: Vec<Entry>,
+    /// The term of the leader that each of them was told under first: an entry of an older
+    /// term is committed by a later leader.
+    told_in: Vec<i64>,
     /// Counts the changes of `committed`, so that no member is compared with an old one.
     version: u64,
     books: Vec<Book>,
@@ -200,8 +198,6 @@ pub struct Promises {
     /// For each member id and term, the runs it voted for, in order.
     votes: BTreeMap<(i32, i64), Vec<Run>>,
     votes_read: usize,
-    /// For each term and position, each entry that a leader of the term appended.
-    written: BTreeMap<(i64, i64), Vec<Entry>>,
     /// The position of each committed message of a client.
     messages: BTreeMap<Vec<u8>, i64>,
     gone: Vec<Gone>,
@@ -218,13 +214,13 @@ impl Promises {
             started_ms: cluster.time_ms(),
             given_up: BTreeSet::new(),
             committed: Vec::new(),
+            told_in: Vec::new(),
             version: 0,
             books: ids.iter().map(|_| Book::default()).collect(),
             led: BTreeMap::new(),
             elected: Vec::new(),
             votes: BTreeMap::new(),
             votes_read: 0,
-            written: BTreeMap::new(),
             messages: BTreeMap::new(),
             gone: Vec::new(),
             losses: Vec::new(),
@@ -332,7 +328,6 @@ impl Promises {
 
     /// Writes down what `member` has, before it loses some of it.
     fn before_a_loss(&mut self, cluster: &Cluster, place: usize) -> usize {
-        self.note_written(cluster, place);
         let id = self.ids[place];
         let log = Self::owned(cluster, id, &Self::reported(cluster, id));
         let recorded = self.books[place].recorded.clone();
@@ -437,7 +432,6 @@ impl Promises {
         self.check_votes(cluster);
         for place in 0..self.ids.len() {
             self.check_leader(cluster, &voters, place);
-            self.note_written(cluster, place);
         }
         self.note_records(cluster);
         for place in 0..self.ids.len() {
@@ -520,12 +514,16 @@ impl Promises {
         if protected > 0 && !self.losses.is_empty() {
             self.at_stake += 1;
         }
-        if self.committed.get(same).is_some_and(|it| it.term < term) {
+        if self
+            .told_in
+            .get(same)
+            .is_some_and(|&told_in| told_in < term)
+        {
             let kept_by = self.protectors(voters, same);
             let what = format!(
-                "member {id} leads term {term} without the committed entry at {} of term {}{}",
+                "member {id} leads term {term} without the entry at {}, committed in term {}{}",
                 self.committed[same].begin,
-                self.committed[same].term,
+                self.told_in[same],
                 self.unprotected(same, &kept_by)
             );
             self.find(cluster, Kind::LeaderWithout, kept_by, &what);
@@ -540,44 +538,6 @@ impl Promises {
         } else {
             String::new()
         }
-    }
-
-    /// Notes each entry that the member at `place` appended as the leader of its term.
-    fn note_written(&mut self, cluster: &Cluster, place: usize) {
-        let id = self.ids[place];
-        let member = cluster.member(id).expect("a member");
-        if member.role() != Role::Leader {
-            return;
-        }
-        let (term, run) = (member.leadership_term_id(), cluster.run(id).expect("a run"));
-        let (record, _) = cluster.record_of_terms(id).expect("a member");
-        let Some(&(_, base)) = record.iter().find(|&&(recorded, _)| recorded == term) else {
-            return;
-        };
-        let from = match self.books[place].leads {
-            Some((of, in_term, noted)) if (of, in_term) == (run, term) => noted,
-            _ => cluster
-                .entries_held(id)
-                .take_while(|it| it.0 < base)
-                .count(),
-        };
-        let mut noted = from;
-        if self.books[place].leads == Some((run, term, from))
-            && self.books[place].noted_end == cluster.log_end(id)
-        {
-            return;
-        }
-        self.books[place].noted_end = cluster.log_end(id);
-        for (begin, end, bytes) in cluster.entries_held(id).skip(from) {
-            self.written.entry((term, begin)).or_default().push(Entry {
-                begin,
-                end,
-                bytes: bytes.into(),
-                term,
-            });
-            noted += 1;
-        }
-        self.books[place].leads = Some((run, term, noted));
     }
 
     /// Notes each term that a record holds now and did not before, as stored from the run
@@ -705,6 +665,7 @@ impl Promises {
             }
             if leads && kept_by.is_empty() {
                 self.committed.truncate(same);
+                self.told_in.truncate(same);
                 self.version += 1;
                 let end = claimed[same].begin;
                 self.messages.retain(|_, &mut at| at < end);
@@ -738,6 +699,7 @@ impl Promises {
 
         // Promise 3.
         let term = cluster.member(id).expect("a member").leadership_term_id();
+        self.told_in.push(term);
         let leads = |id: &i32| {
             let member = cluster.member(*id).expect("a member");
             member.role() == Role::Leader && member.leadership_term_id() == term
@@ -767,7 +729,7 @@ impl Promises {
         // Promise 1, for a leader that was elected before the entry was told, while a voter
         // still protects that leader's term: one that every voter lost binds nobody.
         let without = self.elected.iter().find_map(|elected| {
-            if elected.term <= entry.term || held(&elected.log, entry) {
+            if elected.term <= term || held(&elected.log, entry) {
                 return None;
             }
             let knows = |&&at: &&usize| {
@@ -783,17 +745,15 @@ impl Promises {
         });
         if let Some((run, later, by)) = without {
             let what = format!(
-                "the entry at {} of term {} was told as committed to member {id} after {run:?} \
-                 led term {later} without it",
-                entry.begin, entry.term
+                "the entry at {} was told as committed in term {term} to member {id} after \
+                 {run:?} led term {later} without it",
+                entry.begin
             );
             self.find(cluster, Kind::ToldTooLate, by, &what);
         }
 
         // Promise 5.
-        let same = |it: &Entry| it.is(&(entry.begin, entry.end, &entry.bytes));
-        let written = self.written.get(&(entry.term, entry.begin));
-        if !written.is_some_and(|all| all.iter().any(same)) {
+        if !cluster.appended_in(entry.term, entry.begin, entry.end, &entry.bytes) {
             let what = format!(
                 "no leader of term {} appended the entry at {} that member {id} was told is \
                  committed",
