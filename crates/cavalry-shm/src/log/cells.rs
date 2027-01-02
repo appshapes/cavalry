@@ -1697,127 +1697,128 @@ mod loom_tests {
         qa_a_remove_after_the_last_commit(Ordering::Relaxed);
     }
 
-    // ---- QA, evidence only: a slot that the driver gives (918, the designer's comment of
-    // 2027-01-02 11:12 UTC, sections 4 and 5). A design and no code: plain atomics.
+    // ---- QA, evidence only: a publisher's word that the driver gives, as a record of the
+    // counters file (918, decision 24399d3c). A design and no code: plain atomics. The old
+    // publisher is at its end: what it sent lies committed in the first place.
 
-    /// The word: no claim; its handle is gone for good; nobody has written it.
+    /// The value of a record: no claim; and an exclusive publisher's, "may write".
     const NONE: i64 = i64::MAX;
-    const GONE: i64 = i64::MAX - 1;
-    const EMPTY: i64 = i64::MAX - 2;
-    /// In an exclusive log: its publisher may write.
     const MAY: i64 = 0;
     /// A place: claimed by a publisher, by its number below 0; committed, above; or padded.
     const PADDED: i64 = 99;
 
+    struct QaRecord {
+        value: AtomicI64,
+        released: AtomicI64,
+        tail: AtomicI64,
+        places: [AtomicI64; 2],
+        answer: AtomicI64,
+        remove: AtomicI64,
+    }
+
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Given {
         AsWritten,
-        /// The handle says "gone" before its last "no claim".
-        GoneFirst,
-        /// The driver gives at "no claim" as well.
+        /// The old handle stores its release word before its last value.
+        ReleasedFirst,
+        /// The release word is stored a second time.
+        ReleasedTwice,
+        /// The driver gives on a remove, which was sent before the last value.
+        OnRemove,
+        /// The driver gives at "no claim".
         AtNoClaim,
-        /// The driver answers before it writes the word.
+        /// The driver answers before it makes the record ready.
         AnswerFirst,
-        /// The driver gives on a remove, which was sent before the last "no claim".
-        RemoveFirst,
-        /// The same with the remove after the last store: a release word of its own.
-        ReleaseWord,
         /// The driver loads the tail after the word.
         TailLast,
     }
 
-    fn qa_places() -> Arc<[AtomicI64; 2]> {
-        Arc::new([AtomicI64::new(0), AtomicI64::new(0)])
-    }
-
-    /// Model 1. `late`: also hold that the old handle stores nothing once the slot is given.
-    fn qa_a_slot_given_again(form: Given, late: bool) {
+    fn qa_a_record_given_again(form: Given) {
         loom::model(move || {
-            let word = Arc::new(AtomicI64::new(NONE));
-            let tail = Arc::new(AtomicI64::new(0));
-            let places = qa_places();
-            let answer = Arc::new(AtomicI64::new(0));
-            let remove = Arc::new(AtomicI64::new(0));
-            // No part of the model: what loom has run so far, in its own order.
-            let given = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let message = |word: &AtomicI64, tail: &AtomicI64, places: &[AtomicI64; 2], who: i64| {
-                word.store(tail.load(Ordering::Acquire), Ordering::Release);
-                let at = tail.fetch_add(1, Ordering::AcqRel) as usize;
-                let found = places[at].swap(-who, Ordering::AcqRel);
-                assert_eq!(found, 0, "a place is padded before its claim is written");
-                let found = places[at].swap(who, Ordering::AcqRel);
-                assert_eq!(found, -who, "a claim is padded over that is still written");
-            };
+            let it = Arc::new(QaRecord {
+                value: AtomicI64::new(if form == Given::AtNoClaim { NONE } else { 0 }),
+                released: AtomicI64::new(0),
+                tail: AtomicI64::new(1),
+                places: [AtomicI64::new(1), AtomicI64::new(0)],
+                answer: AtomicI64::new(0),
+                remove: AtomicI64::new(0),
+            });
             let old = {
-                let (word, tail, places, remove, given) = (
-                    Arc::clone(&word),
-                    Arc::clone(&tail),
-                    Arc::clone(&places),
-                    Arc::clone(&remove),
-                    std::sync::Arc::clone(&given),
-                );
+                let it = Arc::clone(&it);
                 thread::spawn(move || {
-                    let store = |value| {
-                        let given = given.load(std::sync::atomic::Ordering::SeqCst);
-                        assert!(!late || !given, "the old handle stores into a slot given on");
-                        word.store(value, Ordering::Release);
+                    // What comes too late comes at any moment: the load lets loom stop here.
+                    let late = || {
+                        it.answer.load(Ordering::Relaxed);
                     };
-                    message(&word, &tail, &places, 1);
                     match form {
-                        Given::GoneFirst => {
-                            store(GONE);
-                            store(NONE);
+                        Given::ReleasedFirst => {
+                            it.released.store(1, Ordering::Release);
+                            late();
+                            it.value.store(NONE, Ordering::Release);
                         }
-                        Given::RemoveFirst => {
-                            remove.store(1, Ordering::Release);
-                            store(NONE);
-                            store(GONE);
+                        Given::ReleasedTwice => {
+                            it.value.store(NONE, Ordering::Release);
+                            it.released.store(1, Ordering::Release);
+                            late();
+                            it.released.store(1, Ordering::Release);
                         }
-                        Given::ReleaseWord => {
-                            store(NONE);
-                            remove.store(1, Ordering::Release);
+                        Given::OnRemove => {
+                            it.remove.store(1, Ordering::Release);
+                            late();
+                            it.value.store(NONE, Ordering::Release);
+                            it.released.store(1, Ordering::Release);
                         }
                         _ => {
-                            store(NONE);
-                            store(GONE);
+                            late();
+                            it.value.store(NONE, Ordering::Release);
+                            it.released.store(1, Ordering::Release);
                         }
                     }
                 })
             };
             let new = {
-                let (word, tail, places, answer) = (
-                    Arc::clone(&word),
-                    Arc::clone(&tail),
-                    Arc::clone(&places),
-                    Arc::clone(&answer),
-                );
+                let it = Arc::clone(&it);
                 thread::spawn(move || {
-                    if answer.load(Ordering::Acquire) == 1 {
-                        message(&word, &tail, &places, 2);
-                        word.store(NONE, Ordering::Release);
+                    if it.answer.load(Ordering::Acquire) == 0 {
+                        return;
                     }
+                    it.value
+                        .store(it.tail.load(Ordering::Acquire), Ordering::Release);
+                    let at = it.tail.fetch_add(1, Ordering::AcqRel) as usize;
+                    let found = it.places[at].swap(-2, Ordering::AcqRel);
+                    assert_eq!(found, 0, "padded before its claim is written");
+                    let found = it.places[at].swap(2, Ordering::AcqRel);
+                    assert_eq!(found, -2, "padded while its message is written");
+                    it.value.store(NONE, Ordering::Release);
                 })
             };
             let gives = match form {
-                Given::RemoveFirst | Given::ReleaseWord => remove.load(Ordering::Acquire) == 1,
-                Given::AtNoClaim => matches!(word.load(Ordering::Acquire), NONE | GONE),
-                _ => word.load(Ordering::Acquire) == GONE,
+                Given::OnRemove => it.remove.load(Ordering::Acquire) == 1,
+                Given::AtNoClaim => it.value.load(Ordering::Acquire) == NONE,
+                _ => it.released.load(Ordering::Acquire) == 1,
             };
             if gives {
-                given.store(true, std::sync::atomic::Ordering::SeqCst);
                 if form == Given::AnswerFirst {
-                    answer.store(1, Ordering::Release);
-                    word.store(NONE, Ordering::Release);
-                } else {
-                    word.store(NONE, Ordering::Release);
-                    answer.store(1, Ordering::Release);
+                    it.answer.store(1, Ordering::Release);
                 }
-                let early = (form != Given::TailLast).then(|| tail.load(Ordering::Acquire));
-                let lowest = word.load(Ordering::Acquire);
-                let claimed_to = early.unwrap_or_else(|| tail.load(Ordering::Acquire));
+                it.value.store(NONE, Ordering::Release);
+                it.released.store(0, Ordering::Release);
+                if form != Given::AnswerFirst {
+                    it.answer.store(1, Ordering::Release);
+                }
+                let holds = || {
+                    let lowest = it.value.load(Ordering::Acquire);
+                    (it.released.load(Ordering::Acquire) == 0).then_some(lowest)
+                };
+                let (claimed_to, lowest) = if form == Given::TailLast {
+                    let lowest = holds();
+                    (it.tail.load(Ordering::Acquire), lowest)
+                } else {
+                    (it.tail.load(Ordering::Acquire), holds())
+                };
                 for at in 0..claimed_to {
-                    let place = &places[at as usize];
-                    if place.load(Ordering::Acquire) <= 0 && lowest > at {
+                    let place = &it.places[at as usize];
+                    if place.load(Ordering::Acquire) <= 0 && lowest.is_none_or(|low| low > at) {
                         place.swap(PADDED, Ordering::AcqRel);
                     }
                 }
@@ -1829,75 +1830,75 @@ mod loom_tests {
 
     #[test]
     fn qa_given_again_as_written() {
-        qa_a_slot_given_again(Given::AsWritten, true);
-    }
-
-    #[test]
-    fn qa_given_again_on_a_release_word_of_its_own() {
-        qa_a_slot_given_again(Given::ReleaseWord, true);
+        qa_a_record_given_again(Given::AsWritten);
     }
 
     #[test]
     #[should_panic(expected = "padded")]
-    fn qa_given_again_with_gone_before_the_last_no_claim() {
-        qa_a_slot_given_again(Given::GoneFirst, false);
+    fn qa_given_again_with_the_release_word_before_the_last_value() {
+        qa_a_record_given_again(Given::ReleasedFirst);
+    }
+
+    #[test]
+    #[should_panic(expected = "padded")]
+    fn qa_given_again_with_the_release_word_stored_twice() {
+        qa_a_record_given_again(Given::ReleasedTwice);
+    }
+
+    #[test]
+    #[should_panic(expected = "padded")]
+    fn qa_given_again_on_a_remove_before_the_last_value() {
+        qa_a_record_given_again(Given::OnRemove);
     }
 
     #[test]
     #[should_panic(expected = "padded")]
     fn qa_given_again_at_no_claim() {
-        qa_a_slot_given_again(Given::AtNoClaim, false);
+        qa_a_record_given_again(Given::AtNoClaim);
     }
 
     #[test]
     #[should_panic(expected = "padded")]
-    fn qa_given_again_with_the_answer_before_the_word() {
-        qa_a_slot_given_again(Given::AnswerFirst, false);
-    }
-
-    #[test]
-    #[should_panic(expected = "padded")]
-    fn qa_given_again_on_a_remove_before_the_last_store() {
-        qa_a_slot_given_again(Given::RemoveFirst, false);
+    fn qa_given_again_with_the_answer_before_the_record() {
+        qa_a_record_given_again(Given::AnswerFirst);
     }
 
     #[test]
     #[should_panic(expected = "padded")]
     fn qa_given_again_with_the_tail_after_the_word() {
-        qa_a_slot_given_again(Given::TailLast, false);
-    }
-
-    #[test]
-    #[should_panic(expected = "the old handle stores into a slot given on")]
-    fn qa_given_again_at_no_claim_finds_a_late_store() {
-        qa_a_slot_given_again(Given::AtNoClaim, true);
+        qa_a_record_given_again(Given::TailLast);
     }
 
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Closes {
         AsWritten,
-        /// The driver loads the tail before the word.
+        /// The driver loads the tail before the release word.
         TailFirst,
-        /// The publisher writes "may write" itself, and an empty slot is nobody's.
+        /// The publisher writes "may write" itself, and "no claim" is nobody's.
         OwnWord,
-        /// The publisher says "gone" before its last commit.
-        GoneEarly,
-        /// The driver answers before it writes the word.
+        /// The driver writes "may write" after its answer, and "no claim" is nobody's.
+        DriversLate,
+        /// The publisher stores its release word before its last commit.
+        ReleasedEarly,
+        /// The driver answers before it makes the record ready.
         AnswerFirst,
     }
 
-    /// Model 2. `at_once`: the places below the end are looked at when it is stored, as a
-    /// reader may, and not once both have ended.
-    fn qa_an_exclusive_close_of_a_given_slot(form: Closes, at_once: bool) {
+    /// `at_once`: the places below the end are looked at when it is stored, as a reader may.
+    fn qa_an_exclusive_close(form: Closes, at_once: bool) {
         loom::model(move || {
-            let word = Arc::new(AtomicI64::new(EMPTY));
+            let by_value = matches!(form, Closes::OwnWord | Closes::DriversLate);
+            // The record's last owner has released it.
+            let value = Arc::new(AtomicI64::new(NONE));
+            let released = Arc::new(AtomicI64::new(1));
             let ended = Arc::new(AtomicI64::new(0));
             let tail = Arc::new(AtomicI64::new(0));
-            let places = qa_places();
+            let places = Arc::new([AtomicI64::new(0), AtomicI64::new(0)]);
             let answer = Arc::new(AtomicI64::new(0));
             let publisher = {
-                let (word, ended, tail, places, answer) = (
-                    Arc::clone(&word),
+                let (value, released, ended, tail, places, answer) = (
+                    Arc::clone(&value),
+                    Arc::clone(&released),
                     Arc::clone(&ended),
                     Arc::clone(&tail),
                     Arc::clone(&places),
@@ -1908,7 +1909,7 @@ mod loom_tests {
                         return None;
                     }
                     if form == Closes::OwnWord {
-                        word.store(MAY, Ordering::Release);
+                        value.store(MAY, Ordering::Release);
                     }
                     let mut told = 0;
                     for at in 0..2usize {
@@ -1917,33 +1918,35 @@ mod loom_tests {
                         }
                         tail.store(at as i64 + 1, Ordering::Release);
                         places[at].store(-1, Ordering::Release);
-                        if form == Closes::GoneEarly && at == 1 {
-                            word.store(GONE, Ordering::Release);
+                        if form == Closes::ReleasedEarly && at == 1 {
+                            released.store(1, Ordering::Release);
                         }
                         places[at].store(1, Ordering::Release);
                         told = at as i64 + 1;
                     }
-                    if form != Closes::GoneEarly || told < 2 {
-                        word.store(GONE, Ordering::Release);
+                    if form != Closes::ReleasedEarly || told < 2 {
+                        released.store(1, Ordering::Release);
                     }
                     Some(told)
                 })
             };
-            match form {
-                Closes::OwnWord => answer.store(1, Ordering::Release),
-                Closes::AnswerFirst => {
-                    answer.store(1, Ordering::Release);
-                    word.store(MAY, Ordering::Release);
-                }
-                _ => {
-                    word.store(MAY, Ordering::Release);
-                    answer.store(1, Ordering::Release);
-                }
+            if form == Closes::AnswerFirst {
+                answer.store(1, Ordering::Release);
+            }
+            if !by_value {
+                value.store(MAY, Ordering::Release);
+            }
+            released.store(0, Ordering::Release);
+            answer.store(1, Ordering::Release);
+            if form == Closes::DriversLate {
+                value.store(MAY, Ordering::Release);
             }
             ended.store(1, Ordering::Release);
             let early = (form == Closes::TailFirst).then(|| tail.load(Ordering::Acquire));
-            let nobody = |word: i64| word == GONE || form == Closes::OwnWord && word == EMPTY;
-            let goes = (0..2).any(|_| nobody(word.load(Ordering::Acquire)));
+            let goes = (0..2).any(|_| {
+                released.load(Ordering::Acquire) == 1
+                    || by_value && value.load(Ordering::Acquire) == NONE
+            });
             let end = goes.then(|| early.unwrap_or_else(|| tail.load(Ordering::Acquire)));
             let whole = |end: i64| {
                 for place in &places[..end as usize] {
@@ -1962,44 +1965,144 @@ mod loom_tests {
                 whole(end);
             }
             if told.is_some() {
-                assert_eq!(word.load(Ordering::Acquire), GONE, "its last word is wiped out");
+                let last = released.load(Ordering::Acquire);
+                assert_eq!(last, 1, "its release word is wiped out");
             }
         });
     }
 
     #[test]
-    fn qa_closed_given_as_written() {
-        qa_an_exclusive_close_of_a_given_slot(Closes::AsWritten, true);
+    fn qa_closed_as_written() {
+        qa_an_exclusive_close(Closes::AsWritten, true);
     }
 
     #[test]
     #[should_panic(expected = "a message past the end")]
-    fn qa_closed_given_with_the_tail_before_the_word() {
-        qa_an_exclusive_close_of_a_given_slot(Closes::TailFirst, false);
+    fn qa_closed_with_the_tail_before_the_release_word() {
+        qa_an_exclusive_close(Closes::TailFirst, false);
     }
 
     #[test]
     #[should_panic(expected = "a message past the end")]
-    fn qa_closed_given_with_the_word_written_by_the_publisher() {
-        qa_an_exclusive_close_of_a_given_slot(Closes::OwnWord, false);
+    fn qa_closed_with_may_write_stored_by_the_publisher() {
+        qa_an_exclusive_close(Closes::OwnWord, false);
+    }
+
+    /// No red: the driver's own store comes before its own load, whoever was answered.
+    #[test]
+    fn qa_closed_with_may_write_stored_by_the_driver_after_its_answer() {
+        qa_an_exclusive_close(Closes::DriversLate, true);
     }
 
     #[test]
     #[should_panic(expected = "the end is past an open place")]
-    fn qa_closed_given_with_gone_before_the_last_commit() {
-        qa_an_exclusive_close_of_a_given_slot(Closes::GoneEarly, true);
-    }
-
-    /// The designer's assertion by the letter: once both have ended the place is committed,
-    /// and the rule's loss is not seen.
-    #[test]
-    fn qa_closed_given_with_gone_before_the_last_commit_by_the_letter() {
-        qa_an_exclusive_close_of_a_given_slot(Closes::GoneEarly, false);
+    fn qa_closed_with_the_release_word_before_the_last_commit() {
+        qa_an_exclusive_close(Closes::ReleasedEarly, true);
     }
 
     #[test]
-    #[should_panic(expected = "its last word is wiped out")]
-    fn qa_closed_given_with_the_answer_before_the_word() {
-        qa_an_exclusive_close_of_a_given_slot(Closes::AnswerFirst, false);
+    #[should_panic(expected = "its release word is wiped out")]
+    fn qa_closed_with_the_answer_before_the_record() {
+        qa_an_exclusive_close(Closes::AnswerFirst, false);
+    }
+
+    /// An add that gives up, beside the conductor: the release word is stored once. With
+    /// `unsent_too` the conductor stores it also for a handle whose remove was not sent.
+    fn qa_an_add_that_gives_up(unsent_too: bool) {
+        const GAVE_UP: i64 = -3;
+        const NOT_SENT: i64 = -2;
+        loom::model(move || {
+            let answered = Arc::new(AtomicI64::new(0));
+            let removal = Arc::new(AtomicI64::new(0));
+            let stores = Arc::new(AtomicI64::new(0));
+            let user = {
+                let (answered, removal, stores) =
+                    (Arc::clone(&answered), Arc::clone(&removal), Arc::clone(&stores));
+                thread::spawn(move || {
+                    if answered.load(Ordering::Acquire) == 1 {
+                        stores.fetch_add(1, Ordering::AcqRel);
+                        removal.store(NOT_SENT, Ordering::Release);
+                    } else {
+                        removal.store(GAVE_UP, Ordering::Release);
+                    }
+                })
+            };
+            answered.store(1, Ordering::Release);
+            let acts = |found: i64| found == GAVE_UP || unsent_too && found == NOT_SENT;
+            let mut done = acts(removal.load(Ordering::Acquire));
+            if done {
+                stores.fetch_add(1, Ordering::AcqRel);
+            }
+            user.join().unwrap();
+            if !done {
+                done = acts(removal.load(Ordering::Acquire));
+                if done {
+                    stores.fetch_add(1, Ordering::AcqRel);
+                }
+            }
+            assert_eq!(stores.load(Ordering::Acquire), 1, "stored once: {done}");
+        });
+    }
+
+    #[test]
+    fn qa_an_add_that_gives_up_is_released_once() {
+        qa_an_add_that_gives_up(false);
+    }
+
+    #[test]
+    #[should_panic(expected = "stored once")]
+    fn qa_an_add_whose_remove_was_not_sent_is_released_twice() {
+        qa_an_add_that_gives_up(true);
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Looks {
+        AfterTheOpen,
+        BeforeTheOpen,
+        Never,
+    }
+
+    /// A driver that starts again, beside a client of the one before that opens a log by its
+    /// name. The driver removes `clients/`, and the client's lock file with it, before it
+    /// makes anything. The client writes into no log whose driver does not read its word.
+    fn qa_a_log_opened_over_a_restart(looks: Looks) {
+        loom::model(move || {
+            let lock_file = Arc::new(AtomicI64::new(1));
+            // Whose log has the name: the first driver's, nobody's, or the second's.
+            let log = Arc::new(AtomicI64::new(1));
+            let driver = {
+                let (lock_file, log) = (Arc::clone(&lock_file), Arc::clone(&log));
+                thread::spawn(move || {
+                    lock_file.store(0, Ordering::Release);
+                    log.store(0, Ordering::Release);
+                    log.store(2, Ordering::Release);
+                })
+            };
+            let attached = || lock_file.load(Ordering::Acquire) == 1;
+            let before = looks != Looks::BeforeTheOpen || attached();
+            let opened = log.load(Ordering::Acquire);
+            let after = looks != Looks::AfterTheOpen || attached();
+            if opened != 0 && before && after {
+                assert_eq!(opened, 1, "it writes into the next driver's log");
+            }
+            driver.join().unwrap();
+        });
+    }
+
+    #[test]
+    fn qa_a_log_opened_over_a_restart_with_the_look_after_the_open() {
+        qa_a_log_opened_over_a_restart(Looks::AfterTheOpen);
+    }
+
+    #[test]
+    #[should_panic(expected = "it writes into the next driver's log")]
+    fn qa_a_log_opened_over_a_restart_with_the_look_before_the_open() {
+        qa_a_log_opened_over_a_restart(Looks::BeforeTheOpen);
+    }
+
+    #[test]
+    #[should_panic(expected = "it writes into the next driver's log")]
+    fn qa_a_log_opened_over_a_restart_without_the_look() {
+        qa_a_log_opened_over_a_restart(Looks::Never);
     }
 }
