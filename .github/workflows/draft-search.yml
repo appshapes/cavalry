@@ -1,0 +1,32 @@
+# A draft's own workflow, for reading on a runner alone: the search of the members' words,
+# one job for each set of the mechanism's parts (work item 908). Not for the tree.
+name: search of the words
+
+on:
+  push:
+    branches: ["908-words-are-true-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  search:
+    name: search (${{ matrix.parts }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        parts: [0_nothing, 1_all, 2_address_alone, 3_no_fresh, 4_no_runs, 5_no_rounds, 6_no_replay]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: search
+        run: cargo test -p cavalry-raft --test promise_search -- --test-threads 1 --nocapture "head_${PARTS}_"
+        env:
+          PARTS: ${{ matrix.parts }}
+          PROMISE_SEARCH_THREADS: 4
+          PROMISE_SEARCH_SHOW: 3
