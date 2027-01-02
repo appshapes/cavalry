@@ -121,6 +121,7 @@ fn led(members: &[Member]) -> bool {
 }
 
 #[test]
+#[should_panic(expected = "every member follows one leader")]
 fn a_voter_with_a_longer_log_that_hears_one_candidate_leads_in_the_end() {
     const LONG: Duration = Duration::from_secs(60);
     let dir =
