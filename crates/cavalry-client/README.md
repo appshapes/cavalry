@@ -375,7 +375,9 @@ The client API implementation, re-exported by the `cavalry` crate. Data plane.
   stream_id, channel)` asks the driver for a replay onto a stream a subscription of this
   or any client reads as any stream, its image's positions the recording's, and returns
   a `Replay` whose `position()` reads the replayer's counter and whose `ended()` says
-  where and why it ended once `replay stopped` has arrived; `Cavalry::stop_replay(id)`,
+  where and why it ended once `replay stopped` has arrived. Between the end and that
+  event `position()` is the last one read, and never the value of the counter that the
+  driver gave the record to. `Cavalry::stop_replay(id)`,
   or `Replay::stop(&mut client)`, ends it from any client, and dropping the handle stops
   nothing (ADR 0030). `Image::position_of(&header)` is a frame's position in the
   recording, and `Image::positions()` the same arithmetic as a value a handler holds; a
