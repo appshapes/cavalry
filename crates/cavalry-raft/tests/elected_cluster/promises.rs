@@ -127,14 +127,15 @@ fn shared(log: &[Lent<'_>], entries: &[Entry]) -> usize {
     both.take_while(|(log, entry)| entry.is(log)).count()
 }
 
-fn lent(entries: &[Entry]) -> Vec<Lent<'_>> {
-    let all = entries.iter();
-    all.map(|it| (it.begin, it.end, &*it.bytes)).collect()
-}
-
 fn holds(log: &[Lent<'_>], entry: &Entry) -> bool {
     log.binary_search_by_key(&entry.begin, |it| it.0)
         .is_ok_and(|at| entry.is(&log[at]))
+}
+
+/// The same for a log that the check keeps.
+fn held(log: &[Entry], entry: &Entry) -> bool {
+    log.binary_search_by_key(&entry.begin, |it| it.begin)
+        .is_ok_and(|at| log[at].end == entry.end && log[at].bytes == entry.bytes)
 }
 
 fn term_at(record: &[(i64, i64)], position: i64) -> i64 {
@@ -738,9 +739,10 @@ impl Promises {
         let had = |&&at: &&usize| {
             let book = &self.books[at];
             (book.recorded.contains(&term) && holds(&Self::reported(cluster, self.ids[at]), entry))
-                || book.lost.iter().any(|before| {
-                    before.recorded.contains(&term) && holds(&lent(&before.log), entry)
-                })
+                || book
+                    .lost
+                    .iter()
+                    .any(|before| before.recorded.contains(&term) && held(&before.log, entry))
         };
         let held_by: Vec<i32> = string.iter().filter(had).map(|&at| self.ids[at]).collect();
         if held_by.len() < quorum(string.len()) {
@@ -757,7 +759,7 @@ impl Promises {
         // Promise 1, for a leader that was elected before the entry was told, while a voter
         // still protects that leader's term: one that every voter lost binds nobody.
         let without = self.elected.iter().find_map(|elected| {
-            if elected.term <= entry.term || holds(&lent(&elected.log), entry) {
+            if elected.term <= entry.term || held(&elected.log, entry) {
                 return None;
             }
             let knows = |&&at: &&usize| {

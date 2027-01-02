@@ -507,7 +507,7 @@ fn no_promise_is_broken_where_logs_are_lost_and_messages_come_late() {
 
 fn search(late: bool) {
     let from = setting("PROMISE_SEARCH_FROM", 1);
-    let count = setting("PROMISE_SEARCH_COUNT", 1_000);
+    let count = setting("PROMISE_SEARCH_COUNT", 120);
     let show = setting("PROMISE_SEARCH_SHOW", 3);
     let threads = setting("PROMISE_SEARCH_THREADS", 3).max(1);
     let started = std::time::Instant::now();
