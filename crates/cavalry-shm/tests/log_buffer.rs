@@ -2456,3 +2456,107 @@ fn a_log_is_created_where_files_are_limited() {
     }
     println!("refused three times");
 }
+
+/// The driver closes a concurrent log's tail while four publishers offer, in whatever
+/// term they are: no offer is told a position past the end that the close returned, and
+/// nobody gets a place after it, also with no look at "is connected" (ADR 0233).
+#[test]
+fn a_closed_tail_gives_nobody_a_place_past_its_end() {
+    for round in 0..200u64 {
+        let dir = Dir::new("closed-tail");
+        let log = LogBuffers::create(&dir.0, &fields(LogType::Concurrent)).expect("a log");
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let (end, furthest) = std::thread::scope(|scope| {
+            let publishers: Vec<_> = (0..4)
+                .map(|client| {
+                    let mut appender = log.appender_of(client).expect("an appender");
+                    assert!(appender.has_slot());
+                    let stop = &stop;
+                    scope.spawn(move || {
+                        let mut furthest = 0;
+                        let mut after = 0;
+                        while after < 100 {
+                            if stop.load(std::sync::atomic::Ordering::Acquire) {
+                                after += 1;
+                            }
+                            if let Ok(position) = appender.offer(&[7; 1000], i64::MAX, 0) {
+                                furthest = furthest.max(position);
+                            }
+                        }
+                        furthest
+                    })
+                })
+                .collect();
+            std::thread::sleep(std::time::Duration::from_micros(round * 7));
+            let end = log.close_tail().expect("the tail closes");
+            stop.store(true, std::sync::atomic::Ordering::Release);
+            let furthest = publishers
+                .into_iter()
+                .map(|publisher| publisher.join().expect("a publisher"))
+                .max();
+            (end, furthest.expect("four publishers"))
+        });
+        assert!(
+            furthest <= end,
+            "round {round}: told {furthest}, the end is {end}"
+        );
+        assert_eq!(log.publishers().count(), 0, "each gave its slot back");
+    }
+}
+
+/// The value "ended" in "is connected": looked at before the limit, never taken back, in
+/// a concurrent and an exclusive log (ADR 0233).
+#[test]
+fn a_stream_that_ended_takes_no_claim_whatever_the_limit_says() {
+    for log_type in [LogType::Concurrent, LogType::Exclusive] {
+        let dir = Dir::new("ended");
+        let log = LogBuffers::create(&dir.0, &fields(log_type)).expect("a log");
+        let mut appender = log.appender_of(7).expect("an appender");
+        appender.offer(&[1; 32], i64::MAX, 0).expect("a message");
+        log.set_connected(true).expect("connected");
+        log.set_ended().expect("ended");
+        log.set_connected(true).expect("it stays ended");
+        log.set_connected(false).expect("it stays ended");
+        assert!(log.has_ended() && !log.is_connected());
+        assert!(matches!(
+            appender.try_claim(32, i64::MAX),
+            Err(ClaimError::Closed)
+        ));
+        assert_eq!(
+            appender.offer(&[1; 32], 0, 0),
+            Err(ClaimError::Closed),
+            "and not back pressured"
+        );
+        assert_eq!(
+            appender.position().is_err(),
+            log_type == LogType::Concurrent,
+            "a concurrent log's tail says nothing after the end"
+        );
+    }
+}
+
+/// The publishers' slots: one each, the 27th publisher has none, and a slot that is given
+/// back is taken again with no claim in it (invariant 3; ADR 0233).
+#[test]
+fn a_log_has_a_slot_for_each_of_twenty_six_publishers() {
+    let dir = Dir::new("slots");
+    let log = LogBuffers::create(&dir.0, &fields(LogType::Concurrent)).expect("a log");
+    let mut appenders: Vec<_> = (0..27)
+        .map(|client| log.appender_of(client).expect("an appender"))
+        .collect();
+    assert!(!appenders[26].has_slot() && appenders[25].has_slot());
+    assert!(appenders[26].offer(&[1; 32], i64::MAX, 0).is_ok());
+    std::mem::forget(appenders[3].try_claim(32, i64::MAX).expect("a claim"));
+    let word = |client| {
+        log.publishers()
+            .find(|slot| slot.client_id == client)
+            .map(|slot| slot.word)
+    };
+    assert_eq!(word(3), Some(64));
+    assert_eq!(word(4), Some(cavalry_shm::log::layout::NO_CLAIM));
+    appenders[3].give_slot_back();
+    assert_eq!(word(3), None);
+    let again = log.appender_of(40).expect("an appender");
+    assert!(again.has_slot());
+    assert_eq!(word(40), Some(cavalry_shm::log::layout::NO_CLAIM));
+}

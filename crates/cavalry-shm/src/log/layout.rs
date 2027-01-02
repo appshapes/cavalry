@@ -55,6 +55,15 @@ pub const ACTIVE_TERM_COUNT_OFFSET: usize = 512;
 pub const END_OF_STREAM_POSITION_OFFSET: usize = 640;
 /// Offset of the is connected flag in the metadata page.
 pub const IS_CONNECTED_OFFSET: usize = 704;
+/// "Is connected" once the driver has ended the stream: it does not change after that,
+/// and every claim answers `closed`.
+pub const ENDED: i32 = 2;
+/// The publishers' slots, from here to the page's end.
+pub const PUBLISHERS_OFFSET: usize = 768;
+/// How many publishers of a shared publication have a slot.
+pub const PUBLISHER_SLOTS: usize = (META_DATA_LENGTH - PUBLISHERS_OFFSET) / SLOT_LENGTH;
+/// A publisher's word while it stands in no claim.
+pub const NO_CLAIM: i64 = i64::MAX;
 /// The directory under the driver's that holds publication logs.
 pub const FILE_DIRECTORY: &str = "publications";
 /// The directory under the driver's that holds image logs, type 2 (ADR 0040).
