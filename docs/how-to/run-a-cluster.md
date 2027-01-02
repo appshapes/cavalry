@@ -335,7 +335,9 @@ Work item 856 is to have a member see at its start that its log was cut.
 nobody cut.** When a recording of a member's log was deleted, truncated or purged, or
 may have been, read
 [When a recording of a member's log was
-deleted](#when-a-recording-of-a-members-log-was-deleted) first.
+deleted](#when-a-recording-of-a-members-log-was-deleted) first. When a quorum of the voters
+lost their log directories, read [After a quorum has lost its log
+directories](#after-a-quorum-has-lost-its-log-directories) first.
 
 - `cavalry run: CAVALRY_CLUSTER_MEMBERS is set and CAVALRY_CLUSTER_MEMBER_ID is not`,
   or the other way round: a member needs both. Set the one that is missing. Nothing
@@ -1512,6 +1514,78 @@ directory, and it catches up. Neither a purge nor a truncation has been tried.
 system room and to start `cavalry run` again on the same log directory. Never start it on
 an empty directory in its place: the member then starts without its log and without a
 vote.
+
+## After a quorum has lost its log directories
+
+Use this section when a quorum of the voters, two of three, has lost its log directories,
+and the member that led was one of them, or you do not know which one led. What only the
+lost directories held is gone from the cluster. Two kinds of old log directory can do harm
+now: **one that is found again, and the one of a standby that kept its log.** The cluster can
+write other entries at the positions that they hold, under the same term number, and no
+member notices ([`spec/cluster.md`](../reference/cluster.md#roles-and-the-election), "A term
+that is led again").
+
+**Four rules hold in every case:**
+
+- Delete no log directory. An old one can hold the only copy of a committed entry.
+- Stop no voter that kept its log while a voter runs that was started on an empty directory.
+  Such voters can elect a leader without it, and then write over what it holds. This rule
+  ends when `cavalry doctor` prints no `WARN cluster.vote_floor` for any voter and one says
+  `the leader`.
+- Give no voter an empty directory a second time.
+- Promote no standby that kept its log, until it was started on an empty directory as step 3
+  says.
+
+**1. Was any voter started on a new, empty log directory since the loss?** Find out for each
+voter that lost its directory, also whether a service manager started it. `cavalry doctor`
+does not show it. A driver that was started as a member leaves the files `log-recordings`,
+`terms` and `catalog` in the directory it was given, also where that is the empty place on
+which a disk was mounted before. When you do not know, take it as yes, and go to step 2.
+
+**If no voter was, and a lost directory is found again,** use it:
+
+1. Take each of these voters out of a service manager's hands.
+2. See that the directory is the one the member ran on last, and not a backup or an older
+   copy, and that nobody cut its log. When you are not sure, do not use it.
+3. Start each member whose directory is found on that directory, and each voter that kept its
+   log on its own. Do it before any voter starts on an empty directory.
+4. When `cavalry doctor` shows that all of these run, go to step 2 for the voters whose
+   directory stays lost. When every lost directory was found, you are done: leave out the
+   other steps.
+
+**2. Have every voter run.** If a voter was ever started on an empty directory since the loss,
+start no member on a lost directory that is found again, now or later. 0.1.0 has no way to
+bring its entries back that was shown to be safe. Copy the directory and keep it.
+
+1. Start each voter that kept its log and does not run, on that log.
+2. When `cavalry doctor` shows that these run, start each other voter that does not run, on
+   the directory it has now, or on a new, empty one if it has none. A voter with an empty log
+   can wait for every other voter, so all of them have to run.
+
+**3. Give each standby that kept its log a new directory.** When `cavalry doctor` on one
+voter says `the leader`, and `election closed` on every voter, take each such standby: stop
+it, make sure that its process has ended, and start it on a new, empty log directory. Do it
+for each of them, because nothing shows which of them differ from the leader. Keep the old
+directory.
+
+**How to see that it worked.** `cavalry doctor` on each member says `election closed`. One
+voter says `the leader`, and every other member's `commit position` is the leader's, or
+moves with it. The line of a standby says `a standby, which follows the log and has no
+vote,`. No voter prints `WARN cluster.vote_floor`. A member that does not catch up on its
+empty directory is in the entry on a directory with no `log-recordings` file, above.
+
+**Two mistakes have no way back in 0.1.0:** a standby was promoted on its old log, or a
+member was started on a found directory after a voter was started on an empty one. Stop
+nothing, and keep every directory. A voter that was given an empty directory twice goes
+on with step 2.
+
+**What was tried.** Clusters of three and of five voters, in memory, on 2027-01-02, each with
+a standby that ran or was stopped meanwhile, 300 seeds a case. Done as this section says, no
+seed lost an entry that was committed since or that a kept log held, and no log differed at
+the end. Where no voter had been started on an empty directory, the found one brought back
+what it held, each time. Each rule is there because breaking it lost committed entries in
+such a run. Work item 909 is to bring steps that use a found directory in more cases. None of
+this was made on running drivers.
 
 ## When a recording of a member's log was deleted
 

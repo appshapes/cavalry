@@ -346,15 +346,14 @@ found on 2027-01-01 and 2027-01-02.
   every voter that knew a term has lost its log directory, the term can be led a second time,
   and its positions are written again. A standby that kept its log follows the new leader and
   keeps the old entries, and no counter says so once the leader's log is the longer one. Ten
-  runs in memory show it. By reading, a lost log directory that is found again does the same,
-  and a client cannot tell a late reply of the first leader from one of the second. Once a
-  leader has been elected without those logs, start such a standby on an empty log directory,
-  and do not start a member on a lost directory that is found again. Before that, a
-  directory that is found again is what the cluster needs: start its member on it. When the
-  member was started on another directory meanwhile, do so only when every member can run and
-  none is elected. [When it does not work](../how-to/run-a-cluster.md#when-it-does-not-work)
-  is about these states, under "A new cluster can elect no leader when its first leader loses
-  its log" and under `WARN cluster.vote_floor`, and [ADR
+  runs in memory show it. Promoted to a voter, such a standby has the cluster lose
+  entries committed since. A lost log directory that is found again does the same, when its
+  member is started on it after a leader was elected without it. Once a voter was started on an
+  empty directory since the loss, 0.1.0 has no way to bring those entries back that was shown
+  to be safe. By reading, a client cannot tell a late reply of the first leader from one of
+  the second. [After a quorum has lost its log
+  directories](../how-to/run-a-cluster.md#after-a-quorum-has-lost-its-log-directories) says how
+  the cluster runs again, and what never to do. [ADR
   0227](../decisions/0227-count-a-members-report-and-not-its-log-toward-a-commit.md) has the
   reason. Work item 909 is to mend it.
 - **A cluster does not pass over a message that a client sent twice.** A missing

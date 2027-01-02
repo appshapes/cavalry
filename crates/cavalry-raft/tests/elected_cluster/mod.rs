@@ -208,8 +208,8 @@ impl Safety {
     /// Forgets the terms, with their leaders and their votes, that no member stores any
     /// more: none of the members, a stopped one and a standby among them, holds that term
     /// or a later one in its record of terms or as its candidate term. Such a term can be
-    /// led again (`spec/cluster.md`, "The log"; ADR 0227). While one member stores it, a
-    /// second leader of it fails the check.
+    /// led again (`spec/cluster.md`, "A term that is led again"; ADR 0227). While one
+    /// member stores it, a second leader of it fails the check.
     ///
     /// A term stored is lost with its member's log alone. So a test that takes the logs of a
     /// quorum calls this right after each loss, before the next step, and any other test
