@@ -99,6 +99,13 @@ class AgentWork(unittest.TestCase):
                 self.assertEqual(code, 1, said)
                 self.assertIn("  tests/clock.rs: 1 lines", said)
 
+    def test_a_setting_that_looks_below_one_folder_alone_makes_it_silent_nowhere(self):
+        self.pull_request(1, AGENT, f"{WRITTEN}\n")
+        self.carry_over()
+        self.git("config", "diff.relative", "true")
+        code, said = self.look(folder="src")
+        self.assertEqual(code, 1, said)
+
     def test_a_file_that_an_attribute_calls_binary_is_looked_at(self):
         self.pull_request(1, AGENT, f"{WRITTEN}\n")
         self.carry_over()

@@ -203,8 +203,8 @@ The workflow holds none of these terms by itself, and the alternatives below say
   the two of 482 in the seventh's. It names nothing in the trees of pull requests 483 and
   485, which ran on `kip` the same night. In the six it also names four lines of two older
   commits, which stand there by chance. `scripts/agent-work-test.py` holds the case: an
-  agent's line that a person's commit carried to another branch is found, and no setting
-  of the user's git makes the search silent.
+  agent's line that a person's commit carried to another branch is found, and none of
+  the settings of git that it sets makes the search silent.
 
 ## Consequences
 

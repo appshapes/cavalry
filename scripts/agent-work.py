@@ -101,7 +101,8 @@ def look(commit, remote="origin"):
     candidates = lines_of(tree) - lines_of(MASTER) - lines_of(left_master_at)
     form = f"--format={MARK}%H%x02%an%x02%ad%x02%an %ae %cn %ce%x02%s"
     log = git("log", "-p", "--remerge-diff", "--text", "--no-textconv", "--no-ext-diff",
-              "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--unified=0",
+              "--no-relative", "--encoding=UTF-8", "--no-color",
+              "--src-prefix=a/", "--dst-prefix=b/", "--unified=0",
               "--date=short", form, tree, f"--glob={WORK}/*", "--not", MASTER)
     return tree, work_of_apps(log, candidates)
 
@@ -115,8 +116,8 @@ def main(arguments):
         tree, found = look(*(arguments or ["HEAD"]))
     except (RuntimeError, OSError) as error:
         print(f"agent-work: could not look: {error}", file=sys.stderr)
-        print("agent-work: start no run on this. Give a commit that is in this repository, and as the second "
-              "argument GitHub's repository where `origin` is another", file=sys.stderr)
+        print("agent-work: start no run on this. Give a commit that is in this "
+              "repository, and as the second argument GitHub's where `origin` is another", file=sys.stderr)
         return 2
     if not found:
         print(f"agent-work: {tree[:8]} holds no line that an app wrote and master has not")
