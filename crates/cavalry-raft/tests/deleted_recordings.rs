@@ -594,3 +594,47 @@ fn a_halted_leaders_log_reaches_no_member_that_runs_again() {
         assert!(!holds(&cluster.log(behind), BY_TWO), "seed {seed}");
     }
 }
+
+/// A leader is halted while a follower waits for its log, the new term heard and the log
+/// not joined yet. No image comes from a stopped host, so the follower does not get past
+/// its wait behind this leader.
+#[test]
+fn no_image_of_a_halted_leaders_log_comes() {
+    let mut waited = 0;
+    for seed in 1..=10 {
+        let mut cluster = Cluster::with_election(&[0, 1, 2], seed).expect("the members");
+        let waits = |cluster: &Cluster| {
+            (0..3).find(|&id| cluster.election_state(id) == Some(ElectionState::FollowerLogAwait))
+        };
+        for _ in 0..90_000 {
+            if waits(&cluster).is_some() {
+                break;
+            }
+            cluster.step();
+        }
+        let Some(follower) = waits(&cluster) else {
+            continue;
+        };
+        let leader = (0..3)
+            .find(|&id| cluster.role(id) == Some(Role::Leader))
+            .expect("the follower waits for a leader's log");
+        cluster.halt(leader);
+        waited += 1;
+        for _ in 0..5_000 {
+            cluster.step();
+            let state = cluster.election_state(follower);
+            assert!(
+                !matches!(
+                    state,
+                    Some(ElectionState::FollowerReady | ElectionState::Closed)
+                ) || cluster
+                    .member(follower)
+                    .expect("a member")
+                    .leader_member_id()
+                    != leader,
+                "seed {seed}: member {follower} is in {state:?} behind a halted leader"
+            );
+        }
+    }
+    assert!(waited > 0, "no follower was seen to wait");
+}
