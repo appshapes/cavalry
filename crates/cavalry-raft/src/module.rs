@@ -109,7 +109,7 @@ const KEPT_RECORDINGS: usize = 1024;
 
 /// How many recordings of earlier runs' log publications a member that leads holds while it
 /// asks for the recording of its own ([`Io::add_log`]; ADR 0231). Each is of a run of this
-/// member whose process was killed within the driver's client timeout, 10 s.
+/// member whose process was killed within the driver's client liveness timeout, 10 s.
 const TURNED_AWAY_RECORDINGS: usize = 16;
 /// No sync asked for yet: no position a recording has written.
 const NO_SYNC_ASKED: i64 = -1;
@@ -2040,8 +2040,8 @@ impl Io for ClientIo {
         }
         if self.log_recording.is_none() {
             // A driver keeps the publication of a process that was killed until the client
-            // timeout, and starts a recording of the oldest publication of the stream that
-            // none records. So the recording can be of an earlier run of this member, whose
+            // liveness timeout, and starts a recording of the oldest publication of the
+            // stream that none records. So the recording can be of an earlier run of this member, whose
             // log it is no part of: the leader appends on its own publication, and would
             // take the other's synced position for what is recorded of it. It is held while
             // the member asks again, since a recording stopped first would be the one the

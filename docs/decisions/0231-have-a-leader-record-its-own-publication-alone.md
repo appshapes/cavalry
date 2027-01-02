@@ -12,9 +12,9 @@ it. `start recording` names a channel and a stream, and no publication: the driv
 recording of the oldest live publication of the stream that none records, from where that
 publication's producer stands.
 
-A driver keeps the publications of a process that was killed until the client timeout, 10 s.
-So a member whose process is killed while it leads, beside a driver that runs on, and that
-leads again within that time, was given a recording of the killed run's publication. It took
+A driver keeps the publications of a process that was killed until the client liveness
+timeout, 10 s. So a member whose process is killed while it leads, beside a driver that runs
+on, and that leads again within that time, was given a recording of the killed run's publication. It took
 that recording for its own. Two things followed:
 
 - **It committed nothing more.** Its append position is the recording's, and nothing is
@@ -43,12 +43,12 @@ recording which its driver is not making (`cluster-leader-not-recorded`).
 ## Alternatives considered
 
 - **Stop the wrong recording, then ask again.** The driver would start the same one again,
-  since it is the oldest that none records, until the client timeout. Each attempt would
-  take a slot of the catalog.
+  since it is the oldest that none records, until the client liveness timeout. Each attempt
+  would take a slot of the catalog.
 - **Name the publication in `start recording`.** It would be exact, and needs no second
   request. It changes the client protocol, for a case that the member can settle alone.
-- **Wait out the client timeout before leading.** Every restart of a leader would cost up to
-  10 s, also where no earlier publication is there.
+- **Wait out the client liveness timeout before leading.** Every restart of a leader would
+  cost up to 10 s, also where no earlier publication is there.
 - **Have the driver end a killed client's publications at once.** The driver learns of the
   end of a client by its heartbeat, and the time is what lets a client that was held up go
   on.
@@ -90,7 +90,7 @@ no follower has recorded up to that position.
 - A leader killed and started again leads as soon as before. Each recording it turns away
   costs one request more, and one empty recording in the driver's catalog.
 - A member that is killed more than 16 times within 10 s, leading each time, waits for the
-  client timeout.
+  client liveness timeout.
 - A `start recording` that named its publication would make this rule unnecessary. Revisit
   it when the client protocol's version moves.
 

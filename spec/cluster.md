@@ -191,9 +191,9 @@ commit waits for one sync on a quorum (ADR 0069).
 The leader's recording is the one its driver makes of the leader's own publication, by
 the session id, and of no other. A driver starts a recording of the oldest live
 publication of the stream that none records (`spec/client-protocol.md`, "Commands"), and
-it keeps the publications of a process that was killed until the client timeout: a
-member that is a client of a driver in another process, and is started again within that
-time, can be given a recording of its earlier run's publication. Such a recording is no
+it keeps the publications of a process that was killed until the client liveness timeout,
+10 s: a member that is a client of a driver in another process, and is started again
+within that time, can be given a recording of its earlier run's publication. Such a recording is no
 part of the log, and its synced position says nothing of what the leader has recorded. The
 member turns it away, counted in `cluster.log_recordings_turned_away`, holds it and asks
 again, since the driver would start the same one again if it were stopped first, and

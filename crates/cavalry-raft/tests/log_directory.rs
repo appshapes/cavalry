@@ -358,8 +358,8 @@ fn log_endpoint(members: &str) -> &str {
 impl KilledLeader {
     /// The voter runs in a process of its own, leads, and commits [`ENTRIES`] entries with
     /// its standby there, which is the control. Then it is killed. Its driver runs on, and
-    /// keeps the killed client and the log publication it led on until the client timeout,
-    /// 10 s.
+    /// keeps the killed client and the log publication it led on until the client liveness
+    /// timeout, 10 s.
     fn new(test: &str) -> Self {
         let dir = TestDir::new(test);
         let (driver_dir, log_dir) = (dir.path().join("driver"), dir.path().join("log"));
@@ -459,9 +459,9 @@ impl KilledLeader {
     }
 }
 
-/// A leader that was killed and started again within the client timeout records its own
-/// publication and not the killed run's, commits what it appends, and its standby holds it
-/// (work item 914; ADR 0231).
+/// A leader that was killed and started again within the client liveness timeout records its
+/// own publication and not the killed run's, commits what it appends, and its standby holds
+/// it (work item 914; ADR 0231).
 #[test]
 fn a_leader_that_was_killed_and_started_again_at_once_commits() {
     let cluster = KilledLeader::new("killed-leader");
@@ -501,10 +501,10 @@ fn a_leader_that_was_killed_in_a_claim_commits_nothing_it_does_not_hold() {
 /// publications of the voter's log, as so many killed runs would leave, and is killed. The
 /// voter leads, turns 16 recordings away and asks for no more: its step fails with an error
 /// that says what to do, and its driver starts no recording more, however often the step is
-/// tried. Once the driver has removed the publications, at the client timeout, the step goes
-/// through.
+/// tried. Once the driver has removed the publications, at the client liveness timeout, the
+/// step goes through.
 #[test]
-fn a_leader_that_turned_sixteen_recordings_away_waits_for_the_client_timeout() {
+fn a_leader_that_turned_sixteen_recordings_away_waits_for_the_client_liveness_timeout() {
     let cluster = KilledLeader::new("many-earlier-runs");
     let mut earlier = child(
         "publications_in_a_process_of_their_own",
@@ -550,11 +550,12 @@ fn a_leader_that_turned_sixteen_recordings_away_waits_for_the_client_timeout() {
     assert!(led > Duration::from_secs(8), "{led:?}");
 }
 
-/// The child of `a_leader_that_turned_sixteen_recordings_away_waits_for_the_client_timeout`:
-/// a client of the parent's driver with [`EARLIER`] publications of a member's log, until it
+/// The child of
+/// `a_leader_that_turned_sixteen_recordings_away_waits_for_the_client_liveness_timeout`: a
+/// client of the parent's driver with [`EARLIER`] publications of a member's log, until it
 /// is killed, or for [`CHILD_LIFE`] at most.
 #[test]
-#[ignore = "the child of a_leader_that_turned_sixteen_recordings_away_waits_for_the_client_timeout"]
+#[ignore = "the child of a_leader_that_turned_sixteen_recordings_away_waits_for_the_client_liveness_timeout"]
 fn publications_in_a_process_of_their_own() {
     let (Ok(dir), Ok(endpoint)) = (std::env::var(CHILD_DIR), std::env::var(CHILD_MEMBERS)) else {
         return;
