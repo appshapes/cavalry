@@ -360,6 +360,10 @@ struct Live {
     last_status_message_at: i64,
     /// When a data frame or a heartbeat last went: the heartbeat clock.
     last_sent_at: i64,
+    /// A heartbeat with EOS has gone since the closed publication's sender position last
+    /// reached the end of stream position: the first goes at once, the next wait for the
+    /// heartbeat interval (ADR 0221).
+    end_told: bool,
     retransmit: Option<Retransmit>,
     /// The end of stream position once the publication is closed, and when it was.
     closing: Option<(i64, i64)>,
@@ -950,6 +954,7 @@ impl Sender {
                     last_setup_at: now.saturating_sub(spec::nanos(SETUP_INTERVAL)),
                     last_status_message_at: now,
                     last_sent_at: now,
+                    end_told: false,
                     retransmit: None,
                     closing: None,
                     end_of_stream_acknowledged: false,
@@ -1152,6 +1157,9 @@ impl Sender {
                 }
                 live.sender_position = position;
                 live.position.store_release(position);
+                // One burst can take it to the end again in this cycle, before the
+                // heartbeat step looks: the end is to be told again (ADR 0221).
+                live.end_told = false;
                 live.sender_limit = position;
                 live.limit.store_release(position);
                 live.limited = false;
@@ -1517,12 +1525,16 @@ impl Sender {
         }
 
         // 4. A heartbeat after the heartbeat interval without a data frame, once the
-        //    publication has its first status message; with EOS once closed and drained.
-        if live.answered && now.saturating_sub(live.last_sent_at) >= spec::nanos(HEARTBEAT_INTERVAL)
+        //    publication has its first status message; with EOS once closed and drained,
+        //    the first of those at once, since the linger can end below before the
+        //    interval has passed (ADR 0221).
+        let drained = live
+            .closing
+            .is_some_and(|(end, _)| live.sender_position >= end);
+        if live.answered
+            && ((drained && !live.end_told)
+                || now.saturating_sub(live.last_sent_at) >= spec::nanos(HEARTBEAT_INTERVAL))
         {
-            let drained = live
-                .closing
-                .is_some_and(|(end, _)| live.sender_position >= end);
             let frame = Heartbeat {
                 flags: if drained {
                     HEARTBEAT_FLAGS | END_OF_STREAM_FLAG
@@ -1543,6 +1555,7 @@ impl Sender {
                 &statics.heartbeats_sent,
             );
             live.last_sent_at = now;
+            live.end_told = drained;
             work += 1;
         }
 
