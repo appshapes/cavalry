@@ -115,6 +115,20 @@ struct Ran {
     members: Vec<String>,
     /// How many planned episodes were run.
     planned: u32,
+    /// Where a promise broke: how the leader came to be elected.
+    why: Option<(Why, String)>,
+}
+
+/// How a leader without a committed entry was elected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Why {
+    /// A voter that had lost its log voted for it, and the last report it had from a voter
+    /// that holds the entry was older than the entry. No message was late (work item 908).
+    AgedReport,
+    /// The same, and the report came late.
+    LateReport,
+    /// None of these: no work item has it yet.
+    Unknown,
 }
 
 struct Hunt {
@@ -568,6 +582,49 @@ impl Hunt {
         true
     }
 
+    /// Reads, at the step at which a promise broke, how that leader was elected.
+    fn why(&self) -> Option<(Why, String)> {
+        let broken = self.p.broken()?;
+        let number = |after: &str| -> Option<i64> {
+            let rest = broken.text.split_once(after)?.1;
+            let end = rest.find(|c: char| !c.is_ascii_digit())?;
+            rest[..end].parse().ok()
+        };
+        let all = (
+            number("member "),
+            number(" leads term "),
+            number("the entry at "),
+        );
+        let (Some(leader), Some(term), Some(at)) = all else {
+            return Some((Why::Unknown, broken.text.clone()));
+        };
+        let mut votes: Vec<i32> = Vec::new();
+        for vote in self.c.votes_cast().iter().rev().take(200) {
+            if (i64::from(vote.candidate), vote.term) == (leader, term)
+                && !votes.contains(&vote.voter)
+            {
+                votes.push(vote.voter);
+            }
+        }
+        let mut aged = false;
+        let mut all = Vec::new();
+        for &voter in &votes {
+            let empty = self.c.append_position(voter) == Some(0);
+            for &by in broken.kept_by.iter().filter(|&&by| by != voter) {
+                let member = self.c.member(voter).expect("a member");
+                let report = member.report_of(by);
+                aged |= empty && report.is_some_and(|(_, position)| position <= at);
+                all.push(format!("{voter} (empty {empty}) has {report:?} of {by}"));
+            }
+        }
+        let why = match (aged, self.late) {
+            (true, 0) => Why::AgedReport,
+            (true, _) => Why::LateReport,
+            _ => Why::Unknown,
+        };
+        Some((why, format!("votes of {votes:?}; {}", all.join(", "))))
+    }
+
     fn members(&self) -> Vec<String> {
         let all = self.ids.iter().filter_map(|&id| {
             let member = self.c.member(id)?;
@@ -775,6 +832,7 @@ fn hunt(seed: u64, late: bool) -> Ran {
         late: hunt.late,
         losses: hunt.losses,
         planned: hunt.planned,
+        why: hunt.why(),
         members,
         still,
     }
@@ -823,6 +881,7 @@ fn search(late: bool) {
     let mut allowed: BTreeMap<Kind, u32> = BTreeMap::new();
     let mut still: BTreeMap<Still, Vec<u64>> = BTreeMap::new();
     let mut shown = 0;
+    let mut whys: BTreeMap<Why, Vec<u64>> = BTreeMap::new();
     for (seed, it) in &ran {
         at_stake += u32::from(it.at_stake > 0);
         lates += it.late;
@@ -840,9 +899,11 @@ fn search(late: bool) {
         }
         if let Some((kind, text)) = &it.broken {
             kinds.entry(*kind).or_default().push(*seed);
-            if shown < show {
+            let (why, how) = it.why.as_ref().expect("a broken promise");
+            whys.entry(*why).or_default().push(*seed);
+            if *why == Why::Unknown && shown < show {
                 shown += 1;
-                println!("seed {seed}: {kind:?} {text}");
+                println!("seed {seed}: {kind:?} {text}; {how}");
                 for what in &it.moves {
                     println!("    {what}");
                 }
@@ -855,63 +916,10 @@ fn search(late: bool) {
         started.elapsed().as_secs_f32()
     );
     println!("  broken, by seed: {kinds:?}");
+    println!("  how it was elected, by seed: {whys:?}");
     println!("  allowed: {allowed:?}");
     println!("  stood still at the end, by seed: {still:?}");
     assert!(kinds.is_empty(), "a promise is broken: {kinds:?}");
     still.retain(|why, _| !why.explained());
     assert!(still.is_empty(), "a cluster stands still: {still:?}");
-}
-
-/// Diagnosis, not for the tree: why nobody leads.
-#[test]
-#[ignore = "a diagnosis"]
-fn zz_why_nobody_leads() {
-    for seed in [984, 1755] {
-        let mut hunt = Hunt::new(seed, false);
-        let still = hunt.hunt();
-        println!("seed {seed}: {still:?}");
-        for what in hunt.moves.iter().rev().take(24).rev() {
-            println!("    {what}");
-        }
-        for &id in &hunt.ids {
-            println!("  {id}: record {:?}", hunt.c.record_of_terms(id));
-        }
-        let before: Vec<_> = hunt.ids.iter().map(|&id| hunt.c.counts(id)).collect();
-        let votes = hunt.c.votes_cast().len();
-        let mut last = String::new();
-        for _ in 0..6_000 {
-            hunt.step();
-            let now: Vec<String> = hunt
-                .ids
-                .iter()
-                .map(|&id| format!("{id}:{:?}", hunt.c.election_state(id).expect("a member")))
-                .collect();
-            let now = now.join(" ");
-            if now != last {
-                println!("    {} {now}", hunt.c.time_ms());
-                last = now;
-            }
-        }
-        for vote in hunt.c.votes_cast().iter().skip(votes) {
-            println!("    vote {vote:?}");
-        }
-        for (&id, was) in hunt.ids.iter().zip(before) {
-            let (was, is) = (was.expect("a member"), hunt.c.counts(id).expect("a member"));
-            println!(
-                "    {id} in 6 s: candidacies {}, lost {}, for {}, against {}, withheld {}, failed {}",
-                is.candidacies - was.candidacies,
-                is.ballots_lost - was.ballots_lost,
-                is.votes_for - was.votes_for,
-                is.votes_against - was.votes_against,
-                is.votes_withheld - was.votes_withheld,
-                is.elections_failed - was.elections_failed,
-            );
-        }
-        hunt.run(600_000);
-        println!(
-            "  600 s later: leader {:?}, {:#?}",
-            hunt.c.leader(),
-            hunt.members()
-        );
-    }
 }

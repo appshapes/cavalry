@@ -2102,6 +2102,14 @@ impl Consensus {
         }
     }
 
+    /// The log that the member `id` last reported in this election, as its term and its
+    /// position, or `None` where it has reported none: what a test reads to say why a
+    /// member voted as it did.
+    pub fn report_of(&self, id: i32) -> Option<(i64, i64)> {
+        let peer = self.peers.get(self.other(id)?)?;
+        peer.reported.then_some((peer.term, peer.position))
+    }
+
     /// Moves the election to `state`. Every caller counts the move, in the count
     /// `counters.toml` registers for it (`cluster_election`).
     fn enter(&mut self, state: ElectionState, clock: Clock) -> usize {
