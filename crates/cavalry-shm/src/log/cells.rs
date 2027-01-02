@@ -1835,30 +1835,6 @@ mod loom_tests {
 
     #[test]
     #[should_panic(expected = "padded")]
-    fn qa_given_again_with_the_release_word_before_the_last_value() {
-        qa_a_record_given_again(Given::ReleasedFirst);
-    }
-
-    #[test]
-    #[should_panic(expected = "padded")]
-    fn qa_given_again_with_the_release_word_stored_twice() {
-        qa_a_record_given_again(Given::ReleasedTwice);
-    }
-
-    #[test]
-    #[should_panic(expected = "padded")]
-    fn qa_given_again_on_a_remove_before_the_last_value() {
-        qa_a_record_given_again(Given::OnRemove);
-    }
-
-    #[test]
-    #[should_panic(expected = "padded")]
-    fn qa_given_again_at_no_claim() {
-        qa_a_record_given_again(Given::AtNoClaim);
-    }
-
-    #[test]
-    #[should_panic(expected = "padded")]
     fn qa_given_again_with_the_answer_before_the_record() {
         qa_a_record_given_again(Given::AnswerFirst);
     }
@@ -1867,6 +1843,82 @@ mod loom_tests {
     #[should_panic(expected = "padded")]
     fn qa_given_again_with_the_tail_after_the_word() {
         qa_a_record_given_again(Given::TailLast);
+    }
+
+    /// The same record, and the new publisher stands in its claim: what the old handle stores
+    /// too late wipes its word, and the driver pads over it. Two threads, because loom
+    /// passes over the orders of a late store where the new publisher is a third one.
+    fn qa_a_record_given_again_beside_one_that_stands(form: Given) {
+        loom::model(move || {
+            let value = Arc::new(AtomicI64::new(if form == Given::AtNoClaim { NONE } else { 0 }));
+            let released = Arc::new(AtomicI64::new(0));
+            let remove = Arc::new(AtomicI64::new(0));
+            let old = {
+                let (value, released, remove) =
+                    (Arc::clone(&value), Arc::clone(&released), Arc::clone(&remove));
+                thread::spawn(move || {
+                    match form {
+                        Given::ReleasedFirst => released.store(1, Ordering::Release),
+                        Given::OnRemove => remove.store(1, Ordering::Release),
+                        _ => {}
+                    }
+                    value.store(NONE, Ordering::Release);
+                    if form != Given::ReleasedFirst {
+                        released.store(1, Ordering::Release);
+                    }
+                    if form == Given::ReleasedTwice {
+                        released.store(1, Ordering::Release);
+                    }
+                })
+            };
+            let gives = match form {
+                Given::OnRemove => remove.load(Ordering::Acquire) == 1,
+                Given::AtNoClaim => value.load(Ordering::Acquire) == NONE,
+                _ => released.load(Ordering::Acquire) == 1,
+            };
+            if gives {
+                value.store(NONE, Ordering::Release);
+                released.store(0, Ordering::Release);
+                // The new publisher: its word, and then its place, which stays open.
+                value.store(1, Ordering::Release);
+                for _ in 0..2 {
+                    let word = value.load(Ordering::Acquire);
+                    let holds = released.load(Ordering::Acquire) == 0 && word <= 1;
+                    assert!(holds, "padded while its message is written");
+                    thread::yield_now();
+                }
+            }
+            old.join().unwrap();
+        });
+    }
+
+    #[test]
+    fn qa_given_again_beside_one_that_stands() {
+        qa_a_record_given_again_beside_one_that_stands(Given::AsWritten);
+    }
+
+    #[test]
+    #[should_panic(expected = "padded")]
+    fn qa_given_again_with_the_release_word_before_the_last_value() {
+        qa_a_record_given_again_beside_one_that_stands(Given::ReleasedFirst);
+    }
+
+    #[test]
+    #[should_panic(expected = "padded")]
+    fn qa_given_again_with_the_release_word_stored_twice() {
+        qa_a_record_given_again_beside_one_that_stands(Given::ReleasedTwice);
+    }
+
+    #[test]
+    #[should_panic(expected = "padded")]
+    fn qa_given_again_on_a_remove_before_the_last_value() {
+        qa_a_record_given_again_beside_one_that_stands(Given::OnRemove);
+    }
+
+    #[test]
+    #[should_panic(expected = "padded")]
+    fn qa_given_again_at_no_claim() {
+        qa_a_record_given_again_beside_one_that_stands(Given::AtNoClaim);
     }
 
     #[derive(Clone, Copy, PartialEq, Eq)]
