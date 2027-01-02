@@ -4867,8 +4867,8 @@ mod tests {
     use cavalry_shm::command_ring::CommandRing;
     use cavalry_shm::counters::CountersFile;
     use cavalry_shm::counters::generated::{
-        CLIENT_TIMED_OUT, DRIVER_PARKS_OVERDUE, RECORDING_CUT_TO_SYNCED, RUN_MEMBER_GIVEN_UP,
-        RUN_MEMBER_REFUSED,
+        CLIENT_TIMED_OUT, DRIVER_PARKS_OVERDUE, IMAGE_TIMED_OUT, RECORDING_CUT_TO_SYNCED,
+        RUN_MEMBER_GIVEN_UP, RUN_MEMBER_REFUSED,
     };
 
     struct TestDir(PathBuf);
@@ -6550,6 +6550,40 @@ mod tests {
             report.to_string().contains("WARN client.timed_out"),
             "{report}"
         );
+    }
+
+    /// An image that timed out because its publication was closed (work item 886): the
+    /// sender lingers 5 s after a close and no longer, so a subscriber that was behind
+    /// loses the rest, and its host counts the image as timed out. The sender, its host
+    /// and the link are well then, as they are when the publisher removed this host from
+    /// its destinations, so doctor names both beside them, says that messages can be
+    /// missing, and says what the publisher's program does about a close.
+    #[test]
+    fn an_image_that_timed_out_names_a_close_among_its_causes() {
+        let dir = TestDir::new("image-timed-out");
+        let counters = CountersFile::create(&dir.0, 256).expect("counters");
+        let ring = CommandRing::create(&dir.0, 4096).expect("ring");
+        let _consumer = ring.consumer(Duration::from_secs(10)).expect("consumer");
+        counters
+            .counter(IMAGE_TIMED_OUT.record())
+            .expect("static")
+            .increment();
+        let report = examine(&dir.0);
+        let found = finding(&report, "image.timed_out");
+        assert_eq!(found.level, Level::Warn);
+        for part in [
+            "image.timed_out is 1: The sender stopped",
+            "its host went away",
+            "the link dropped everything for 10 s",
+            "the publisher removed this host from its destinations",
+            "the publication was closed and its linger, at most 5 s, ended before the end of \
+             the stream had reached this host",
+            "the last messages can be missing",
+            "close only once each subscriber has answered",
+        ] {
+            assert!(found.message.contains(part), "{part}: {}", found.message);
+        }
+        assert!(report.ok(), "a warning does not fail: {report}");
     }
 
     /// A driver thread that did not come back from a timed wait, and that the driver's
