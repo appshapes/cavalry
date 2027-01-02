@@ -22227,11 +22227,11 @@ mod held {
     #[test]
     #[ignore = "a measurement"]
     fn the_cost_of_a_cycle_that_cleans_nothing() {
-        const CYCLES: usize = 200_000;
+        const CYCLES: usize = 50_000;
         const ROUNDS: usize = 3;
         println!("{} {}", std::env::consts::OS, std::env::consts::ARCH);
         println!("ns for one cycle: p50 / p99 / p99.99 / max ({CYCLES} cycles)");
-        for publications in [1i32, 16, 128] {
+        for publications in [1i32, 16, 128, 1024] {
             let mut h = Harness::new(&format!("cost-of-a-cycle-{publications}"));
             h.conductor.term_length = cavalry_shm::log::layout::MIN_TERM_LENGTH;
             let now = h.now;
