@@ -189,7 +189,7 @@ three on. A test of `cavalry-ffi` has that frame for the C ABI.
   publisher was held for longer than the unblock timeout before it wrote its claim's header,
   the driver padded the place, and the header comes while the handler of a read that began
   there runs. The image then ends, and what it was given was right. The fault is the late
-  header's, work item 918, and ADR 0233 decides what becomes of that store.
+  header's, and work item 918 decides what becomes of that store.
 - A body that holds a copy of a frame of this very log, with the term id and the offset
   of the reader's position, would still be taken for that frame. Chance does not make one.
 - A program that compared the reason `frame` in a `Fault::Image` now finds the check.
