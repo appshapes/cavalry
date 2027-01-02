@@ -1408,4 +1408,292 @@ mod loom_tests {
     fn qa_the_limit_after_the_state() {
         qa_the_limit_of_another_stream(false);
     }
+
+    // ---- QA, evidence only: the rows of the table of pairs that had no model (918).
+
+    const QA_TERM: u32 = 65_536;
+
+    /// A shared log's tails and its term count, the last frame of the first term free.
+    struct QaTails {
+        tails: [TailCells; 3],
+        count: ActiveTermCountCells,
+    }
+
+    impl QaTails {
+        fn new(offset: u32) -> Self {
+            let it = Self {
+                tails: [TailCells::zeroed(), TailCells::zeroed(), TailCells::zeroed()],
+                count: ActiveTermCountCells::zeroed(),
+            };
+            it.tails[0].store(Tail::pack(-5, offset));
+            it.tails[1].store(Tail::pack(-7, 0));
+            it.tails[2].store(Tail::pack(-6, 0));
+            it
+        }
+
+        /// As `Mapped::rotate`: from the term that `count` counts.
+        fn rotate(&self, count: i32) {
+            let next = &self.tails[(count as usize + 1) % 3];
+            let term = -5 + count;
+            loop {
+                let found = next.load();
+                if found.term_id() != term - 2
+                    || next.compare_exchange(found, Tail::pack(term + 1, 0)).is_ok()
+                {
+                    break;
+                }
+            }
+            self.count.compare_exchange(count, count + 1);
+        }
+
+        /// One attempt at a claim of 64 bytes, as `TermAppender::place`: its position.
+        fn claim(&self, slot: &PublisherCells) -> Option<i64> {
+            let count = self.count.load();
+            let active = &self.tails[count as usize % 3];
+            let tail = active.load();
+            if tail.term_id() != -5 + count {
+                return None;
+            }
+            let position = |tail: Tail, offset: u32| {
+                i64::from(tail.term_id() + 5) * i64::from(QA_TERM) + i64::from(offset)
+            };
+            slot.enter(position(tail, tail.term_offset(QA_TERM)));
+            let before = active.fetch_add(64);
+            if before.term_offset(QA_TERM) + 64 <= QA_TERM {
+                return Some(position(before, before.raw_term_offset()));
+            }
+            self.rotate(before.term_id() + 5);
+            slot.leave();
+            None
+        }
+
+        /// As `LogBuffers::close_tail`; `next_too`: the next partition is given to no term.
+        fn close(&self, next_too: bool) -> i64 {
+            loop {
+                let count = self.count.load();
+                let active = &self.tails[count as usize % 3];
+                let term = active.load().term_id();
+                if term != -5 + count {
+                    // The count was read before a turn and the tail after it.
+                    thread::yield_now();
+                    continue;
+                }
+                let next = &self.tails[(count as usize + 1) % 3];
+                let found = next.load();
+                if found.term_id() == term + 1 {
+                    self.count.compare_exchange(count, count + 1);
+                    continue;
+                }
+                assert_eq!(found.term_id(), term - 2);
+                if !next_too || next.compare_exchange(found, Tail::pack(term + 2, QA_TERM)).is_ok() {
+                    let last = active.fetch_add(QA_TERM);
+                    return i64::from(last.term_id() + 5) * i64::from(QA_TERM)
+                        + i64::from(last.term_offset(QA_TERM));
+                }
+            }
+        }
+    }
+
+    /// Row 4: a publisher claims the last frame of a term and turns the log, beside the
+    /// close. What it was given is not past the end, and with no word nothing below is open.
+    fn qa_a_turn_beside_a_close(next_too: bool) {
+        loom::model(move || {
+            let log = Arc::new(QaTails::new(QA_TERM - 64));
+            let slot = Arc::new(PublisherCells::empty());
+            let places = Arc::new([FrameCells::zeroed(), FrameCells::zeroed()]);
+            assert!(slot.take(7, 7));
+            let publisher = {
+                let (log, slot, places) =
+                    (Arc::clone(&log), Arc::clone(&slot), Arc::clone(&places));
+                thread::spawn(move || {
+                    let mut told = 0;
+                    for _ in 0..3 {
+                        if let Some(at) = log.claim(&slot) {
+                            qa_write(&places[usize::from(at >= i64::from(QA_TERM))], 0);
+                            slot.leave();
+                            told = at + 64;
+                        }
+                    }
+                    told
+                })
+            };
+            let end = log.close(next_too);
+            if slot.word() == NO_CLAIM {
+                for (at, place) in [i64::from(QA_TERM) - 64, i64::from(QA_TERM)].iter().zip(&*places) {
+                    let length = layout::frame_word_length(place.word());
+                    assert!(*at >= end || length > 0, "the end is past an open place");
+                }
+            }
+            let told = publisher.join().unwrap();
+            assert!(told <= end, "a claim past the end: {told}, the end {end}");
+        });
+    }
+
+    #[test]
+    fn qa_a_publisher_that_turns_the_log_beside_a_close() {
+        qa_a_turn_beside_a_close(true);
+    }
+
+    #[test]
+    #[should_panic(expected = "a claim past the end")]
+    fn qa_a_publisher_that_turns_the_log_beside_a_close_of_one_tail() {
+        qa_a_turn_beside_a_close(false);
+    }
+
+    /// Row 9: the driver pads the last frame of a full term and turns the log, and so does a
+    /// publisher, which claims in the new term. No claim there is given twice.
+    fn qa_two_turn_the_log(compares: bool) {
+        loom::model(move || {
+            let log = Arc::new(QaTails::new(QA_TERM));
+            let slot = Arc::new(PublisherCells::empty());
+            assert!(slot.take(7, 7));
+            let publisher = {
+                let (log, slot) = (Arc::clone(&log), Arc::clone(&slot));
+                thread::spawn(move || (0..3).filter(|_| log.claim(&slot).is_some()).count())
+            };
+            if compares {
+                log.rotate(0);
+            } else if log.tails[1].load().term_id() == -7 {
+                log.tails[1].store(Tail::pack(-4, 0));
+                log.count.compare_exchange(0, 1);
+            }
+            let claims = publisher.join().unwrap();
+            assert_eq!(log.count.load(), 1);
+            let tail = log.tails[1].load();
+            assert_eq!(tail.term_id(), -4);
+            assert_eq!(tail.raw_term_offset() as usize, 64 * claims, "a place is given twice");
+        });
+    }
+
+    #[test]
+    fn qa_the_driver_and_a_publisher_turn_the_log() {
+        qa_two_turn_the_log(true);
+    }
+
+    #[test]
+    #[should_panic(expected = "a place is given twice")]
+    fn qa_the_driver_and_a_publisher_turn_the_log_without_the_compare() {
+        qa_two_turn_the_log(false);
+    }
+
+    /// Row 10: a reader that finds the end finds every place below it committed.
+    fn qa_a_reader_at_the_end(asks: bool) {
+        const TERM: u32 = 128;
+        loom::model(move || {
+            let stream = Arc::new(qa_stream());
+            let tail = Arc::new(TailCells::zeroed());
+            tail.store(Tail::pack(-5, 0));
+            let slot = Arc::new(PublisherCells::empty());
+            let place = Arc::new(FrameCells::zeroed());
+            assert!(slot.take(7, 7));
+            let publisher = {
+                let (tail, slot, place) =
+                    (Arc::clone(&tail), Arc::clone(&slot), Arc::clone(&place));
+                thread::spawn(move || {
+                    slot.enter(0);
+                    if tail.fetch_add(64).raw_term_offset() < TERM {
+                        qa_write(&place, 0);
+                    }
+                    slot.leave();
+                })
+            };
+            let reader = {
+                let (stream, place) = (Arc::clone(&stream), Arc::clone(&place));
+                thread::spawn(move || {
+                    let end = stream.end_of_stream_position();
+                    if end != super::super::layout::NOT_ENDED && end > 0 {
+                        let length = layout::frame_word_length(place.word());
+                        assert!(length > 0, "a reader finds an open place below the end");
+                    }
+                })
+            };
+            let end = tail.fetch_add(TERM).raw_term_offset().min(TERM);
+            if !asks || slot.word() == NO_CLAIM {
+                stream.set_end_of_stream_position(end.into());
+            }
+            publisher.join().unwrap();
+            reader.join().unwrap();
+        });
+    }
+
+    #[test]
+    fn qa_a_reader_that_finds_the_end_finds_what_is_below_it() {
+        qa_a_reader_at_the_end(true);
+    }
+
+    #[test]
+    #[should_panic]
+    fn qa_a_reader_that_finds_an_end_that_did_not_wait() {
+        qa_a_reader_at_the_end(false);
+    }
+
+    /// Row 11: a publisher that asks for its position takes no closed tail for one.
+    fn qa_a_position_beside_a_close(tail_first: bool) {
+        loom::model(move || {
+            let stream = Arc::new(qa_stream());
+            let tail = Arc::new(TailCells::zeroed());
+            tail.store(Tail::pack(-5, 64));
+            let driver = {
+                let (stream, tail) = (Arc::clone(&stream), Arc::clone(&tail));
+                thread::spawn(move || {
+                    stream.set_ended();
+                    tail.fetch_add(QA_TERM);
+                })
+            };
+            let early = tail_first.then(|| tail.load());
+            let state = stream.state();
+            let found = early.unwrap_or_else(|| tail.load()).raw_term_offset();
+            assert!(found == 64 || state == ENDED, "a closed tail is taken for a position");
+            driver.join().unwrap();
+        });
+    }
+
+    #[test]
+    fn qa_a_position_with_the_tail_before_the_state() {
+        qa_a_position_beside_a_close(true);
+    }
+
+    #[test]
+    #[should_panic(expected = "a closed tail is taken for a position")]
+    fn qa_a_position_with_the_state_before_the_tail() {
+        qa_a_position_beside_a_close(false);
+    }
+
+    /// Row 13: a publisher without a slot commits, and its client sends the remove after it.
+    /// The driver that reads the remove counts it no more, and finds what it committed.
+    fn qa_a_remove_after_the_last_commit(ordering: Ordering) {
+        loom::model(move || {
+            let tail = Arc::new(TailCells::zeroed());
+            tail.store(Tail::pack(-5, 0));
+            let place = Arc::new(FrameCells::zeroed());
+            let command = Arc::new(AtomicI64::new(0));
+            let publisher = {
+                let (tail, place, command) =
+                    (Arc::clone(&tail), Arc::clone(&place), Arc::clone(&command));
+                thread::spawn(move || {
+                    if tail.fetch_add(64).raw_term_offset() == 0 {
+                        qa_write(&place, 0);
+                    }
+                    command.store(1, ordering);
+                })
+            };
+            if command.load(Ordering::Acquire) == 1 {
+                let end = tail.fetch_add(QA_TERM).raw_term_offset();
+                let length = layout::frame_word_length(place.word());
+                assert!(end == 0 || length > 0, "the end is past an open place");
+            }
+            publisher.join().unwrap();
+        });
+    }
+
+    #[test]
+    fn qa_a_remove_that_is_sent_with_release() {
+        qa_a_remove_after_the_last_commit(Ordering::Release);
+    }
+
+    #[test]
+    #[should_panic(expected = "the end is past an open place")]
+    fn qa_a_remove_that_is_sent_without_release() {
+        qa_a_remove_after_the_last_commit(Ordering::Relaxed);
+    }
 }
