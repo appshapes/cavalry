@@ -47,10 +47,12 @@ committed once a quorum, two of three, has it on disk.
   leader's sender held back by flow control included, and a report of its earlier run
   that reaches the leader late included. Beside another member that holds no log
   either, because it started late and has not yet caught up, while the member that
-  holds the log is stopped, the two elect nothing: the member on the empty directory
-  waits for every member's report, and `cluster.voters_unheard` counts the members it
-  waits for. Once the stopped member runs again, it leads
-  ([ADR 0174](../decisions/0174-have-a-member-that-holds-nothing-vote-only-once-every-voter-has-reported.md)).
+  holds the log is stopped, the two elect nothing: a member whose log is empty
+  waits for every voter's report, also when it is started again, and
+  `cluster.voters_unheard` counts the voters it waits for. Once the stopped member runs
+  again, it leads
+  ([ADR 0174](../decisions/0174-have-a-member-that-holds-nothing-vote-only-once-every-voter-has-reported.md),
+  [ADR 0229](../decisions/0229-have-a-voter-with-an-empty-log-wait-for-every-other-voter.md)).
   A volume spares the wait.
 - Each member id run on one host, and on one log directory, at a time. No member
   checks this in this version, and a cluster that breaks the rule can lose an entry
@@ -614,15 +616,18 @@ deleted](#when-a-recording-of-a-members-log-was-deleted) first.
   `cluster.election_cause`. A leader needs the votes of two of three members. A
   cluster with a quorum that runs, and reaches each other, can stay without a leader
   too: the entries in bold after this one have the cases, and what to do. A
-  member that holds nothing, its log empty and no candidate term stored, as a new
-  cluster's members do before their first vote, waits until it has heard every other
-  member, for as long as that takes: start the member it has not heard, a first
-  leader that stopped among them. At a start, a member that holds a log or a
-  candidate term waits 60 s, the startup canvass timeout, for a member it has not
-  heard, before two of them elect. Run `doctor` on each member's
-  host, and check that each host reaches the `consensus` endpoint of every other,
-  the second port of each entry in step 1. In canvass the message has one more
-  sentence, for a member that has replicated a term it missed: it canvasses again
+  voter whose log is empty waits until it has heard every other voter, for as long as
+  that takes: `cluster.voters_unheard` on it is above 0, and the message says how many it
+  has not heard. That is so in a new cluster until every voter has started. It is so too
+  when a new cluster's first leader stops before the others hold any of its log and they
+  are started again: the two that run are a quorum, and they still wait for that leader,
+  because a member that lost its log looks the same. Start the voter it has not heard, on
+  the log directory it has. At a start, a member that holds a log waits 60 s, the
+  startup canvass timeout, for a member it has not heard, before two of them elect. Run
+  `doctor` on each member's host, and check that each host reaches the `consensus`
+  endpoint of every other, the second port of each entry in step 1. In canvass the
+  message has one more sentence, for a member that has replicated a term it missed: it
+  canvasses again
   with no leader, in the same election, until the leader it replicated from answers
   it. A member that stays there waits for that one member and not for votes, so
   check the `consensus` endpoints between the two hosts. The message ends with how
@@ -931,7 +936,9 @@ deleted](#when-a-recording-of-a-members-log-was-deleted) first.
   is the older, correct the variable and start nothing. If the member runs the older,
   read [Before you stop a member](#before-you-stop-a-member), and start the member again
   with the newest. Never start a member with the
-  older one. Do not leave it: two members whose strings differ by more than one
+  older one, but for [a voter that loses its log directory during a
+  change](promote-a-standby.md#if-a-voter-loses-its-log-directory-during-the-change), which
+  can have to run with it until it has caught up. Do not leave it: two members whose strings differ by more than one
   member's `standby` mark can elect a leader that lacks an entry the cluster
   committed.
 - `WARN cluster.standby_vote_requests`: this member is a standby, and a member

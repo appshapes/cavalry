@@ -75,8 +75,8 @@ commit path runs per message.
   canvasses with the log it holds. The term it followed, its leader and the commit
   position it knew are not kept: a leader tells it. Its canvass waits the startup
   canvass timeout, 60 s, for a member it has not heard, as at any start, unless it holds
-  nothing, its log empty and no candidate term stored: then it stands and votes only once
-  it has heard every voter, with no bound (ADR 0174). A new
+  no log: then it stands and votes only once it has heard every voter, whatever candidate
+  term it stores, with no bound (ADR 0174, ADR 0229). A new
   leadership term says in `is startup` whether its leader leads it from its first
   election since it started (ADR 0089). The consensus module builds its core so, with a
   seed from the operating system mixed with the member id (ADR 0104).
@@ -467,8 +467,8 @@ commit path runs per message.
   committed entry (ADR 0134).
 - Brings back a member that lost its log directory with no vote on what it forgot
   (`spec/cluster.md`, "A member that lost its log"; ADR 0145, ADR 0161). A member whose
-  log is empty while another member's report holds a log, or that holds a vote floor,
-  withholds: it never nominates itself, and it answers a request
+  log is empty while another member's report holds a log or a voter has not reported in
+  its election (ADR 0229), or that holds a vote floor, withholds: it never nominates itself, and it answers a request
   vote with nothing, counted in `cluster.votes_withheld`, unless every voter has
   reported a log the candidate's is at least and no voter but the candidate has named
   the request's term or a later one. Taking a leader with its log empty,
