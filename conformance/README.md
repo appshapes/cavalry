@@ -22,6 +22,25 @@ bounded at 10 s, and one that runs out says how far it got.
 | `jvm/` | Java 25, `Quickstart.java` and then `Readme.java`, the example of `clients/jvm/README.md`, then `VersionRound.java`, the version round (below), then `CommittedLogRound.java` beside one of three cluster members that `run.sh` starts with `cavalry run`, then `ClusterRound.java`, the cluster round, beside all three, then `SnapshotRound.java`, the snapshot round, beside all three, then `ClosedRound.java`, a service's poll after its driver's stop (ADR 0155), through `run.sh` over `clients/jvm` | the runner's `javac` and `java`, whose `java.lang.foreign` binds the shared library when the client loads; `run.sh` sets `CAVALRY_FFI_LIBRARY` to the library it has just built, since the client takes that variable's path before the checkout's and a value from the caller's shell would be tested in its place (work item 504); the README's example alone runs without the variable, as the reader runs it, so that the client's own search for the checkout's library is tested too | ADR 0046 (card 208); ADR 0124 (work item 229); ADR 0149 (work item 335); ADR 0194 (work item 487) |
 | `dotnet/` | C#, `Quickstart` and then `Readme`, the example of `clients/dotnet/README.md`, then `Version`, the version round (below), then `CommittedLog` beside one of three cluster members that `run.sh` starts with `cavalry run`, then `Cluster`, the cluster round, beside all three, then `Snapshot`, the snapshot round, beside all three, then `Closed`, a service's poll after its driver's stop (ADR 0155), through `run.sh` over `clients/dotnet` | the runner's `dotnet`, whose SDK builds the client and whose runtime binds the shared library when the client loads; `run.sh` sets `CAVALRY_FFI_LIBRARY` to the library it has just built, since the client takes that variable's path before the checkout's and a value from the caller's shell would be tested in its place (work item 504); the README's example alone runs without the variable, as the reader runs it, so that the client's own search for the checkout's library is tested too | ADR 0046 (card 209); ADR 0124 (work item 229); ADR 0149 (work item 335); ADR 0194 (work item 487) |
 
+The round of the images that go shows that each client hands on both reasons for which a
+stream can go without its end (`spec/client-protocol.md`, "An image that goes"; ADR 0220;
+work item 929). The quickstart of each of the six runners ends with it, on the runner's own
+driver. Three messages are sent on `cavalry:ipc`. One subscriber reads all three and
+another the first alone. Then the runner writes an impossible tail into the publication's
+log, and the driver, which cannot know where such a stream ends, tells no end of it. The
+first subscriber has to be told `CAVALRY_ERR_FAULT_IMAGE_END_NOT_SEEN` at the position after
+the third message, and the second `CAVALRY_ERR_FAULT_IMAGE_UNREAD` at the position after the
+first, each with the publication's session and each once. Another stream of the same client
+goes on. The round takes about 5 s, the time a publication lingers. It does not show two
+hosts, where flow control can hold the sender back when the tail is damaged:
+`crates/cavalry/tests/damaged_tail_udp.rs` does. Nor does it show a stream that ends without
+its end for another cause, such as a publisher's host that went away.
+
+An `Image` that a program kept past its subscription's next poll or close is refused by the
+client itself, before the library is called (`spec/c-abi.md`, "Lifetimes"; work item 922).
+Python's `image.py` holds it and counts the calls into the library. The quickstarts of Node,
+Go, Java and .NET hold it among their edges, by the words of the client's own error.
+
 The version round shows that a client meets a driver it cannot work with as an error
 (`spec/client-protocol.md`, "Which driver a client works with"; ADR 0194). Each of the
 five client runners runs it through `version_round`, in `version-round.sh`, after the
