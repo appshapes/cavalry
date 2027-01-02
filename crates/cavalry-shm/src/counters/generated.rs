@@ -26,7 +26,7 @@ pub const PUBLICATION_UNBLOCKED: CounterId = CounterId(5);
 /// `log_buffer.rejected_position`, a static counter: Positions the driver found outside the spec's bounds and refused to use: a subscriber's position, whose client is evicted (ADR 0010); or the position of the live recording that the sender follows for a cavalry:udp publication whose channel names ssc=true while no receiver answers, when it is not a frame boundary or lies more than two terms past the sender position, which the sender does not move to and counts once for each such position, evicting no client (spec/udp.md, The sender; ADR 0112).
 pub const LOG_BUFFER_REJECTED_POSITION: CounterId = CounterId(6);
 
-/// `log_buffer.rejected_tail`, a static counter: Tail counters the driver found inconsistent with the active term count and refused to use; the publication is closed (ADR 0010).
+/// `log_buffer.rejected_tail`, a static counter: Publications whose tail counter the driver found inconsistent with the active term count and refused to use, or found to have gone back, each counted once however often it is found; the publication is closed (ADR 0010, ADR 0235).
 pub const LOG_BUFFER_REJECTED_TAIL: CounterId = CounterId(7);
 
 /// `log_buffer.rejected_frame`, a static counter: Frames that a reader of the driver's own, the sender, a recording or a replay, found in a log or a recording and rejected by a check of spec/frame.md; nothing from such a frame on is sent, recorded or replayed. And frames whose length the driver's cleaning found impossible; the publication is closed (ADR 0237). A frame that a subscriber rejects is counted by its client, in client.rejected_frames (ADR 0232).
@@ -659,6 +659,12 @@ pub const CLIENT_REJECTED_FRAMES: CounterId = CounterId(228);
 /// `publication.cleaning_held`, a static counter: Open claims at which the driver's cleaning of a publication's log stood for a second: a publisher claimed and has not committed, and every subscriber and recording that is left joined the stream past the claim. Each claim counts once. The publisher limit stays within a window of the claim until the publisher commits, or until the unblock timeout, when the claim becomes a padding frame and is counted in publication.unblocked as well (spec/log-buffer.md, The driver; ADR 0237).
 pub const PUBLICATION_CLEANING_HELD: CounterId = CounterId(229);
 
+/// `sender.dropped_frames`, a static counter: Datagrams a send endpoint dropped because their version or type is not one this version reads, they fail another check of spec/udp.md, What a reader rejects, or they are a frame that goes to a receiver: a setup frame, a heartbeat or data (spec/udp.md, The sender; ADR 0235).
+pub const SENDER_DROPPED_FRAMES: CounterId = CounterId(226);
+
+/// `sender.dropped_unknown`, a static counter: Status messages, NAKs and RTT measurements that arrived at a send endpoint for a session and stream no publication on it has (spec/udp.md, The sender; ADR 0235). A few after a publication closes are ordinary: its receiver still answers for a moment.
+pub const SENDER_DROPPED_UNKNOWN: CounterId = CounterId(227);
+
 /// Every entry of `counters.toml`, in the file's order.
 pub const COUNTERS: &[CounterDef] = &[
     CounterDef {
@@ -722,8 +728,8 @@ pub const COUNTERS: &[CounterDef] = &[
         name: "log_buffer.rejected_tail",
         kind: Kind::Counter,
         scope: Scope::Static,
-        doc: "Tail counters the driver found inconsistent with the active term count and refused to use; the publication is closed (ADR 0010).",
-        doctor: "A publisher wrote an impossible tail: a buggy binding or a hostile process. The driver's log names the publication; rebuild or remove the client.",
+        doc: "Publications whose tail counter the driver found inconsistent with the active term count and refused to use, or found to have gone back, each counted once however often it is found; the publication is closed (ADR 0010, ADR 0235).",
+        doctor: "A publisher wrote an impossible tail: a buggy binding or a hostile process. The driver closed that publication, and its subscribers can have missed its last messages: each is told unread or end-not-seen, and image.timed_out rises on another host. That publisher is not told: it is refused as back-pressured or admin-action from then on. Rebuild or remove the client that wrote the tail, and publish again on a new publication.",
     },
     CounterDef {
         id: LOG_BUFFER_REJECTED_FRAME,
@@ -1472,7 +1478,7 @@ pub const COUNTERS: &[CounterDef] = &[
         kind: Kind::Counter,
         scope: Scope::Static,
         doc: "Images retired because no accepted datagram or heartbeat arrived for the image liveness timeout, 10 s (spec/udp.md, The receiver, step 5).",
-        doctor: "The sender stopped, its host went away, the link dropped everything for 10 s, the publisher removed this host from its destinations, or the publication was closed and its linger, at most 5 s, ended before the end of the stream had reached this host. The subscribers got unavailable image, and the last messages can be missing. A sender that comes back creates a new image after the cool-down. A publisher whose whole stream matters is to close only once each subscriber has answered that it has the last message.",
+        doctor: "The sender stopped, its host went away, the link dropped everything for 10 s, the publisher removed this host from its destinations, the publication was closed and its linger, at most 5 s, ended before the end of the stream had reached this host, or the publisher's driver closed the publication because a client had damaged it, which log_buffer.rejected_tail or log_buffer.rejected_frame counts on the publisher's host. The subscribers got unavailable image, and the last messages can be missing. A sender that comes back creates a new image after the cool-down. A publisher whose whole stream matters is to close only once each subscriber has answered that it has the last message.",
     },
     CounterDef {
         id: IMAGE_UNSUBSCRIBED,
@@ -2545,5 +2551,21 @@ pub const COUNTERS: &[CounterDef] = &[
         scope: Scope::Static,
         doc: "Open claims at which the driver's cleaning of a publication's log stood for a second: a publisher claimed and has not committed, and every subscriber and recording that is left joined the stream past the claim. Each claim counts once. The publisher limit stays within a window of the claim until the publisher commits, or until the unblock timeout, when the claim becomes a padding frame and is counted in publication.unblocked as well (spec/log-buffer.md, The driver; ADR 0237).",
         doctor: "Publishers of a stream can be told back pressured although its subscribers keep up: another publisher of the same stream stood between claim and commit, as a paused container or a thread held in a debugger does, while a subscriber was restarted. If publication.unblocked rose as well, it stood for 15 s. Find that publisher and keep claim and commit on one thread with nothing blocking between them.",
+    },
+    CounterDef {
+        id: SENDER_DROPPED_FRAMES,
+        name: "sender.dropped_frames",
+        kind: Kind::Counter,
+        scope: Scope::Static,
+        doc: "Datagrams a send endpoint dropped because their version or type is not one this version reads, they fail another check of spec/udp.md, What a reader rejects, or they are a frame that goes to a receiver: a setup frame, a heartbeat or data (spec/udp.md, The sender; ADR 0235).",
+        doctor: "A peer of another version, or something that is not Cavalry, answers this driver's send endpoint: the subscriber's host may run another version, or the port a channel names is another program's. Check both drivers' versions and the channel's port. While a receiver's status messages are among the dropped, its stream does not move.",
+    },
+    CounterDef {
+        id: SENDER_DROPPED_UNKNOWN,
+        name: "sender.dropped_unknown",
+        kind: Kind::Counter,
+        scope: Scope::Static,
+        doc: "Status messages, NAKs and RTT measurements that arrived at a send endpoint for a session and stream no publication on it has (spec/udp.md, The sender; ADR 0235). A few after a publication closes are ordinary: its receiver still answers for a moment.",
+        doctor: "",
     },
 ];
