@@ -332,7 +332,7 @@ pub const RECORDING_ARMED_DROPPED: CounterId = CounterId(107);
 /// `recording.armed_failed`, a static counter: Armed recordings whose start failed when the stream's next image arrived, at a step a start on a live image fails at: the recordings registry, the recorder's request queue, the catalog or the counters file at capacity (code 10), or the recording's files not created (code 12). Each also counts in that step's counter, driver.registry_full, recording.catalog_full or recording.start_failed; the arming command is answered a second time with error and the code, and the image is announced all the same and no longer held by the recording (spec/client-protocol.md, Commands, start recording; ADR 0059).
 pub const RECORDING_ARMED_FAILED: CounterId = CounterId(108);
 
-/// `cluster.commit_position`, a client gauge: The commit position one cluster member knows: the position the leader has found a quorum has appended, which never falls; an entry at or below it is committed and a service reads nothing above it (spec/cluster.md, The log). The member's consensus module adds the counter and stores the value with a release store; a service loads it with an acquire load before it polls the log; key: member id (i32), little-endian; label text: the member id in decimal.
+/// `cluster.commit_position`, a client gauge: The commit position one cluster member knows: the position the leader has found a quorum has appended, which falls in one case alone, to the end of the member's own log as the member begins to lead a term or takes a leader (ADR 0225); an entry at or below it is committed and a service reads nothing above it (spec/cluster.md, The log). The member's consensus module adds the counter and stores the value with a release store; a service loads it with an acquire load before it polls the log; key: member id (i32), little-endian; label text: the member id in decimal.
 pub const CLUSTER_COMMIT_POSITION: CounterId = CounterId(109);
 
 /// `cluster.elections`, a client counter: Elections one cluster member began, from init: on starting, and each time it begins again after a failed or lost election (spec/cluster.md, Roles and the election). At most one more than cluster.elections_closed and cluster.elections_failed together, the one more being the election under way; key: member id (i32), little-endian; label text: the member id in decimal.
@@ -643,6 +643,9 @@ pub const CLUSTER_IMAGES_BEYOND_BOUND: CounterId = CounterId(221);
 
 /// `cluster.images_gone`, a client counter: Images one cluster member was announced and could not read, since the driver had removed the image's log before the member's client opened it: the publisher left, and the client was held up for more than 1 s (spec/cluster.md, Counters; ADR 0223); key: member id (i32), little-endian; label text: the member id in decimal.
 pub const CLUSTER_IMAGES_GONE: CounterId = CounterId(222);
+
+/// `cluster.committed_bytes_given_up`, a client counter: Bytes of the cluster's log between the end of one cluster member's log and the highest commit position a leader had told it, added as the member began to lead a term: entries the cluster had committed and goes on without, since no voter that took part in the election held them (spec/cluster.md, The commit position; ADR 0225). At least that many bytes are gone: the member counts from the last position it was told, so more can be gone, and 0 does not show that nothing is; key: member id (i32), little-endian; label text: the member id in decimal.
+pub const CLUSTER_COMMITTED_BYTES_GIVEN_UP: CounterId = CounterId(223);
 
 /// Every entry of `counters.toml`, in the file's order.
 pub const COUNTERS: &[CounterDef] = &[
@@ -1561,7 +1564,7 @@ pub const COUNTERS: &[CounterDef] = &[
         name: "cluster.commit_position",
         kind: Kind::Gauge,
         scope: Scope::Client,
-        doc: "The commit position one cluster member knows: the position the leader has found a quorum has appended, which never falls; an entry at or below it is committed and a service reads nothing above it (spec/cluster.md, The log). The member's consensus module adds the counter and stores the value with a release store; a service loads it with an acquire load before it polls the log; key: member id (i32), little-endian; label text: the member id in decimal.",
+        doc: "The commit position one cluster member knows: the position the leader has found a quorum has appended, which falls in one case alone, to the end of the member's own log as the member begins to lead a term or takes a leader (ADR 0225); an entry at or below it is committed and a service reads nothing above it (spec/cluster.md, The log). The member's consensus module adds the counter and stores the value with a release store; a service loads it with an acquire load before it polls the log; key: member id (i32), little-endian; label text: the member id in decimal.",
         doctor: "A cluster.commit_position that stays where it is while the member's recording.position moves is a commit that waits for a quorum: check that a majority of the members in the members string are running and that each reaches the others' consensus endpoints.",
     },
     CounterDef {
@@ -2468,6 +2471,18 @@ pub const COUNTERS: &[CounterDef] = &[
         doc: "Images one cluster member was announced and could not read, since the driver had removed the image's log before the member's client opened it: the publisher left, and the client was held up for more than 1 s (spec/cluster.md, Counters; ADR 0223); key: member id (i32), little-endian; label text: the member id in decimal.",
         doctor: concat!(
             "This member's process was held up for more than 1 s while a peer or a cluster client left. Nothing committed is lost. A client whose connect was in that image has to connect again. Look for what holds the process up, as `cavalry doctor` does for CPU throttling on this host. The count does not fall until the member starts again: see ",
+            cavalry_proto::doc_url!("how-to/run-a-cluster"),
+            ", When it does not work."
+        ),
+    },
+    CounterDef {
+        id: CLUSTER_COMMITTED_BYTES_GIVEN_UP,
+        name: "cluster.committed_bytes_given_up",
+        kind: Kind::Counter,
+        scope: Scope::Client,
+        doc: "Bytes of the cluster's log between the end of one cluster member's log and the highest commit position a leader had told it, added as the member began to lead a term: entries the cluster had committed and goes on without, since no voter that took part in the election held them (spec/cluster.md, The commit position; ADR 0225). At least that many bytes are gone: the member counts from the last position it was told, so more can be gone, and 0 does not show that nothing is; key: member id (i32), little-endian; label text: the member id in decimal.",
+        doctor: concat!(
+            "At least this many bytes of committed entries are gone: this member was elected without them, which happens only when the voters that held them lost their logs or the ends of them: with their log directories, by a start on new ones, or by a truncation. Keep every old log directory of the cluster, since one can hold the entries. No command of this version puts them back. Each later entry is committed by a quorum as before. The count does not fall until the member starts again: see ",
             cavalry_proto::doc_url!("how-to/run-a-cluster"),
             ", When it does not work."
         ),
