@@ -680,13 +680,24 @@ fn a_new_leader_event_turns_the_session_and_a_closed_event_closes_it() {
         session.leader_member_id() == 2
     }));
     assert_eq!(session.leadership_term_id(), TERM + 1);
-    // The keepalive goes to the new leader with the new term, well inside the
-    // keepalive interval.
-    let turned = Instant::now();
-    assert!(poll_until(&mut session, &mut read, |_, _| {
-        world.played.seen(|seen| !seen.keepalives.is_empty())
-    }));
-    assert!(turned.elapsed() < Duration::from_millis(400));
+    // The keepalive goes to the new leader with the new term at once. A session sends
+    // inside a call alone, so the bound is a number of polls, 1 ms apart: a machine that
+    // stands still does not make the keepalive late. That it goes at once in a process of
+    // any age is held by the unit test
+    // `a_keepalive_asked_for_at_once_is_due_in_a_process_of_any_age`:
+    // this one shows a wait only while the process is younger than about 300 ms.
+    let mut polls = 0;
+    while polls < 200 && world.played.seen(|seen| seen.keepalives.is_empty()) {
+        session.poll(|_, _| {}, 10).expect("the session polls");
+        polls += 1;
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(
+        wait_until(Duration::from_secs(5), || {
+            world.played.seen(|seen| !seen.keepalives.is_empty())
+        }),
+        "no keepalive in {polls} polls after the new leader event"
+    );
     assert_eq!(world.played.seen(|seen| seen.keepalives[0]), (2, TERM + 1));
     session.offer(b"after").expect("taken");
     assert!(wait_until(Duration::from_secs(5), || {
