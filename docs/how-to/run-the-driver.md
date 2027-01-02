@@ -40,10 +40,22 @@ what it keeps in its directory is [`spec/client-protocol.md`](../reference/clien
    `broadcast-buffer`, and a `publications/` directory appears with the first
    publication.
 
-   To run it elsewhere, or a second one beside the first, give the directory:
-   `cargo run --release -p cavalry -- run --dir /dev/shm/cavalry-two`, or set
-   `CAVALRY_DIR`; the flag wins. The log directory, where recordings go on disk, is
-   `~/.local/share/cavalry/log` by default; `--log-dir <path>` or `CAVALRY_LOG_DIR`
+   To run it elsewhere, give the directory with `--dir <path>`, or set `CAVALRY_DIR`; the
+   flag wins. A second driver beside the first needs a directory and a log directory of
+   its own, because one driver holds a log directory at a time. On Linux:
+
+   ```sh
+   cargo run --release -p cavalry -- run --dir /dev/shm/cavalry-two \
+       --log-dir ~/.local/share/cavalry/log-two
+   ```
+
+   Elsewhere, give `--dir` a path under the temporary directory, such as
+   `/tmp/cavalry-two`. Without `--log-dir` the second driver is refused with `log directory
+   locked` while the first one runs. When the first one has stopped, the second starts, and
+   records into the first one's log directory.
+
+   The log directory, where recordings go on disk, is `~/.local/share/cavalry/log` by
+   default; `--log-dir <path>` or `CAVALRY_LOG_DIR`
    chooses another, and `doctor` checks what it is on (`log-directory-backing`) and
    prints the one a running driver records into (`log-directory-of-driver`). On a
    host with isolated CPUs, run the driver on one of them with

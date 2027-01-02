@@ -578,7 +578,7 @@ with cavalry.Client() as client:                              # the driver at CA
     assert received == list(range(1000)), "every message once, in order"
     print(f"{len(received)} messages over cavalry:ipc, position {publication.position()}")
 PY
-kill -TERM %1
+kill -TERM $!
 ```
 
 You will see `1000 messages over cavalry:ipc, position 64000`.
